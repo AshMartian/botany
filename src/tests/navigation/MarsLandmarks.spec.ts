@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { toGeographicDegrees } from '@/models/terrain/PlanetTopology';
 import {
   landmarkPoint,
   marsLandmarks,
@@ -64,6 +65,9 @@ describe('ported Mars Gazetteer selection', () => {
     const point = landmarkPoint(feature);
     expect(point.x).toBeCloseTo(expected.x, 8);
     expect(point.z).toBeCloseTo(expected.z, 8);
+    const physical = toGeographicDegrees(point);
+    expect(physical.latitude).toBeCloseTo(expected.latitude, 8);
+    expect(physical.longitude).toBeCloseTo(expected.longitude, 8);
   });
 
   it('registers Greenwich at mid-raster, the antimeridian at the seam, and canonical poles', () => {

@@ -1,5 +1,15 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { ArcRotateCamera, MeshBuilder, NullEngine, type Engine, type Mesh } from '@babylonjs/core';
+import {
+  ArcRotateCamera,
+  MeshBuilder,
+  NullEngine,
+  PointerInfo,
+  PointerEventTypes,
+  PickingInfo,
+  Vector3,
+  type Engine,
+  type Mesh,
+} from '@babylonjs/core';
 import { createPinia, setActivePinia } from 'pinia';
 import PlanetRenderer from '@/models/navigation/PlanetRenderer';
 import { createAtlasEngine } from '@/models/navigation/AtlasEngine';
@@ -54,6 +64,40 @@ function frame() {
 function create() {
   return new PlanetRenderer(document.createElement('canvas'), vi.fn(), vi.fn());
 }
+it('a consumed pinch cannot select or open terrain through a later canvas blur, while a fresh click still works', async () => {
+  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(
+    {} as CanvasRenderingContext2D
+  );
+  vi.spyOn(engine, 'runRenderLoop').mockImplementation(() => undefined);
+  const select = vi.fn(),
+    detail = vi.fn();
+  const map = new PlanetRenderer(document.createElement('canvas'), select, detail);
+  frame();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(await map.ready).toBe(true);
+  const scene = engine.scenes[0],
+    pick = new PickingInfo();
+  pick.pickedMesh = scene.getMeshByName('atlasMars');
+  pick.pickedPoint = new Vector3(2.52, 0, 0);
+  const send = (type: number) =>
+    scene.onPointerObservable.notifyObservers(
+      new PointerInfo(type, new MouseEvent('pointerup', { button: 0 }) as PointerEvent, pick)
+    );
+  send(PointerEventTypes.POINTERDOWN);
+  map.cancelOrbitGesture();
+  // Babylon may synthesize these from its still-active first finger when a
+  // DOM button takes focus. The viewport already consumed the full pinch.
+  send(PointerEventTypes.POINTERTAP);
+  send(PointerEventTypes.POINTERDOUBLETAP);
+  expect(select).not.toHaveBeenCalled();
+  expect(detail).not.toHaveBeenCalled();
+  send(PointerEventTypes.POINTERDOWN);
+  send(PointerEventTypes.POINTERTAP);
+  expect(select).toHaveBeenCalledOnce();
+  send(PointerEventTypes.POINTERDOUBLETAP);
+  expect(detail).toHaveBeenCalledOnce();
+  map.dispose();
+});
 it('defers heavy initialization beyond both the constructor and the animation-frame callback', async () => {
   const finish = vi
     .spyOn(PlanetRenderer.prototype as any, 'finishInitialization')

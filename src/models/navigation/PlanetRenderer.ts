@@ -352,6 +352,7 @@ export default class PlanetRenderer {
   private render = () => this.scene.render();
   private stopZoom: (() => void) | undefined;
   private interactive = true;
+  private consumedPointer = false;
   private visible = true;
   private markerDiameters = new Map<Mesh, number>();
   private altitudeZoom!: AtlasAltitudeZoom;
@@ -478,6 +479,16 @@ export default class PlanetRenderer {
     this.destination = this.marker('destination', 0.045, '#ffd48a');
     this.destination.setEnabled(false);
     this.scene.onPointerObservable.add((info) => {
+      if (info.type === PointerEventTypes.POINTERDOWN) this.consumedPointer = false;
+      // The viewport owns a multi-touch pinch and consumes its pointer-ups.
+      // Babylon can later synthesize a tap from the first finger on canvas blur
+      // (for example when Set waypoint takes focus). Only a fresh down rearms it.
+      if (
+        this.consumedPointer &&
+        (info.type === PointerEventTypes.POINTERTAP ||
+          info.type === PointerEventTypes.POINTERDOUBLETAP)
+      )
+        return;
       if (info.type === PointerEventTypes.POINTERTAP && info.event.button === 0) {
         const pick = info.pickInfo;
         const site = pick
@@ -1226,7 +1237,9 @@ export default class PlanetRenderer {
   /** Read-only camera snapshot for the single canvas annotation layer. */
   getAnnotationFrame(): GlobeAnnotationFrame | null {
     if (this.initializing || this.disposed || !this.camera) return null;
-    this.camera.getViewMatrix().multiplyToRef(this.camera.getProjectionMatrix(), this.annotationMatrix);
+    this.camera
+      .getViewMatrix()
+      .multiplyToRef(this.camera.getProjectionMatrix(), this.annotationMatrix);
     return {
       matrix: this.annotationMatrix.m,
       camera: this.camera.position,
@@ -1264,6 +1277,7 @@ export default class PlanetRenderer {
     );
   }
   cancelOrbitGesture(): void {
+    this.consumedPointer = true;
     freezeCamera(this.camera);
     if (this.interactive) this.camera.attachControl(this.engine.getRenderingCanvas(), true);
   }
