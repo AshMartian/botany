@@ -1,4 +1,5 @@
 import { Vector3, type Scene } from '@babylonjs/core';
+import { conveyorSupports, type ConveyorFoot } from '@/models/building/ConveyorGeometry';
 import { Surface } from './RunSurface';
 function disc(batch: Surface, p: Vector3, r: number, lo: number, hi: number, sides = 28) {
   const center = p.add(new Vector3(0, hi, 0));
@@ -11,7 +12,11 @@ function disc(batch: Surface, p: Vector3, r: number, lo: number, hi: number, sid
     batch.quad(ring(b, hi), ring(a, hi), ring(a, lo), ring(b, lo));
   }
 }
-export function conveyor(path: Vector3[], scene: Scene) {
+export function conveyor(
+  path: Vector3[],
+  scene: Scene,
+  feet: ConveyorFoot[] = conveyorSupports(path)
+) {
   const bed = new Surface(),
     lights = new Surface();
   const normals = path.slice(1).map((p, i) => {
@@ -33,7 +38,12 @@ export function conveyor(path: Vector3[], scene: Scene) {
     }
     return a.add(b).scale(1 / (1 + dot));
   });
-  let supportAt = 0.72;
+  for (const foot of feet) {
+    const p = new Vector3(foot.x, foot.y, foot.z);
+    const base = foot.ground - foot.y;
+    disc(bed, p, 0.074, base - 0.01, -0.12, 8);
+    disc(bed, p, 0.116, base - 0.07, base + 0.036, 10);
+  }
   let distance = 0,
     markAt = 0.48;
   for (let i = 0; i < normals.length; i++) {
@@ -76,15 +86,6 @@ export function conveyor(path: Vector3[], scene: Scene) {
     // A recessed chassis, a protective sill and grounded saddle feet.
     band(bed, -0.387, 0.387, -0.13, 0.08);
     band(bed, -0.413, 0.413, -0.135, -0.096);
-    while (supportAt < distance + len) {
-      const mid = point((supportAt - distance) / len, 0, 0);
-      for (const side of [-1, 1]) {
-        const foot = mid.add(normals[i].scale(side * 0.31));
-        disc(bed, foot, 0.074, -0.3, -0.12, 8);
-        disc(bed, foot, 0.116, -0.36, -0.254, 10);
-      }
-      supportAt += 1.65;
-    }
     const slats = Math.max(1, Math.round(len / 0.21));
     for (let n = 0; n < slats; n++)
       band(bed, -0.338, 0.338, 0.079, 0.108, (n + 0.044) / slats, (n + 0.956) / slats);

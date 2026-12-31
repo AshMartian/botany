@@ -5,7 +5,20 @@ import { percentages, sameFork, validSplit, type Split } from '../machines/Branc
 import { runPath, runClearance } from './RunPath';
 import { requiredBufferItem, bufferMismatch } from '../machines/PlanetIndustry';
 import { planRadius } from '@/models/building/FloorPlan';
-import { bioStations } from '../biology/Biosphere';
+import {
+  allowsConveyorPort,
+  conveyorAnchors,
+  conveyorDistance,
+  conveyorConflict,
+  conveyorGeometryIssue,
+  conveyorIntersects,
+  conveyorPath,
+  explicitConveyor,
+  localSite,
+  resolveConveyorPort,
+  type ConveyorContext,
+} from './ConveyorGeometry';
+import { addStructure, type Obstacle } from './StructureObstacles';
 import { BuildRegistry } from './BuildRegistry';
 import {
   getMachineDemandKw,
@@ -49,7 +62,10 @@ export interface LineDraft {
   from: string;
   to: string;
   /** Metres from the first port, invariant under atlas travel and origin rebasing. */
-  bends: Point2[];
+  bends: (Point2 & { y?: number })[];
+  /** Stable class port IDs. A missing pair and no bend heights denote a legacy belt. */
+  fromPort?: string;
+  toPort?: string;
   item: string;
   /** Move any available item from the source buffer. Absent on legacy filtered belts. */
   auto?: boolean;
@@ -59,6 +75,8 @@ export interface LineDraft {
 export interface SiteLine extends LineDraft {
   id: string;
   sections: number;
+  /** Committed survey metres for offscreen travel. Recompute from live geometry on edit. */
+  surveyLength?: number;
   progress: number;
   paused: boolean;
   status?: string;
@@ -74,30 +92,8 @@ export interface SiteLine extends LineDraft {
   gasTransit?: 'forward' | 'reverse';
 }
 const pylon = 'power_pylon_01';
-const buffers = [
-  ...bioStations,
-  'storage_depot_01',
-  'industrial_factory_01',
-  'replicator_01',
-  'refinery_01',
-  'excavator_01',
-  'polar_harvester_01',
-  'moxie_01',
-  'sabatier_01',
-];
 export function port(kind: LineKind, id: string, source: boolean, item = 'water') {
-  if (kind === 'belt') {
-    const capability = AutomationRegistry.get(id);
-    const definition = MachineRegistry.get(id);
-    // An explicit MachineDefinition capability opts into its declared ports,
-    // including when it replaces a legacy built-in definition.
-    if (!definition?.automation && (buffers.includes(id) || (!source && !!requiredBufferItem(id)))) return true;
-    if (!capability || !capability.canConnect(source)) return false;
-    if (!definition) return true; // Legacy capability-only registrations.
-    return definition.ports.some((p) => p.type === 'item' &&
-      (p.direction === 'bidirectional' || p.direction === (source ? 'out' : 'in'))
-    );
-  }
+  if (kind === 'belt') return allowsConveyorPort(id, source);
   if (kind === 'pipe' && isGas(item)) return gasPorts.includes(id);
   if (kind === 'pipe')
     return (
@@ -142,6 +138,9 @@ export function validLine(l: SiteLine, items: string[]) {
         l.drive <= 2)) &&
     [l.from, l.to, l.id].every((id) => typeof id === 'string' && id.length > 0) &&
     l.from !== l.to &&
+    [l.fromPort, l.toPort].every(
+      (id) => id === undefined || (l.kind === 'belt' && typeof id === 'string' && !!id.trim())
+    ) &&
     Array.isArray(l.bends) &&
     l.bends.length <= 8 &&
     l.bends.every(
@@ -149,11 +148,17 @@ export function validLine(l: SiteLine, items: string[]) {
         p &&
         Number.isFinite(p.x) &&
         Number.isFinite(p.z) &&
-        Math.hypot(p.x, p.z) <= lineTools[l.kind].range + 1e-6
+        (p.y === undefined || (l.kind === 'belt' && Number.isFinite(p.y))) &&
+        Math.hypot(p.x, p.z, p.y ?? 0) <= lineTools[l.kind].range + 1e-6
     ) &&
     Number.isInteger(l.sections) &&
     l.sections > 0 &&
     l.sections <= Math.ceil(lineTools[l.kind].range / lineTools[l.kind].step) &&
+    (l.surveyLength === undefined ||
+      (explicitConveyor(l) &&
+        Number.isFinite(l.surveyLength) &&
+        l.surveyLength >= 0.5 &&
+        l.surveyLength <= l.sections * lineTools.belt.step)) &&
     typeof l.paused === 'boolean' &&
     (l.auto === undefined || (l.kind === 'belt' && typeof l.auto === 'boolean')) &&
     typeof l.fast === 'boolean' &&
@@ -220,15 +225,21 @@ export function quoteLine(
   line: LineDraft,
   sites: readonly ProductionSite[],
   existing: readonly SiteLine[],
-  editId = ''
+  editId = '',
+  context: ConveyorContext = {}
 ) {
   const a = sites.find((s) => s.id === line.from),
     b = sites.find((s) => s.id === line.to);
   const tool = lineTools[line.kind],
     previous = existing.find((l) => l.id === editId);
-  const points = a && b ? linePoints(line, a.position, b.position) : [];
-  const legs = points.slice(1).map((p, i) => distance(p, points[i]));
-  const path = runPath(line.kind, points);
+  const explicit = explicitConveyor(line);
+  const anchors = explicit && a && b ? conveyorAnchors(line, a, b, context) : [];
+  const points = explicit ? anchors : a && b ? linePoints(line, a.position, b.position) : [];
+  const legs = explicit
+    ? anchors.slice(1).map((p, i) => conveyorDistance(p, anchors[i]))
+    : points.slice(1).map((p, i) => distance(p, points[i]));
+  const deck = explicit && a && b ? conveyorPath(line, a, b, context) : [];
+  const path = explicit ? deck : runPath(line.kind, points);
   const length = legs.reduce((n, d) => n + d, 0);
   const sections = Math.ceil(length / tool.step);
   const add = Math.max(0, sections - (previous?.sections ?? 0));
@@ -239,14 +250,36 @@ export function quoteLine(
     if (!a || !port(line.kind, a.blueprintId, true, line.item)) return 'Choose a starting port.';
     if (!b || !port(line.kind, b.blueprintId, false, line.item) || a === b)
       return 'Choose a different destination.';
+    if (
+      explicit &&
+      (!resolveConveyorPort(a, true, line.fromPort) || !resolveConveyorPort(b, false, line.toPort))
+    )
+      return 'Choose an available conveyor port.';
+    if (
+      line.kind !== 'belt' &&
+      (line.fromPort !== undefined ||
+        line.toPort !== undefined ||
+        line.bends.some((p) => p.y !== undefined))
+    )
+      return 'Choose a conveyor for deck ports and raised bends.';
     if (line.kind === 'belt' && !line.auto && !beltAccepts(b.blueprintId, line.item))
-      return bufferMismatch(b.blueprintId, line.item) || 'Feed Iron Ore, Silica Ore, Regolith or Water to the Refinery.';
+      return (
+        bufferMismatch(b.blueprintId, line.item) ||
+        'Feed Iron Ore, Silica Ore, Regolith or Water to the Refinery.'
+      );
     if (!Number.isInteger(line.reserve) || line.reserve < 0 || line.reserve > 240)
       return 'Keep 0–240 whole items.';
     if (!Number.isFinite(length) || length > tool.range)
       return 'Shorten the run to ' + tool.range + ' m or add another station.';
+    if (explicit) {
+      const issue = conveyorGeometryIssue(anchors, deck, context);
+      if (issue) return issue;
+    }
     if (line.bends.length > 8 || legs.some((d) => d < 0.5))
       return 'Use up to 8 bends, at least 0.5 m apart.';
+    const spacingIssue = 'Leave 1.4 m between belts or raise the crossing by 1.25 m.';
+    if (explicit && conveyorConflict(deck, deck)) return spacingIssue;
+    const nodes = explicit ? new Map(sites.map((s) => [s.id, s])) : undefined;
     for (const l of existing) {
       if (l.id === editId || l.kind !== line.kind) continue;
       if (
@@ -260,14 +293,46 @@ export function quoteLine(
       if (
         (l.from === a.id &&
           l.to === b.id &&
+          (!explicit ||
+            ((line.fromPort ?? 'buffer') === (l.fromPort ?? 'buffer') &&
+              (line.toPort ?? 'buffer') === (l.toPort ?? 'buffer'))) &&
           (line.kind !== 'belt' || line.auto || l.auto || line.item === l.item)) ||
         (l.to === a.id && l.from === b.id && line.kind !== 'belt')
       )
         return 'This connection already exists. Edit it below.';
+      if (nodes) {
+        const from = nodes.get(l.from),
+          to = nodes.get(l.to);
+        if (!from || !to) continue;
+        const other = conveyorPath(l, from, to, context);
+        const shared = anchors.filter((_, i) => {
+          if (i > 0 && i < anchors.length - 1) return false;
+          const site = i === 0 ? a : b,
+            port = (i === 0 ? line.fromPort : line.toPort) ?? 'buffer';
+          return (
+            (site === from && port === (l.fromPort ?? 'buffer')) ||
+            (site === to && port === (l.toPort ?? 'buffer'))
+          );
+        });
+        if (conveyorConflict(deck, other, shared)) return spacingIssue;
+      }
     }
     for (const s of sites) {
-      if (s === a || s === b || [PAD, 'hauler_01'].includes(s.blueprintId)) continue;
+      if (
+        s === a ||
+        s === b ||
+        [PAD, 'hauler_01'].includes(s.blueprintId) ||
+        AutomationRegistry.get(s.blueprintId)?.conveyorTransit
+      )
+        continue;
       const bp = BuildRegistry.getById(s.blueprintId);
+      if (explicit) {
+        const boxes: Obstacle[] = [];
+        addStructure(boxes, localSite(s, context.origin));
+        if (boxes.some((box) => conveyorIntersects(deck, box)))
+          return 'Raise the belt or bend around ' + (bp?.name ?? 'the structure') + '.';
+        continue;
+      }
       if (
         intersectsRun(
           path,

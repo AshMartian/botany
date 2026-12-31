@@ -8,6 +8,12 @@ import {
 } from '@/models/machines/Worksite';
 import { structureUpgrade } from '@/models/building/StructureUpgrades';
 import { requestGamePointer } from '@/models/playerSelf/PointerLook';
+import {
+  conveyorIntersects,
+  conveyorLayouts,
+  explicitConveyor,
+} from '@/models/building/ConveyorGeometry';
+import { addStructure, type Obstacle } from '@/models/building/StructureObstacles';
 import { runClearance } from '@/models/building/RunPath';
 import {
   junctionBlueprint,
@@ -1110,6 +1116,21 @@ export default class BuildingPlacementService {
         if (quote.issue) return this.blocked(quote.issue);
       }
       const nodes = new Map(placedBuildings.map((s) => [s.id, s.position]));
+      const candidate: Obstacle[] = [];
+      if (lines.some(explicitConveyor))
+        addStructure(candidate, {
+          id: 'preview',
+          blueprintId: bp.id,
+          position: target,
+          rotation: Quaternion.FromEulerAngles(0, yaw, 0),
+          floorPlan: bp.floorPlan,
+        });
+      const decks = candidate.length
+        ? conveyorLayouts(placedBuildings, lines, {
+            expanded: (id) => useProductionStore().data.units[id]?.expanded === true,
+            ground: (x, z) => window.terrainManager?.sampleHeightAtEngine(x, z)?.y,
+          })
+        : undefined;
       for (const line of lines) {
         const a = nodes.get(line.from),
           b = nodes.get(line.to);
@@ -1125,16 +1146,23 @@ export default class BuildingPlacementService {
           if (tap && Math.hypot(tap.point.x - candidateX, tap.point.z - candidateZ) < 0.05)
             continue;
         }
-        const path = linePath(line, a, b);
+        const deck = decks?.get(line.id);
+        const path = deck?.feet && deck.path.length ? deck.path : linePath(line, a, b);
         if (
-          polygon
-            ? touchesOutline(
-                footprintPolygon(polygon, candidateX, candidateZ, yaw),
-                path,
-                runClearance[line.kind],
-                false
+          deck?.feet && deck.path.length
+            ? candidate.some(
+                (box) =>
+                  conveyorIntersects(deck.path, box) ||
+                  deck.feet?.some((p) => conveyorIntersects([p, { ...p, y: p.ground }], box))
               )
-            : intersectsRun(path, line.kind, target, candidateRadius)
+            : polygon
+              ? touchesOutline(
+                  footprintPolygon(polygon, candidateX, candidateZ, yaw),
+                  path,
+                  runClearance[line.kind],
+                  false
+                )
+              : intersectsRun(path, line.kind, target, candidateRadius)
         ) {
           this.routeConflict =
             cuts.length && line.kind === 'belt'

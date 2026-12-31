@@ -38,3 +38,13 @@ For common cases, `MachineAutomation` also exports reusable runtime strategies:
 - `new ProcessorAutomation(blueprintId)` uses registered recipes, processor queues and input reservations. Subclasses may override its protected `recipes()` selection and other capability hooks for specialized machines. Register the strategy on a definition with correctly directed item ports.
 
 These are runtime strategies, not saved objects; changing registration never changes the plain-data save format.
+
+## Conveyor deck sockets
+
+`AutomationCapability.conveyorPorts(site)` supplies stable IDs, labels, directions and local offsets. The default `buffer` accepts either direction at (0, 0.29, 0) metres. The machine's item port directions and `canConnect` still apply. Override the method to supply multiple floors. Calculate any floor and upgrade adjustments in the capability. Offsets are final local metres and the adapter applies yaw once. Transit fittings use `conveyorTransit = true` and a zero offset because their coordinates already lie on the deck.
+
+`ConveyorGeometry.ts` accepts local sites or an explicit `origin` with global site anchors. Pass the same local `ground(x, z)` sampler and factory `expanded(id)` callback to `quoteLine`, `conveyorAnchors` and `conveyorPath`. A missing result from a supplied ground sampler invalidates the survey. Omitting the sampler is for offscreen estimates only. Supply live terrain when paying for a line.
+
+- Persist `fromPort` and `toPort` for new belts. All bend coordinates are relative to the selected source socket, including Y. Omit a bend's Y to follow soil. Explicit heights interpolate along ramps and around tangent bends. Atlas travel changes only X/Z.
+- Quotes measure the 3D survey between anchors before corner setbacks and shell trimming. Store the accepted quote's `length` in `surveyLength` for offscreen travel. Recompute on edits. Belts without port IDs or bend heights retain horizontal pricing and follow terrain.
+- Preview and hit testing use the final rounded `conveyorPath`. Pass that path to `ConstructionView.draw(path, color, true)`. Use `projectConveyor(path, hit)` with the picked Y for stacked routes. Its `along` distance and `conveyorLength(path)` measure the visible deck. A crossing alone creates no route connection.

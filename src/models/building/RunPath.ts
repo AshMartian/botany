@@ -11,12 +11,27 @@ export const runClearance = { wire: runs.wire.width, pipe: runs.pipe.width, belt
 // Tangent arcs keep the deck and both guardrails concentric. Limit each
 // setback to half a leg so adjacent bends never reverse their shared span.
 // Short hairpins use a transfer disc instead of an inverted inner rail.
-export function roundedPath(anchors: Point2[], maxRadius: number, minRadius: number): Point2[] {
+/** An optional interpolation function carries deck elevation through each arc.
+ * before/after are fractions of each adjacent leg cut off by the turn. */
+type ArcPoint<T> = (p: Point2, a: T, b: T, c: T, before: number, after: number, t: number) => T;
+export function roundedPath(anchors: Point2[], maxRadius: number, minRadius: number): Point2[];
+export function roundedPath<T extends Point2>(
+  anchors: T[],
+  maxRadius: number,
+  minRadius: number,
+  arc: ArcPoint<T>
+): T[];
+export function roundedPath<T extends Point2>(
+  anchors: T[],
+  maxRadius: number,
+  minRadius: number,
+  arc?: ArcPoint<T>
+): Point2[] {
   const points = anchors.filter(
     (p, i) => !i || Math.hypot(p.x - anchors[i - 1].x, p.z - anchors[i - 1].z) >= 1e-5
   );
   if (points.length < 3) return points;
-  const path = [points[0]];
+  const path: Point2[] = [points[0]];
   for (let i = 1; i < points.length - 1; i++) {
     const a = points[i - 1],
       b = points[i],
@@ -43,14 +58,20 @@ export function roundedPath(anchors: Point2[], maxRadius: number, minRadius: num
       const turn = (angle * j) / count;
       const f = sign * radius * Math.sin(turn),
         r = sign * radius * (1 - Math.cos(turn));
-      path.push({ x: startX + x * f - z * r, z: startZ + z * f + x * r });
+      const p = { x: startX + x * f - z * r, z: startZ + z * f + x * r };
+      path.push(
+        arc
+          ? arc(p, a, b, c, (radius * tangent) / before, (radius * tangent) / after, j / count)
+          : p
+      );
     }
   }
   path.push(points[points.length - 1]);
   return path;
 }
 
+export const beltCurve = { max: 1.35, min: 0.55 };
 export function runPath(kind: 'belt' | 'wire' | 'pipe', points: Point2[]) {
-  if (kind === 'belt') return roundedPath(points, 1.35, 0.55);
+  if (kind === 'belt') return roundedPath(points, beltCurve.max, beltCurve.min);
   return kind === 'pipe' ? roundedPath(points, 0.78, 0.18) : roundedPath(points, 0.58, 0.11);
 }

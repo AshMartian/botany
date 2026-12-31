@@ -6,6 +6,7 @@ import {
   type Mesh,
   type Scene,
 } from '@babylonjs/core';
+import { conveyorPath, explicitConveyor } from '@/models/building/ConveyorGeometry';
 import { linePath, lineTools, type SiteLine } from '@/models/building/SitePlan';
 import { gasPipe, gases } from '@/models/machines/PipeMedia';
 import type { ProductionSite, ProductionState } from '@/models/machines/Production';
@@ -19,11 +20,12 @@ function stroke(
   line: SiteLine,
   a: ProductionSite,
   b: ProductionSite,
-  fraction: number
+  fraction: number,
+  deck?: Vector3[]
 ) {
-  const points = linePath(line, a.position, b.position);
+  const points = deck ? [] : linePath(line, a.position, b.position);
   const terrain = window.terrainManager;
-  const path: Vector3[] = [];
+  const path: Vector3[] = deck ?? [];
   for (let i = 1; i < points.length; i++) {
     const first = points[i - 1],
       last = points[i];
@@ -110,11 +112,17 @@ export function plannedRuns(scene: Scene) {
       )
         continue;
       const fraction = progressOf(o).fraction;
-      const key = JSON.stringify([line, a.position, b.position, fraction]);
+      const deck = explicitConveyor(line)
+        ? conveyorPath(line, a, b, {
+            ground: (x, z) => window.terrainManager?.sampleHeightAtEngine(x, z)?.y,
+            expanded: (id) => state.units[id]?.expanded === true,
+          }).map((p) => new Vector3(p.x, p.y, p.z))
+        : undefined;
+      const key = JSON.stringify([line, a.position, b.position, fraction, deck]);
       const prev = displayed.get(line.id);
       if (prev?.key !== key) {
         prev?.mesh.dispose();
-        const mesh = stroke(scene, line, a, b, fraction);
+        const mesh = stroke(scene, line, a, b, fraction, deck);
         if (!mesh) continue;
         displayed.set(line.id, { key, mesh });
       }
