@@ -152,3 +152,12 @@ this correction; the merged TypeScript check passed again. Original failed/full 
 evidence root. Latest main was merged without conflict; terrain runtime bytes
 still match the compiled `533846ee` candidate. The publisher must run the full
 combined gate again before this feature is accepted as live.
+
+Main then advanced to `924107be`, preserving the qualified colony-light/UI
+release and another Hermes documentation update. That release independently
+carried the same crafting-promise wait. The publisher correctly refused the
+conflicting SDK test in retry `bec1c4c0`; it did not deploy a partial merge.
+The worktree resolution keeps the incoming waits in both existing SDK cases
+and additionally asserts successful completion in the affected case. All ten
+SDK cases and TypeScript passed on this combined source. The five terrain
+runtime files remain byte-identical to the visually accepted `533846ee` draft.
