@@ -1,19 +1,29 @@
 import '@/stores/terrainStore';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { FreeCamera, NullEngine, Scene, TransformNode, Vector3 } from '@babylonjs/core';
+import {
+  FreeCamera,
+  PBRMaterial,
+  NullEngine,
+  Scene,
+  TransformNode,
+  Vector3,
+} from '@babylonjs/core';
 import { createPinia, setActivePinia } from 'pinia';
 import { soySpecimen } from '@/models/biology/Specimen';
 import { SOY_SECONDS, newSoyTray } from '@/models/biology/Soy';
 import { newBiosphere } from '@/models/biology/Biosphere';
 import { wildPlant, type FlowerPlot } from '@/models/biology/FlowerGenes';
 import { homePlanters, type PlanterSpan } from '@/models/biology/HomePlanters';
-import { modularTower } from '@/models/building/ModularTower';
+import { createFurnishing, modularTower } from '@/models/building/ModularTower';
 import { floorY, planIssue, presetPlan } from '@/models/building/FloorPlan';
 import { useBuildingStore } from '@/stores/buildingStore';
 import { useColonyStore } from '@/stores/colonyStore';
 import { useProductionStore } from '@/stores/productionStore';
 import BuildingSpawnService from '@/services/BuildingSpawnService';
-import { nextTick } from 'vue';
+import { nextTick, ref } from 'vue';
+import { bindClimate, SOL_SECONDS } from '@/models/MarsClimate';
+import { PLANET_HEIGHT, PLANET_WIDTH } from '@/models/terrain/PlanetTopology';
+import { localGrowLight, setGrowLights } from '@/models/building/GrowLamps';
 
 let scene: Scene, engine: NullEngine, camera: FreeCamera;
 beforeEach(() => {
@@ -289,4 +299,115 @@ it('gives each kind of fixture the right mature socket, including room edits', (
   const sockets = homePlanters({ blueprintId: 'residential_tower_01', floorPlan });
   expect(sockets.slice(0, 2).map((s) => s.socket)).toEqual(['Large', 'Medium']);
   expect(sockets.slice(2).every((s) => s.socket === 'Medium')).toBe(true);
+});
+
+const bulb = (root: TransformNode) => {
+  const lamp = root.getChildMeshes().find((mesh) => mesh.material?.metadata?.growLamp);
+  if (!(lamp?.material instanceof PBRMaterial)) throw Error('No grow lamp');
+  return lamp.material;
+};
+it('dims each greenhouse and its crop independently as local sunlight and grid power change', async () => {
+  const site = (id: string, x: number, blueprintId = 'hydroponics_01') => ({
+    id,
+    blueprintId,
+    globalPosition: { x, y: 0, z: PLANET_HEIGHT / 2 },
+    position: { x: 0, y: 0, z: 0 },
+    rotation: { x: 0, y: 0, z: 0, w: 1 },
+    placedByPlayerId: 'tester',
+  });
+  const east = site('home', 0),
+    west = site('twin', PLANET_WIDTH / 2);
+  const store = useBuildingStore();
+  store.placedBuildings = [
+    east,
+    west,
+    site('eastPV', 0, 'solar_array_01'),
+    site('westPV', PLANET_WIDTH / 2, 'solar_array_01'),
+  ];
+  const clock = ref(SOL_SECONDS / 12);
+  const stop = bindClimate({
+    clock: () => clock.value,
+    landing: () => east.globalPosition,
+    observer: () => east.globalPosition,
+    dustFactor: () => 0,
+    channel: () => 0,
+  });
+  try {
+    const first = await spawn(east.blueprintId),
+      second = await spawn(west.blueprintId, 'twin');
+    useProductionStore().data.soy = { home: newSoyTray(14) };
+    await nextTick();
+    const crop = first.getChildMeshes().find((m) => m.name.endsWith('_soy'))!
+      .material as PBRMaterial;
+    const a = bulb(first),
+      b = bulb(second);
+    expect(a).not.toBe(b);
+    expect(a.emissiveIntensity).toBe(0);
+    expect(crop.emissiveIntensity).toBe(0);
+    expect(b.emissiveIntensity).toBeGreaterThan(1);
+    clock.value += SOL_SECONDS / 2;
+    await nextTick();
+    expect(a.emissiveIntensity).toBeGreaterThan(1);
+    expect(crop.emissiveIntensity).toBe(1);
+    expect(b.emissiveIntensity).toBe(0);
+    store.placedBuildings = [east, west];
+    await nextTick();
+    expect(a.emissiveIntensity).toBe(0);
+    expect(crop.emissiveIntensity).toBe(0);
+  } finally {
+    stop();
+  }
+});
+
+it('keeps tray lighting local across an interior unload and reload', async () => {
+  const home = await spawn('habitat_dome_01');
+  setGrowLights(home, 0.5);
+  step();
+  const lamp = bulb(home);
+  expect(lamp.emissiveIntensity).toBeCloseTo(0.5);
+  camera.position.z = 70;
+  step();
+  expect(scene.materials).not.toContain(lamp);
+  setGrowLights(home, 0);
+  camera.position.z = 0;
+  step();
+  expect(bulb(home).emissiveIntensity).toBe(0);
+});
+
+it('keeps custom brightness and reading lamps independent of site dimming and previews', () => {
+  const home = new TransformNode('home', scene);
+  const model = (kind: 'grow' | 'lamp', light: string) => {
+    const m = createFurnishing(scene, kind, kind, { light });
+    for (const mesh of m.getChildMeshes()) localGrowLight(home, mesh);
+    return m;
+  };
+  const cool = bulb(model('grow', 'ice')),
+    off = bulb(model('grow', 'off'));
+  const reading = model('lamp', 'warm')
+    .getChildMeshes()
+    .find((m) => (m.material as PBRMaterial).emissiveColor.r > 1)!.material as PBRMaterial;
+  const preview = bulb(createFurnishing(scene, 'grow'));
+  setGrowLights(home, 0);
+  expect(reading.emissiveIntensity).toBe(1);
+  expect(preview.emissiveIntensity).toBe(1);
+  expect(cool.emissiveIntensity).toBe(0);
+  setGrowLights(home, 1);
+  expect(cool.emissiveColor.b).toBeGreaterThan(1);
+  expect(off.emissiveColor.asArray()).toEqual([0, 0, 0]);
+});
+
+it('keeps lobby lighting separate between towers and scales forest lanterns without scene lights', async () => {
+  const tower = await spawn('residential_tower_01'),
+    other = await spawn('residential_tower_01', 'twin');
+  setGrowLights(tower, 1);
+  expect(bulb(tower).emissiveIntensity).toBe(1);
+  expect(bulb(other).emissiveIntensity).toBe(0);
+  const count = scene.lights.length;
+  const forest = await spawn('mycelium_dome_01', 'forest');
+  const gold = forest.getChildMeshes().find((m) => m.name.endsWith('_gold'))!
+    .material as PBRMaterial;
+  expect(gold.emissiveIntensity).toBe(0);
+  setGrowLights(forest, 0.7);
+  expect(gold.emissiveIntensity).toBeCloseTo(0.7);
+  expect(scene.lights.length).toBe(count);
 });

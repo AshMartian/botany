@@ -22,6 +22,7 @@ import GridBattery from './GridBattery.vue';
 import { GRID_BATTERY } from '@/models/machines/FactoryEnergy';
 import WorldStation from './WorldStation.vue';
 import BuildingCraftPanel from './BuildingCraftPanel.vue';
+import ResidentRoster from './ResidentRoster.vue';
 import BuildingSdkPanel from './BuildingSdkPanel.vue';
 import ReplicatorQueue from './ReplicatorQueue.vue';
 import ExcavatorWorkPanel from './ExcavatorWorkPanel.vue';
@@ -112,6 +113,11 @@ const queue = computed(() =>
       >
         <WorldBuildIcon name="build" /> Draft 1 × {{ suggestion.name }}
       </button>
+      <ResidentRoster
+        v-if="['habitat_dome_01', 'residential_tower_01'].includes(site.blueprintId) && c.data.residents.some(r => r.home === site.id)"
+        :home="site.id"
+        :powered="m.isCrewPowered"
+      />
       <GridBattery
         v-if="site.blueprintId === GRID_BATTERY.host || site.blueprintId === POWERPACK.host"
         :key="site.id"

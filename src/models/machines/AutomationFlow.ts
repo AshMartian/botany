@@ -92,6 +92,7 @@ export interface FlowContext {
   disabled: Record<string, boolean>;
   efficiency: number;
   wireKw?: ReadonlyMap<string, number>;
+  growLights?: ReadonlyMap<string, { demandKw: number }>;
   generationKw?: ReadonlyMap<string, number>;
   batteryKw?: ReadonlyMap<string, number>;
   siteEfficiency?: ReadonlyMap<string, number>;
@@ -375,6 +376,7 @@ export function automationFlow({
   efficiency,
   wireKw,
   generationKw,
+  growLights,
   batteryKw,
   siteEfficiency,
   level,
@@ -964,7 +966,7 @@ export function automationFlow({
     if (demand)
       return reading(
         'ready',
-        Number((demand * (links.has(id) ? 0.9 : 1)).toFixed(2)) + ' kW demand',
+        Number((growLights?.get(id)?.demandKw ?? demand * (links.has(id) ? 0.9 : 1)).toFixed(2)) + ' kW demand',
         'Grid supply ' + Math.round((siteEfficiency?.get(id) ?? efficiency) * 100) + '%'
       );
   }

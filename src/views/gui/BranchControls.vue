@@ -72,7 +72,7 @@ const rows = computed(() => {
   const kind = first.value.kind,
     water = kind === 'pipe' && !gasPipe(first.value);
   const energy = kind === 'wire' && pending.value
-    ? previewEnergy(data, sites, off, machines.renewableFactors)
+    ? previewEnergy(data, sites, off, machines.renewableFactors, machines.growLightTargets)
     : machines.powerDispatch;
   const grid = energy.gridEfficiency;
   const flow = water

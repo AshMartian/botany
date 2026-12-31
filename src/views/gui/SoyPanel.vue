@@ -5,6 +5,7 @@ import { soyCups, soyStage } from '@/models/biology/SoyView';
 import { ringSlots } from '@/models/biology/HomePlanters';
 import { useInventoryStore } from '@/stores/inventoryStore';
 import { useProductionStore } from '@/stores/productionStore';
+import { lightingReading } from '@/stores/growLights';
 import { useMachineStore } from '@/stores/machineStore';
 import { canRecoverSoy, recoverSoy } from '@/stores/soySetup';
 import WorldBuildIcon from './WorldBuildIcon.vue';
@@ -28,6 +29,7 @@ const cups = computed(() =>
   })
 );
 const rate = computed(() => machines.irrigation.get(props.id)?.litresPerMinute ?? 0);
+const lights = computed(() => lightingReading(props.id));
 const demand = computed(() => (tray.value.planted || slots.value) / SOY_POTS);
 const seconds = computed(() =>
   Math.ceil((SOY_SECONDS - tray.value.progress) / Math.min(1, rate.value / demand.value))
@@ -84,6 +86,10 @@ async function toggle(e: Event) {
         !tray.planted ? SOY_SECONDS + ' s / crop' : !rate ? Math.floor(100 * tray.progress / SOY_SECONDS) + '%' : seconds + ' s left'
       }}</span>
     </header>
+    <div class="controls">
+      <span data-testid="garden-light">{{ lights.label }} · {{ lights.power }} {{ lights.limited ? 'supplied' : 'total' }}</span>
+      <span>{{ +(tray.planted ? rate : demand).toFixed(2) }} L/min</span>
+    </div>
     <div class="tray" aria-hidden="true">
       <svg v-for="(cup, i) in cups" :key="i" :data-cup="cup" viewBox="0 0 44 44">
         <circle cx="22" cy="22" r="19" fill="#243c47" stroke="#75a2ab" stroke-width="2" />
@@ -163,7 +169,6 @@ async function toggle(e: Event) {
         ><input type="checkbox" :checked="tray.auto" :disabled="locked" @change="toggle" />Auto-sow
         saved seeds</label
       >
-      <span>{{ +(tray.planted ? rate : demand).toFixed(2) }} L/min · 4 kW req.</span>
     </div>
     <div role="status" class="receipt">
       <span v-if="error" class="issue">{{ error }}</span>

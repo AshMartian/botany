@@ -1,3 +1,4 @@
+import { lampKw, type GrowLight } from './GrowLights';
 import { conveyorSites } from '@/models/machines/ConveyorNetwork';
 import { CraftingRegistry } from '@/models/building/CraftingRecipe';
 import { acceptsLoad, beltKey } from './FactoryJunctions';
@@ -57,6 +58,9 @@ export interface GridDispatch extends FactoryAllocation {
   generatedKw: number;
   /** Discretionary grid boosts fall back to onboard power during shortages. */
   boostKw: number;
+  growLights: ReadonlyMap<string, GrowLight>;
+  /** Headroom needed when sunlight no longer offsets lamp demand. */
+  nightLightingKw: number;
   auxiliary: ReadonlySet<string>;
   demandKw: number;
   consumedKw: number;
@@ -121,7 +125,8 @@ export function dispatchFactoryEnergy(
   state: ProductionState,
   sites: readonly Site[],
   disabled: Readonly<Record<string, boolean>>,
-  renewableFactors?: ReadonlyMap<string, number>
+  renewableFactors?: ReadonlyMap<string, number>,
+  lightTargets?: ReadonlyMap<string, number>
 ): GridDispatch {
   const generationKw = new Map<string, number>();
   const meters = new Map<string, FactoryMeter>();
@@ -131,7 +136,10 @@ export function dispatchFactoryEnergy(
   const batteryKw = new Map<string, number>();
   const auxiliary = new Set<string>();
   const optional = new Map<string, number>();
+  const growLights = new Map<string, GrowLight>();
   const result: GridDispatch = {
+    growLights,
+    nightLightingKw: 0,
     auxiliary,
     boostKw: 0,
     disabled,
@@ -208,7 +216,15 @@ export function dispatchFactoryEnergy(
     if (isModular(site)) continue;
     const def = MachineRegistry.get(site.blueprintId);
     if (!def) continue;
-    const demandKw = getMachineDemandKw(def) * (wired.has(site.id) ? 0.9 : 1);
+    const multiplier = wired.has(site.id) ? 0.9 : 1;
+    const lamp = lampKw(site.blueprintId);
+    const level = lightTargets?.get(site.id) ?? 1;
+    const daylightKw = lamp * (1 - level) * multiplier;
+    const demandKw = getMachineDemandKw(def) * multiplier - daylightKw;
+    if (lamp) {
+      growLights.set(site.id, { level, demandKw });
+      result.nightLightingKw += daylightKw;
+    }
     if (usesAuxiliarySupply(def, wired.has(site.id))) optional.set(site.id, demandKw);
     else if (demandKw > 0) ordinary.set(site.id, { id: site.id, demandKw, inputKw: 0 });
     const rated = getMachineGenerationKw(def);
@@ -395,6 +411,8 @@ export function dispatchFactoryEnergy(
     result.chargingKw += Math.max(0, m.inputKw - m.drawKw);
     result.dischargingKw += Math.max(0, m.drawKw - m.inputKw);
   }
+  for (const [id, light] of growLights)
+    light.level *= siteEfficiency.get(id) ?? result.gridEfficiency;
   result.unmetKw = Math.max(0, result.demandKw - result.consumedKw);
   return result;
 }
@@ -405,7 +423,8 @@ export function previewEnergy(
   state: ProductionState,
   sites: readonly Site[],
   disabled: Readonly<Record<string, boolean>>,
-  renewableFactors?: ReadonlyMap<string, number>
+  renewableFactors?: ReadonlyMap<string, number>,
+  lightTargets?: ReadonlyMap<string, number>
 ) {
   const units = { ...state.units };
   for (const s of sites) {
@@ -415,7 +434,13 @@ export function previewEnergy(
       units[s.id] = { ...unit, stock: { ...unit.stock } };
     else if (isModular(s) || wireRelay(s.blueprintId)) units[s.id] = { ...unit };
   }
-  return dispatchFactoryEnergy({ ...state, units }, sites, disabled, renewableFactors);
+  return dispatchFactoryEnergy(
+    { ...state, units },
+    sites,
+    disabled,
+    renewableFactors,
+    lightTargets
+  );
 }
 export function hasGridBattery(state: ProductionState, sites: readonly Site[] = []) {
   return (

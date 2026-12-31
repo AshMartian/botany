@@ -20,6 +20,7 @@ interface ClimateSource {
   clock(): number;
   landing(): PlanetPoint;
   observer(): PlanetPoint;
+  site?(id: string): PlanetPoint | undefined;
   dustFactor(p: PlanetPoint): number;
   channel(p: PlanetPoint): number;
 }
@@ -77,13 +78,9 @@ export function solarYield(up: number, dust: number) {
   return clamp(up) * (1 - 0.9 * clamp(dust));
 }
 
-export function sampleMars(
-  point: PlanetPoint,
-  seconds: number,
-  landingX: number,
-  channel = 0,
-  dustFactor = 1
-) {
+// Residents may request many phase boundaries per frame. Keep solar
+// geometry independent of terrain sampling, atmospheric queries and gusts.
+function solarGeometry(point: PlanetPoint, seconds: number, landingX: number) {
   const p = normalizeGeographic(point);
   const sun = sunAtGlobe(seconds, landingX);
   const lat = Math.PI * (0.5 - p.z / PLANET_HEIGHT);
@@ -110,6 +107,48 @@ export function sampleMars(
     : wrap(SOL_SECONDS / 2 + halfDay - localSeconds, SOL_SECONDS);
   const nightSeconds = polar && !daylight ? Infinity : SOL_SECONDS - 2 * halfDay;
 
+  return {
+    east,
+    north,
+    up,
+    daylight,
+    localHour,
+    secondsToSunrise,
+    secondsToSunset,
+    nightSeconds,
+    cosLat,
+    sinLat,
+    lon,
+  };
+}
+
+export function siteSolar(id: string, seconds: number) {
+  const source = active.value;
+  if (!source) return;
+  const point = source.site?.(id) ?? source.observer();
+  return solarGeometry(point, seconds, source.landing().x);
+}
+
+export function sampleMars(
+  point: PlanetPoint,
+  seconds: number,
+  landingX: number,
+  channel = 0,
+  dustFactor = 1
+) {
+  const {
+    east,
+    north,
+    up,
+    daylight,
+    localHour,
+    secondsToSunrise,
+    secondsToSunset,
+    nightSeconds,
+    cosLat,
+    sinLat,
+    lon,
+  } = solarGeometry(point, seconds, landingX);
   // Advect two spatial scales on a sphere so neither the date line nor
   // midnight causes a jump. Elevation channels shelter a steady wind floor.
   const x = cosLat * Math.cos(lon),
@@ -144,14 +183,14 @@ export function sampleMars(
   };
 }
 
-export function climateAt(point?: PlanetPoint) {
+export function climateAt(point?: PlanetPoint, includeWindChannel = true) {
   const source = active.value;
   const p = point ?? source?.observer() ?? { x: 0, z: PLANET_HEIGHT / 2 };
   return sampleMars(
     p,
     source?.clock() ?? 0,
     source?.landing().x ?? 0,
-    source?.channel(p),
+    includeWindChannel ? source?.channel(p) : 0,
     source?.dustFactor(p)
   );
 }

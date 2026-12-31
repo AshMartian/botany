@@ -31,12 +31,14 @@ export function crewRoute(
   yaw: number,
   powered: boolean,
   layout = defaultLayout,
-  resident?: Resident
+  resident?: Resident,
+  plan = resident && schedule(resident, seconds)
 ) {
   const clock = seconds + berth * 6;
-  const plan = resident && schedule(resident, seconds);
   const elapsed = plan?.phase ?? 0;
-  const phase = plan ? Math.min(elapsed, 11) + Math.max(0, elapsed - (BLOCK - 13)) : clock % 24;
+  const phase = plan
+    ? Math.min(elapsed, 11) + Math.max(0, elapsed - (plan.duration - 13))
+    : clock % 24;
   if (plan?.task === 'patrol') {
     const a = (elapsed * 2 * Math.PI) / BLOCK;
     const x = berth - 1.5 + 0.25 * Math.sin(a);
@@ -124,10 +126,7 @@ export function crewRoute(
     job: room.job,
     seatSide: Math.sign(side),
     station,
-    phase:
-      plan && elapsed >= 11 && elapsed < 37
-        ? 12 - 1.1 * Math.cos(((elapsed - 11) * Math.PI) / 3)
-        : phase,
+    phase: plan?.active ? 12 - 1.1 * Math.cos(((elapsed - 11) * Math.PI) / 3) : phase,
   };
 }
 export type CrewPose = ReturnType<typeof crewRoute>;
