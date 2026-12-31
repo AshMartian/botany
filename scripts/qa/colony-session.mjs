@@ -108,7 +108,7 @@ export async function runColonyScenario(scenario, options = {}) {
     return observed;
   }
   async function ready() {
-    await page.locator('.play .button').first().click();
+    await page.locator('.play .button').first().click({ timeout: 120_000 });
     await page.waitForFunction(
       () => {
         const s = window.__GAME_DEBUG__?.getState();
@@ -428,7 +428,9 @@ export async function runColonyScenario(scenario, options = {}) {
     await context.tracing.start({ screenshots: true, snapshots: true });
     page = await context.newPage();
     page.setDefaultTimeout(30_000);
-    page.setDefaultNavigationTimeout(120_000);
+    // Cold isolated Vite optimizers can take over two minutes on a busy host.
+    // This only affects loading the game, never the scenario's real-time play budget.
+    page.setDefaultNavigationTimeout(300_000);
     page.on('pageerror', (error) => report.errors.push(error.message));
     page.on('console', (message) => {
       if (['error', 'warning'].includes(message.type()) && report.console.length < 100)

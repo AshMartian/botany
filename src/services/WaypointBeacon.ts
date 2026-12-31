@@ -9,6 +9,7 @@ import {
   type TransformNode,
 } from '@babylonjs/core';
 import { waypointBearing, type MapPoint } from '@/models/navigation/AtlasCoordinates';
+import { useAppStore } from '@/stores/appStore';
 import SharedPlayerState from '@/models/playerOnline/SharedPlayerState';
 import WorldManager from '@/models/terrain/WorldManager';
 
@@ -155,7 +156,13 @@ export function waypointGuide(scene: Scene, target: MapPoint, siteId?: string) {
   const render = scene.onBeforeRenderObservable.add(() => {
     const camera = scene.activeCamera,
       foot = shared.findPlayerMesh();
-    if (!camera || !foot || foot.isDisposed() || foot.getScene() !== scene) {
+    if (
+      useAppStore().cinematicActive ||
+      !camera ||
+      !foot ||
+      foot.isDisposed() ||
+      foot.getScene() !== scene
+    ) {
       arrow.setEnabled(false);
       pin.setEnabled(false);
       base.setEnabled(false);

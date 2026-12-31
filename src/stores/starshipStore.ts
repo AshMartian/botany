@@ -52,6 +52,7 @@ export const useStarshipStore = defineStore('personal-starship', {
   state: () => ({
     ...saved(),
     cinematic: false,
+    cameraAvailable: false,
     title: '',
     detail: '',
     busy: false,
@@ -61,6 +62,7 @@ export const useStarshipStore = defineStore('personal-starship', {
     pendingDestination: null as MapPoint | null,
     flight: null as RocketFlightState | null,
     piloting: false,
+    cameraMode: 'Chase' as import('@/services/PioneerFlightCamera').PioneerCameraMode,
     mode: 'manual' as 'manual' | 'autopilot',
     sas: true,
     altitude: 0,
