@@ -653,6 +653,10 @@ function excavator(p: Parts) {
   p.box([0, 1.865, 0.65], [0.38, 1.59, 0.45], steel, 0, 'steel');
   p.box([0, 1.9, 0.399], [0.192, 1.531, 0.07], orange);
   p.box([0, 2.48, 1.104], [0.48, 0.321, 1.2], orange);
+  // Rear processing hopper gives the bucket a visible unload destination.
+  p.box([0.15, 1.04, -1.3], [1.25, 0.12, 0.8], ink, 0, 'steel');
+  for (const x of [-0.5, 0.8]) p.box([x, 1.3, -1.3], [0.1, 0.5, 0.9], orange);
+  for (const z of [-1.75, -0.85]) p.box([0.15, 1.3, z], [1.4, 0.5, 0.1], orange);
   p.hose(
     [
       [0.3, 1.11, 0.07],

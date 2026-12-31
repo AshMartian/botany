@@ -713,11 +713,21 @@ export class ExcavationService {
         }
         cut.state.autoOrdinal = { ...cut.state.autoOrdinal, [cursorKey]: ordinal + 1 };
         const credited = this.bankCut(production, key, cut);
-        return result(
-          credited,
-          true,
-          `Scooping bench · ${stroke.depth.toFixed(2)} m · ${cut.removedVolume.toFixed(2)} m³`
-        );
+        return {
+          ...result(
+            credited,
+            true,
+            `Scooping bench · ${stroke.depth.toFixed(2)} m · ${cut.removedVolume.toFixed(2)} m³`
+          ),
+          scoop: {
+            key: cursorKey,
+            ordinal,
+            center: stroke.center,
+            axis: stroke.axis,
+            radius: stroke.radius,
+            volume: cut.removedVolume,
+          },
+        };
       } catch (error) {
         return result(
           false,

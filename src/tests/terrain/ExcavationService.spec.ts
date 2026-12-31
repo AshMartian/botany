@@ -1110,6 +1110,37 @@ describe('ExcavationService real NullEngine integration', () => {
     expect(production.units.C.progress).toBe(0);
   });
 
+  it('commits an exact scoop receipt with terrain, restores it, and clears it on an empty processing cycle', () => {
+    const production = newProduction(),
+      site: ProductionSite = {
+        id: 'receipt-miner',
+        blueprintId: 'excavator_01',
+        position: { x: 5, y: 0, z: 3 },
+      };
+    const excavate = (candidate: ProductionSite, state: typeof production) =>
+      service.automateWork(candidate, state);
+    const nav = {
+      engineOrigin: { x: 0, z: 0 },
+      ground: { sample: () => 0, obstacles: [] },
+      excavate,
+    };
+    for (let i = 0; i < 5; i++) advanceProduction(production, [site], () => 1, {}, nav);
+    const scoop = production.units[site.id].excavationScoop!;
+    expect(scoop.volume).toBeGreaterThan(0);
+    const cut = Object.values(production.excavation!.patches)
+      .flatMap((p) => p.cuts)
+      .find((c) => c.id === `terr-c:${scoop.key}:${scoop.ordinal}`)!;
+    expect(scoop.center).toEqual(cut.center);
+    expect(scoop.axis).toEqual(cut.axis);
+    const restored = restoreProduction(JSON.parse(JSON.stringify(production)));
+    expect(restored.units[site.id].excavationScoop).toEqual(scoop);
+    const volume = restored.excavation!.removedVolume;
+    restored.excavation!.autoRemainder = { '0:0': 4 };
+    for (let i = 0; i < 5; i++) advanceProduction(restored, [site], () => 1, {}, nav);
+    expect(restored.units[site.id].excavationScoop).toBeUndefined();
+    expect(restored.excavation!.removedVolume).toBe(volume);
+  });
+
   it('retains a saved partial bucket cycle and restarts a changed heading without resetting stock', () => {
     const state = newProduction(),
       site: ProductionSite = {
@@ -1390,6 +1421,8 @@ describe('ExcavationService real NullEngine integration', () => {
         'EXCAVATION_QUARRY_STRESS',
         JSON.stringify({
           collected,
+          poweredSeconds: excavate.mock.calls.length * 5,
+          regolithPerPoweredMinute: collected / ((excavate.mock.calls.length * 5) / 60),
           elapsedMs: performance.now() - began,
           ordinal: state.excavation?.autoOrdinal,
           maxCuts: Math.max(

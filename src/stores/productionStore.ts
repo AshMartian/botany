@@ -404,6 +404,7 @@ export const useProductionStore = defineStore('production', {
           pitch: Math.max(0, Math.min(60, plan.pitch)),
         };
         unit.excavationCursor = 0;
+        delete unit.excavationScoop;
         return 'Excavation work order saved. Existing cuts and depletion retained.';
       });
     },
