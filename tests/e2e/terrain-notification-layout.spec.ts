@@ -60,7 +60,7 @@ test('digging feedback retains safe placement through resize, target removal, ex
       const rect = n.getBoundingClientRect();
       const targets = [
         ...document.querySelectorAll<HTMLElement>(
-          '.gameplay-action-dock button, .touch-navigation button, .touch-hud-handle button, #controller_box_move'
+          '.gameplay-action-dock button, .touch-navigation button, .touch-hud-handle button, .ship-panel button, #controller_box_move'
         ),
       ]
         .map((e) => ({
@@ -90,7 +90,17 @@ test('digging feedback retains safe placement through resize, target removal, ex
     fs.writeFileSync(info.outputPath(label + '.json'), JSON.stringify(result, null, 2));
     await captureUi(page, info, label + '.png');
   };
+  const shipClear = async () => {
+    const ship = page.getByRole('region', { name: 'Pioneer shuttle' });
+    await expect(ship).toBeVisible();
+    const a = (await ship.boundingBox())!,
+      b = (await page.locator('.gameplay-action-dock .tool-title').boundingBox())!;
+    expect(
+      a.x < b.x + b.width && a.x + a.width > b.x && a.y < b.y + b.height && a.y + a.height > b.y
+    ).toBe(false);
+  };
   await inspect('notice-initial');
+  if (touch) await shipClear();
   if (touch) {
     const navigation = page.getByLabel('Open navigation', { exact: true });
     await navigation.tap();
@@ -99,11 +109,48 @@ test('digging feedback retains safe placement through resize, target removal, ex
     await inspect('notice-target-removed');
     await page.setViewportSize({ width: 844, height: 390 });
     await inspect('notice-landscape');
+    const ship = page.getByRole('region', { name: 'Pioneer shuttle' }),
+      tool = page.locator('.gameplay-action-dock .tool-title');
+    await expect(ship).toBeVisible();
+    await expect(tool).toBeVisible();
+    const shipBounds = (await ship.boundingBox())!,
+      toolBounds = (await tool.boundingBox())!;
+    expect(
+      shipBounds.x < toolBounds.x + toolBounds.width &&
+        shipBounds.x + shipBounds.width > toolBounds.x &&
+        shipBounds.y < toolBounds.y + toolBounds.height &&
+        shipBounds.y + shipBounds.height > toolBounds.y,
+      'Pioneer must not intercept the landscape Field Auger disclosure'
+    ).toBe(false);
+    await tool.tap();
+    await expect(tool).toHaveAttribute('aria-expanded', 'true');
+    const landscapeBore = page.getByRole('button', { name: /^Bore\b/ }).first();
+    await expect(landscapeBore).toBeEnabled();
+    expect(
+      await landscapeBore.evaluate((button) => {
+        const r = button.getBoundingClientRect();
+        return (
+          document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)?.closest('button') ===
+          button
+        );
+      })
+    ).toBe(true);
+    await captureUi(page, info, 'landscape-auger-open.png');
+    const landscapeBefore = await snapshot(page);
+    await landscapeBore.tap();
+    await expect
+      .poll(async () => (await snapshot(page)).excavation?.removedVolume ?? 0)
+      .toBeGreaterThan(landscapeBefore.excavation?.removedVolume ?? 0);
+    await ready(page);
+    await assertTerrainAlbedo(page, info, 'landscape-bore');
+    await tool.tap();
+    await expect(tool).toHaveAttribute('aria-expanded', 'false');
     await page.setViewportSize({ width: 390, height: 844 });
   } else {
     await page.setViewportSize({ width: 1100, height: 760 });
   }
   await inspect('notice-resized');
+  if (touch) await shipClear();
   await expect(notice).toBeHidden({ timeout: 15000 });
   expect(
     await page.evaluate(
