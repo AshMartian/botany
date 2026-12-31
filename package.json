@@ -3,7 +3,7 @@
   "version": "0.0.2",
   "private": true,
   "engines": {
-    "node": ">=18",
+    "node": ">=22.13",
     "npm": ">=9.5"
   },
   "scripts": {
@@ -62,7 +62,10 @@
     "native:android:init": "tauri android init",
     "native:android": "tauri android build",
     "native:ios:init": "tauri ios init",
-    "native:ios": "tauri ios build"
+    "native:ios": "tauri ios build",
+    "test:shared": "node --test scripts/shared/*.test.mjs",
+    "test:shared:e2e": "playwright test --config playwright.shared-colony.config.ts",
+    "qa:shared": "node scripts/shared/qa-companion.mjs"
   },
   "dependencies": {
     "@babylonjs/core": "^9.38.1",

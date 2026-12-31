@@ -2,6 +2,7 @@
   <component :is="resolvedComponent"></component>
   <BuildMenu />
   <MachineMenu />
+  <SharedConnection />
 </template>
 
 <script lang="ts">
@@ -13,6 +14,7 @@ import MainPage from '@/views/MainPage.vue';
 import SettingsPage from '@/views/SettingsPage.vue';
 import BuildMenu from '@/views/gui/BuildMenu.vue'; // Import BuildMenu
 import MachineMenu from '@/views/gui/MachineMenu.vue';
+import SharedConnection from '@/views/gui/SharedConnection.vue';
 import { storeToRefs } from 'pinia';
 import { useAppStore } from '@/stores/appStore';
 // Removed: import { useBuildingStore } from '@/stores/buildingStore';
@@ -52,6 +54,7 @@ export default defineComponent({
     return { currentPage, resolvedComponent };
   },
   components: {
+    SharedConnection,
     MainPage,
     LevelPage,
     PlayWithFiendsPage,

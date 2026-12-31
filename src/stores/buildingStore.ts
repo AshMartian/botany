@@ -86,7 +86,7 @@ import {
 import { usePlayerStore } from './playerStore';
 import { IInventoryItem } from '@/models/inventory/InventoryItem';
 import WorldDropService from '@/services/WorldDropService';
-import { openDB, IDBPDatabase } from 'idb';
+import { openDB, type IDBPDatabase } from '@/services/shared/WorldDatabase';
 import { Vector3, Quaternion } from '@babylonjs/core';
 import WorldManager from '@/models/terrain/WorldManager';
 
