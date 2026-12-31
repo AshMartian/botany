@@ -252,8 +252,11 @@ it('renders raw ore drops and serializes pickup across all rock submeshes withou
   const meshes = root.getChildMeshes();
   expect(meshes.length).toBeGreaterThan(1);
   expect(meshes.every((m) => m.metadata === meshes[0].metadata)).toBe(true);
-  const first = { pickedMesh: meshes[0] } as any,
-    second = { pickedMesh: meshes[1] } as any;
+  const first = {
+      pickedMesh: meshes[0],
+      pickedPoint: meshes[0].getAbsolutePosition().clone(),
+    } as any,
+    second = { pickedMesh: meshes[1], pickedPoint: meshes[1].getAbsolutePosition().clone() } as any;
   const handler = (crosshair as any).interactionHandlers.find((h: any) => h.canInteract(first));
   expect(handler.getInteractionText(first)[0]).toBe('Pick up Silica Ore (x2)');
   const credits: string[] = [];
@@ -284,7 +287,7 @@ it('reports only the accepted part of a loose ore pickup, preserving the unaccep
   const root = WorldDropService.spawnOreDrop(scene, Vector3.Zero(), 'iron_ore', 5);
   if (!root) throw Error('Expected a loose ore fixture');
   const mesh = root.getChildMeshes()[0],
-    hit = { pickedMesh: mesh } as any;
+    hit = { pickedMesh: mesh, pickedPoint: mesh.getAbsolutePosition().clone() } as any;
   const handler = (crosshair as any).interactionHandlers.find((h: any) => h.canInteract(hit));
   const report = vi.fn();
   const grant = vi
@@ -396,11 +399,11 @@ it('uses the actual camera when Terr-A is absent and the origin only for camera-
 });
 
 function floorSurvey() {
-  WorldManager.setGlobalPlayerPosition(Vector3.Zero());
+  WorldManager.setGlobalPlayerPosition(new Vector3(0, 0, 4608));
   const production = useProductionStore();
   production.ready = true;
   production.data.ore = newOreState();
-  const d = { ...deposit('iron_ore', 4), center: { x: 4, y: 2, z: 4 } };
+  const d = { ...deposit('iron_ore', 4), center: { x: 4, y: 2, z: 4612 } };
   production.data.ore.deposits[d.id] = d;
   return { production, d, service: new OrePresentationService(scene) };
 }
@@ -465,7 +468,7 @@ it('keeps a surveyed flag on the real CSG pit floor as the surface is augered do
     );
     expect(hit?.pickedMesh?.metadata.oreBeacon).toBe(d.id);
   }
-  WorldManager.setGlobalPlayerPosition(new Vector3(16, 0, 0));
+  WorldManager.setGlobalPlayerPosition(new Vector3(16, 0, 4608));
   ground.position.x -= 16;
   ground.computeWorldMatrix(true);
   service.refresh();

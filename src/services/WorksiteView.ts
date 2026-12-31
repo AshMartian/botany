@@ -197,7 +197,7 @@ export async function showWorksite(scene: Scene, site: Worksite) {
   let last = -1;
   return {
     update(current: Worksite) {
-      const position = localBuilding(current, WorldManager.getGlobalPlayerPosition()).position;
+      const position = localBuilding(current, WorldManager.getSpatialOrigin()).position;
       root.position.copyFromFloats(position.x, position.y, position.z);
       const { x, y, z, w } = current.building.rotation;
       const rotation = root.rotationQuaternion;
@@ -262,7 +262,7 @@ export function startWorksites(scene: Scene) {
       }
     if (!sites) return;
     for (const [id, site] of Object.entries(sites)) {
-      const position = localBuilding(site, WorldManager.getGlobalPlayerPosition()).position;
+      const position = localBuilding(site, WorldManager.getSpatialOrigin()).position;
       if (!window.terrainManager?.sampleHeightAtEngine(position.x, position.z)) {
         displays.get(id)?.display?.dispose();
         displays.delete(id);

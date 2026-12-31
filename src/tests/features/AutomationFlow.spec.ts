@@ -2,6 +2,8 @@ import '@/stores/terrainStore';
 import { NullEngine, Scene, Vector3 } from '@babylonjs/core';
 import { it, expect } from 'vitest';
 import { automationFlow, type FlowContext } from '@/models/machines/AutomationFlow';
+import { connectionReadout } from '@/models/machines/ConnectionReadout';
+import { AIR_TERMINAL } from '@/models/machines/PlanetIndustry';
 import {
   newProduction,
   unitFor,
@@ -45,7 +47,7 @@ const setup = () => {
   source.stock.regolith = 7;
   data.lines = [belt];
   const ctx: FlowContext = {
-    sites: [site('src', 'storage_depot_01'), site('dst', 'replicator_01', 12)],
+    sites: [site('src', 'storage_depot_01'), site('dst', 'refinery_01', 12)],
     data,
     disabled: {},
     circuits: new Map(),
@@ -327,4 +329,90 @@ it('only reports an automatic belt as incoming for the item it is moving', () =>
   expect(read().machines.get('dst')?.label).toBe('Need 3 Regolith');
   source.stock = { regolith: 7 };
   expect(read().machines.get('dst')?.label).toBe('Incoming Regolith');
+});
+
+it('counts only compatible auto-belt stock for a dedicated receiver', () => {
+  const { ctx, belt, source, dest, route } = setup();
+  ctx.sites[1].blueprintId = AIR_TERMINAL;
+  belt.auto = true;
+  belt.status = 'Moving';
+  source.stock = { regolith: 40 };
+  dest.stock = {};
+  let signal = route()!;
+  expect(signal.detail).not.toContain('40 items at pickup');
+  expect(connectionReadout(ctx, belt, signal, {})?.stats).toContainEqual({
+    label: 'At pickup',
+    value: '0',
+  });
+  source.stock.wire = 3;
+  signal = route()!;
+  expect(signal.detail).toContain('3 items at pickup');
+  expect(connectionReadout(ctx, belt, signal, {})?.stats).toContainEqual({
+    label: 'At pickup',
+    value: '3',
+  });
+});
+
+it('clears a production goal fault once freight is in transit', () => {
+  const { ctx, read } = setup();
+  const unit = unitFor(ctx.data, 'dst');
+  unit.supplyFor = 'dst';
+  unit.goal = {
+    recipeId: unit.recipeId!,
+    batches: 1,
+    remaining: 1,
+    routes: [],
+    blocked: true,
+    status: 'Build or power a Refinery',
+  };
+  expect(read().machines.get('dst')).toMatchObject({
+    state: 'blocked',
+    label: 'Goal blocked',
+    detail: 'Build or power a Refinery',
+  });
+  delete unit.goal.blocked;
+  unit.goal.status = 'Iron in transit';
+  expect(read().machines.get('dst')).toMatchObject({ state: 'running', detail: 'Iron in transit' });
+});
+it('distinguishes stalled rigs and a supplied rig at its station from live drilling', () => {
+  const { ctx, read } = setup();
+  ctx.sites = [site('rig', 'excavator_01')];
+  const rig = unitFor(ctx.data, 'rig');
+  for (const status of [
+    'Clear the tracks between Terr-C and its shaft · check the ground',
+    'Load the local terrain to continue drilling',
+  ]) {
+    rig.status = status;
+    expect(read().machines.get('rig')).toMatchObject({
+      state: 'blocked',
+      label: 'Drill stopped',
+      detail: status,
+    });
+  }
+  rig.status = 'Goal supplied · waiting at station';
+  expect(read().machines.get('rig')?.state).toBe('ready');
+  rig.status = 'Boring access · Iron';
+  expect(read().machines.get('rig')?.state).toBe('running');
+});
+
+it('keeps a standing target visible without flagging a stocked shelf or a delivery as blocked', () => {
+  const { ctx, read } = setup();
+  const unit = unitFor(ctx.data, 'dst');
+  unit.batches = 0;
+  unit.goal = {
+    recipeId: 'craft_wire',
+    batches: 1,
+    remaining: 0,
+    routes: [],
+    storage: { id: 'src', target: 6 },
+    status: 'Stocked · watching supply',
+  };
+  const signal = () => read().machines.get('dst');
+  expect(signal()).toMatchObject({ state: 'ready', label: 'Stocked' });
+  unit.goal.routes.push({ from: 'dst', to: 'src', item: 'wire', amount: 3 });
+  unit.goal.status = 'Terr-D · delivering to storage';
+  expect(signal()).toMatchObject({ state: 'running', detail: unit.goal.status });
+  unit.goal.blocked = true;
+  unit.goal.status = 'Make room in storage';
+  expect(signal()).toMatchObject({ state: 'blocked', detail: unit.goal.status });
 });

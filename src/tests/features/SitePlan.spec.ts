@@ -1,10 +1,13 @@
 import 'fake-indexeddb/auto';
 import '@/stores/terrainStore';
-import { it, expect } from 'vitest';
+import { it, expect, vi } from 'vitest';
 import { setActivePinia, createPinia } from 'pinia';
 import { openDB } from 'idb';
 import { intersectsRun, quoteLine, linePoints, type SiteLine } from '@/models/building/SitePlan';
 import { routeWater } from '@/models/machines/Irrigation';
+import { commissionLines } from '@/models/machines/Worksite';
+import { normalizedMaterialCost } from '@/models/machines/MaterialAccess';
+import { newAutoBeltIssue } from '@/models/machines/BeltRoutePolicy';
 import {
   advanceProduction,
   restoreProduction,
@@ -288,6 +291,163 @@ it('snaps a splice to a bend, rebases the remaining bends and keeps surplus paid
   expect(junctionQuote(run, site('x', 'pipe_joint_01', 12, 14), [a, b], [run])).toBeUndefined();
   expect(junctionQuote(run, site('x', 'power_pylon_01', 16, 10), [a, b], [run])).toBeUndefined();
 });
+it('quotes every overlapping pipe and rejects incompatible fluids', async () => {
+  const { overlappingPipes, pipeJunctionQuote, pendingJunction } = await import(
+    '@/models/building/UtilityJunction'
+  );
+  const sites = [
+    site('a', 'pipe_joint_01', -8),
+    site('b', 'pipe_joint_01', 8),
+    site('c', 'pipe_joint_01', 0, -8),
+    site('d', 'pipe_joint_01', 0, 8),
+  ];
+  const first = { ...line('pipe', 'a', 'b'), item: 'water' };
+  const second = { ...line('pipe', 'c', 'd'), item: 'water' };
+  const hub = site('j', 'pipe_joint_01', 0.2, 0.2);
+  const cuts = overlappingPipes(hub.position, sites, [first, second]);
+  expect(cuts).toHaveLength(2);
+  const quote = pipeJunctionQuote(hub, sites, [first, second], cuts);
+  expect(quote.issue).toBe('');
+  expect(quote.splits.map((s) => [s.first.from, s.first.to, s.second.from, s.second.to])).toEqual([
+    ['a', 'j', 'j', 'b'],
+    ['c', 'j', 'j', 'd'],
+  ]);
+  expect(pendingJunction(first, [...sites, hub], [first])).toEqual(hub);
+  expect(
+    pendingJunction(
+      quote.splits[0].first,
+      [...sites, hub],
+      [quote.splits[0].first, quote.splits[0].second]
+    )
+  ).toBeUndefined();
+  expect(
+    pendingJunction(
+      second,
+      [...sites, hub],
+      [quote.splits[0].first, quote.splits[0].second, second]
+    )
+  ).toEqual(hub);
+  const gas = { ...second, item: 'oxygen' };
+  expect(pipeJunctionQuote(hub, sites, [first, gas], [first, gas]).issue).toContain(
+    'separate junction'
+  );
+});
+it('preserves the received-gas latch on the outside of a newly inserted junction', async () => {
+  const { pipeJunctionQuote } = await import('@/models/building/UtilityJunction');
+  const sites = [site('a', 'storage_depot_01', -8), site('b', 'storage_depot_01', 8)];
+  const hub = site('j', 'pipe_joint_01', 0);
+  const original = { ...line('pipe'), item: 'oxygen', gasAutoTarget: 'b', gasAutoSeen: 2 };
+  const q = pipeJunctionQuote(hub, sites, [original], [original]);
+  expect(q.issue).toBe('');
+  expect(q.splits[0].first.gasAutoTarget).toBeUndefined();
+  expect(q.splits[0].second.gasAutoTarget).toBe('b');
+  const state = newProduction();
+  state.lines = [q.splits[0].first, { ...q.splits[0].second, id: 'jb' }];
+  unitFor(state, 'b').stock.oxygen = 2;
+  for (let i = 0; i < 10; i++) advanceProduction(state, [...sites, hub], () => 1, {});
+  expect(state.units.b.stock.oxygen).toBe(2);
+  expect(state.units.a?.stock.oxygen ?? 0).toBe(0);
+});
+it('delivers water through the new junction and stops when it is disabled', async () => {
+  const { pipeJunctionQuote } = await import('@/models/building/UtilityJunction');
+  const sites = [site('a', 'water_extractor_01', -12), site('b', 'water_tank_01', 12)];
+  const hub = site('j', 'pipe_joint_01', 0);
+  const original = { ...line('pipe'), item: 'water', sections: 3 };
+  const q = pipeJunctionQuote(hub, sites, [original], [original]);
+  expect(q.issue).toBe('');
+  const lines = [q.splits[0].first, { ...q.splits[0].second, id: 'jb' }];
+  const flow = (disabled: Record<string, boolean>) =>
+    routeWater([...sites, hub], disabled, 1, {}, {}, 1, true, {}, undefined, {}, 2, lines);
+  expect(flow({}).get('b')!.storedDelta).toBeGreaterThan(0);
+  expect(flow({ j: true }).get('b')!.storedDelta).toBe(0);
+});
+it('splices overlapping runs together atomically and rejects stale changes', async () => {
+  setActivePinia(createPinia());
+  usePlayerStore().setPlayerId('multi-junction');
+  const inventory = useInventoryStore();
+  await inventory.initializeInventory('multi-junction');
+  inventory.maxInventorySize = 0;
+  const db = await openDB('game-inventory');
+  await db.delete('player-inventories', 'terraform-production-v1');
+  db.close();
+  const buildings = useBuildingStore(),
+    production = useProductionStore(),
+    plan = useSitePlanStore();
+  buildings.placedBuildings = [
+    site('a', 'pipe_joint_01', -8),
+    site('b', 'pipe_joint_01', 10),
+    site('c', 'pipe_joint_01', 0, -8),
+    site('d', 'pipe_joint_01', 0, 8),
+    site('j', 'pipe_joint_01', 0),
+    site('s', 'storage_depot_01', -25, -25),
+  ];
+  await production.load();
+  const runs = [
+    { ...line('pipe', 'a', 'b'), item: 'water' },
+    { ...line('pipe', 'c', 'd'), item: 'water' },
+  ];
+  expect(
+    await production.transact(({ production }) => {
+      production.lines = runs;
+      return '';
+    })
+  ).toBe(true);
+  expect(await plan.insertPipeJunction([{ ...runs[0], reserve: 1 }, runs[1]], 'j')).toBe(false);
+  expect(plan.lines).toHaveLength(2);
+  expect(await plan.insertPipeJunction(runs, 'j')).toBe(false);
+  expect(plan.lines).toHaveLength(2);
+  await production.transact(({ production }) => {
+    unitFor(production, 's').stock.iron = 1;
+    return '';
+  });
+  buildings.placedBuildings.find((item) => item.id === 'j')!.pendingPipeSplice = runs;
+  await buildings.saveIrrigation(buildings.placedBuildings.map((item) => item.id));
+  const failing = vi.spyOn(production, 'transact').mockResolvedValueOnce(false);
+  expect(await buildings.finishPipeSplice('j')).toBe(false);
+  failing.mockRestore();
+  expect(plan.lines).toHaveLength(2);
+  await buildings.initializeBuildingStore();
+  expect(buildings.placedBuildings.find((item) => item.id === 'j')?.pendingPipeSplice).toHaveLength(
+    2
+  );
+  const insert = plan.insertPipeJunction.bind(plan);
+  const concurrent = vi.spyOn(plan, 'insertPipeJunction').mockImplementation(async (...args) => {
+    const ok = await insert(...args);
+    const db = await openDB('game-buildings');
+    const latest = await db.get('placed-structures', 'j');
+    latest.paidMaterials = { Iron: 7 }; // A second client updates the durable row.
+    await db.put('placed-structures', latest);
+    db.close();
+    return ok;
+  });
+  await buildings.recoverPipeSplices();
+  concurrent.mockRestore();
+  await production.load();
+  expect(plan.lines).toHaveLength(4);
+  expect(plan.lines.every((item) => item.from === 'j' || item.to === 'j')).toBe(true);
+  expect(production.data.units.s.stock.iron).toBe(0);
+  const saved = await openDB('game-buildings');
+  expect((await saved.get('placed-structures', 'j')).paidMaterials).toEqual({ Iron: 7 });
+  saved.close();
+  const hub = buildings.placedBuildings.find((item) => item.id === 'j')!;
+  expect(hub.pendingPipeSplice).toBeUndefined();
+  hub.pendingPipeSplice = runs; // Crash after the split committed, before receipt cleanup.
+  await buildings.saveIrrigation(['j']);
+  await buildings.initializeBuildingStore();
+  await buildings.recoverPipeSplices();
+  expect(plan.lines).toHaveLength(4);
+  expect(production.data.units.s.stock.iron).toBe(0);
+  expect(
+    buildings.placedBuildings.find((item) => item.id === 'j')?.pendingPipeSplice
+  ).toBeUndefined();
+  const attached = plan.lines.filter((item) => item.from === 'a' || item.to === 'b');
+  await production.transact(({ production }) => {
+    production.lines = [...attached, runs[1]];
+    return '';
+  });
+  expect(await plan.insertPipeJunction([runs[1]], 'j'), plan.message).toBe(true);
+  expect(plan.lines).toHaveLength(4);
+});
 it('keeps the paid run intact on failed insertion and debits just the extra wire once', async () => {
   setActivePinia(createPinia());
   usePlayerStore().setPlayerId('splice');
@@ -341,4 +501,61 @@ it('allows a refinery water inlet from a tank, water junction, or extractor', ()
   expect(quoteLine(draft, [junction, refinery], []).issue).toBe('');
   expect(quoteLine({ ...draft, from: 'tank' }, [tank, refinery], []).issue).toBe('');
   expect(quoteLine({ ...draft, from: 'extractor' }, [extractor, refinery], []).issue).toBe('');
+});
+
+it('rejects only new impossible refinery Auto runs while preserving paid and manual routes', async () => {
+  setActivePinia(createPinia());
+  usePlayerStore().setPlayerId('auto-route-policy');
+  const inventory = useInventoryStore();
+  await inventory.initializeInventory('auto-route-policy');
+  const db = await openDB('game-inventory');
+  await db.delete('player-inventories', 'terraform-production-v1');
+  db.close();
+  const production = useProductionStore(), plan = useSitePlanStore();
+  const source = site('source', 'refinery_01', 0), receiver = site('receiver', 'refinery_01', 14);
+  const storage = site('storage', 'storage_depot_01', 0, 12);
+  useBuildingStore().placedBuildings = [source, receiver, storage];
+  await production.load();
+  await production.transact(({ production: state }) => {
+    unitFor(state, storage.id).stock = { iron: 20, wire: 20 };
+    return '';
+  });
+  const draft = { ...line('belt', source.id, receiver.id), auto: true };
+  const before = { ...production.data.units.storage.stock };
+  expect(await plan.commitLine(draft)).toBe(false);
+  expect(plan.message).toMatch(/no source output is accepted/i);
+  expect(await production.planRun(draft)).toBeUndefined();
+  expect(production.message).toMatch(/no source output is accepted/i);
+  expect(production.data.units.storage.stock).toEqual(before);
+  expect(production.data.lineSites).toBeUndefined();
+  // A saved paid route remains editable and restorable even if it cannot Auto feed.
+  await production.transact(({ production: state }) => {
+    state.lines = [{ ...draft, id: 'legacy', sections: 2 }];
+    return '';
+  });
+  expect(await production.load()).toBe(true);
+  expect(await plan.commitLine({ ...draft, reserve: 1 }, 'legacy'), plan.message).toBe(true);
+  expect(plan.lines[0]).toMatchObject({ id: 'legacy', auto: true, reserve: 1 });
+  expect(await plan.changeLine('legacy', true)).toBe(true);
+  // Explicit manual cargo and uncommitted configurable outputs retain their existing rules.
+  expect(await production.planRun({ ...draft, auto: false })).toBeTruthy();
+});
+
+
+it('allows saved funded incompatible plans to commission, and permits configurable new sources', () => {
+  const source = site('source', 'refinery_01', 0), receiver = site('receiver', 'refinery_01', 14);
+  const replicator = site('replicator', 'replicator_01', 0, 10);
+  const sites = [source, receiver, replicator];
+  const legacy = { ...line('belt', source.id, receiver.id), id: 'site_link_legacy', auto: true };
+  const quote = quoteLine(legacy, sites, []);
+  expect(quote.issue).toBe('');
+  const state = newProduction();
+  const bill = normalizedMaterialCost(quote.cost);
+  state.lineSites = { [legacy.id]: { line: { ...legacy, sections: quote.sections }, required: bill, delivered: { ...bill } } };
+  const restored = restoreProduction(JSON.parse(JSON.stringify(state)));
+  commissionLines(restored, sites, { x: 0, z: 0 });
+  expect(restored.lines?.[0]).toMatchObject({ id: legacy.id, auto: true });
+  expect(restored.lineSites?.[legacy.id]).toBeUndefined();
+  expect(newAutoBeltIssue({ ...legacy, from: replicator.id }, sites)).toBeUndefined();
+  expect(newAutoBeltIssue({ ...legacy, to: replicator.id }, sites)).toBeUndefined();
 });

@@ -1,6 +1,6 @@
 import { groundDeposit, type ProductionSite, type ProductionState } from './Production';
 import { surveyIntake } from './Irrigation';
-import { worldPosition, type SpatialContext, type WorldPoint } from './Spatial';
+import { localPosition, worldPosition, type SpatialContext, type WorldPoint } from './Spatial';
 import { polarDepositAt, polarSurfaceAt } from '@/models/terrain/PolarBiome';
 export interface SupplySource {
   id: string;
@@ -26,6 +26,9 @@ export interface SupplyWorld {
   disabled: Record<string, boolean>;
   polarSpent: Record<string, number>;
 }
+export function lowReserve(left: number, capacity: number, rate: number) {
+  return left / rate <= 180 || left / capacity <= 0.2;
+}
 export function supplySources(world: SupplyWorld): SupplySource[] {
   const sources: SupplySource[] = [];
   for (const site of world.sites) {
@@ -49,7 +52,8 @@ export function supplySources(world: SupplyWorld): SupplySource[] {
         deposit = groundDeposit(
           site,
           world.production.groundSpent,
-          world.production.groundCapacity
+          world.production.groundCapacity,
+          world.production.groundAliases
         );
         kind = 'Regolith';
       }
@@ -78,7 +82,7 @@ export function supplySources(world: SupplyWorld): SupplySource[] {
       ...deposit,
       seconds,
       active,
-      critical: seconds <= 180 || deposit.left / deposit.capacity <= 0.2,
+      critical: lowReserve(deposit.left, deposit.capacity, rate),
       position,
       ...(oreDepositId ? { oreDepositId } : {}),
     });
@@ -124,13 +128,17 @@ export function occupiedGround(world: SupplyWorld) {
   const cells = new Map<number, WorldPoint[]>();
   const key = (x: number, z: number) => x * 4096 + z;
   for (const site of world.sites) {
-    const p = worldPosition(site, world.context.engineOrigin);
+    const p = localPosition(
+      worldPosition(site, world.context.engineOrigin),
+      world.context.engineOrigin
+    );
     const k = key(Math.floor(p.x / 6), Math.floor(p.z / 6));
     let bucket = cells.get(k);
     if (!bucket) cells.set(k, (bucket = []));
     bucket.push(p);
   }
-  return (point: WorldPoint) => {
+  return (candidate: WorldPoint) => {
+    const point = localPosition(candidate, world.context.engineOrigin);
     const x = Math.floor(point.x / 6),
       z = Math.floor(point.z / 6);
     for (let i = x - 1; i <= x + 1; i++)
@@ -171,7 +179,12 @@ export function replacementSite(
         continue;
       const cell =
         source.blueprintId === 'excavator_01'
-          ? groundDeposit(site, world.production.groundSpent, world.production.groundCapacity)
+          ? groundDeposit(
+              site,
+              world.production.groundSpent,
+              world.production.groundCapacity,
+              world.production.groundAliases
+            )
           : source.blueprintId === 'polar_harvester_01'
             ? polarDepositAt(
                 point,

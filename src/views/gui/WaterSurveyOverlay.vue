@@ -21,6 +21,7 @@ import {
 } from '@babylonjs/core';
 import { activeOreFrame, orePointInFrame, orePointToEngine } from '@/models/terrain/OreCoordinates';
 import { survey, CELL, INTAKE_CELLS } from '@/models/machines/Irrigation';
+import { resourceToLocal } from '@/models/machines/Spatial';
 import { useBuildingStore } from '@/stores/buildingStore';
 import { useBuildingInspectorStore } from '@/stores/buildingInspectorStore';
 import { useMachineStore } from '@/stores/machineStore';
@@ -80,8 +81,6 @@ function update() {
   if (placingExtractor.value && aim) {
     const center = colony.surveyWater(aim),
       context = colony.waterContext();
-    const cx = center.x + context.resourceFrame.origin.x - context.engineOrigin.x;
-    const cz = center.z + context.resourceFrame.origin.z - context.engineOrigin.z;
     const half = CELL * (INTAKE_CELLS + 0.5),
       segments: Vector3[][] = [];
     const corners = [
@@ -94,8 +93,10 @@ function update() {
     for (let side = 0; side < 4; side++)
       for (let i = 0; i < 12; i++) {
         const point = (t: number) => {
-          const x = cx + corners[side][0] + (corners[side + 1][0] - corners[side][0]) * t;
-          const z = cz + corners[side][1] + (corners[side + 1][1] - corners[side][1]) * t;
+          const { x, z } = resourceToLocal({
+            x: center.x + corners[side][0] + (corners[side + 1][0] - corners[side][0]) * t,
+            z: center.z + corners[side][1] + (corners[side + 1][1] - corners[side][1]) * t,
+          }, context);
           const ground = window.terrainManager.sampleHeightAtEngine(x, z);
           return ground ? new Vector3(x, ground.y + 0.4, z) : undefined;
         };
@@ -184,8 +185,25 @@ onBeforeUnmount(() => {
   background: #102331e8;
   color: #e0f2f6;
   font: 12px system-ui;
+  text-transform: none;
+  letter-spacing: normal;
   pointer-events: none;
   text-align: center;
+}
+/* Keep the key on the visible map beside the building inspector. */
+:global(.world.has-inspector ~ .water-legend) {
+  left: calc(50% - 224px);
+}
+@media (max-width: 940px) {
+  :global(.world.has-inspector ~ .water-legend) {
+    top: 10px;
+    max-width: calc(100vw - 470px);
+  }
+}
+@media (orientation: portrait) and (max-width: 820px) {
+  :global(.world.has-inspector:has(.building-inspector:not(.collapsed)) ~ .water-legend) {
+    display: none;
+  }
 }
 .water-legend small {
   display: block;

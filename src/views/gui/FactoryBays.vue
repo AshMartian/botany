@@ -26,6 +26,7 @@ import { getItemDisplayName as name } from '@/models/inventory/ItemIconRegistry'
 import {
   bayCatalog,
   bayForRecipe,
+  recipeFitsBay,
   bayTypes,
   type BayKind,
   BAY_COUNT,
@@ -149,7 +150,7 @@ const costs = computed(() =>
 );
 const funded = computed(() => materials.canFund(kit.value.cost));
 const recipes = computed(() =>
-  CraftingRegistry.getAllRecipes().filter((r) => bayForRecipe(r.id) === selected.value?.kind)
+  CraftingRegistry.getAllRecipes().filter((r) => recipeFitsBay(r, selected.value?.kind))
 );
 const recipeOptions = computed<IconSelectOption[]>(() =>
   recipes.value.map((r) => ({

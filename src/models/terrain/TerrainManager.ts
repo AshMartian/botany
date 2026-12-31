@@ -1,4 +1,6 @@
 import { structureUpgrade } from '@/models/building/StructureUpgrades';
+import BuildingSpawnService from '@/services/BuildingSpawnService';
+import { chartAt, frameHeadingDelta } from './PlanetTopology';
 import { computed } from 'vue';
 import { useBuildingStore } from '@/stores/buildingStore';
 import { BuildRegistry } from '@/models/building/BuildRegistry';
@@ -17,7 +19,7 @@ import {
 import TerrainChunk from './TerrainChunk';
 import WorldManager from './WorldManager';
 import TerrainProcGen from './TerrainProcGen';
-import { sampleGridHeightBilinear, rayMarchHeightfield } from './TerrainHeightSampler';
+import { sampleGridHeightTriangle, rayMarchHeightfield } from './TerrainHeightSampler';
 import { stitchTerrainNormalEdges, type TerrainNormalPatch } from './TerrainNormals';
 
 declare global {
@@ -43,18 +45,17 @@ export interface TerrainChunkDTO {
 
 // Complete concentric neighbourhoods. A fixed prefix of a square loop
 // previously filled one side first and left exposed skirts on the other.
-export function terrainNeighborhood(x: number, y: number, radius: number) {
+export function terrainNeighborhood(
+  x: number,
+  y: number,
+  radius: number,
+  chart: 'raster' | 'north' | 'south' = 'raster'
+) {
   const candidates = [];
   for (let dx = -radius; dx <= radius; dx++)
     for (let dy = -radius; dy <= radius; dy++) {
       const d = dx * dx + dy * dy;
-      if (
-        d > Math.max(2, radius * radius) ||
-        x + dx < 0 ||
-        x + dx >= 144 ||
-        y + dy < 0 ||
-        y + dy >= 72
-      )
+      if (d > Math.max(2, radius * radius) || (chart === 'raster' && (y + dy < 0 || y + dy >= 72)))
         continue;
       candidates.push({ x: x + dx, y: y + dy, d });
     }
@@ -152,8 +153,7 @@ export default class TerrainManager {
     await this.clearAllChunks();
     WorldManager.setGlobalPlayerPosition(globalPosition);
 
-    const chunkX = Math.max(0, Math.min(143, Math.floor(globalPosition.x / this.chunkSize)));
-    const chunkY = Math.max(0, Math.min(71, Math.floor(globalPosition.z / this.chunkSize)));
+    const { x: chunkX, y: chunkY } = WorldManager.getChunkCoordinates(globalPosition);
 
     // Load the center chunk synchronously before player spawning begins
     await this.loadChunk(chunkX, chunkY);
@@ -198,9 +198,35 @@ export default class TerrainManager {
 
     // ⭐ IMPORTANT: First, store a consistent copy of the player position to use throughout this method
     const playerEngineCopy = playerEnginePosition.clone();
+    const geographic = WorldManager.toGlobal(playerEngineCopy);
+    const chart = WorldManager.terrainChart;
+    const enter = chart === 'raster' && (geographic.z < 1024 || geographic.z > 9216 - 1024);
+    const leave =
+      chart === 'north' ? geographic.z > 1792 : chart === 'south' && geographic.z < 9216 - 1792;
+    if ((enter || leave) && window.game) {
+      const nextChart = chartAt(geographic);
+      if (nextChart !== chart) {
+        const turn = frameHeadingDelta(chart, nextChart, geographic);
+        this._isTeleporting = true;
+        void window.game
+          .teleportToVirtualPosition(geographic)
+          .then((ok) => {
+            if (ok) {
+              const head = this.scene.meshes.find((m) => m.name.startsWith('playerHead_'));
+              if (head) head.rotation.y += turn;
+              const foot = this.scene.meshes.find((m) => m.name.startsWith('playerFoot_'));
+              if (foot) foot.rotation.y += turn;
+            }
+          })
+          .finally(() => {
+            this._isTeleporting = false;
+          });
+        return;
+      }
+    }
 
     // Convert engine position to global position
-    const playerGlobalPos = WorldManager.toGlobal(playerEngineCopy);
+    const playerGlobalPos = WorldManager.toTerrain(playerEngineCopy);
 
     // Calculate current chunk coordinates
     const playerChunkX = Math.floor(playerGlobalPos.x / this.chunkSize);
@@ -210,10 +236,7 @@ export default class TerrainManager {
     if (
       !isFinite(playerChunkX) ||
       !isFinite(playerChunkY) ||
-      playerChunkX < 0 ||
-      playerChunkX >= 144 ||
-      playerChunkY < 0 ||
-      playerChunkY >= 72
+      (WorldManager.terrainChart === 'raster' && (playerChunkY < 0 || playerChunkY >= 72))
     ) {
       console.error('CRITICAL: Invalid chunk coordinates:', { x: playerChunkX, y: playerChunkY });
       return; // Skip this update entirely
@@ -270,7 +293,11 @@ export default class TerrainManager {
    */
   public async loadChunk(x: number, y: number): Promise<TerrainChunk | null> {
     // Validate chunk coordinates
-    if (x < 0 || x >= 144 || y < 0 || y >= 72) {
+    if (
+      !Number.isSafeInteger(x) ||
+      !Number.isSafeInteger(y) ||
+      (WorldManager.terrainChart === 'raster' && (y < 0 || y >= 72))
+    ) {
       console.error(`Invalid chunk request: ${x},${y}`);
       return null;
     }
@@ -330,7 +357,7 @@ export default class TerrainManager {
 
       // --- Position the chunk AFTER it's fully generated and ready ---
       const globalChunkPos = new Vector3(x * this.chunkSize, 0, y * this.chunkSize);
-      const enginePos = WorldManager.toEngine(globalChunkPos);
+      const enginePos = WorldManager.terrainToEngine(globalChunkPos);
       chunk.setPosition(enginePos); // Set position
 
       if (this.debugVerbose)
@@ -340,7 +367,8 @@ export default class TerrainManager {
       // Store in loaded chunks map ONLY after successful generation and positioning
       this.loadedChunks.set(key, chunk);
       this.stitchChunkSeams(chunk, x, y);
-      this.markChunkLoaded(x, y); // Update tracking
+      this.markChunkLoaded(x, y);
+      BuildingSpawnService.reconcileCapGround((px, pz) => this.sampleHeightAtEngine(px, pz)); // Update tracking
 
       // Process procedural generation elements
       await this.procGen.processChunk(x, y, mesh);
@@ -362,12 +390,15 @@ export default class TerrainManager {
    */
   private loadSurroundingChunks(centerX: number, centerY: number): void {
     const generation = ++this.loadGeneration;
-    const pending = terrainNeighborhood(centerX, centerY, this.renderDistance).filter(
-      ({ x, y }) => {
-        const key = this.getChunkKey(x, y);
-        return !this.loadedChunks.has(key) && !this.loadingChunks.has(key);
-      }
-    );
+    const pending = terrainNeighborhood(
+      centerX,
+      centerY,
+      this.renderDistance,
+      WorldManager.terrainChart
+    ).filter(({ x, y }) => {
+      const key = this.getChunkKey(x, y);
+      return !this.loadedChunks.has(key) && !this.loadingChunks.has(key);
+    });
     // Keep the near pair first. Retire stale timers on travel, quality change
     // or a new centre. Only trim the warm cache when the budget needs it.
     const loadBatch = async (index: number) => {
@@ -418,7 +449,12 @@ export default class TerrainManager {
         const y = playerChunkY + dy;
 
         // Skip invalid coordinates
-        if (x < 0 || x >= 144 || y < 0 || y >= 72) continue;
+        if (
+          !Number.isSafeInteger(x) ||
+          !Number.isSafeInteger(y) ||
+          (WorldManager.terrainChart === 'raster' && (y < 0 || y >= 72))
+        )
+          continue;
 
         criticalChunks.add(this.getChunkKey(x, y));
       }
@@ -561,7 +597,7 @@ export default class TerrainManager {
       chunk.applyNetworkData(data);
       // Manually position? Assume network data implies position?
       const globalChunkPos = new Vector3(data.x * this.chunkSize, 0, data.y * this.chunkSize);
-      const enginePos = WorldManager.toEngine(globalChunkPos);
+      const enginePos = WorldManager.terrainToEngine(globalChunkPos);
       chunk.setPosition(enginePos);
       // Add to map, but it might not be "fully ready" in the new sense
       this.loadedChunks.set(key, chunk);
@@ -638,11 +674,11 @@ export default class TerrainManager {
     }
 
     this.sampleEnginePosScratch.set(engineX, 0, engineZ);
-    const globalPos = WorldManager.toGlobal(this.sampleEnginePosScratch);
+    const globalPos = WorldManager.toTerrain(this.sampleEnginePosScratch);
 
     const chunkX = Math.floor(globalPos.x / this.chunkSize);
     const chunkY = Math.floor(globalPos.z / this.chunkSize);
-    if (chunkX < 0 || chunkX >= 144 || chunkY < 0 || chunkY >= 72) {
+    if (WorldManager.terrainChart === 'raster' && (chunkY < 0 || chunkY >= 72)) {
       return null;
     }
 
@@ -663,7 +699,7 @@ export default class TerrainManager {
     const localX = Math.max(0, Math.min(this.chunkSize, rawLocalX));
     const localZ = Math.max(0, Math.min(this.chunkSize, rawLocalZ));
 
-    const sampledY = sampleGridHeightBilinear(
+    const sampledY = sampleGridHeightTriangle(
       positions,
       chunk.getResolution(),
       this.chunkSize,

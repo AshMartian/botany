@@ -16,7 +16,9 @@ test('backhoe executes separate shallow powered strokes, pauses and restores its
     route.fulfill({ body: raw, contentType: 'application/octet-stream' })
   );
   await page.goto('/?quality=' + (info.project.name.includes('low') ? 'low' : 'balanced'));
-  await page.getByRole('button', { name: /^play/i }).first().click();
+  const play = page.getByRole('button', { name: /^play/i }).first();
+  if (info.project.use.hasTouch) await play.tap();
+  else await play.click();
   await ready(page);
   const id = await page.evaluate(() => {
     const debug = (window as any).__GAME_DEBUG__;
@@ -177,6 +179,48 @@ test('backhoe executes separate shallow powered strokes, pauses and restores its
       );
     }, id);
   const before = await snapshot();
+  // The contextual glance follows the player's own gaze, independently of
+  // the declared review camera. Look away normally before framing the work.
+  const viewport = page.viewportSize()!;
+  const start = { x: viewport.width * 0.85, y: viewport.height * 0.65 };
+  const end = { x: viewport.width * 0.5, y: start.y };
+  if (info.project.use.hasTouch) {
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send('Input.dispatchTouchEvent', {
+      type: 'touchStart',
+      touchPoints: [{ ...start, id: 1 }],
+    });
+    await cdp.send('Input.dispatchTouchEvent', {
+      type: 'touchMove',
+      touchPoints: [{ ...end, id: 1 }],
+    });
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    await cdp.detach();
+  } else {
+    await page.mouse.move(start.x, start.y);
+    await page.mouse.down({ button: 'right' });
+    await page.mouse.move(end.x, end.y, { steps: 8 });
+    await page.mouse.up({ button: 'right' });
+  }
+  await expect(page.getByTestId('machine-glance')).toBeHidden();
+  // The first working frame proves arm motion, not the resulting excavation.
+  // Observe the actual paused cuts from a declared review-camera fixture;
+  // aiming at the workface keeps the contextual machine card off that result.
+  await page.evaluate(({ origin }) => {
+    const stores = (document.querySelector('#app') as any).__vue_app__.config.globalProperties
+        .$pinia._s,
+      patches = Object.values(stores.get('production').data.excavation.patches) as any[],
+      cuts = [...new Map(patches.flatMap((p) => p.cuts).map((c) => [c.id, c])).values()] as any[];
+    const x = cuts.reduce((sum, c) => sum + c.center.x, 0) / cuts.length - origin.x,
+      y = cuts.reduce((sum, c) => sum + c.center.y, 0) / cuts.length - 0.3,
+      z = cuts.reduce((sum, c) => sum + c.center.z, 0) / cuts.length - origin.z;
+    const review = window.scene.activeCamera as any;
+    review.position.set(x - 5, y + 5, z + 6);
+    review.setTarget(new review.position.constructor(x, y, z));
+  }, camera);
+  await ready(page);
+  await page.screenshot({ path: info.outputPath('bucket-after-strokes.png') });
+
   const paused = await page.evaluate(
     (id) => window.scene.getTransformNodeByName(`placed_${id}_boom`)!.rotation.x,
     id
@@ -189,7 +233,9 @@ test('backhoe executes separate shallow powered strokes, pauses and restores its
     )
   ).toBe(paused);
   await page.reload();
-  await page.getByRole('button', { name: /^play/i }).first().click();
+  const reloadPlay = page.getByRole('button', { name: /^play/i }).first();
+  if (info.project.use.hasTouch) await reloadPlay.tap();
+  else await reloadPlay.click();
   await ready(page);
   expect(await snapshot()).toEqual(before);
   expect(errors).toEqual([]);

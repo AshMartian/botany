@@ -17,8 +17,8 @@ import { localStorageSites } from '@/models/machines/MaterialAccess';
 const site = (id: string, x: number) => ({
   id,
   blueprintId: id.startsWith('pad') ? 'landing_pad_01' : 'storage_depot_01',
-  position: { x, y: 0, z: 0 },
-  globalPosition: { x, y: 0, z: 0 },
+  position: { x, y: 0, z: 4608 },
+  globalPosition: { x, y: 0, z: 4608 },
   rotation: { x: 0, y: 0, z: 0, w: 1 },
   placedByPlayerId: 'local_player',
 });

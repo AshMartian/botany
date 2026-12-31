@@ -4,7 +4,7 @@ import { test, expect, type Page } from '@playwright/test';
 
 // Structure placements use CSS coordinates within the 14 m construction radius.
 test.use({ viewport: { width: 1280, height: 820 } });
-async function setup(page: Page) {
+async function setup(page: Page, extra: Record<string, number> = {}) {
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(e.message));
   const launch = async () => {
@@ -17,7 +17,7 @@ async function setup(page: Page) {
 
   // Fund the pack only. Place through N and use the live grid, inventory
   // transactions, production clock and conveyor without staging any output.
-  await page.evaluate(async () => {
+  await page.evaluate(async (extra) => {
     const ip = '/src/stores/inventoryStore.ts',
       mp = '/src/models/machines/Production.ts';
     const inventory = (await import(ip)).useInventoryStore(),
@@ -28,11 +28,12 @@ async function setup(page: Page) {
       rotor_blade: 6,
       power_core: 8,
       wire: 40,
+      ...extra,
     })) {
       const given = await inventory.addItem(inventory.currentPlayerId, productionItem(id, q));
       if (given !== q) throw Error('Missing construction materials for ' + id);
     }
-  });
+  }, extra);
   const world = page.getByTestId('world-build-view');
   const action = (name: string) => world.getByRole('button', { name, exact: true });
   const pin = (id: string) => world.locator('[data-pin="' + id + '"]');
@@ -463,5 +464,106 @@ test('drone labels and live factory split and merge controls', async ({ page }, 
   await expect(split).toContainText('90%');
   await expect(merge.getByLabel('merge priority Bay 1')).toHaveValue('2');
   await expect(split).toContainText(/[12] delivered/);
+  expect(errors).toEqual([]);
+});
+
+test('spins fiber and supplies a factory by conveyor to build an Atmospheric Exchange', async ({
+  page,
+}, info) => {
+  test.setTimeout(330000);
+  const { errors, world, action, pin, control, place, cable } = await setup(page, {
+    silicon_wafer: 5,
+    alloy_frame: 3,
+    water: 4,
+  });
+  const source = await place('replicator_01', 305, 410);
+  const menu = world.getByLabel('Automatic recipe');
+  await expect(menu.locator('option[value="laminate_membrane"]')).toHaveCount(0);
+  await menu.selectOption('spin_fiber');
+  await world.getByLabel('Batches', { exact: true }).fill('4');
+  await action('Save order').click();
+  await expect(world).toContainText('Order saved');
+  await action('Move items').click();
+  for (const [item, qty] of [
+    ['regolith', '12'],
+    ['water', '4'],
+  ]) {
+    await world.getByLabel('Transfer item').selectOption(item);
+    await world.getByLabel('Quantity', { exact: true }).fill(qty);
+    await action('Load from pack').click();
+    await expect(action('Take to pack')).toBeEnabled();
+  }
+  await page.screenshot({ path: info.outputPath('replicator.png') });
+  const factory = await place('industrial_factory_01', 975, 410);
+  const turbine = await place('wind_turbine_01', 710, 247);
+  await cable(turbine, factory, 1);
+  await pin(factory).click();
+  await control('bay-4').click();
+  await control('kind-assembler').click();
+  await control('install').click();
+  await expect(control('recipe').locator('option[value="spin_fiber"]')).toHaveCount(0);
+  await control('recipe').selectOption('laminate_membrane');
+  await control('batches').fill('4');
+  await control('load-silicon_wafer').click();
+  await control('order').click();
+  await control('feed-fiber_roll').click();
+  await expect(world.getByLabel('Cargo', { exact: true })).toHaveValue('fiber_roll');
+  await pin(source).click();
+  await world.getByTestId('world-connect').click();
+  await expect(world.locator('[data-route]')).toHaveCount(2);
+  await pin(factory).click();
+  await control('bay-4').click();
+  await control('buffer').scrollIntoViewIfNeeded();
+  await page.screenshot({ path: info.outputPath('assembly.png') });
+  const ledger = () =>
+    page.evaluate(
+      async ({ source, factory }) => {
+        const path = '/src/stores/productionStore.ts';
+        const p = (await import(path)).useProductionStore();
+        return {
+          spun: p.data.completed.spin_fiber,
+          membranes: p.data.completed.laminate_membrane,
+          stock: p.data.units[factory]?.stock,
+          replicator: p.data.units[source]?.stock,
+          progress: p.data.units[factory]?.bays?.[4]?.progress,
+          status: p.data.units[factory]?.bays?.[4]?.status,
+        };
+      },
+      { source, factory }
+    );
+  await expect
+    .poll(ledger, { timeout: 210000, intervals: [1000, 4000, 5000] })
+    .toMatchObject({
+      spun: 4,
+      membranes: 4,
+      stock: { exchange_membrane: 4, silicon_wafer: 0, fiber_roll: 0 },
+      replicator: { water: 0, regolith: 0, fiber_roll: 0 },
+    });
+  await page.screenshot({ path: info.outputPath('assembly-complete.png') });
+  await control('collect-exchange_membrane').click();
+  await expect(control('collect-exchange_membrane')).toHaveCount(0);
+  await chooseStructure(page, 'atmosphere_exchange_01');
+  await page.screenshot({ path: info.outputPath('exchange.png') });
+  await surfaceClick(page, 570, 640);
+  await expect(world.getByTestId('world-place')).toBeEnabled();
+  await world.getByTestId('world-place').click();
+  await expect(world.locator('[data-pin]')).toHaveCount(4);
+  const paid = await page.evaluate(async () => {
+    const bp = '/src/stores/buildingStore.ts',
+      ip = '/src/stores/inventoryStore.ts';
+    const site = (await import(bp)).useBuildingStore().placedBuildings.at(-1);
+    const inventory = (await import(ip)).useInventoryStore();
+    return {
+      id: site.blueprintId,
+      bill: site.paidMaterials,
+      leftover: inventory.items.some((i: { id: string }) => i.id === 'exchange_membrane'),
+    };
+  });
+  expect(paid).toMatchObject({
+    id: 'atmosphere_exchange_01',
+    bill: { 'Exchange Membrane': 4, 'Alloy Frame': 3 },
+    leftover: false,
+  });
+  await page.screenshot({ path: info.outputPath('built.png') });
   expect(errors).toEqual([]);
 });

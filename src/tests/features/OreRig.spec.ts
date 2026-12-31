@@ -1,3 +1,6 @@
+import { registerPoint } from '@/models/terrain/GeologyRegistration';
+import { oreInActiveChart, orePointToEngine } from '@/models/terrain/OreCoordinates';
+import { oreWorkPlan } from '@/models/terrain/OreWorkPlan';
 import { NullEngine, Quaternion, Scene, Vector3 } from '@babylonjs/core';
 import { expect, it } from 'vitest';
 import { updateOreRig } from '@/models/building/OreRig';
@@ -13,7 +16,7 @@ it('keeps the Terr-C dock fixed and drives the rotating cutter through the assig
   const engine = new NullEngine(),
     scene = new Scene(engine);
   try {
-    const seam = candidatesNear({ x: 12, y: 0, z: 12 }, 48, () => 0)[0];
+    const seam = candidatesNear({ x: 600, y: 0, z: 4608 }, 48, () => 0)[0];
     const origin = { x: seam.center.x - 8, y: 0, z: seam.center.z - 6 };
     const site: ProductionSite = {
       id: 'c',
@@ -104,3 +107,58 @@ it('keeps the Terr-C dock fixed and drives the rotating cutter through the assig
     engine.dispose();
   }
 });
+
+it.each(['north', 'south'] as const)(
+  'keeps the tracked drill plan on a registered raster vein viewed in %s without changing its reserve',
+  (chart) => {
+    const old = WorldManager.getGlobalPlayerPosition(),
+      oldChart = WorldManager.terrainChart;
+    try {
+      WorldManager.setGlobalPlayerPosition(
+        new Vector3(1000, 0, chart === 'north' ? 1276 : 7940),
+        chart
+      );
+      const center = { x: 1000, y: -8, z: chart === 'north' ? 1284 : 7932 };
+      const deposit = {
+        id: 'retained',
+        itemId: 'iron_ore' as const,
+        frame: 'raster' as const,
+        center,
+        surfaceY: 0,
+        radius: 3.75,
+        capacity: 48,
+        spent: 7,
+        registration: registerPoint('retained', center, 'raster', 0),
+      };
+      const before = JSON.stringify(deposit),
+        active = oreInActiveChart(deposit);
+      const nativeDock = { x: active.x - 8, y: 0, z: active.z - 6 };
+      const engineDock = orePointToEngine(nativeDock);
+      const site = {
+        id: 'tracked',
+        blueprintId: 'excavator_01',
+        position: engineDock,
+        globalPosition: { ...WorldManager.terrainToGlobal(nativeDock), y: 0 },
+      };
+      const unit = {
+        progress: 2,
+        batches: 0,
+        stock: {},
+        oreCursor: 2,
+        oreDepositId: deposit.id,
+        drill: { phase: 'boring' as const, travel: 1, stroke: 2 },
+      };
+      const pose = drillPose(site, deposit, unit);
+      expect(pose).toBeDefined();
+      const expected = orePointToEngine(
+        oreWorkPlan(nativeDock, { ...deposit, center: active }).stroke(2)!.center
+      );
+      expect(
+        Vector3.Distance(new Vector3(pose!.tip.x, pose!.tip.y, pose!.tip.z), expected)
+      ).toBeLessThan(1e-7);
+      expect(JSON.stringify(deposit)).toBe(before);
+    } finally {
+      WorldManager.setGlobalPlayerPosition(old, oldChart);
+    }
+  }
+);

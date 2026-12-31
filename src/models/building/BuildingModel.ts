@@ -97,5 +97,7 @@ export async function createBuildingModel(
   root.onDisposeObservable.addOnce(() =>
     materials.forEach((material) => material.dispose(false, false))
   );
+  if (blueprint.previewScale && prefix.startsWith('ghost_'))
+    root.scaling.set(blueprint.previewScale.width, blueprint.previewScale.height, blueprint.previewScale.width);
   return root;
 }

@@ -1,8 +1,10 @@
+import { validGeologyRegistration, type GeologyRegistration } from './GeologyRegistration';
 import type { VolumePoint } from './VolumeTypes';
 
 export type OreItemId = 'iron_ore' | 'silica_ore';
 export type OreFrame = 'raster' | 'north' | 'south';
 export interface OreDeposit {
+  registration?: GeologyRegistration;
   id: string;
   itemId: OreItemId;
   center: VolumePoint;
@@ -69,6 +71,11 @@ function depositCell(id: string): { frame: OreFrame; x: number; z: number } | nu
     : null;
 }
 function validDeposit(value: unknown): value is OreDeposit {
+  if (
+    (value as OreDeposit)?.registration !== undefined &&
+    !validGeologyRegistration((value as OreDeposit).registration)
+  )
+    return false;
   if (
     !record(value) ||
     typeof value.id !== 'string' ||

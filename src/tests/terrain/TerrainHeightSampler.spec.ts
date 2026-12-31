@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import {
+  sampleGridHeightTriangle,
   sampleGridHeightBilinear,
   rayMarchHeightfield,
 } from '@/models/terrain/TerrainHeightSampler';
@@ -188,4 +189,11 @@ describe('TerrainHeightSampler', () => {
       expect(hit).toBeNull();
     });
   });
+});
+
+it('samples each indexed triangle of a saddle instead of a bilinear surface', () => {
+  const p = [0, 0, 0, 1, 0, 0, 0, 0, 1, 1, 4, 1];
+  expect(sampleGridHeightTriangle(p, 2, 1, 0.75, 0.25)).toBeCloseTo(1);
+  expect(sampleGridHeightTriangle(p, 2, 1, 0.25, 0.75)).toBeCloseTo(1);
+  expect(sampleGridHeightBilinear(p, 2, 1, 0.75, 0.25)).toBeCloseTo(0.75);
 });

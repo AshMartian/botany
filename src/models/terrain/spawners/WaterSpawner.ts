@@ -1,4 +1,4 @@
-import { useColonyStore } from '@/stores/colonyStore';
+import { gainExperience } from '@/services/Experience';
 import { registerObjectShadow } from '@/models/scene/ObjectShadows';
 import type { ReportResourceChange } from '@/services/ActionFeedback';
 import type { AbstractMesh } from '@babylonjs/core';
@@ -11,7 +11,8 @@ import {
   ParticleSystem,
   RawTexture,
 } from '@babylonjs/core';
-import type { ResourceNode, VertexProperties } from '@/stores/terrainStore';
+import type { ResourceNode } from '@/stores/terrainStore';
+import { surfaceResourceSize } from '../SurfaceResources';
 import { addVentPool } from '../SurfaceWater';
 import { Spawner } from '../Spawner';
 import { Water } from '@/models/inventory/items/resources/Water';
@@ -51,101 +52,10 @@ export class WaterSpawner extends Spawner {
     return 'water';
   }
 
-  calculateProbability(chunkX: number, chunkY: number, noiseValue: number): number {
-    // Water is more rare, 5% base chance up to 20% based on noise
-    return 0.05 + noiseValue * 0.15;
-  }
-
-  getMinimumCount(): number {
-    return 0; // Not all chunks need water
-  }
-
-  getMaximumCount(): number {
-    return 2; // Maximum 2 water sources per chunk
-  }
-
-  /**
-   * Create a single water resource node
-   */
-  protected createResourceNode(
-    chunkX: number,
-    chunkY: number,
-    index: number,
-    width: number,
-    height: number,
-    seed: string,
-    noise3D: (x: number, y: number, z: number) => number
-  ): ResourceNode {
-    const rng = alea(`${seed}_${this.getResourceType()}_${index}`);
-
-    // Position within chunk - ensure edge padding
-    const padding = 15; // Larger padding for water sources
-    const posX = padding + rng() * (width - padding * 2);
-    const posY = padding + rng() * (height - padding * 2);
-
-    // Use noise for height and other properties
-    const noiseVal =
-      noise3D(chunkX + posX / width, chunkY + posY / height, index * 0.1) * 0.5 + 0.5;
-
-    // Water sources are closer to the ground
-    const posZ = -2 + noiseVal * 4; // Water sources are typically in depressions
-
-    // Determine quantity (water is never loose)
-    const quantity = 100 + Math.floor(rng() * 400); // 100-500 units of water
-
-    // Create node ID
-    const nodeId = `${this.getResourceType()}_${chunkX}_${chunkY}_${index}`;
-
-    // Create and return the resource node
-    return {
-      nodeId,
-      type: this.getResourceType(),
-      quantity,
-      x: posX,
-      y: posY,
-      z: posZ,
-      mined: false,
-      loose: false, // Water is never loose
-    };
-  }
-
-  /**
-   * Apply water effects to surrounding terrain vertices
-   */
-  applyResourceEffects(
-    defaultVertexData: VertexProperties,
-    node: ResourceNode,
-    width: number,
-    height: number
-  ): void {
-    // Water sources increase moisture in surrounding terrain
-    const radius = 10; // Affect terrain within 10 units
-    const intensity = node.quantity / 500; // More water = stronger effect
-
-    // Update vertex properties within radius
-    for (
-      let x = Math.max(0, Math.floor(node.x - radius));
-      x < Math.min(width, Math.ceil(node.x + radius));
-      x++
-    ) {
-      for (
-        let y = Math.max(0, Math.floor(node.y - radius));
-        y < Math.min(height, Math.ceil(node.y + radius));
-        y++
-      ) {
-        const distance = Math.sqrt(Math.pow(x - node.x, 2) + Math.pow(y - node.y, 2));
-        if (distance <= radius) {
-          const factor = (1 - distance / radius) * intensity;
-          defaultVertexData.moisture = Math.min(1, defaultVertexData.moisture + factor * 0.3);
-        }
-      }
-    }
-  }
-
   async spawn(node: ResourceNode, position: Vector3): Promise<Mesh | null> {
     try {
       // Scale the frosted ice-vent mound subtly with available water quantity
-      const moundSize = 0.75 + Math.min(1, node.quantity / 500) * 0.55;
+      const moundSize = surfaceResourceSize(node);
       const mesh = createProceduralIceVentMesh(`resource_${node.nodeId}`, this.scene, {
         size: moundSize,
         seed: node.nodeId,
@@ -252,7 +162,7 @@ export class WaterSpawner extends Spawner {
     if ((await this.inventoryStore.addItem(playerId, water.serialize())) !== waterAmount)
       return false;
     report?.([{ itemId: water.id, delta: waterAmount }]);
-    useColonyStore().earn(1);
+    gainExperience({ source: 'terrain.water', amount: 1 });
 
     return true;
   }

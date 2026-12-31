@@ -125,10 +125,17 @@ test -z "$(git status --porcelain)"
 # second incoming path first collides with an untracked file.
 name='screen reminder.txt'
 seq 12 > "$tmp/agent/$name"
+seq 12 > "$tmp/agent/included"
 submit "$tmp/agent"
 claim
 advance_main
 sed -i '1s/^/mine /' "$name"
+# The second file is already byte-for-byte identical to the incoming version.
+echo identical >> feature
+echo identical >> "$tmp/agent/feature"
+# Another agent included the local change and also edited a different line.
+sed -i '1s/^/both /' included "$tmp/agent/included"
+sed -i '12s/^/agent /' "$tmp/agent/included"
 echo unrelated >> README.md
 sed -i '12s/^/shared /' "$tmp/agent/$name"
 echo release > "$tmp/agent/new file"
@@ -138,6 +145,10 @@ claim
 if advance_main; then exit 1; fi
 test "$(main_head)" = "$base"
 test "$(cat 'new file')" = private
+cmp feature "$tmp/agent/feature"
+test "$(git show main:feature)" = one
+test "$(head -1 included)" = 'both 1'
+test "$(tail -1 included)" = 12
 test "$(head -1 "$name")" = 'mine 1'
 test "$(tail -1 "$name")" = 12
 mv 'new file' "$tmp/untracked"
@@ -148,9 +159,21 @@ git restore --staged README.md
 advance_main
 test "$(head -1 "$name")" = 'mine 1'
 test "$(tail -1 "$name")" = 'shared 12'
+cmp included "$tmp/agent/included"
+git diff --quiet -- included
 test "$(git show "main:$name" | head -1)" = 1
 test "$(tail -1 README.md)" = unrelated
 test "$(cat 'new file')" = release
+cmp feature "$tmp/agent/feature"
+git diff --quiet -- feature
+# If every overlap was included, no post-merge patch is needed.
+echo same >> feature
+echo same >> "$tmp/agent/feature"
+submit "$tmp/agent"
+claim
+advance_main
+cmp feature "$tmp/agent/feature"
+git diff --quiet -- feature
 git diff --cached --quiet
 test -z "$(find "$home/recovery" -mindepth 1 -print -quit)"
 echo 'Verified unstaged restoration, unrelated edits, staged work and untracked collisions.'
@@ -172,3 +195,46 @@ test "$(main_head)" = "$base"
 test -z "$(git ls-files --unmerged)"
 test -z "$(find "$home/pending" -type f -print -quit)"
 echo 'Independent submissions, fast-forward, merge, overlap and conflict protection passed.'
+# Other agents can keep the queue busy for longer than an individual release's
+# wait limit. Verify the already integrated second worktree independently.
+(
+  export response="$tmp/https-build-info.json"
+  systemctl() { echo activating; }
+  curl() { cat "$response"; }
+  export -f systemctl curl
+  status() { (cd "$1" && bash "$tools/status.sh"); }
+  touch "$home/pending/other-job"
+  printf '{"dirty":false,"revision":"%s"}\n' "$(main_head)" > "$response"
+  cp "$response" "$home/current/build-info.json"
+  status "$tmp/second"
+  # The conflicting branch did not merge. A matching live main is insufficient.
+  if status "$tmp/agent"; then exit 1; fi
+  printf '{"dirty":true,"revision":"%s"}\n' "$(main_head)" > "$response"
+  if status "$tmp/second"; then exit 1; fi
+  cp "$home/current/build-info.json" "$response"
+  printf '\n' >> "$response"
+  if status "$tmp/second"; then exit 1; fi
+  cp "$home/current/build-info.json" "$response"
+  echo changed > index.html
+  git add index.html
+  git commit -qm 'Pending game update'
+  if status "$tmp/second"; then exit 1; fi
+  # Advance the clock past the original deadline while this tip is queued.
+  # Another release advances main, then this one reaches HTTPS on the next tick.
+  git -C "$tmp/second" rev-parse HEAD > "$home/pending/other-job"
+  export fixture_repo="$repo" fixture_home="$home"
+  sleep() {
+    if [[ -z ${advanced:-} ]]; then
+      advanced=1
+      git -C "$fixture_repo" commit --allow-empty -qm 'Other release'
+      SECONDS=1510
+    else
+      printf '{"dirty":false,"revision":"%s"}\n' "$(git rev-parse main)" > "$response"
+      cp "$response" "$fixture_home/current/build-info.json"
+      SECONDS=3200
+    fi
+  }
+  export -f sleep
+  (cd "$tmp/second" && bash "$tools/status.sh" --wait)
+)
+echo 'Verified worktree status during another release and rejection of missing or stale builds.'

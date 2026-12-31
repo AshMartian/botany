@@ -60,9 +60,12 @@
 import {mapImageRect,mapTileInView,mapTilesOverlap,mapTilePriority} from '@/models/navigation/MapViewTiles';
 import { usePerformanceStore } from '@/stores/performanceStore';
 import performanceService from '@/services/PerformanceService';
-import { computed, ref, watch, onMounted, onBeforeUnmount } from 'vue';
+import { computed, toRaw, ref, watch, onMounted, onBeforeUnmount } from 'vue';
+import { useProductionStore } from '@/stores/productionStore';
+import { period, stride } from '@/models/biology/ForestGrid';
+import { paintForestTile } from '@/models/navigation/ForestAtlas';
 import { clampPoint, type MapPoint, wrap } from '@/models/navigation/AtlasCoordinates';
-import { getLiveMapTileAdapter, type LiveMapTile } from '@/models/navigation/LiveMapTileAdapter';
+import { getLiveMapTileAdapter, LiveMapCapacityError, type LiveMapTile } from '@/models/navigation/LiveMapTileAdapter';
 import WorldManager from '@/models/terrain/WorldManager';
 import { retainedSurfacePixels, surfaceRetentionEvictions, surfaceViewportCovered } from '@/models/navigation/SurfaceTileRetention';
 import {
@@ -177,6 +180,7 @@ interface LoadedTile {
   controller?: AbortController;
   loading?: Promise<void>;
   attempted?: boolean;
+  retryOnCapacity?: boolean;
   stale?: boolean;
   error?: string;
   requestedPixels?: number;
@@ -187,6 +191,9 @@ let renderedTiles: {key:string;revision:number;bounds:{x:number;z:number;width:n
 let renderedView: {center:MapPoint;span:number;at:number}|null=null;
 let visibleTileKeys = new Set<string>();
 const MAX_CACHE_TILES = 16;
+const production = useProductionStore();
+const vegetation = new Map<string, { data: string; image: HTMLCanvasElement }>();
+watch(() => Math.floor((production.data.biology?.forest?.time ?? -1) / period), draw);
 const maxPixels =
   usePerformanceStore().quality === 'low' ||
   window.matchMedia?.('(pointer: coarse)')?.matches ||
@@ -211,12 +218,31 @@ const tileBounds = (tile: LoadedTile) => {const size=128*2**tile.lod;return {x:t
 const viewAspect = () => (canvas.value?.height ?? 1)/Math.max(1,canvas.value?.width ?? 1);
 const inView = (tile:LoadedTile) => mapTileInView(tileBounds(tile),center.value,span.value,viewAspect(),latitudeScale.value);
 let dirtyRefreshFrame = 0;
+let capacityVersion = 0;
+function refreshVisibleTiles(): void {
+  if (!props.active) return;
+  tileKey = '';
+  if (!dirtyRefreshFrame) dirtyRefreshFrame = requestAnimationFrame(() => {
+    dirtyRefreshFrame = 0;
+    void loadStage();
+  });
+}
+const unsubscribeCapacity = adapter.onCapacityAvailable?.(() => {
+  capacityVersion++;
+  if ([...visibleTileKeys].some(id => {
+    const tile = tiles.get(id);
+    return tile?.retryOnCapacity && !tile.loading;
+  })) refreshVisibleTiles();
+});
 const unsubscribeTiles = adapter.subscribe((change) => {
-  if (change.chart !== 'raster') return;
+  // Cap rectangles use native chart coordinates. The adapter conservatively
+  // invalidates all geographic requests for these changes; mirror that contract
+  // so internally superseded work cannot latch as a permanent consumer failure.
+  const geographicChange = change.chart === 'raster';
   const halo={x:change.rect.x-2,z:change.rect.z-2,width:change.rect.width+4,height:change.rect.height+4};
   let visibleChanged=false;
   for (const tile of tiles.values()) {
-    if (!mapTilesOverlap(tileBounds(tile),halo)) continue;
+    if (geographicChange && !mapTilesOverlap(tileBounds(tile),halo)) continue;
     tile.attempted=false;tile.stale=true;tile.invalidated=true;tile.controller?.abort();
     if (visibleTileKeys.has(`${tile.lod}:${tile.x}_${tile.z}`)) visibleChanged=true;
   }
@@ -311,8 +337,14 @@ function drawMeasured(): void {
     });
   const coarse = overview.getDiagnostics();
   overviewState.value = coarse.error ? 'stale-error' : coarse.stale ? 'loading' : 'current';
-  if (coarse.error && detailSpan.value > 768)
-    status.value = 'Surface retained · update incomplete';
+  if (detailSpan.value > 768) {
+    // The globe owns the overview while it is the backdrop. An unused 2D
+    // overview must not label that healthy image as failed, or leave old copy
+    // latched after its own asynchronous refresh has recovered.
+    status.value = !props.globeAvailable && coarse.error
+      ? 'Surface retained · update incomplete'
+      : 'Surface ready · zoom closer for detail';
+  }
   const detailOpacity = Math.max(0, Math.min(1, (768 - detailSpan.value) / 512));
   let imageryBounds: { left: number; top: number; right: number; bottom: number } | null = null;
   ctx.globalAlpha = detailOpacity;
@@ -351,6 +383,35 @@ function drawMeasured(): void {
     ctx.globalAlpha = opacity * Math.max(0, fade);
     ctx.drawImage(tile.image, imageRect.left, imageRect.top, imageRect.width, imageRect.height);
     record(tile.image,'current',ctx.globalAlpha);
+    const bio = toRaw(production.data.biology);
+    if (bio?.forest) {
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(left, top, sizeX, size);
+      ctx.clip();
+      for (const [key, data] of Object.entries(bio.forest.chunks)) {
+        const [x, z] = key.split('_').map(Number);
+        const forestLeft = x * 128, forestTop = z * 128;
+        if (forestLeft + 128 <= tile.x * tileSize || forestLeft >= (tile.x + 1) * tileSize ||
+            forestTop + 128 <= tile.z * tileSize || forestTop >= (tile.z + 1) * tileSize) continue;
+        let cached = vegetation.get(key);
+        if (!cached || cached.data !== data) {
+          const image = document.createElement('canvas');
+          image.width = image.height = stride;
+          const context = image.getContext('2d');
+          if (!context) continue;
+          const pixels = context.createImageData(stride, stride);
+          paintForestTile(bio, data, pixels.data);
+          context.putImageData(pixels, 0, 0);
+          cached = { data, image };
+          vegetation.set(key, cached);
+        }
+        const forestPoint = screen({ x: forestLeft, z: forestTop }, width, height);
+        const forestSize = 128 / span.value * width;
+        ctx.drawImage(cached.image, forestPoint.x, forestPoint.y, forestSize * latitudeScale.value, forestSize);
+      }
+      ctx.restore();
+    }
     if (fade < 1) fading = true;
     else tile.previousImage = undefined;
   }
@@ -564,7 +625,9 @@ function loadTile(tile: LoadedTile): Promise<void> {
     !tile.controller?.signal.aborted
   )
     return Promise.resolve();
+  const requestCapacityVersion = capacityVersion;
   const controller = new AbortController();
+  tile.retryOnCapacity = false;
   tile.controller = controller;
   tile.requestedPixels = requestedPixels;
   tile.stale = !!tile.invalidated || !tile.data;
@@ -611,8 +674,14 @@ function loadTile(tile: LoadedTile): Promise<void> {
     })
     .catch((error) => {
       if (!controller.signal.aborted && tile.controller === controller) {
-        tile.error = error instanceof Error ? error.message : 'Tile refresh incomplete';
-        tile.stale = true;
+        if (error instanceof LiveMapCapacityError) {
+          // Backpressure is temporary. Keep usable imagery and wait for an
+          // actual freed queue slot rather than polling or latching a failure.
+          tile.retryOnCapacity = true;
+        } else {
+          tile.error = error instanceof Error ? error.message : 'Tile refresh incomplete';
+          tile.stale = true;
+        }
         updateDiagnostics();
         draw();
       }
@@ -620,7 +689,10 @@ function loadTile(tile: LoadedTile): Promise<void> {
     .finally(() => {
       if (tile.controller === controller) {
         tile.loading = undefined;
-        tile.attempted = !controller.signal.aborted;
+        tile.attempted = !controller.signal.aborted && !tile.retryOnCapacity;
+        // A capacity event can arrive between rejection and this promise's
+        // finalizer. Do not lose that wakeup while tile.loading was still set.
+        if (tile.retryOnCapacity && capacityVersion !== requestCapacityVersion && visibleTileKeys.has(`${tile.lod}:${tile.x}_${tile.z}`)) refreshVisibleTiles();
         if (accepted && !controller.signal.aborted && props.active && tile.data && tile.data.width < refinementPixels && visibleTileKeys.has(`${tile.lod}:${tile.x}_${tile.z}`)) {
           tile.attempted = false; tileKey = ''; void loadStage();
         }
@@ -686,9 +758,15 @@ function loadStage(): Promise<void> {
     const id=`${lod}:${entry.x}_${entry.z}`;
     visible.add(id);
     const tile=tiles.get(id)??entry;
-    tiles.delete(id);tiles.set(id,tile);jobs.push(loadTile(tile));
+    tiles.delete(id);tiles.set(id,tile);
   }
+  // source.sync can invalidate synchronously inside the first request. Publish
+  // the complete target set first so even newly entered tiles get refreshed.
   visibleTileKeys = visible;
+  for (const id of visible) {
+    const tile = tiles.get(id);
+    if (tile) jobs.push(loadTile(tile));
+  }
   // Existing coarser imagery stays in the cache and remains visible during refinement.
   const evict = surfaceRetentionEvictions([...tiles].map(([id,tile])=>({id,inView:inView(tile),required:visible.has(id),density:(tile.data?.width ?? tile.requestedPixels ?? 0)/(128*2**tile.lod)})),MAX_CACHE_TILES);
   for (const id of evict) {const tile=tiles.get(id);if(tile) discardTile(tile);tiles.delete(id);}
@@ -966,6 +1044,10 @@ onMounted(() => {
       pixelCap: maxPixels,
       firstPaintAt,
       tileCount: tiles.size,
+      tileRequests: [...tiles].map(([id, tile]) => ({
+        id, pixels: tile.requestedPixels, loading: !!tile.loading,
+        retryOnCapacity: !!tile.retryOnCapacity, error: tile.error ?? '',
+      })),
       renderedTiles: renderedTiles.map(tile=>({...tile,bounds:{...tile.bounds}})),
       renderedView: renderedView && {...renderedView,center:{...renderedView.center}},
       visibleTileCount: visibleTileKeys.size,
@@ -1025,6 +1107,7 @@ onMounted(() => {
 });
 onBeforeUnmount(() => {
   unsubscribeTiles();
+  unsubscribeCapacity?.();
   if (dirtyRefreshFrame) cancelAnimationFrame(dirtyRefreshFrame);
   dirtyRefreshFrame=0;
   refinement.cancel();

@@ -102,45 +102,19 @@ export function computeSubtleSurfaceNoise(worldX: number, worldZ: number): numbe
   return (Math.sin(worldX * scale) * Math.cos(worldZ * scale) + 1) / 2;
 }
 
-/**
- * Builds typed-array mesh buffers (positions, indices, uvs) for a terrain chunk,
- * including downward perimeter skirts appended AFTER the main grid vertices so
- * main grid vertex indices `z * resolution + x` (`0 .. resolution*resolution - 1`)
- * remain 100% unchanged for TerrainModificationManager.
- */
-export function buildTerrainMeshBuffers(params: {
+interface TerrainGrid {
   heightmapData: Float32Array;
   chunkX: number;
   chunkY: number;
   chunkSize: number;
   resolution: number;
   heightScale: number;
-  skirtDepth?: number;
-}): TerrainMeshBuffers {
-  const {
-    heightmapData,
-    chunkX,
-    chunkY,
-    chunkSize,
-    resolution,
-    heightScale,
-    skirtDepth = DEFAULT_TERRAIN_SKIRT_DEPTH,
-  } = params;
+}
 
-  const hasSkirt = skirtDepth > 0;
-  const mainVertexCount = resolution * resolution;
-  const skirtVertexCount = hasSkirt ? 4 * resolution : 0;
-  const totalVertexCount = mainVertexCount + skirtVertexCount;
-
-  const mainQuadCount = (resolution - 1) * (resolution - 1);
-  const mainIndexCount = mainQuadCount * 6;
-  const skirtIndexCount = hasSkirt ? 4 * (resolution - 1) * 6 : 0;
-  const totalIndexCount = mainIndexCount + skirtIndexCount;
-
-  const positions = new Float32Array(totalVertexCount * 3);
-  const uvs = new Float32Array(totalVertexCount * 2);
-  const indices = new Uint32Array(totalIndexCount);
-
+function visitTerrainGrid(
+  { heightmapData, chunkX, chunkY, chunkSize, resolution, heightScale }: TerrainGrid,
+  write: (index: number, x: number, y: number, z: number) => void
+) {
   const spacing = chunkSize / (resolution - 1);
 
   for (let z = 0; z < resolution; z++) {
@@ -162,15 +136,51 @@ export function buildTerrainMeshBuffers(params: {
       const worldZ = z === resolution - 1 ? (chunkY + 1) * chunkSize : chunkY * chunkSize + localZ;
       height += computeSubtleSurfaceNoise(worldX, worldZ) * 5;
 
-      const vertexIdx = z * resolution + x;
-      positions[vertexIdx * 3] = localX;
-      positions[vertexIdx * 3 + 1] = height;
-      positions[vertexIdx * 3 + 2] = localZ;
-
-      uvs[vertexIdx * 2] = x / (resolution - 1);
-      uvs[vertexIdx * 2 + 1] = z / (resolution - 1);
+      write(z * resolution + x, localX, height, localZ);
     }
   }
+}
+
+/** Native height-only buffer for unloaded simulation. No skirts, indices or GPU data. */
+export function buildTerrainHeights(params: TerrainGrid): Float32Array {
+  const heights = new Float32Array(params.resolution ** 2);
+  visitTerrainGrid(params, (index, _x, y) => {
+    heights[index] = y;
+  });
+  return heights;
+}
+
+/**
+ * Builds typed-array mesh buffers (positions, indices, uvs) for a terrain chunk,
+ * including downward perimeter skirts appended AFTER the main grid vertices so
+ * main grid vertex indices `z * resolution + x` (`0 .. resolution*resolution - 1`)
+ * remain 100% unchanged for TerrainModificationManager.
+ */
+export function buildTerrainMeshBuffers(
+  params: TerrainGrid & { skirtDepth?: number }
+): TerrainMeshBuffers {
+  const { resolution, skirtDepth = DEFAULT_TERRAIN_SKIRT_DEPTH } = params;
+  const hasSkirt = skirtDepth > 0;
+  const mainVertexCount = resolution * resolution;
+  const skirtVertexCount = hasSkirt ? 4 * resolution : 0;
+  const totalVertexCount = mainVertexCount + skirtVertexCount;
+
+  const mainQuadCount = (resolution - 1) * (resolution - 1);
+  const mainIndexCount = mainQuadCount * 6;
+  const skirtIndexCount = hasSkirt ? 4 * (resolution - 1) * 6 : 0;
+  const totalIndexCount = mainIndexCount + skirtIndexCount;
+
+  const positions = new Float32Array(totalVertexCount * 3);
+  const uvs = new Float32Array(totalVertexCount * 2);
+  const indices = new Uint32Array(totalIndexCount);
+
+  visitTerrainGrid(params, (index, x, y, z) => {
+    positions[index * 3] = x;
+    positions[index * 3 + 1] = y;
+    positions[index * 3 + 2] = z;
+    uvs[index * 2] = (index % resolution) / (resolution - 1);
+    uvs[index * 2 + 1] = Math.floor(index / resolution) / (resolution - 1);
+  });
 
   let indexOffset = 0;
   for (let z = 0; z < resolution - 1; z++) {

@@ -6,6 +6,7 @@ import { render, fireEvent, cleanup } from '@testing-library/vue';
 import { nextTick } from 'vue';
 import BuildingInspector from '@/views/gui/BuildingInspector.vue';
 import WorldStation from '@/views/gui/WorldStation.vue';
+import MachineMenu from '@/views/gui/MachineMenu.vue';
 import { useBuildingInspectorStore } from '@/stores/buildingInspectorStore';
 import { useProductionStore } from '@/stores/productionStore';
 import { useBuildingStore } from '@/stores/buildingStore';
@@ -168,4 +169,165 @@ it('keeps one icon-only configure action beside Close on every tab without size 
   await fireEvent.click(button);
   expect(configure).toHaveBeenCalledOnce();
   expect(ui.getByRole('tab', { name: 'Inventory' })).toHaveAttribute('aria-selected', 'true');
+});
+
+
+it('opens a replacement quarry from both the on-foot host and the shared 3D inspector', async () => {
+  const original = { ...site, id: 'quarry-old', blueprintId: 'excavator_01' };
+  const replacement = { ...original, id: 'quarry-new', replacesQuarryId: original.id };
+  useBuildingStore().placedBuildings = [original, replacement];
+  const machines = useMachineStore();
+  machines.openMachine(original.id, original.blueprintId);
+  const onFoot = render(MachineMenu);
+  await fireEvent.click(onFoot.getByTestId('quarry-next'));
+  await nextTick();
+  expect(machines.activeBuildingId).toBe(replacement.id);
+  expect(machines.activeBlueprintId).toBe(replacement.blueprintId);
+  expect(onFoot.getByTestId('quarry-panel')).toBeVisible();
+  onFoot.unmount();
+
+  const world = render(BuildingInspector, { props: { site: original, spatial: true } });
+  await fireEvent.click(world.getByTestId('quarry-next'));
+  expect(world.emitted('console')).toEqual([[replacement.id]]);
+});
+
+it('places a quarry proposal before drive and arm controls in the excavator inspector', () => {
+  const original = { ...site, id: 'priority-old', blueprintId: 'excavator_01' };
+  const replacement = { ...original, id: 'priority-new', replacesQuarryId: original.id };
+  useBuildingStore().placedBuildings = [original, replacement];
+  const view = render(BuildingInspector, { props: { site: original } });
+  const quarry = view.getByTestId('quarry-panel');
+  const drive = view.getByTestId('excavator-drive');
+  expect(quarry.compareDocumentPosition(drive) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(view.getByTestId('quarry-next')).toBeVisible();
+});
+
+it('uses one header task picker and preserves the draft when changing tasks or cancelling', async () => {
+  const ui = render(BuildingInspector, { props: { site } });
+  const session = useBuildingInspectorStore().session(site.id);
+  const production = useProductionStore();
+  const write = vi.spyOn(production, 'configureProcessor');
+  await fireEvent.update(ui.getByRole('spinbutton', { name: 'Batches' }), '7');
+  const picker = ui.getByRole('combobox', { name: 'Building task' });
+  expect(picker.closest('.inspector-heading')).toBeTruthy();
+  expect(ui.queryByRole('navigation', { name: 'Replicator tasks' })).toBeNull();
+  await fireEvent.click(picker);
+  await fireEvent.keyDown(picker, { key: 'Escape' });
+  expect(session.operation).toBe('orders');
+  await fireEvent.click(picker);
+  await fireEvent.click(ui.getByRole('option', { name: 'Craft' }));
+  expect(session.operation).toBe('craft');
+  await fireEvent.click(picker);
+  await fireEvent.click(ui.getByRole('option', { name: 'Orders' }));
+  expect(ui.getByRole('spinbutton', { name: 'Batches' })).toHaveValue(7);
+  await fireEvent.click(picker);
+  await fireEvent.click(ui.getByRole('option', { name: 'Orders' }));
+  expect(session.order.batches).toBe(7);
+  expect(write).not.toHaveBeenCalled();
+});
+
+it('keeps spatial site actions under Manage and retains the production draft', async () => {
+  const ui = render(BuildingInspector, {
+    props: { site },
+    slots: { siteActions: '<button>Move</button>' },
+  });
+  const writes = vi.spyOn(useProductionStore(), 'configureProcessor');
+  await fireEvent.update(ui.getByRole('spinbutton', { name: 'Batches' }), '7');
+  expect(ui.queryByRole('button', { name: 'Move' })).toBeNull();
+  await fireEvent.click(ui.getByRole('tab', { name: 'Manage' }));
+  expect(ui.getByRole('button', { name: 'Move' })).toBeVisible();
+  await fireEvent.click(ui.getByRole('tab', { name: 'Operate' }));
+  expect(ui.getByRole('spinbutton', { name: 'Batches' })).toHaveValue(7);
+  expect(writes).not.toHaveBeenCalled();
+});
+
+it('reuses the task picker for restocking without writing or losing an order draft', async () => {
+  const ui = render(BuildingInspector, { props: { site } });
+  const session = useBuildingInspectorStore().session(site.id);
+  const production = useProductionStore();
+  const before = JSON.stringify(production.data);
+  await fireEvent.update(ui.getByRole('spinbutton', { name: 'Batches' }), '7');
+  await fireEvent.click(ui.getByRole('combobox', { name: 'Building task' }));
+  await fireEvent.click(ui.getByRole('option', { name: 'Restock' }));
+  expect(session.stockMode).toBe(true);
+  expect(ui.getByTestId('storage-goal')).toHaveTextContent('Build a Storage Zone');
+  expect(ui.queryByRole('button', { name: 'Batch orders' })).toBeNull();
+  await fireEvent.click(ui.getByRole('tab', { name: 'Inventory' }));
+  await fireEvent.click(ui.getByRole('tab', { name: 'Operate' }));
+  const task = ui.getByRole('combobox', { name: 'Building task' });
+  expect(task).toHaveAttribute('data-value', 'stock');
+  await fireEvent.click(task);
+  await fireEvent.keyDown(task, { key: 'Escape' });
+  expect(session.stockMode).toBe(true);
+  await fireEvent.click(task);
+  await fireEvent.click(ui.getByRole('option', { name: 'Restock' }));
+  expect(session.stockMode).toBe(true);
+  await fireEvent.click(task);
+  await fireEvent.click(ui.getByRole('option', { name: 'Orders' }));
+  expect(ui.getByRole('spinbutton', { name: 'Batches' })).toHaveValue(7);
+  expect(JSON.stringify(production.data)).toBe(before);
+});
+
+it.each(['keyboard', 'queue', 'request'])(
+  'returns from Restock through explicit %s Orders entry without a write',
+  async (entry) => {
+    const production = useProductionStore();
+    production.data.units[site.id] = {
+      stock: {},
+      batches: 0,
+      progress: 0,
+      status: 'Select recipe and batches',
+    };
+    const ui = render(BuildingInspector, { props: { site } });
+    const session = useBuildingInspectorStore().session(site.id);
+    const before = JSON.stringify(production.data);
+    const writes = vi.spyOn(production, 'transact');
+    await fireEvent.update(ui.getByRole('spinbutton', { name: 'Batches' }), '7');
+    await fireEvent.click(ui.getByRole('combobox', { name: 'Building task' }));
+    await fireEvent.click(ui.getByRole('option', { name: 'Restock' }));
+    expect(session.stockMode).toBe(true);
+    expect(ui.queryByText('Select recipe and batches')).toBeNull();
+    if (entry === 'keyboard') {
+      await fireEvent.keyDown(ui.getByRole('combobox', { name: 'Building task' }), {
+        key: 'e',
+        code: 'KeyE',
+      });
+      expect(session.stockMode).toBe(true);
+      await fireEvent.keyDown(window, { key: 'e', code: 'KeyE' });
+    } else if (entry === 'queue') {
+      await fireEvent.click(ui.getByRole('combobox', { name: 'Building task' }));
+      await fireEvent.click(ui.getByRole('option', { name: 'Queue' }));
+      await fireEvent.click(ui.getByRole('button', { name: 'Choose a recipe' }));
+    } else {
+      requestMachineSection(site.id, 'production-panel');
+      await nextTick();
+      await nextTick();
+    }
+    expect(session.stockMode).toBe(false);
+    expect(ui.getByRole('spinbutton', { name: 'Batches' })).toHaveValue(7);
+    expect(JSON.stringify(production.data)).toBe(before);
+    expect(writes).not.toHaveBeenCalled();
+  }
+);
+
+it('opens Orders only after explicitly accepting a suggested one-batch draft from Restock', async () => {
+  const production = useProductionStore();
+  const ui = render(BuildingInspector, { props: { site } });
+  const session = useBuildingInspectorStore().session(site.id);
+  session.order.recipe = 'craft_silicon_wafer';
+  const before = JSON.stringify(production.data);
+  const writes = vi.spyOn(production, 'transact');
+  await fireEvent.update(ui.getByRole('spinbutton', { name: 'Batches' }), '7');
+  await fireEvent.click(ui.getByRole('combobox', { name: 'Building task' }));
+  await fireEvent.click(ui.getByRole('option', { name: 'Restock' }));
+  session.suggestedOrder = 'craft_wire';
+  await nextTick();
+  expect(session.order.batches).toBe(7);
+  expect(session.stockMode).toBe(true);
+  await fireEvent.click(ui.getByRole('button', { name: /Draft 1/ }));
+  expect(session.stockMode).toBe(false);
+  expect(ui.getByRole('spinbutton', { name: 'Batches' })).toHaveValue(1);
+  expect(session.order.recipe).toBe('craft_wire');
+  expect(JSON.stringify(production.data)).toBe(before);
+  expect(writes).not.toHaveBeenCalled();
 });

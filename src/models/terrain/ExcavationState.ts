@@ -1,6 +1,8 @@
+import { validGeologyRegistration, type GeologyRegistration } from './GeologyRegistration';
 import type { VolumeBrush, VolumePatch } from './VolumeTypes';
 
 export interface SavedVolumePatch extends VolumePatch {
+  registration?: GeologyRegistration;
   chunkX: number;
   chunkZ: number;
   gridX: number;
@@ -101,6 +103,8 @@ export function isSavedVolumePatch(value: unknown): value is SavedVolumePatch {
     !finite(value.width, 0.001, 256) ||
     !finite(value.depth, 0.001, 256)
   )
+    return false;
+  if (value.registration !== undefined && !validGeologyRegistration(value.registration))
     return false;
   if (value.frame !== undefined && !['raster', 'north', 'south'].includes(String(value.frame)))
     return false;

@@ -98,7 +98,8 @@ beforeEach(async () => {
   oldScene = globalThis.scene;
   oldManager = window.terrainManager;
   oldOrigin = WorldManager.getGlobalPlayerPosition();
-  WorldManager.setGlobalPlayerPosition(Vector3.Zero());
+  // Existing scanner fixtures explicitly exercise raster metric coordinates.
+  WorldManager.setGlobalPlayerPosition(Vector3.Zero(), 'raster');
   player = `ore-store-${++serial}`;
   usePlayerStore().setPlayerId(player);
   await useInventoryStore().initializeInventory(player);
@@ -131,7 +132,7 @@ afterEach(() => {
 describe('ore survey and assignment store transactions', () => {
   it('surveys from a real Babylon Vector3 without granting inventory, machine stock or XP', async () => {
     expect(foot.position).toBeInstanceOf(Vector3);
-    const earn = vi.spyOn(useColonyStore(), 'earn');
+    const xpBefore = useColonyStore().data.xp;
     const deposit = await surveyed();
     expect(deposit).toBeDefined();
     expect(sample).toHaveBeenCalled();
@@ -145,7 +146,7 @@ describe('ore survey and assignment store transactions', () => {
     expect(useProductionStore().data.units).toEqual({});
     expect(useProductionStore().data.ore!.loose).toEqual({});
     expect(useProductionStore().data.ore!.delivered).toEqual({ iron_ore: 0, silica_ore: 0 });
-    expect(earn).not.toHaveBeenCalled();
+    expect(useColonyStore().data.xp).toBe(xpBefore);
     expect((await persisted()).ore).toEqual(plain(useProductionStore().data.ore));
     log('vector-survey-no-grants');
   });
@@ -241,7 +242,7 @@ describe('ore survey and assignment store transactions', () => {
           : failure === 'exhausted'
             ? /exhausted/
             : failure === 'different-chart'
-              ? /terrain region/
+              ? /6–24/
               : /6–24/
       );
       expect(store.data).toEqual(before);

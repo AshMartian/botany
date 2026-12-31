@@ -108,3 +108,23 @@ export function oreWorkStrokes(source: VolumePoint, deposit: OreDeposit): OreWor
   }
   return strokes;
 }
+/** Chart-specific access scans retain their old progress; geometry/ore are never reset.
+ * A newly visited representation starts by scanning old air, which earns no credit.
+ */
+export function selectOreWorkCursor(
+  unit: {
+    oreCursor?: number;
+    oreCursorFrame?: OreDeposit['frame'];
+    oreCursors?: Partial<Record<'raster' | 'north' | 'south', number>>;
+  },
+  deposit: Pick<OreDeposit, 'frame'>,
+  frame: 'raster' | 'north' | 'south'
+): void {
+  const previous = unit.oreCursorFrame ?? deposit.frame ?? 'raster';
+  if (previous !== frame) {
+    const cursors = (unit.oreCursors ??= {});
+    cursors[previous] = unit.oreCursor ?? 0;
+    unit.oreCursor = cursors[frame] ?? 0;
+  }
+  unit.oreCursorFrame = frame;
+}

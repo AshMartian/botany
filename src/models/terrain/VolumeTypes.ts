@@ -64,3 +64,11 @@ export interface VolumeCutPreview extends VolumeMeshData {
   removedVolume: number;
   updatedPatch: VolumePatch;
 }
+
+/** A rigid presentation of canonical saved air in another terrain chart. */
+export interface VolumeVoid {
+  patch: VolumePatch;
+  origin: VolumePoint;
+  angle: number;
+  targetHeights?: number[];
+}

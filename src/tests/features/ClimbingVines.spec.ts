@@ -171,7 +171,16 @@ it('shares one repeatable relief texture, respects quality and leaves unrelated 
   const bytes = plantReliefPixels();
   const again = plantReliefPixels();
   expect(bytes.every((b, i) => b === again[i])).toBe(true);
-  expect(bytes.slice(bytes.length / 2).every((b) => b === 128)).toBe(true);
+  // Untagged tissue always samples the lower right quadrant. The two
+  // new strips to its left must retain their own independent relief.
+  for (let row = 256; row < 512; row++)
+    expect(
+      bytes.subarray(4 * (row * 512 + 256), 4 * ((row + 1) * 512)).every((b) => b === 128)
+    ).toBe(true);
+  for (const row of [312, 446]) {
+    const band = bytes.subarray(4 * 512 * row, 4 * (512 * row + 256));
+    expect(new Set(band.filter((_, i) => i % 4 === 0)).size).toBeGreaterThan(28);
+  }
   for (let i = 0; i < 4; i++)
     expect(
       new Set(bytes.subarray(0, 1024 * 16).filter((_, k) => k % 4 === i)).size

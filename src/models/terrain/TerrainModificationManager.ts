@@ -687,7 +687,8 @@ export default class TerrainModificationManager {
 
     try {
       const rawPositions = mesh.getVerticesData(VertexBuffer.PositionKind);
-      const indices = mesh.getIndices();
+      const indices =
+        (mesh.metadata?.volumeSourceIndices as number[] | undefined) ?? mesh.getIndices();
 
       if (!rawPositions || !rawPositions.length || !indices) {
         this.isProcessing = false;
@@ -744,9 +745,11 @@ export default class TerrainModificationManager {
       // Persist all vertex changes in a single IndexedDB transaction
       if (batchStoreUpdates.length > 0) {
         const base = mesh.metadata?.terrainChunk?.getBaseGrid?.();
-        void terrainStore.updateVerticesBatch(chunkId, batchStoreUpdates, base).catch((error) => {
-          console.error(`Failed to persist terrain vertex updates for chunk ${chunkId}:`, error);
-        });
+        void terrainStore
+          .updateVerticesBatch(WorldManager.persistenceKey(chunkId), batchStoreUpdates, base)
+          .catch((error) => {
+            console.error(`Failed to persist terrain vertex updates for chunk ${chunkId}:`, error);
+          });
       }
 
       const chunk: TerrainChunk | undefined = mesh.metadata?.terrainChunk;

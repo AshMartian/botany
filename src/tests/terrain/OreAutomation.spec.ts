@@ -149,7 +149,8 @@ describe('real ore automation and physical delivery', () => {
     setActivePinia(createPinia());
     oldManager = window.terrainManager;
     oldOrigin = WorldManager.getGlobalPlayerPosition();
-    WorldManager.setGlobalPlayerPosition(Vector3.Zero());
+    // Engineering mesh fixtures below use legacy raster metric addresses.
+    WorldManager.setGlobalPlayerPosition(Vector3.Zero(), 'raster');
     engine = new NullEngine();
     scene = new Scene(engine);
     chunks = new Map();
@@ -233,7 +234,7 @@ describe('real ore automation and physical delivery', () => {
     state = restoreProduction(JSON.parse(JSON.stringify(state)));
     const saved = state.units[site.id];
     expect(saved.drill?.item).toBe(deposit.itemId);
-    WorldManager.setGlobalPlayerPosition(new Vector3(120, 0, 40));
+    WorldManager.setGlobalPlayerPosition(new Vector3(120, 0, 40), 'raster');
     const shifted = drillPose(site, deposit, saved)!;
     expect(shifted.mouth.x).toBeCloseTo(first.mouth.x - 120);
     mobileTick();

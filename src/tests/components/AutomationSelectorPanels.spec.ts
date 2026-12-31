@@ -1,8 +1,9 @@
 import '@/stores/terrainStore';
-import { beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { createPinia, setActivePinia } from 'pinia';
 import { fireEvent, render } from '@testing-library/vue';
 import { nextTick } from 'vue';
+import WorldManager from '@/models/terrain/WorldManager';
 import FactoryBelts from '@/views/gui/FactoryBelts.vue';
 import TradePanel from '@/views/gui/TradePanel.vue';
 import MachineMenu from '@/views/gui/MachineMenu.vue';
@@ -17,14 +18,16 @@ const site = (id: string, blueprintId: string, x: number) => ({
   id,
   blueprintId,
   position: { x, y: 0, z: 0 },
-  globalPosition: { x, y: 0, z: 0 },
+  globalPosition: { x: 9216 + x, y: 0, z: 4608 },
   rotation: { x: 0, y: 0, z: 0, w: 1 },
   placedByPlayerId: 'selector-ui',
 });
 beforeEach(() => {
   localStorage.clear();
   setActivePinia(createPinia());
+  vi.spyOn(WorldManager, 'getSpatialOrigin').mockReturnValue({ x: 9216, z: 4608, chart: 'raster' });
 });
+afterEach(() => vi.restoreAllMocks());
 async function choose(view: ReturnType<typeof render>, label: string, value: string | number) {
   await fireEvent.click(
     view.getByRole('combobox', {

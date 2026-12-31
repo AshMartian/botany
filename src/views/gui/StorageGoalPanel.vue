@@ -17,6 +17,7 @@ import IconSelect from './IconSelect.vue';
 import QuantityControl from './QuantityControl.vue';
 import ResourceItemIcon from './ResourceItemIcon.vue';
 import WorldBuildIcon from './WorldBuildIcon.vue';
+import { revealInspectorSection } from './revealInspectorSection';
 
 const props = defineProps<{
   owner: string;
@@ -96,7 +97,7 @@ function discard() {
 // the new controls once, without pulling the view back on production ticks.
 const card = ref<HTMLElement>();
 function reveal() {
-  card.value?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
+  revealInspectorSection(card.value);
 }
 onMounted(reveal);
 watch(editing, reveal, { flush: 'post' });

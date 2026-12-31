@@ -1,3 +1,4 @@
+import { chooseWorldTool } from './helpers/construction';
 import { test, expect } from '@playwright/test';
 
 test.use({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 844 } });
@@ -106,7 +107,7 @@ test('phone touch movement, atlas pinch zoom, flood preview and landscape contro
   await market.getByTestId('preview-blueprint').tap();
   await expect(market).toBeHidden();
   await expect(selection).toHaveAttribute('data-blueprint-id', 'replicator_01');
-  await page.getByTestId('craft-guide').tap();
+  await chooseWorldTool(page, 'Craft', true);
   await page.getByTestId('tab-build').tap();
   await expect(page.getByRole('button', { name: 'Close build menu' })).toBeInViewport();
   expect(

@@ -98,7 +98,8 @@ for (const screen of [
       await page.evaluate(() => (window as any).scene.activeCamera.position.asArray())
     ).toEqual(cameraBefore);
     await inspector.getByRole('tab', { name: 'Operate', exact: true }).click();
-    await inspector.getByRole('button', { name: 'Craft', exact: true }).click();
+    await inspector.getByRole('combobox', { name: 'Building task', exact: true }).click();
+    await page.getByRole('option', { name: 'Craft', exact: true }).click();
     await inspector.getByRole('button', { name: 'Craft Wire details', exact: true }).click();
     const recipeDetails = page.getByRole('dialog', { name: 'Craft Wire', exact: true });
     await expect(recipeDetails).toBeVisible();
@@ -271,7 +272,8 @@ test.describe('native touch audit', () => {
       return id;
     });
     let inspector = page.getByTestId('building-inspector');
-    await inspector.getByRole('button', { name: 'Craft', exact: true }).tap();
+    await inspector.getByRole('combobox', { name: 'Building task', exact: true }).tap();
+    await page.getByRole('option', { name: 'Craft', exact: true }).tap();
     await inspector.getByRole('button', { name: 'Craft Wire details', exact: true }).tap();
     await inspector.getByTestId('craft-button-craft_wire').tap();
     await expect
@@ -614,11 +616,12 @@ test('rename a paid building and review dismantling without spending or losing t
     await field.blur();
     await expect(inspector.getByRole('heading', { level: 2 })).toHaveText('South ridge');
     await inspector.locator('summary').filter({ hasText: 'Recover and dismantle' }).tap();
-    const quote = inspector.getByTestId('salvage-quote');
+    const quote = inspector.getByTestId('salvage-preview');
     await expect(quote).toContainText(
       'Recover 1 Regolith within 8 m of this site. Lose 2 Regolith.'
     );
-    await inspector.getByRole('button', { name: 'Confirm dismantling' }).scrollIntoViewIfNeeded();
+    await inspector.getByRole('button', { name: 'Dismantle', exact: true }).tap();
+    await inspector.getByRole('button', { name: 'Confirm dismantle', exact: true }).scrollIntoViewIfNeeded();
     await captureUi(page, info, 'paid-recovery.png');
     await page.getByRole('button', { name: 'Done', exact: true }).tap();
     await play();

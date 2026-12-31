@@ -9,7 +9,12 @@ import {
 import { structureUpgrade } from '@/models/building/StructureUpgrades';
 import { requestGamePointer } from '@/models/playerSelf/PointerLook';
 import { runClearance } from '@/models/building/RunPath';
-import { junctionBlueprint, tapPoint } from '@/models/building/UtilityJunction';
+import {
+  junctionBlueprint,
+  tapPoint,
+  overlappingPipes,
+  pipeJunctionQuote,
+} from '@/models/building/UtilityJunction';
 import { freightConflict } from './RoadWorks';
 import { DOME } from '@/models/biology/Biosphere';
 import { domeOverlapIssue } from '@/models/biology/DomeSpacing';
@@ -291,7 +296,7 @@ export default class BuildingPlacementService {
     const player = this.playerPosition();
     const source = BuildRegistry.getById(site.blueprintId);
     const position = site.globalPosition
-      ? localPosition(site.globalPosition, WorldManager.getGlobalPlayerPosition())
+      ? localPosition(site.globalPosition, WorldManager.getSpatialOrigin())
       : site.position;
     const { x, y, z } = position;
     const yaw = rotationYaw(site.rotation);
@@ -678,6 +683,12 @@ export default class BuildingPlacementService {
       // canPlan (settled fill quote) and shoulder clicks recheck synchronously.
       const clear = this.lastWithinPlayerRange && this.validatePosition();
       this.buildingStore.canPlan = clear && this.isEarthworksSettled;
+      // The pipe graph and available materials can change while the ghost stays
+      // still; its splice surcharge must never leave a stale Build action armed.
+      if (this.isEarthworksSettled && this.currentBlueprint.id === 'pipe_joint_01')
+        this.cachedCanAffordEarthworks = this.canAffordCurrentPlacement(
+          this.lastEarthworks.regolithNeeded
+        );
       const funded = this.isEarthworksSettled
         ? this.cachedCanAffordEarthworks
         : this.canAffordCurrentPlacement(0);
@@ -740,7 +751,14 @@ export default class BuildingPlacementService {
 
     let earthworks = { regolithNeeded: 0, regolithYield: 0 };
 
-    if (this.lastHitChunkId) {
+    const pipeFitting =
+      this.currentBlueprint.id === 'pipe_joint_01' &&
+      overlappingPipes(
+        this.lastHitGroundPoint,
+        this.buildingStore.placedBuildings,
+        useProductionStore().data.lines ?? []
+      ).length > 0;
+    if (this.lastHitChunkId && !pipeFitting) {
       const innerRadius = this.currentBlueprint.footprintRadius ?? 2.2;
       const blendRadius = innerRadius + 2.5;
       const modManager = TerrainModificationManager.getInstance();
@@ -791,6 +809,18 @@ export default class BuildingPlacementService {
       return useMaterialStore().canFund(
         moveCost(extraRegolith, useProductionStore().data.worksites?.[moving.id])
       );
+    const sites = this.buildingStore.placedBuildings,
+      lines = useProductionStore().data.lines ?? [];
+    const cuts =
+      this.currentBlueprint.id === 'pipe_joint_01'
+        ? overlappingPipes(this.lastHitGroundPoint, sites, lines)
+        : [];
+    const spliceCost = pipeJunctionQuote(
+      { id: 'preview-fitting', blueprintId: 'pipe_joint_01', position: this.lastHitGroundPoint },
+      sites,
+      lines,
+      cuts
+    ).cost;
     const kitStackId = this.buildingStore.placingFromInventoryStackId;
     if (kitStackId) {
       const inventoryStore = useInventoryStore();
@@ -800,13 +830,15 @@ export default class BuildingPlacementService {
       if (!hasKit) {
         return false;
       }
-      if (extraRegolith > 0) {
-        return useMaterialStore().canFund({ Regolith: extraRegolith });
-      }
-      return true;
+      return useMaterialStore().canFund({
+        ...spliceCost,
+        ...(extraRegolith > 0 ? { Regolith: extraRegolith } : {}),
+      });
     }
 
     const combinedCost = { ...this.currentBlueprint.resourceCost };
+    for (const [name, amount] of Object.entries(spliceCost))
+      combinedCost[name] = (combinedCost[name] ?? 0) + amount;
     if (extraRegolith > 0) {
       combinedCost.Regolith = (combinedCost.Regolith || 0) + extraRegolith;
     }
@@ -883,7 +915,20 @@ export default class BuildingPlacementService {
       // Native flattening cannot rebase the immutable heights behind a CSG sector.
       // Include the blend skirt and shared-vertex guard, even for deep tunnels.
       const earthworksRadius = (bp.footprintRadius ?? 2.2) + 2.5 + WorldManager.chunkSize / 127;
-      if (isExcavatedSector(excavation, global.x, global.z, earthworksRadius, activeOreFrame())) {
+      const fitting =
+        bp.id === 'pipe_joint_01' &&
+        !completing &&
+        probeExclusion === undefined &&
+        !this.buildingStore.worldBuild?.moving &&
+        overlappingPipes(
+          target,
+          this.buildingStore.placedBuildings,
+          useProductionStore().data.lines ?? []
+        ).length > 0;
+      if (
+        !fitting &&
+        isExcavatedSector(excavation, global.x, global.z, earthworksRadius, activeOreFrame())
+      ) {
         if (probeExclusion !== undefined) return this.blocked(EXCAVATION_EARTHWORKS_MESSAGE);
         this.buildingStore.placementError = EXCAVATION_EARTHWORKS_MESSAGE;
         return false;
@@ -909,7 +954,7 @@ export default class BuildingPlacementService {
       const source = this.buildingStore.moveSource();
       if (source) {
         const old = source.globalPosition
-          ? localPosition(source.globalPosition, WorldManager.getGlobalPlayerPosition())
+          ? localPosition(source.globalPosition, WorldManager.getSpatialOrigin())
           : source.position;
         if (
           Math.hypot(old.x - candidateX, old.z - candidateZ) < 0.01 &&
@@ -921,7 +966,7 @@ export default class BuildingPlacementService {
         useProductionStore().data,
         this.buildingStore.placedBuildings,
         moving,
-        WorldManager.getGlobalPlayerPosition(),
+        WorldManager.getSpatialOrigin(),
         target
       );
       if (this.routeConflict) return false;
@@ -933,7 +978,7 @@ export default class BuildingPlacementService {
           ...this.buildingStore.placedBuildings.filter((b) => b.id !== skip),
           ...Object.values(works)
             .filter((site) => site.building.id !== skip)
-            .map((site) => localBuilding(site, WorldManager.getGlobalPlayerPosition())),
+            .map((site) => localBuilding(site, WorldManager.getSpatialOrigin())),
         ]
       : skip
         ? this.buildingStore.placedBuildings.filter((b) => b.id !== skip)
@@ -959,7 +1004,7 @@ export default class BuildingPlacementService {
           ? useProductionStore().data.units[placed.id]?.motion
           : undefined;
       const position = vehicle
-        ? localPosition(vehicle.position, WorldManager.getGlobalPlayerPosition())
+        ? localPosition(vehicle.position, WorldManager.getSpatialOrigin())
         : placed.position;
       const placedRadius = vehicle
         ? ROVER_DRIVE.radius
@@ -1051,11 +1096,25 @@ export default class BuildingPlacementService {
 
     const lines = allLines(useProductionStore().data);
     if (lines?.length && bp.id !== 'hauler_01') {
+      const cuts =
+        bp.id === 'pipe_joint_01' && !completing && probeExclusion === undefined && !moving
+          ? overlappingPipes(target, placedBuildings, useProductionStore().data.lines ?? [])
+          : [];
+      if (cuts.length) {
+        const quote = pipeJunctionQuote(
+          { id: 'preview-fitting', blueprintId: bp.id, position: target },
+          placedBuildings,
+          useProductionStore().data.lines ?? [],
+          cuts
+        );
+        if (quote.issue) return this.blocked(quote.issue);
+      }
       const nodes = new Map(placedBuildings.map((s) => [s.id, s.position]));
       for (const line of lines) {
         const a = nodes.get(line.from),
           b = nodes.get(line.to);
         if (!a || !b) continue;
+        if (cuts.some((cut) => cut.id === line.id)) continue;
         if (
           !completing &&
           probeExclusion === undefined &&
@@ -1078,7 +1137,9 @@ export default class BuildingPlacementService {
             : intersectsRun(path, line.kind, target, candidateRadius)
         ) {
           this.routeConflict =
-            lineTools[line.kind].name + ' in the way · select the line to reroute';
+            cuts.length && line.kind === 'belt'
+              ? 'Conveyor in the way · move the fitting along the pipe'
+              : lineTools[line.kind].name + ' in the way · select the line to reroute';
           return false;
         }
       }
@@ -1165,7 +1226,7 @@ export default class BuildingPlacementService {
   // Both the completion loop and the queue action price the exact saved footprint.
   // Re-price inside the payment transaction so a stale button cannot spend more.
   private siteEarthworks(site: Worksite) {
-    const b = localBuilding(site, WorldManager.getGlobalPlayerPosition());
+    const b = localBuilding(site, WorldManager.getSpatialOrigin());
     const { x, y, z } = b.position;
     const ground = window.terrainManager?.sampleHeightAtEngine(x, z);
     if (!ground || b.foundationId) return;
@@ -1195,7 +1256,7 @@ export default class BuildingPlacementService {
   }
 
   public async finishSite(site: Worksite): Promise<string | GroundChange> {
-    const b = localBuilding(site, WorldManager.getGlobalPlayerPosition());
+    const b = localBuilding(site, WorldManager.getSpatialOrigin());
     const previous = this.buildingStore.placedBuildings.find((p) => p.id === b.id);
     if (previous) {
       await this.buildingStore.saveFinishedSite(previous, undefined, 0);
@@ -1264,6 +1325,13 @@ export default class BuildingPlacementService {
       console.log('Cannot confirm placement: Position invalid or no blueprint.');
       return;
     }
+    // Pipes and excavation can change while the preview is open. Re-evaluate
+    // before saving so the no-earthworks exception never applies to a stale run.
+    if (this.currentBlueprint.id === 'pipe_joint_01') {
+      this.clearEarthworksDebounce();
+      this.evaluateEarthworksNow();
+      if (!this.buildingStore.canPlace) return;
+    }
 
     const movedSq = Vector3.DistanceSquared(
       this.lastHitGroundPoint,
@@ -1293,31 +1361,50 @@ export default class BuildingPlacementService {
       const footprint = this.currentBlueprint.foundationFootprint
         ? { footprint: this.currentBlueprint.foundationFootprint, yaw: this.currentRotationY }
         : undefined;
+      const cuts =
+        this.currentBlueprint.id === 'pipe_joint_01' && !this.buildingStore.worldBuild?.moving
+          ? overlappingPipes(
+              groundPoint,
+              this.buildingStore.placedBuildings,
+              useProductionStore().data.lines ?? []
+            ).map((line) => JSON.parse(JSON.stringify(line)))
+          : [];
       const earthworks = {
         regolithNeeded: this.lastEarthworks.regolithNeeded,
         regolithYield: this.lastEarthworks.regolithYield,
         foundationId: this.foundationId,
-        flattenTerrain: chunkId
-          ? () => {
-              const modManager = TerrainModificationManager.getInstance();
-              modManager.setScene(this.scene);
-              modManager.flattenTerrainAtPoint(
-                chunkId,
-                groundPoint.x,
-                groundPoint.z,
-                groundPoint.y,
-                innerRadius,
-                blendRadius,
-                footprint
-              );
-            }
-          : undefined,
+        ...(cuts.length ? { pipeSplice: cuts } : {}),
+        flattenTerrain:
+          chunkId && !cuts.length
+            ? () => {
+                const modManager = TerrainModificationManager.getInstance();
+                modManager.setScene(this.scene);
+                modManager.flattenTerrainAtPoint(
+                  chunkId,
+                  groundPoint.x,
+                  groundPoint.z,
+                  groundPoint.y,
+                  innerRadius,
+                  blendRadius,
+                  footprint
+                );
+              }
+            : undefined,
       };
-      this.buildingStore.confirmPlacement(
-        this.lastPlacementPosition.clone(),
-        this.lastPlacementRotation.clone(),
-        earthworks
-      );
+      const prior = new Set(this.buildingStore.placedBuildings.map((site) => site.id));
+      void this.buildingStore
+        .confirmPlacement(
+          this.lastPlacementPosition.clone(),
+          this.lastPlacementRotation.clone(),
+          earthworks
+        )
+        .then(async (placed) => {
+          if (!placed || !cuts.length) return;
+          const hub = this.buildingStore.placedBuildings.find(
+            (site) => !prior.has(site.id) && site.blueprintId === 'pipe_joint_01'
+          );
+          if (hub) await this.buildingStore.finishPipeSplice(hub.id);
+        });
     } else {
       console.log('Cannot confirm placement: Position invalid or no blueprint.');
     }

@@ -66,7 +66,9 @@ it('defers heavy initialization beyond both the constructor and the animation-fr
     map.setEntrances([]);
     map.setDestination({ x: 0, z: 0 });
     map.setWaterLevel(0, false);
+    map.setForest({ forest: { chunks: {} } } as any);
   }).not.toThrow();
+  expect(engine.scenes[0].getMeshByName('atlasVegetation')).toBeNull();
   expect(map.projectedPick(0.5, 0.5)).toBeNull();
   frame();
   await Promise.resolve();
@@ -74,6 +76,8 @@ it('defers heavy initialization beyond both the constructor and the animation-fr
   await vi.advanceTimersByTimeAsync(0);
   expect(await map.ready).toBe(true);
   expect(finish).toHaveBeenCalledOnce();
+  map.setForest({ forest: { chunks: {} } } as any);
+  expect(engine.scenes[0].getMeshByName('atlasVegetation')).not.toBeNull();
   map.dispose();
 });
 it.each(['before-frame', 'after-frame'] as const)(

@@ -1,10 +1,34 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page, type TestInfo } from '@playwright/test';
+import { writeFile } from 'node:fs/promises';
 import { setupScenario, getBenchmarkState } from '../../scripts/bench/scenarios.mjs';
 import {
   fixtureAssets,
   installBenchmarkNetwork,
   rendererInfo,
 } from '../../scripts/bench/browser.mjs';
+
+async function captureSettledSurface(page: Page, info: TestInfo, name: string) {
+  await expect(page.locator('.orbital-map')).toHaveAttribute('data-transitioning', 'false');
+  await expect(page.locator('.surface-survey')).toHaveCSS('opacity', '1');
+  let idleFailure: unknown;
+  await page.waitForFunction(() => {
+    const d = (document.querySelector('.surface-survey canvas') as any)?.liveMapSnapshot?.().diagnostics;
+    return d && d.pending === 0 && d.active === 0 && d.queued === 0;
+  }, undefined, { timeout: 30_000 }).catch(error => { idleFailure = error; });
+  await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+  const state = await page.locator('.surface-survey canvas').evaluate((canvas: any) => {
+    const d = canvas.liveMapDiagnostics(), snap = canvas.liveMapSnapshot();
+    return { ...d, view: snap.view, tiles: snap.tiles.map((tile: any) => ({ key: tile.key, stale: tile.stale, error: tile.error, coverage: tile.coverage })) };
+  });
+  await writeFile(info.outputPath(`${name}-settled-state.json`), JSON.stringify(state, null, 2));
+  await info.attach(`${name}-settled-state`, { body: JSON.stringify(state), contentType: 'application/json' });
+  await page.screenshot({ path: info.outputPath(`${name}-settled.png`) });
+  expect(idleFailure, 'Map work must settle within the existing 30 s readiness budget').toBeUndefined();
+  expect(state.tileRequests?.filter((tile: any) => tile.error)).toEqual([]);
+  await expect(page.locator('.survey-status')).not.toContainText('update incomplete');
+  if ((await page.locator('.surface-survey').getAttribute('class'))?.includes('has-globe'))
+    expect(state.overview.canvasCount, 'Globe-owned backdrop must not allocate a second unused overview').toBe(0);
+}
 
 test('one uninterrupted pinch crosses globe and survey in both directions', async ({
   page,
@@ -70,6 +94,7 @@ test('one uninterrupted pinch crosses globe and survey in both directions', asyn
   await expect(atlas).toHaveAttribute('data-view', 'surface');
   await touch('touchEnd', 0);
   await page.screenshot({ path: info.outputPath('continuous-pinch.png') });
+  await captureSettledSurface(page, info, 'continuous-pinch');
   await page.keyboard.press('Escape');
   await expect(atlas).toBeHidden();
   await cdp.detach();
@@ -162,6 +187,7 @@ test('zoom gestures crossfade both views without changing the destination or mov
   await expect(page.locator('.surface-survey')).toHaveCSS('opacity', '1');
   await expect(page.locator('.planet-canvas')).toHaveCSS('pointer-events', 'none');
   await page.screenshot({ path: info.outputPath('zoomed-surface.png') });
+  await captureSettledSurface(page, info, 'zoomed-surface');
   await page.waitForTimeout(600);
   const box = await page.locator('.surface-survey canvas').boundingBox();
   if (!box) throw Error('Survey missing');

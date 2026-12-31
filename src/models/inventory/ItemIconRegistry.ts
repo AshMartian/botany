@@ -1,4 +1,5 @@
 import { borerPartIds, borerParts } from '../machines/BorerCrafting';
+import { PLANET_INDUSTRY } from '../machines/PlanetIndustry';
 import { gearIds, equipment } from './Equipment';
 import type { ProceduralBuildingPreset } from '@/models/building/BuildObject';
 // src/models/inventory/ItemIconRegistry.ts
@@ -96,7 +97,26 @@ export const ITEM_ICON_SPECS: readonly ItemIconSpec[] = [
     blueprintIds: ['sabatier_01'],
     source: { kind: 'handcrafted' },
   },
+  ...PLANET_INDUSTRY.map(
+    ({ id, name, preset }): ItemIconSpec => ({
+      fileStem: preset,
+      displayName: name,
+      itemIds: [preset],
+      aliases: [name],
+      blueprintIds: [id],
+      source: {
+        kind: 'procedural-building',
+        preset,
+        yawDeg: preset === 'air_terminal' ? 27 : 36,
+        pitchDeg: preset === 'carbon_vault' ? 34 : 23,
+      },
+    })
+  ),
   ...[
+    ['alloy_frame', 'Alloy Frame', ''],
+    ['fiber_roll', 'Fiber Roll', ''],
+    ['exchange_membrane', 'Exchange Membrane', ''],
+    ['atmosphere_exchange', 'Atmospheric Exchange', 'atmosphere_exchange_01'],
     ['soil', 'Soil', ''],
     ['mycelium_culture', 'Mycelium Culture', 'mycelium_bed_01'],
     ['dome_spore', 'Dome Spore', 'living_dome_01'],

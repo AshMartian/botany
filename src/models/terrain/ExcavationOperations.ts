@@ -2,10 +2,10 @@ import {
   measureVolumeCutRegions,
   settleVolumePatches,
   hasDetachedCandidates,
-  previewVolumeCut,
+  previewVolumeCutSummary,
   validateVolumeCutRegions,
 } from './VolumeKernel';
-import type { VolumeBrush, VolumeCutRegion } from './VolumeTypes';
+import type { VolumeBrush, VolumeCutRegion, VolumeVoid } from './VolumeTypes';
 import {
   isExcavation,
   isSavedVolumePatch,
@@ -41,7 +41,9 @@ export function applyExcavation(
   patches: SavedVolumePatch[],
   brush: VolumeBrush,
   manual: boolean,
-  regions: readonly VolumeCutRegion[] = []
+  regions: readonly VolumeCutRegion[] = [],
+  voidsFor: (patch: SavedVolumePatch) => readonly VolumeVoid[] = () => [],
+  partitionRegions = false
 ): {
   state: ExcavationState;
   removedVolume: number;
@@ -58,7 +60,7 @@ export function applyExcavation(
     typeof manual !== 'boolean'
   )
     throw new Error('Invalid excavation operation.');
-  validateVolumeCutRegions(regions);
+  validateVolumeCutRegions(regions, partitionRegions);
   const nextPatches = { ...state.patches };
   const sectors = new Map(
     Object.values(state.patches).map((patch) => [sectorId(patch), patch.key])
@@ -83,11 +85,14 @@ export function applyExcavation(
     )
       throw new Error('Conflicting excavation sector.');
     const source = existing ?? candidate;
-    const preview = previewVolumeCut(source, brush);
+    const voids = voidsFor(source);
+    const preview = previewVolumeCutSummary(source, brush, voids);
     if (preview.updatedPatch === source) continue;
     if (source.cuts.length >= MAX_EXCAVATION_CUTS)
       throw new Error('Excavation sector reached its cut limit.');
-    for (const [id, volume] of Object.entries(measureVolumeCutRegions(source, brush, regions)))
+    for (const [id, volume] of Object.entries(
+      measureVolumeCutRegions(source, brush, regions, voids, partitionRegions)
+    ))
       removedRegions[id] = (removedRegions[id] ?? 0) + volume;
     nextPatches[candidate.key] = { ...source, cuts: preview.updatedPatch.cuts };
     sectors.set(sectorId(candidate), candidate.key);
@@ -111,10 +116,11 @@ export function applyExcavation(
   const changed = patches.filter(
     (p) => nextPatches[p.key] !== state.patches[p.key] && nextPatches[p.key]
   );
-  const stabilized = stabilizeExcavation(
+  const stabilized = stabilizeValidatedExcavation(
     { ...state, patches: nextPatches },
     changed.map((p) => p.key),
-    brush.id
+    brush.id,
+    voidsFor
   );
   const nextState: ExcavationState = {
     ...state,
@@ -131,12 +137,23 @@ export function applyExcavation(
 export function stabilizeExcavation(
   state: ExcavationState,
   seeds: readonly string[],
-  id: string
+  id: string,
+  voidsFor: (patch: SavedVolumePatch) => readonly VolumeVoid[] = () => []
 ): ExcavationState {
   if (!isExcavation(state)) throw new Error('Invalid excavation state.');
+  return stabilizeValidatedExcavation(state, seeds, id, voidsFor);
+}
+function stabilizeValidatedExcavation(
+  state: ExcavationState,
+  seeds: readonly string[],
+  id: string,
+  voidsFor: (patch: SavedVolumePatch) => readonly VolumeVoid[] = () => []
+): ExcavationState {
   const changed = seeds.map((key) => state.patches[key]).filter((p): p is SavedVolumePatch => !!p);
   const nextPatches = { ...state.patches };
-  if (changed.some((p) => hasDetachedCandidates(nextPatches[p.key]))) {
+  if (
+    changed.some((p) => hasDetachedCandidates(nextPatches[p.key], voidsFor(nextPatches[p.key])))
+  ) {
     const group = new Map(changed.map((p) => [p.key, nextPatches[p.key]]));
     const adjacent = (a: SavedVolumePatch, b: SavedVolumePatch) =>
       (a.frame ?? 'raster') === (b.frame ?? 'raster') &&
@@ -153,7 +170,9 @@ export function stabilizeExcavation(
         if (group.size > 128) throw new Error('Support workface exceeds 128 sectors.');
       }
     }
-    for (const p of settleVolumePatches([...group.values()], id))
+    for (const p of settleVolumePatches([...group.values()], id, (p) =>
+      voidsFor(p as SavedVolumePatch)
+    ))
       nextPatches[p.key] = p as SavedVolumePatch;
   }
 

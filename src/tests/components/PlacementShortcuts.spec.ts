@@ -10,6 +10,8 @@ import { useAppStore } from '@/stores/appStore';
 import { useBuildingStore } from '@/stores/buildingStore';
 import { useColonyStore } from '@/stores/colonyStore';
 import { useInventoryStore } from '@/stores/inventoryStore';
+import { useMachineStore } from '@/stores/machineStore';
+import { useProductionStore } from '@/stores/productionStore';
 import { useSurveyToolStore } from '@/stores/surveyToolStore';
 import FieldSurvey from '@/views/gui/FieldSurvey.vue';
 import TouchDock from '@/views/gui/topbar/TouchDock.vue';
@@ -88,4 +90,17 @@ it('labels the touch handoff and disables it during payment', async () => {
   expect(view.getByRole('button', { name: 'Open construction' })).toBeTruthy();
   expect(view.getByRole('button', { name: 'Equip scanner' })).toBeTruthy();
   expect(view.getByRole('button', { name: 'Open Terr-A workshop' })).toBeTruthy();
+});
+
+
+it('shows a quarry alert on ordinary ground and opens the affected rig', async () => {
+  const buildings = useBuildingStore();
+  buildings.isPlacing = false;
+  buildings.placedBuildings = [{ id: 'rig', blueprintId: 'excavator_01', position: { x: 0, y: 0, z: 0 }, rotation: { x: 0, y: 0, z: 0, w: 1 }, placedByPlayerId: 'test' }];
+  useProductionStore().data.quarries = { orders: [{ sourceId: 'rig', hold: true }] } as any;
+  const view = render(FieldSurvey);
+  const alert = view.getByTestId('quarry-alert');
+  expect(alert.textContent).toContain('Check replacement plan');
+  await fireEvent.click(alert);
+  expect(useMachineStore().activeBuildingId).toBe('rig');
 });

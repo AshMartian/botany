@@ -1,3 +1,5 @@
+import * as motion from '@/models/common/character/ToolMotion';
+import { Mesh, PickingInfo } from '@babylonjs/core';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { createPinia, setActivePinia } from 'pinia';
 import { NullEngine, Scene, Color3 } from '@babylonjs/core';
@@ -217,3 +219,34 @@ it('rejects a changed fill quote until the updated action is presented', () => {
   expect(crosshairService.interact('F')).toBe(true);
   expect(service.confirmPlacementAttempt).toHaveBeenCalledTimes(1);
 });
+
+it.each([30, 60])(
+  'waits for frame-quantized hand recovery at %s Hz without consuming a no-op cooldown',
+  (hz) => {
+    const mesh = new Mesh('native-target', globalThis.scene);
+    mesh.metadata = { isTerrainChunk: true };
+    const hit = new PickingInfo();
+    hit.pickedMesh = mesh;
+    (crosshairService as any).currentHit = hit;
+    const step = 1000 / hz,
+      start = Date.now();
+    const recovery = Math.ceil(370 / step) * step + 300;
+    let busyUntil = -Infinity;
+    vi.spyOn(motion, 'actionMotionPending').mockImplementation(() => Date.now() < busyUntil);
+    run.mockImplementation(() => {
+      busyUntil = Date.now() + recovery;
+    });
+    crosshairService.beginHold('finger', 'F');
+    expect(run).toHaveBeenCalledTimes(1);
+    vi.advanceTimersByTime(675);
+    expect(run).toHaveBeenCalledTimes(1);
+    expect(actionFeedback.remainingMs).toBe(0);
+    for (let i = 0; i < 4 && run.mock.calls.length < 2; i++) {
+      vi.advanceTimersByTime(step);
+      (crosshairService as any).repeatHeldActions();
+    }
+    expect(run).toHaveBeenCalledTimes(2);
+    expect(Date.now() - start).toBeLessThanOrEqual(recovery + step + 1);
+    crosshairService.endHold('finger');
+  }
+);

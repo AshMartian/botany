@@ -1,4 +1,4 @@
-import { strike } from '@/models/common/character/ToolMotion';
+import { strike, collectResource, collectionReach } from '@/models/common/character/ToolMotion';
 import { Vector3, Scene, Mesh, AbstractMesh, Ray } from '@babylonjs/core';
 import { ResourceNode, useTerrainStore } from '@/stores/terrainStore';
 import { useInventoryStore } from '@/stores/inventoryStore';
@@ -22,6 +22,7 @@ export default class TerrainProcGen {
   private spawnerInstances: Map<string, Spawner> = new Map();
   private static readonly instances = new WeakMap<Scene, TerrainProcGen>();
   private handler?: InteractionHandler;
+  private pendingResources = new WeakSet<AbstractMesh>();
 
   constructor(scene: Scene) {
     this.scene = scene;
@@ -89,45 +90,68 @@ export default class TerrainProcGen {
           !meta?.isLoose &&
           (meta?.resourceType === 'iron' || meta?.resourceType === 'aluminium') &&
           this.inventoryStore.loadout.hand?.id === 'pickaxe';
+        const handCollection =
+          !this.inventoryStore.loadout.hand &&
+          (meta?.isLoose || meta?.resourceType === 'iron' || meta?.resourceType === 'aluminium');
+        const reason = handCollection && hit ? collectionReach(hit) : '';
+        const item =
+          meta?.resourceType && this.inventoryStore.createItemFromId(meta.resourceType, 1);
+        const full = !!item && !this.inventoryStore.hasSpaceForItem(item);
+        const blocked = full ? 'Inventory full' : reason;
+        const pending = !!hit?.pickedMesh && this.pendingResources.has(hit.pickedMesh);
         return [
           {
-            text,
+            text: blocked ? blocked + ' · ' + text : text,
             key: 'F',
             icon: 'collect',
             resourceItemId: meta?.resourceType,
-            displayText: (meta?.isLoose ? 'Collect' : 'Mine') + (bonus ? ' ≤2' : ''),
+            resourceIntent: meta?.isLoose ? 'collect' : 'mine',
+            displayText: blocked || (meta?.isLoose ? 'Collect' : 'Mine') + (bonus ? ' ≤2' : ''),
+            disabled: pending || !!reason || full,
+            cooldown: pending ? { readyAt: 0, durationMs: 0, pending: true } : undefined,
           },
         ];
       },
       onInteract: async (hit, _key, report) => {
         const mesh = hit?.pickedMesh;
-        if (!mesh?.metadata?.resourceId) return;
+        if (!mesh?.metadata?.resourceId || this.pendingResources.has(mesh)) return;
 
         const { resourceId, resourceType } = mesh.metadata;
         const spawner = this.spawnerInstances.get(resourceType);
 
         if (spawner) {
-          const playerId = usePlayerStore().selfPlayerId || 'local_player';
-          if (
-            (resourceType === 'iron' || resourceType === 'aluminium') &&
-            !mesh.metadata.isLoose &&
-            this.inventoryStore.loadout.hand?.id === 'pickaxe'
-          ) {
+          this.pendingResources.add(mesh);
+          try {
+            const playerId = usePlayerStore().selfPlayerId || 'local_player';
             if (
-              !hit ||
-              !(await strike(hit, 'Pick')) ||
-              this.inventoryStore.loadout.hand?.id !== 'pickaxe'
-            )
-              return;
+              !this.inventoryStore.loadout.hand &&
+              (mesh.metadata.isLoose || resourceType === 'iron' || resourceType === 'aluminium')
+            ) {
+              if (!hit || !(await collectResource(hit)) || this.inventoryStore.loadout.hand) return;
+            }
+            if (
+              (resourceType === 'iron' || resourceType === 'aluminium') &&
+              !mesh.metadata.isLoose &&
+              this.inventoryStore.loadout.hand?.id === 'pickaxe'
+            ) {
+              if (
+                !hit ||
+                !(await strike(hit, 'Pick')) ||
+                this.inventoryStore.loadout.hand?.id !== 'pickaxe'
+              )
+                return;
+            }
+            // Use the spawner's interaction handler
+            await spawner.interactWithResource(
+              resourceId,
+              playerId,
+              mesh,
+              hit?.pickedPoint ?? undefined,
+              report
+            );
+          } finally {
+            this.pendingResources.delete(mesh);
           }
-          // Use the spawner's interaction handler
-          await spawner.interactWithResource(
-            resourceId,
-            playerId,
-            mesh,
-            hit?.pickedPoint ?? undefined,
-            report
-          );
         }
       },
     };
@@ -175,10 +199,14 @@ export default class TerrainProcGen {
       );
       // Polar surface ice uses the shared finite deposit ledger, including in old saves.
       // Keep legacy buried-ice vents outside the caps as a separate source.
-      if (node.type === 'water' && samplePolarBiome(globalPos).waterIce > 0.2) continue;
+      if (
+        node.type === 'water' &&
+        samplePolarBiome(WorldManager.terrainToGlobal(globalPos)).waterIce > 0.2
+      )
+        continue;
 
       // Convert to engine coordinates
-      const enginePos = WorldManager.toEngine(globalPos);
+      const enginePos = WorldManager.terrainToEngine(globalPos);
 
       try {
         await this.spawnResourceNode(node, enginePos, owner);
@@ -235,6 +263,10 @@ export default class TerrainProcGen {
             this.resourceMeshes.delete(node.nodeId);
         });
         // Store reference to the mesh
+        mesh.metadata = {
+          ...mesh.metadata,
+          nativeChunkId: owner?.name.replace('terrain_chunk_', ''),
+        };
         this.resourceMeshes.set(node.nodeId, mesh);
       }
     } catch (error) {
@@ -281,7 +313,7 @@ export default class TerrainProcGen {
   public cleanupChunk(chunkX: number, chunkY: number): void {
     const chunkId = `${chunkX}_${chunkY}`;
     for (const mesh of this.resourceMeshes.values()) {
-      if (mesh.metadata?.chunkId === chunkId) this.releaseMesh(mesh);
+      if (mesh.metadata?.nativeChunkId === chunkId) this.releaseMesh(mesh);
     }
   }
 

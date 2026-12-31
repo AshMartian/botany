@@ -1,3 +1,4 @@
+import { normalizeGeographic } from '@/models/terrain/PlanetTopology';
 import { useColonyStore } from '@/stores/colonyStore';
 import {
   Vector3,
@@ -108,9 +109,9 @@ export default class PlayerSpawner {
 
       // Validate global position within world bounds
       const validGlobalPos = new Vector3(
-        Math.max(0, Math.min(WorldManager.WORLD_WIDTH, globalPos.x)), // Corrected: X uses WORLD_WIDTH
+        normalizeGeographic(globalPos).x, // Corrected: X uses WORLD_WIDTH
         globalPos.y, // Keep Y as is for now
-        Math.max(0, Math.min(WorldManager.WORLD_HEIGHT, globalPos.z)) // Corrected: Z uses WORLD_HEIGHT
+        normalizeGeographic(globalPos).z // Corrected: Z uses WORLD_HEIGHT
       );
       if (!validGlobalPos.equals(globalPos)) {
         console.warn(`Teleport position clamped to world bounds: ${validGlobalPos.toString()}`);
@@ -147,6 +148,7 @@ export default class PlayerSpawner {
    * Unified method for positioning player on terrain
    * Used by both spawn and teleport functions
    */
+  private placementGeneration = 0;
   private async positionPlayerOnTerrain(
     playerMesh: AbstractMesh,
     globalPos: Vector3,
@@ -155,6 +157,7 @@ export default class PlayerSpawner {
     console.log(
       `Positioning player at global: ${globalPos.toString()} (Initial Spawn: ${isInitialSpawn})`
     );
+    const generation = ++this.placementGeneration;
     const terrainManager = window.terrainManager; // Cache reference
 
     if (!terrainManager) {
@@ -167,6 +170,7 @@ export default class PlayerSpawner {
       // STEP 1: Set global player position in WorldManager
       const previousOrigin = WorldManager.getGlobalPlayerPosition();
       WorldManager.setGlobalPlayerPosition(globalPos);
+      globalPos = WorldManager.getGlobalPlayerPosition();
       BuildingSpawnService.rebaseBuildings(previousOrigin);
 
       // STEP 2: Reset player to origin (engine space) at a safe height
@@ -175,8 +179,7 @@ export default class PlayerSpawner {
       console.log('Reset player to engine origin at safe height:', safeHeight);
 
       // STEP 3: Calculate target chunk coordinates
-      const chunkX = Math.floor(globalPos.x / terrainManager.getChunkSize());
-      const chunkY = Math.floor(globalPos.z / terrainManager.getChunkSize());
+      const { x: chunkX, y: chunkY } = WorldManager.getChunkCoordinates(globalPos);
       const centerChunkKey = terrainManager.getChunkKey(chunkX, chunkY);
 
       // STEP 4: Reuse already-ready center chunk on initial spawn, otherwise clear and reload
@@ -193,6 +196,12 @@ export default class PlayerSpawner {
         console.log(`Reusing preloaded center chunk ${centerChunkKey} for initial spawn.`);
       }
 
+      if (
+        generation !== this.placementGeneration ||
+        window.terrainManager !== terrainManager ||
+        !WorldManager.getGlobalPlayerPosition().equals(globalPos)
+      )
+        return false;
       console.log('Finished loading center chunk attempt, proceeding with raycast check.');
 
       // STEP 6: Check if center chunk loaded successfully and is ready
@@ -239,7 +248,11 @@ export default class PlayerSpawner {
 
             // STEP 7: Load surrounding chunks asynchronously AFTER successful placement
             setTimeout(() => {
-              if (window.terrainManager) {
+              if (
+                generation === this.placementGeneration &&
+                window.terrainManager === terrainManager &&
+                WorldManager.getGlobalPlayerPosition().equals(globalPos)
+              ) {
                 console.log('Loading surrounding chunks asynchronously...');
                 // Call the async version which uses the consolidated loadChunk internally
                 window.terrainManager.loadSurroundingChunksAsync(chunkX, chunkY);

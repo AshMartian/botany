@@ -7,6 +7,7 @@ import { gardenBeds } from './Garden';
 
 /** Mature height in metres, including the crown. Used for framing and clearance. */
 export function specimenHeight(genes: FlowerGenes) {
+  if (genes.pioneer === 'moss') return 0.22 * genes.size;
   switch (kindOf(genes)) {
     case 'tree':
       return 3.5 + 1.25 * (genes.size - 0.65);
@@ -41,7 +42,7 @@ interface Plane extends Point2 {
 // eventual share of the light before either neighbour builds into it.
 export function crown(at: Point2, genes: FlowerGenes): Crown {
   const tree = kindOf(genes) === 'tree';
-  const radius = tree ? 1.242 : 0.842;
+  const radius = genes.pioneer === 'moss' ? 0.36 * genes.size : tree ? 1.242 : 0.842;
   return {
     x: at.x,
     z: at.z,

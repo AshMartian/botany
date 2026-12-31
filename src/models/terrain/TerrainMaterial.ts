@@ -113,11 +113,14 @@ export class TerrainBiomePlugin extends MaterialPluginBase {
 
   public prepareDefines(defines: TerrainBiomeDefines, _scene: Scene, mesh: AbstractMesh): void {
     defines.TERRAIN_BIOME = true;
-    defines.TERRAIN_VOLUME = !!mesh.metadata?.volumetricTerrain;
+    defines.TERRAIN_VOLUME = !!(
+      mesh.metadata?.volumetricTerrain || mesh.metadata?.excavationDetail
+    );
   }
 
   public getAttributes(attributes: string[], _scene: Scene, mesh: AbstractMesh): void {
-    if (mesh.metadata?.volumetricTerrain) attributes.push('tbCutDepth', 'tbOreWeights');
+    if (mesh.metadata?.volumetricTerrain || mesh.metadata?.excavationDetail)
+      attributes.push('tbCutDepth', 'tbOreWeights', 'tbOcclusion', 'tbSurfacePosition');
   }
 
   public getUniforms() {
@@ -244,19 +247,27 @@ export class TerrainBiomePlugin extends MaterialPluginBase {
           varying float vTerrainCutDepth;
           #ifdef TERRAIN_VOLUME
             attribute float tbCutDepth;
+            attribute float tbOcclusion;
+            varying float vTerrainOcclusion;
+            attribute vec3 tbSurfacePosition;
             attribute vec2 tbOreWeights;
             varying vec2 vTerrainOreWeights;
             varying vec3 vTerrainRockPosition;
           #endif
         `,
         CUSTOM_VERTEX_MAIN_END: `
-          vec3 tbNativePosition = positionUpdated + tbSectorOffset;
+          #ifdef TERRAIN_VOLUME
+          vec3 tbNativePosition=tbSurfacePosition;
+          #else
+          vec3 tbNativePosition=positionUpdated;
+          #endif
           tbMetres = tbNativePosition.xz;
           vTerrainHeight = tbNativePosition.y;
           vTerrainUV = clamp(tbNativePosition.xz / max(tbChunkSize, 1.0), 0.0, 1.0);
           vTerrainCutDepth = 0.0;
           #ifdef TERRAIN_VOLUME
             vTerrainCutDepth = tbCutDepth;
+            vTerrainOcclusion = tbOcclusion;
             vTerrainOreWeights = tbOreWeights;
             vTerrainRockPosition = tbNativePosition + tbNoiseOffset;
           #endif
@@ -306,6 +317,7 @@ export class TerrainBiomePlugin extends MaterialPluginBase {
           uniform sampler2D tbCo2IceDetail;
           uniform sampler2D tbRegolith;
           #ifdef TERRAIN_VOLUME
+            varying float vTerrainOcclusion;
             varying vec3 vTerrainRockPosition;
             varying vec2 vTerrainOreWeights;
             float tbRockHash(vec3 p) {
@@ -409,9 +421,16 @@ export class TerrainBiomePlugin extends MaterialPluginBase {
             * (.94+.12*tb_grain.b);
 
           #ifdef TERRAIN_VOLUME
+            // Rim/floor smoothing normals can point upward on a vertical cut.
+            // Project rock on the physical face instead: XZ there collapses
+            // into vertical bands. Evaluate derivatives outside the cut branch.
+            vec3 tb_rockFace = cross(dFdx(vTerrainRockPosition), dFdy(vTerrainRockPosition));
+            float tb_rockFaceLength2 = dot(tb_rockFace, tb_rockFace);
+            tb_rockFace = tb_rockFaceLength2 > 1.e-20
+              ? tb_rockFace * inversesqrt(tb_rockFaceLength2) : normalize(vNormalW);
             if (tb_cut > 0.001) {
               // World-anchored triplanar mapping avoids stretched walls and phase jumps.
-              vec3 tb_weights = pow(abs(normalize(vNormalW)), vec3(4.0));
+              vec3 tb_weights = pow(abs(tb_rockFace), vec3(4.0));
               tb_weights /= max(dot(tb_weights, vec3(1.0)), 0.0001);
               vec3 tb_uvRock = vTerrainRockPosition * 0.125;
               vec3 tb_wallColor = texture2D(tbRockyTex, tb_uvRock.zy).rgb * tb_weights.x
@@ -422,7 +441,15 @@ export class TerrainBiomePlugin extends MaterialPluginBase {
               vec4 tb_gz = texture2D(tbRegolith, tb_uvRock.xy);
               vec4 tb_rockGrain = tb_gx * tb_weights.x + tb_gy * tb_weights.y + tb_gz * tb_weights.z;
               tb_caveNoise = tbRockNoise(vTerrainRockPosition * 0.35);
-              tb_rockyCol = mix(tb_rockyCol, tb_wallColor * mix(0.84, 1.16, tb_caveNoise), tb_cut);
+              // Terrain4 is a dark grayscale relief image, not fresh regolith
+              // albedo. Retain its triplanar detail in the existing warm native
+              // mineral matrix instead of darkening that grayscale twice.
+              float tb_wallValue = dot(tb_wallColor, vec3(0.2126, 0.7152, 0.0722));
+              // Match the native ferric mineral palette without projecting its
+              // horizontal gravel image vertically down the cave walls.
+              vec3 tb_wallMatrix = mix(vec3(0.36, 0.205, 0.12), vec3(0.64, 0.40, 0.25),
+                clamp(tb_wallValue * 2.2, 0.0, 1.0)) * mix(0.91, 1.09, tb_caveNoise);
+              tb_rockyCol = mix(tb_rockyCol, tb_wallMatrix, tb_cut);
               tb_grain = mix(tb_grain, tb_rockGrain, tb_cut);
               vec2 tb_dx = tb_gx.rg * 2.0 - 1.0, tb_dy = tb_gy.rg * 2.0 - 1.0, tb_dz = tb_gz.rg * 2.0 - 1.0;
               tb_caveRelief = 0.65 * vec3(tb_dy.x * tb_weights.y + tb_dz.x * tb_weights.z,
@@ -434,6 +461,9 @@ export class TerrainBiomePlugin extends MaterialPluginBase {
           float tb_pad = 1.0 - smoothstep(.05,.98,tb_splat.a + (tb_grain.b-.5)*.24);
 
           float tb_ao = (1.0 - 0.68 * tb_splat.b) * (1.0 - .32 * tb_pad * tb_pad);
+          #ifdef TERRAIN_VOLUME
+            tb_ao *= clamp(vTerrainOcclusion, 0.28, 1.0);
+          #endif
           tb_normHeight += tb_drift * 0.09;
 
           // Procedural Mars biome weights driven by slope and elevation
@@ -469,7 +499,8 @@ export class TerrainBiomePlugin extends MaterialPluginBase {
           tb_blendedBase *= .93 + .14*tb_wash + 0.046 * tb_wind * tb_ripple;
           tb_blendedBase = mix(tb_blendedBase, tb_sand * vec3(.97,.94,.92),
             .57*tb_pad*(1.-tb_exposed));
-          vec3 tb_dugColor = tb_rockyCol * (0.60 + 0.08 * tb_strata);
+          vec3 tb_dugColor = tb_rockyCol * mix(0.60 + 0.08 * tb_strata,
+            0.92 + 0.06 * tb_strata, tb_cut);
           #ifdef TERRAIN_VOLUME
             vec2 tb_ore = clamp(vTerrainOreWeights, 0.0, 1.0);
             vec3 tb_ironOre = mix(vec3(0.30,0.12,0.055),vec3(0.73,0.38,0.16),tb_caveNoise);
@@ -626,7 +657,8 @@ export default class TerrainMaterial {
     splatResolution = 64,
     chunkSize = 128,
     origin: PolarPoint = { x: 0, z: 4608 },
-    spent: Record<string, number> = {}
+    spent: Record<string, number> = {},
+    geographicAt?: (point: PolarPoint) => PolarPoint
   ): {
     material: PBRMaterial;
     splatMap: RawTexture;
@@ -654,7 +686,7 @@ export default class TerrainMaterial {
     splatMap.wrapU = Texture.CLAMP_ADDRESSMODE;
     splatMap.wrapV = Texture.CLAMP_ADDRESSMODE;
     const polarMap = RawTexture.CreateRGBATexture(
-      buildPolarMask(origin, chunkSize, spent),
+      buildPolarMask(origin, chunkSize, spent, geographicAt),
       POLAR_MASK_SIZE,
       POLAR_MASK_SIZE,
       scene,

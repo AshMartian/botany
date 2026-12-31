@@ -1,3 +1,5 @@
+import { frameHeadingDelta } from './PlanetTopology';
+import { geologyBounds, geologyPoint } from './GeologyRegistration';
 import type { ExcavationState } from './ExcavationState';
 import type { VolumeBrush, VolumeProtectedColumn } from './VolumeTypes';
 
@@ -30,8 +32,25 @@ export function intersectsExcavationSupport(
 ): boolean {
   if (!state || columns.length === 0) return false;
   for (const patch of Object.values(state.patches)) {
-    if ((patch.frame ?? 'raster') !== frame) continue;
-    for (const cut of patch.cuts) {
+    if ((patch.frame ?? 'raster') !== frame && !patch.registration) continue;
+    for (const savedCut of patch.cuts) {
+      const angle = patch.registration
+        ? frameHeadingDelta(patch.frame ?? 'raster', frame, patch.registration.geographic)
+        : 0;
+      const axis = savedCut.axis;
+      const cut = {
+        ...savedCut,
+        center: geologyPoint(savedCut.center, patch, frame),
+        ...(axis
+          ? {
+              axis: {
+                x: Math.cos(angle) * axis.x + Math.sin(angle) * axis.z,
+                y: axis.y,
+                z: -Math.sin(angle) * axis.x + Math.cos(angle) * axis.z,
+              },
+            }
+          : {}),
+      };
       if (columns.some((column) => brushHitsColumn(cut, column))) return true;
     }
   }
@@ -51,9 +70,10 @@ export function isExcavatedSector(
   if (!state) return false;
   const radius = Math.max(0, margin);
   for (const patch of Object.values(state.patches)) {
-    if ((patch.frame ?? 'raster') !== frame) continue;
-    const dx = Math.max(patch.origin.x - globalX, globalX - patch.origin.x - patch.width, 0);
-    const dz = Math.max(patch.origin.z - globalZ, globalZ - patch.origin.z - patch.depth, 0);
+    if ((patch.frame ?? 'raster') !== frame && !patch.registration) continue;
+    const b = geologyBounds(patch, frame);
+    const dx = Math.max(b.minX - globalX, globalX - b.maxX, 0);
+    const dz = Math.max(b.minZ - globalZ, globalZ - b.maxZ, 0);
     if (dx ** 2 + dz ** 2 <= radius ** 2 + 1e-10) return true;
   }
   return false;

@@ -1,5 +1,8 @@
+import { geologyBounds } from '@/models/terrain/GeologyRegistration';
+import { projectTerrain, unprojectTerrain, PLANET_WIDTH } from '@/models/terrain/PlanetTopology';
 import { toRaw } from 'vue';
 import { boreLanding } from './BorerDeck';
+import { pilotedExcavator } from '@/models/machines/ExcavatorDrive';
 import { roadSurface } from '@/models/machines/RoadDriving';
 import { updateCargo } from '@/models/building/RoverCargo';
 import { Ray } from '@babylonjs/core';
@@ -27,9 +30,33 @@ import {
 /** Adapter only: pathfinding and haul jobs consume this without depending on Babylon. */
 export function sceneGroundNavigation(scene: Scene, withObstacles = true): ProductionNavigation {
   const production = useProductionStore();
-  const origin = WorldManager.getGlobalPlayerPosition(),
+  const origin = WorldManager.getSpatialOrigin(),
+    chart = origin.chart,
+    planeOrigin = projectTerrain(origin, chart),
     obstacles: GroundObstacle[] = [];
+  const project = (point: { x: number; z: number }) => {
+    const p = projectTerrain(point, chart);
+    if (chart === 'raster') p.x += Math.round((planeOrigin.x - p.x) / PLANET_WIDTH) * PLANET_WIDTH;
+    return p;
+  };
+  const unproject = (point: { x: number; z: number }) => unprojectTerrain(point, chart);
+  const global = (p: { x: number; z: number }) =>
+    unproject({ x: p.x + planeOrigin.x, z: p.z + planeOrigin.z });
   if (withObstacles) {
+    // Keep the original anchor reserved for cancellation and also avoid
+    // the moving hull at its live location between the two saved stops.
+    const pilot = pilotedExcavator.value;
+    const rig = pilot && scene.getTransformNodeByName(`placed_${pilot}_root`);
+    if (pilot && rig) {
+      obstacles.push({
+        id: pilot,
+        mobile: true,
+        radius: 2,
+        x: rig.position.x + origin.x,
+        y: rig.position.y,
+        z: rig.position.z + origin.z,
+      });
+    }
     for (const mesh of scene.meshes) {
       if (
         !mesh.metadata?.isResource ||
@@ -44,8 +71,7 @@ export function sceneGroundNavigation(scene: Scene, withObstacles = true): Produ
       obstacles.push({
         id: mesh.id,
         y: box.centerWorld.y,
-        x: box.centerWorld.x + origin.x,
-        z: box.centerWorld.z + origin.z,
+        ...global(box.centerWorld),
         radius: Math.hypot(box.extendSizeWorld.x, box.extendSizeWorld.z),
       });
     }
@@ -54,45 +80,70 @@ export function sceneGroundNavigation(scene: Scene, withObstacles = true): Produ
       obstacles.push({
         id: 'player',
         y: player.position.y,
-        x: player.position.x + origin.x,
-        z: player.position.z + origin.z,
+        ...global(player.position),
         radius: 0.65,
       });
     for (const root of scene.transformNodes) {
       if (root.metadata?.resident && root.isEnabled()) {
         const p = root.getAbsolutePosition();
-        obstacles.push({ id: root.id, y: p.y, x: p.x + origin.x, z: p.z + origin.z, radius: 0.55 });
+        obstacles.push({ id: root.id, y: p.y, ...global(p), radius: 0.55 });
       }
     }
   }
   let landings: NonNullable<ReturnType<typeof boreLanding>>[] | undefined;
   return {
-    engineOrigin: { x: origin.x, z: origin.z },
+    engineOrigin: origin,
     ground: {
+      frame: { id: `${chart}:${origin.x}:${origin.z}`, project, unproject },
       obstacles,
       roads: toRaw(production.data.roads),
       loaded: (point) =>
-        window.terrainManager?.sampleHeightAtEngine(point.x - origin.x, point.z - origin.z)?.y !==
-        undefined,
+        (() => {
+          const e = WorldManager.toEngine(new Vector3(point.x, 0, point.z));
+          return window.terrainManager?.sampleHeightAtEngine(e.x, e.z)?.y !== undefined;
+        })(),
       sample: (point) => {
+        const currentOrigin = WorldManager.getSpatialOrigin();
+        if (
+          currentOrigin.chart !== chart ||
+          currentOrigin.x !== origin.x ||
+          currentOrigin.z !== origin.z
+        )
+          return null;
         const engine = WorldManager.toEngine(new Vector3(point.x, 0, point.z));
         const x = engine.x,
           z = engine.z,
           terrainPoint = engineToOre(engine);
         const top = window.terrainManager?.sampleHeightAtEngine(x, z)?.y;
         if (top === undefined) return null;
-        const current = toRaw(production.data).excavation?.patches;
-        if (!current) return top;
         const frame = activeOreFrame();
-        const patches = Object.values(current).filter(
-          (p) =>
-            (p.frame ?? 'raster') === frame &&
-            terrainPoint.x >= p.origin.x &&
-            terrainPoint.x <= p.origin.x + p.width &&
-            terrainPoint.z >= p.origin.z &&
-            terrainPoint.z <= p.origin.z + p.depth
+        const patches = (scene.metadata?.excavationSurfaces ??
+          scene.meshes.filter((m) => m.metadata?.volumetricTerrain)) as Mesh[];
+        const nearby = patches.filter((m) => {
+          if (m.isDisposed() || !m.isEnabled() || !m.isVisible) return false;
+          const b = m.getBoundingInfo().boundingBox;
+          return (
+            x >= b.minimumWorld.x &&
+            x <= b.maximumWorld.x &&
+            z >= b.minimumWorld.z &&
+            z <= b.maximumWorld.z
+          );
+        });
+        const covered = Object.values(toRaw(production.data).excavation?.patches ?? {}).some(
+          (p) => {
+            if ((p.frame ?? 'raster') !== frame && !p.registration) return false;
+            const b = geologyBounds(p, frame);
+            const px =
+              frame === 'raster'
+                ? terrainPoint.x -
+                  Math.round((terrainPoint.x - (b.minX + b.maxX) / 2) / 18432) * 18432
+                : terrainPoint.x;
+            return (
+              px >= b.minX && px <= b.maxX && terrainPoint.z >= b.minZ && terrainPoint.z <= b.maxZ
+            );
+          }
         );
-        if (!patches.length) return top;
+        if (!nearby.length && !covered) return top;
         if (frame === 'raster') {
           landings ??= Object.values(toRaw(production.data).units).flatMap((u) => {
             const deck = u.borer && boreLanding(u.borer);
@@ -106,8 +157,7 @@ export function sceneGroundNavigation(scene: Scene, withObstacles = true): Produ
         // A road solver must see an open quarry's real floor, not the old heightfield.
         let highest: number | null = null;
         const ray = new Ray(new Vector3(x, top + 4, z), Vector3.Down(), 40);
-        for (const patch of patches) {
-          const mesh = scene.getMeshByName(`volumetric-terrain:${patch.key}`);
+        for (const mesh of nearby) {
           if (!mesh?.isEnabled()) continue;
           mesh.computeWorldMatrix(true);
           const hit = ray.intersectsMesh(mesh, false);

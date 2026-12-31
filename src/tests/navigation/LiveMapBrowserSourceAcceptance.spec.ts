@@ -133,7 +133,7 @@ it('bounds a copied finite-stock snapshot without allowing caller mutation or si
 
 
 it('copies scene excavation triangles into native tile coordinates including mesh Y without mutating authority', async () => {
-  const origin = vi.spyOn(WorldManager, 'getGlobalPlayerPosition').mockReturnValue({ x: 384, z: 3840 } as any);
+  const origin = vi.spyOn(WorldManager, 'getTerrainOrigin').mockReturnValue({ x: 384, z: 3840 } as any);
   const positions = new Float32Array([0, 10, 0, 128, 10, 0, 0, 10, 128, 128, 10, 128]);
   const cavityPositions = new Float32Array([0, -4, 0, 8, -2, 0, 0, -1, 6]);
   const cavityIndices = new Uint16Array([2, 0, 1]);
@@ -175,7 +175,7 @@ it('copies scene excavation triangles into native tile coordinates including mes
 });
 
 it('keeps a detached excavation surface when CSG no longer exposes a mutable height grid', async () => {
-  const origin = vi.spyOn(WorldManager, 'getGlobalPlayerPosition').mockReturnValue({ x: 0, z: 0 } as any);
+  const origin = vi.spyOn(WorldManager, 'getTerrainOrigin').mockReturnValue({ x: 0, z: 0 } as any);
   const positions = new Float32Array([0, -3, 0, 4, -3, 0, 0, -3, 4]);
   const scene: any = { meshes: [] };
   const mesh: any = { metadata: { volumeFaceMap: new Int32Array([-1, -1]), volumeSourceIndices: [0, 1, 3, 0, 3, 2] }, getScene: () => scene };
@@ -193,3 +193,59 @@ it('keeps a detached excavation surface when CSG no longer exposes a mutable hei
     expect(fixture.modes).toEqual([]);
   } finally { origin.mockRestore(); }
 });
+
+
+it.each(['north', 'south'] as const)(
+  'copies %s cave geometry in the native chart rather than treating longitude and latitude as metres',
+  async (chart) => {
+    const nativeOrigin = vi.spyOn(WorldManager, 'getTerrainOrigin').mockReturnValue({ x: 0, z: 0 });
+    const activeChart = vi.spyOn(WorldManager, 'terrainChart', 'get').mockReturnValue(chart);
+    const geographicOrigin = vi
+      .spyOn(WorldManager, 'getGlobalPlayerPosition')
+      .mockImplementation(() => {
+        throw Error('Geographic coordinates cannot offset native cave geometry');
+      });
+    const positions = new Float32Array([0, -3, 0, 4, -3, 0, 0, -3, 4]);
+    const cavity: any = {
+      uniqueId: 30,
+      position: { x: 2, y: 10, z: 5 },
+      metadata: { volumetricTerrain: true, volumeWidth: 4, volumeDepth: 4 },
+      isDisposed: () => false,
+      getVerticesData: () => positions,
+      getIndices: () => [0, 1, 2],
+    };
+    const scene: any = { metadata: { excavationSurfaces: [cavity] } };
+    const mesh: any = {
+      metadata: {
+        volumeFaceMap: new Int32Array([-1, -1]),
+        volumeSourceIndices: [0, 1, 3, 0, 3, 2],
+      },
+      getScene: () => scene,
+    };
+    window.terrainManager = {
+      loadedChunks: new Map([
+        [
+          '0_0',
+          {
+            getMutablePositions: () => undefined,
+            getResolution: () => 2,
+            isFullyReady: () => true,
+            getMesh: () => mesh,
+          },
+        ],
+      ]),
+    } as any;
+    try {
+      const tile = await create().native(chart, 0, 0, new AbortController().signal);
+      expect(tile?.chart).toBe(chart);
+      expect(tile?.excavationTriangles).toEqual(new Float32Array([2, 7, 5, 6, 7, 5, 2, 7, 9]));
+      tile!.excavationTriangles!.fill(999);
+      expect([...positions]).toEqual([0, -3, 0, 4, -3, 0, 0, -3, 4]);
+      expect(fixture.modes).toEqual([]);
+    } finally {
+      nativeOrigin.mockRestore();
+      activeChart.mockRestore();
+      geographicOrigin.mockRestore();
+    }
+  }
+);

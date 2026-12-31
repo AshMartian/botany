@@ -86,7 +86,7 @@ it('retires resources on chunk unload and rejects late results from the old mesh
     ReturnType<typeof store.getOrCreateChunk>
   >);
   const tile = () => {
-    const m = MeshBuilder.CreateGround('ground', { width: 256, height: 256 }, scene);
+    const m = MeshBuilder.CreateGround('terrain_chunk_0_0', { width: 256, height: 256 }, scene);
     m.metadata = { isTerrainChunk: true };
     m.computeWorldMatrix(true);
     return m;
@@ -95,9 +95,10 @@ it('retires resources on chunk unload and rejects late results from the old mesh
   const ore = MeshBuilder.CreateBox('ore', {}, scene);
   ore.metadata = { chunkId: '0_0' };
   spawn.mockResolvedValueOnce(ore);
-  vi.spyOn((await import('@/models/terrain/WorldManager')).default, 'toEngine').mockReturnValue(
-    new Vector3(2, 1, 1)
-  );
+  vi.spyOn(
+    (await import('@/models/terrain/WorldManager')).default,
+    'terrainToEngine'
+  ).mockReturnValue(new Vector3(2, 1, 1));
   await gen.processChunk(0, 0, chunk);
   expect(spawn).toHaveBeenCalledOnce();
   gen.cleanupChunk(0, 0);

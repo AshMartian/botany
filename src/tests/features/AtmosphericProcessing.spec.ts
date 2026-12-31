@@ -1,3 +1,4 @@
+import { registerSavedGeology } from '@/models/terrain/GeologyRegistration';
 import { expect, it } from 'vitest';
 import { ATMOSPHERIC_PROCESSES, atmosphericProcess } from '@/models/machines/AtmosphericProcessing';
 import {
@@ -233,6 +234,8 @@ it('preserves old ore, excavation, quarry and polar depletion histories through 
   state.groundCapacity = { '12,7': 360 };
   state.completed = { extract_water: 3, refine_iron_ore: 7 };
   const polar = { 'historic-ice-cell': 19 };
+  // Migration adds registration metadata, never changes the finite ledgers.
+  registerSavedGeology(state);
   const history = JSON.stringify({
     ore: state.ore,
     excavation: state.excavation,

@@ -15,7 +15,13 @@ describe('surface streaming', () => {
     expect(neighbors.slice(0, 9).map(({ d }) => d)).toEqual([0, 1, 1, 1, 1, 2, 2, 2, 2]);
     for (const { x, y } of neighbors)
       expect(neighbors).toContainEqual(expect.objectContaining({ x: 24 - x, y: 26 - y }));
-    expect(terrainNeighborhood(0, 71, radius).every(({ x, y }) => x >= 0 && y <= 71)).toBe(true);
+    expect(terrainNeighborhood(0, 71, radius).every(({ x, y }) => y <= 71)).toBe(true);
+  });
+
+  it('streams a complete cap ring beyond both poles with no longitude boundary', () => {
+    expect(terrainNeighborhood(0, 0, 1, 'north')).toHaveLength(9);
+    expect(terrainNeighborhood(0, -1, 1, 'south')).toHaveLength(9);
+    expect(terrainNeighborhood(0, 71, 1).some((p) => p.x < 0)).toBe(true);
   });
 
   it('matches both sides of a site on a chunk boundary and clears without touching saved channels', () => {

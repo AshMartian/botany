@@ -12,12 +12,20 @@ import { useInventoryStore } from '@/stores/inventoryStore';
 import { usePlayerStore } from '@/stores/playerStore';
 import { useProductionStore } from '@/stores/productionStore';
 import { useMaterialStore } from '@/stores/materialStore';
+import { useRecoveryStore } from '@/stores/recoveryStore';
 import { productionItem, unitFor } from '@/models/machines/Production';
 import { normalizedMaterialCost } from '@/models/machines/MaterialAccess';
-import { fabQuote, fabRecipes, fabSpare } from '@/models/building/ResidentFabs';
+import { fabCosts, fabQuote, fabRecipes, fabSpare } from '@/models/building/ResidentFabs';
 import { domeSlots } from '@/models/building/DomeFurniture';
 import { roomFabs, installRoomFab } from '@/models/building/ResidentRooms';
-import { presetPlan, plotCost, planIssue } from '@/models/building/FloorPlan';
+import {
+  presetPlan,
+  plotCost,
+  planIssue,
+  legacyPlotCost,
+  remoteLegacyPlotCost,
+  addedFurnitureCost,
+} from '@/models/building/FloorPlan';
 import { furniture, type Item } from '@/models/building/InteriorLayout';
 
 const owner = 'fab-test';
@@ -183,4 +191,64 @@ it('uses construction supply to queue a missing chair part once and keeps the bu
   expect(await production.queueSupply(fabRecipes.seat)).toBe(false);
   expect(buildings.placedBuildings[0].domeFurniture).toBeUndefined();
   expect(stock()).toEqual({ regolith: 1 });
+});
+
+it('quotes new furniture once while retaining the imported legacy bill', () => {
+  const base = { Iron: 12, Wire: 6, Regolith: 20 };
+  const plan = installRoomFab(presetPlan(), 1, 6, roomFabs[1]);
+  if (!plan) throw Error('Could not place room');
+  const shell = legacyPlotCost(base, plan);
+  const current = fabQuote(
+    { floorPlan: { ...plan, interiors: undefined } },
+    { floorPlan: plan }
+  ).cost;
+  const expected = { ...shell };
+  for (const [name, n] of Object.entries(current)) expected[name] = (expected[name] ?? 0) + n;
+  expect(plotCost(base, plan)).toEqual(expected);
+  const imported = { ...shell };
+  for (const [name, n] of Object.entries(addedFurnitureCost(plan)))
+    imported[name] = (imported[name] ?? 0) + n;
+  expect(remoteLegacyPlotCost(base, plan)).toEqual(imported);
+});
+
+
+it('persists both pricing choices while reusing paid furnishings and retaining the actual salvage bill', async () => {
+  const buildings = useBuildingStore();
+  await supply({ iron: 5, regolith: 3 });
+  const seat = (i: number) => ({ ...chair, ...domeSlots[i] });
+  const home = buildings.placedBuildings[0];
+  expect(fabQuote(home, { domeFurniture: [seat(0)] }).cost).toEqual({ Iron: 1, Regolith: 1 });
+  expect(await buildings.refurnish('dome', [seat(0)])).toBe(true);
+  expect(home.paidMaterials).toEqual({ Iron: 1, Regolith: 1 });
+  expect(await buildings.setFurniturePricing('dome', 'components')).toBe(true);
+  expect(fabQuote(home, { domeFurniture: [seat(0), seat(2)] }).cost).toEqual({ Iron: 1 });
+  expect(fabCosts('components').sofa).toEqual({ 'Alloy Frame': 1, 'Fiber Roll': 2 });
+  expect(await buildings.refurnish('dome', [seat(0), seat(2)])).toBe(true);
+  expect(home.paidMaterials).toEqual({ Iron: 2, Regolith: 1 });
+  await buildings.initializeBuildingStore();
+  expect(buildings.placedBuildings.find((b) => b.id === 'dome')?.fabPricing).toBe('components');
+  expect(await buildings.refurnish('dome', [])).toBe(true);
+  expect(await buildings.setFurniturePricing('dome', 'basic')).toBe(true);
+  const reloaded = buildings.placedBuildings.find((b) => b.id === 'dome')!;
+  expect(fabQuote(reloaded, { domeFurniture: [seat(0), seat(2)] }).cost).toEqual({});
+  expect(await buildings.refurnish('dome', [seat(0), seat(2), seat(3)])).toBe(true);
+  expect(reloaded.paidMaterials).toEqual({ Iron: 3, Regolith: 2 });
+  expect(useRecoveryStore().quote('dome')).toContain('1 Iron');
+  expect(useRecoveryStore().quote('dome')).toContain('1 Regolith');
+  expect(await useInventoryStore().readConstructionPayments()).toEqual({});
+});
+
+it('refunds component-priced furniture when its durable edit fails', async () => {
+  const buildings = useBuildingStore();
+  expect(await buildings.setFurniturePricing('dome', 'components')).toBe(true);
+  await supply({ iron: 1 });
+  const put = IDBObjectStore.prototype.put;
+  vi.spyOn(IDBObjectStore.prototype, 'put').mockImplementation(function (this: IDBObjectStore, value: any, key?: IDBValidKey) {
+    if (this.name === table && value.id === 'dome') throw Error('Disk full');
+    return put.call(this, value, key as IDBValidKey);
+  });
+  expect(await buildings.refurnish('dome', [chair])).toBe(false);
+  expect(stock().iron).toBe(1);
+  expect(buildings.placedBuildings[0].paidMaterials).toBeUndefined();
+  expect(await useInventoryStore().readConstructionPayments()).toEqual({});
 });

@@ -45,7 +45,13 @@ export function excavatorWorkEligible(
           /^(Bench complete|Backhoe paused|Tunnel workface complete|Boring paused)/.test(
             unit.status ?? ''
           ))
-      ) && groundDeposit(site, production.groundSpent, production.groundCapacity).left >= 1
+      ) &&
+      groundDeposit(
+        site,
+        production.groundSpent,
+        production.groundCapacity,
+        production.groundAliases
+      ).left >= 1
     );
   }
   const deposit = production.ore?.deposits[unit.oreDepositId];

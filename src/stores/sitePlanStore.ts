@@ -1,8 +1,13 @@
+import { newAutoBeltIssue } from '@/models/machines/BeltRoutePolicy';
 import { allLines, planningSites } from '@/models/machines/Worksite';
 import WorldManager from '@/models/terrain/WorldManager';
 import { sameFork, validSplit, type Split } from '@/models/machines/BranchFlow';
 import { gasPipe } from '@/models/machines/PipeMedia';
-import { junctionQuote } from '@/models/building/UtilityJunction';
+import {
+  junctionQuote,
+  overlappingPipes,
+  pipeJunctionQuote,
+} from '@/models/building/UtilityJunction';
 import { v4 as generateUUID } from 'uuid';
 import { defineStore } from 'pinia';
 import { useBuildingStore } from './buildingStore';
@@ -60,13 +65,15 @@ export const useSitePlanStore = defineStore('sitePlan', {
           const lines = (state.production.lines ??= []);
           const quote = quoteLine(
             draft,
-            planningSites(state.production, sites, WorldManager.getGlobalPlayerPosition()),
+            planningSites(state.production, sites, WorldManager.getSpatialOrigin()),
             allLines(state.production),
             editId
           );
           if (!sites.some((b) => b.id === draft.from) || !sites.some((b) => b.id === draft.to))
             throw Error('Plan the run until both ports are built.');
           if (quote.issue) throw new Error(quote.issue);
+          const autoIssue = !editId && newAutoBeltIssue(draft, sites);
+          if (autoIssue) throw new Error(autoIssue);
           if (
             [draft.from, draft.to].some(
               (id) => state.production.recovery?.['building:' + id]?.phase === 'reserved'
@@ -148,7 +155,7 @@ export const useSitePlanStore = defineStore('sitePlan', {
           const sites = planningSites(
             state,
             useBuildingStore().placedBuildings,
-            WorldManager.getGlobalPlayerPosition()
+            WorldManager.getSpatialOrigin()
           );
           const quote = quoteLine(next, sites, allLines(state), line.id);
           if (quote.issue) throw Error(quote.issue);
@@ -213,6 +220,66 @@ export const useSitePlanStore = defineStore('sitePlan', {
           if (Object.keys(cost).length) payConstruction(state, cost);
           lines.splice(lines.indexOf(line), 1, first, second);
           rebalance(lines, second);
+          return 'Junction connected.';
+        });
+        this.message = production.message;
+        return ok;
+      } finally {
+        this.pending = false;
+      }
+    },
+    async insertPipeJunction(expected: SiteLine[], hubId: string) {
+      const production = useProductionStore();
+      if (this.pending || !production.ready) return false;
+      this.pending = true;
+      try {
+        const ok = await production.transact((state) => {
+          const sites = useBuildingStore().placedBuildings;
+          const lines = state.production.lines ?? [];
+          const hub = sites.find((site) => site.id === hubId);
+          if (!hub || hub.blueprintId !== 'pipe_joint_01') throw Error('Junction unavailable.');
+          const actual = overlappingPipes(hub.position, sites, lines).filter(
+            (line) => line.from !== hubId && line.to !== hubId
+          );
+          if (
+            actual.length !== expected.length ||
+            actual.some((line) => {
+              const old = expected.find((item) => item.id === line.id);
+              return (
+                !old ||
+                line.from !== old.from ||
+                line.to !== old.to ||
+                line.item !== old.item ||
+                line.sections !== old.sections ||
+                line.reserve !== old.reserve ||
+                line.paused !== old.paused ||
+                line.fast !== old.fast ||
+                line.gasDirection !== old.gasDirection ||
+                JSON.stringify(line.split) !== JSON.stringify(old.split) ||
+                JSON.stringify(line.bends) !== JSON.stringify(old.bends)
+              );
+            })
+          )
+            throw Error('Pipes changed. Check the junction and retry.');
+          if (
+            [hubId, ...actual.flatMap((line) => [line.from, line.to])].some(
+              (id) => state.production.recovery?.['building:' + id]?.phase === 'reserved'
+            )
+          )
+            throw Error('A port is being dismantled.');
+          const quote = pipeJunctionQuote(hub, sites, lines, actual);
+          if (quote.issue) throw Error(quote.issue);
+          for (const split of quote.splits) {
+            split.second.id = generateUUID();
+            if (![split.first, split.second].every((line) => validLine(line, productionItemIds())))
+              throw Error('Invalid branch location.');
+          }
+          if (Object.keys(quote.cost).length) payConstruction(state, quote.cost);
+          for (const split of quote.splits) {
+            const index = lines.findIndex((line) => line.id === split.original.id);
+            lines.splice(index, 1, split.first, split.second);
+            rebalance(lines, split.second);
+          }
           return 'Junction connected.';
         });
         this.message = production.message;

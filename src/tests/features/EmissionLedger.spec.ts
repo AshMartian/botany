@@ -154,6 +154,7 @@ it('keeps unrelated finite reserves, excavation and legacy production histories 
   state.groundSpent = { '12,7': 37 };
   state.groundCapacity = { '12,7': 360 };
   state.completed = { extract_water: 5 };
+  restoreProduction(state); // Establish the one-time geology metadata before the unrelated tick.
   const before = JSON.stringify([
     state.ore,
     state.excavation,

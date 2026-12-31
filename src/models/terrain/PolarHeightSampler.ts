@@ -64,3 +64,38 @@ export function samplePolarHeight(
   }
   return pole * (1 - blend) + h * blend + detail;
 }
+let pending: Promise<HeightRaster | null> | null = null;
+export function loadPolarHeightRaster(): Promise<HeightRaster | null> {
+  if (!pending)
+    pending = new Promise((resolve) => {
+      const image = new Image();
+      const timer = setTimeout(() => {
+        image.onload = null;
+        image.onerror = null;
+        resolve(null);
+      }, 5000);
+      image.onload = () => {
+        clearTimeout(timer);
+        try {
+          const canvas = document.createElement('canvas');
+          canvas.width = image.naturalWidth;
+          canvas.height = image.naturalHeight;
+          const ctx = canvas.getContext('2d', { willReadFrequently: true })!;
+          ctx.drawImage(image, 0, 0);
+          resolve({
+            width: canvas.width,
+            height: canvas.height,
+            data: ctx.getImageData(0, 0, canvas.width, canvas.height).data,
+          });
+        } catch {
+          resolve(null);
+        }
+      };
+      image.onerror = () => {
+        clearTimeout(timer);
+        resolve(null);
+      };
+      image.src = '/resources/images/mars/mars-height-overview.png';
+    });
+  return pending;
+}

@@ -1,3 +1,4 @@
+import { actionMotionSnapshot } from '@/models/common/character/ToolMotion';
 import performanceService from '@/services/PerformanceService';
 import { startRoads } from '@/services/RoadWorks';
 import { startDistrictTransit } from '@/services/DistrictTransit';
@@ -258,6 +259,7 @@ export default class Game {
 
     (window as any).__GAME_DEBUG__ = {
       getPerformanceSnapshot: () => performanceService.snapshot(),
+      getActionMotion: () => (this.scene ? actionMotionSnapshot(this.scene) : null),
       getInputState: () => {
         const move = usePlayerStore().selfPlayer?.move;
         return move ? { ...move.forward, jump: move.jump, rotate: { ...move.rotate } } : null;
@@ -278,6 +280,9 @@ export default class Game {
         const buildingStore = useBuildingStore();
         const machineStore = useMachineStore();
         return {
+          terrainChart: WorldManager.terrainChart,
+          terrainOrigin: WorldManager.getTerrainOrigin(),
+          geographicOrigin: WorldManager.getSpatialOrigin(),
           isWorldLoading: appStore.isWorldLoading,
           isPlayerSpawned: appStore.isPlayerSpawned,
           loadingStatus: appStore.loadingStatus,

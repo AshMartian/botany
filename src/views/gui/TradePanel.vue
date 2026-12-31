@@ -227,7 +227,7 @@ const selectedOffer = computed(() => {
 const remote = computed(() => {
   const start = site.value;
   if (!start) return [];
-  const origin = WorldManager.getGlobalPlayerPosition();
+  const origin = WorldManager.getSpatialOrigin();
   return buildings.placedBuildings
     .filter((s) => distantPad(start, s, origin))
     .map((pad) => ({ pad, distance: padDistance(start, pad, origin) }))
@@ -262,7 +262,7 @@ function depots(receiving: boolean) {
       ? remote.value.find((r) => r.pad.id === receiver.value)?.pad
       : site.value;
   if (!end) return [];
-  const origin = WorldManager.getGlobalPlayerPosition();
+  const origin = WorldManager.getSpatialOrigin();
   return buildings.placedBuildings
     .filter((s) => servesDepot(end, s, origin))
     .sort((a, b) => a.id.localeCompare(b.id));

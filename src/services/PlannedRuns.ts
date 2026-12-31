@@ -95,7 +95,7 @@ export function plannedRuns(scene: Scene) {
     const orders = state.lineSites;
     if (!orders && !displayed.size) return;
     const sites = new Map(
-      planningSites(state, placed, WorldManager.getGlobalPlayerPosition()).map((s) => [s.id, s])
+      planningSites(state, placed, WorldManager.getSpatialOrigin()).map((s) => [s.id, s])
     );
     const keep = new Set<string>();
     for (const o of Object.values(orders ?? {})) {

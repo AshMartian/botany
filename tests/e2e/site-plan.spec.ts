@@ -1,3 +1,4 @@
+import { chooseWorldTool } from './helpers/construction';
 import { test, expect } from '@playwright/test';
 import { chooseOption } from './helpers/selection';
 test('route, pay, reshape and restore a conveyor through the machine console', async ({
@@ -95,12 +96,11 @@ test('route, pay, reshape and restore a conveyor through the machine console', a
   await page.getByRole('button', { name: /Feed \d+ \/ 2 Iron Ore/ }).click();
   const drone = page.getByTestId('world-build-view');
   const structure = drone.getByTestId('selected-structure');
-  const overview = drone.getByRole('button', { name: 'Site Plan', exact: true });
   await expect(drone.getByLabel('Line source')).toHaveAttribute('data-value','');
   await expect(drone.getByLabel('Line destination')).toHaveAttribute('data-value',ids.dest);
   await expect(drone.locator(`[data-pin="${ids.dest}"] b`)).toHaveText('B');
   await expect(drone.getByLabel('Cargo', { exact: true })).toHaveAttribute('data-value','iron_ore');
-  await overview.click();
+  await chooseWorldTool(page, 'Site Plan');
   await expect(plan.getByLabel('B · To')).toHaveAttribute('data-value', ids.dest);
   await expect(plan.getByLabel('Cargo')).toHaveAttribute('data-value', 'iron_ore');
   await page.setViewportSize({ width: 390, height: 844 });
@@ -109,7 +109,7 @@ test('route, pay, reshape and restore a conveyor through the machine console', a
   expect(await plan.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
   await plan.getByText('Shape terrain', { exact: false }).click();
   await expect(structure).toHaveAttribute('data-blueprint-id', 'terrain_pad_01');
-  await drone.getByTestId('craft-guide').click();
+  await chooseWorldTool(page, 'Craft');
   await page.getByTestId('tab-build').click();
   const pad = page.getByTestId('foundation-controls');
   await pad.getByText('12 × 8 yard').click();
@@ -130,7 +130,7 @@ test('route, pay, reshape and restore a conveyor through the machine console', a
   const bay = (i: number) => drone.locator('[data-bay="' + i + '"]');
   await bay(0).dragTo(bay(1));
   await expect(bay(1)).toContainText('Hydroponics');
-  await overview.click();
+  await chooseWorldTool(page, 'Site Plan');
   await plan.getByRole('button', { name: 'Dig tunnels ↗' }).click();
   await expect(page.getByTestId('excavation-panel')).toBeVisible();
   expect(errors).toEqual([]);
@@ -163,7 +163,7 @@ test('a new colony can plan rooms and place the paid dome with a mouse click', a
   await page.locator('[data-bay="0"]').click();
   await page.locator('[data-bay="3"]').click();
   // The same draft must survive the explicit switch to shoulder placement.
-  await drone.getByTestId('craft-guide').click();
+  await chooseWorldTool(page, 'Craft');
   await page.getByTestId('tab-build').click();
   await page.getByText('Arrange living quarters').click();
   await expect(page.locator('[data-bay="3"]')).toContainText('Hydroponics');

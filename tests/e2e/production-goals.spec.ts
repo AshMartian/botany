@@ -23,7 +23,7 @@ test('start, inspect and stop a production goal, then supply a wafer batch from 
   });
   const orders = page.getByTestId('replicator-orders');
   const goal = orders.getByTestId('production-goal');
-  const start = orders.getByRole('button', { name: 'Start goal' });
+  const start = orders.getByRole('button', { name: 'Start auto goal' });
   const stop = goal.getByRole('button', { name: 'Stop goal' });
   await orders.getByRole('combobox', { name: 'Automatic recipe' }).tap();
   await page.locator('[role=option][data-value=craft_silicon_wafer]').tap();

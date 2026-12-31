@@ -47,7 +47,8 @@ beforeEach(async () => {
   db.close();
   expect(await useProductionStore().load()).toBe(true);
   oldOrigin = WorldManager.getGlobalPlayerPosition();
-  WorldManager.setGlobalPlayerPosition(Vector3.Zero());
+  // Existing scanner fixtures explicitly exercise raster metric coordinates.
+  WorldManager.setGlobalPlayerPosition(Vector3.Zero(), 'raster');
   foot = { position: new Vector3(12, 0, 12) };
   vi.stubGlobal('scene', {
     getMeshByName: (name: string) => (name === 'playerFoot_' + player ? foot : null),

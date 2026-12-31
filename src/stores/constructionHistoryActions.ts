@@ -21,6 +21,12 @@ import {
 } from '@/models/machines/ConstructionHistory';
 
 const unavailable = 'Site changed. Reopen Manage to check it.';
+const quarryLinked = 'Finish the quarry handoff before changing this structure through history.';
+
+function linkedQuarry(sites: readonly PlacedBuildingData[], id: string) {
+  return sites.some((site) => site.id === id && !!site.replacesQuarryId || site.replacesQuarryId === id);
+}
+
 
 export function rememberConstruction(
   store: BuildingState,
@@ -47,6 +53,17 @@ function fingerprint(site?: PlacedBuildingData) {
     site.rotation,
     site.foundationId,
     site.fabReceipt,
+    site.fabPricing,
+    site.fabInventory,
+    site.domeFurniture,
+    site.upgradeLevel,
+    site.upgradeReceipt,
+    site.lastRemodelPayment,
+    site.lineage,
+    site.parentDomeId,
+    site.expandedBuds,
+    site.factoryLayout,
+    site.replacesQuarryId,
     site.foundationFootprint,
     site.floorPlan,
     site.paidMaterials,
@@ -69,11 +86,14 @@ function verifyStructure(
   )
     throw Error(unavailable);
   if (!current) return;
+  if (linkedQuarry(store.placedBuildings, id) || state.quarryFreight?.some((job) =>
+    job.phase !== 'delivered' && (job.sourceId === id || job.replacementId === id)))
+    throw Error(quarryLinked);
   const reason = moveIssue(
     state,
     store.placedBuildings,
     { id, planned: false },
-    WorldManager.getGlobalPlayerPosition(),
+    WorldManager.getSpatialOrigin(),
     target?.position
   );
   if (reason) throw Error(reason);
@@ -93,6 +113,8 @@ function verifyStructure(
       current.irrigatedLitres
     )
       throw Error('Building already in use. Choose Move instead.');
+    if (current.pendingPipeSplice?.length)
+      throw Error('Finish connecting the junction before undoing construction.');
     const issue = buildUndoIssue(state, id);
     if (issue) throw Error(issue);
   }
@@ -150,9 +172,9 @@ async function replayPlan(
           state,
           store.placedBuildings,
           { id, planned: true },
-          WorldManager.getGlobalPlayerPosition(),
+          WorldManager.getSpatialOrigin(),
           target?.building.globalPosition
-            ? localPosition(target.building.globalPosition, WorldManager.getGlobalPlayerPosition())
+            ? localPosition(target.building.globalPosition, WorldManager.getSpatialOrigin())
             : target?.building.position
         );
         if (reason) throw Error(reason);
@@ -203,7 +225,7 @@ export async function replayConstruction(
   const original = redo ? entry.after : entry.before;
   const target = original && copy(original);
   if (target?.globalPosition)
-    target.position = localPosition(target.globalPosition, WorldManager.getGlobalPlayerPosition());
+    target.position = localPosition(target.globalPosition, WorldManager.getSpatialOrigin());
   const { historyPlacementIssue } = await import('@/services/BuildingPlacementService');
   function validateTarget() {
     if (!target) return;
@@ -214,6 +236,9 @@ export async function replayConstruction(
   if (entry.plan) {
     await replayPlan(store, entry, redo, playerId);
   } else {
+    // Surface a useful reason before charging when another session added a
+    // paid successor. The write transaction below repeats this check.
+    if (linkedQuarry(await db.getAll(table), id)) throw Error(quarryLinked);
     const material = useMaterialStore();
     const source = store.placedBuildings.find((b) => b.id === id);
     const key = entry.before
@@ -246,7 +271,11 @@ export async function replayConstruction(
       async () => {
         const tx = db.transaction(table, 'readwrite');
         void tx.done.catch(() => undefined);
-        const saved: PlacedBuildingData | undefined = await tx.store.get(id);
+        // Recheck the durable fleet in the same transaction as the pose write:
+        // another session may have paid for a successor after history was recorded.
+        const savedSites: PlacedBuildingData[] = await tx.store.getAll();
+        if (linkedQuarry(savedSites, id)) throw Error(quarryLinked);
+        const saved = savedSites.find((site) => site.id === id);
         if (
           fingerprint(saved) !== fingerprint(expected) ||
           saved?.moveReceipt !== source?.moveReceipt

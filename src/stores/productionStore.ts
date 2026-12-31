@@ -1,3 +1,5 @@
+import { AutomationRegistry } from '@/models/machines/AutomationSDK';
+import { newAutoBeltIssue } from '@/models/machines/BeltRoutePolicy';
 import { checkTarget, refreshStorageGoal } from '@/models/machines/StorageGoals';
 import { goalRemovalBlock, stopGoal, validGoalRecipe } from '@/models/machines/ProductionGoals';
 import { finishBoreRecall, releaseBoreTruck } from '@/models/machines/BoreFreight';
@@ -54,8 +56,19 @@ import { refineryWater } from '@/models/machines/RefineryWater';
 import type { Circuit } from '@/models/machines/Irrigation';
 import { productionPower } from '@/models/machines/TransferFlow';
 import { starterLine, type FactoryStarter } from '@/models/machines/FactoryStarters';
+import { operator } from '@/models/machines/ToolControl';
+import { pilotedExcavator } from '@/models/machines/ExcavatorDrive';
+import { toRaw } from 'vue';
+import {
+  advanceQuarryOrders,
+  commissionQuarries,
+  cancelOrder,
+} from '@/models/machines/QuarryOrders';
+import { useQuarryStore, retireQuarries } from './quarryStore';
+import { atClimateTarget } from '@/models/scene/Climate';
+import { bufferMismatch } from '@/models/machines/PlanetIndustry';
 import * as flowers from './flowerActions';
-import type { Dials } from '@/models/biology/FlowerGenes';
+import type { Dials, Pioneer } from '@/models/biology/FlowerGenes';
 import { manageGarden, type GardenAction } from '@/models/biology/Garden';
 import { DOME, LAB, pickSpore, researchers } from '@/models/biology/Biosphere';
 import { worksiteDelivery } from '@/models/machines/WorksiteDelivery';
@@ -81,7 +94,7 @@ import {
   type FactoryBay,
   bayCatalog,
   bayTypes,
-  bayForRecipe,
+  recipeFitsBay,
   emptyBays,
   type BayKind,
 } from '@/models/machines/FactoryBays';
@@ -110,9 +123,10 @@ import { useInventoryStore, planInventoryAddition, type ProductionDraft } from '
 import { useBuildingStore } from './buildingStore';
 import { usePlayerStore } from './playerStore';
 import { useMachineStore } from './machineStore';
-import { CraftingRegistry } from '@/models/building/CraftingRecipe';
+import { CraftingRegistry, recipeFitsProcessor } from '@/models/building/CraftingRecipe';
 import {
   advanceProduction,
+  migrateReplicatorRepeat,
   bufferCapacity,
   newProduction,
   productionItem,
@@ -237,7 +251,13 @@ export const useProductionStore = defineStore('production', {
       }
     },
     async load(): Promise<boolean> {
-      this.ready = await this.transact(flowers.recoverSpecies);
+      this.ready = await this.transact((draft) => {
+        for (const site of useBuildingStore().placedBuildings) {
+          const unit = draft.production.units[site.id];
+          if (site.blueprintId === 'replicator_01' && unit) migrateReplicatorRepeat(unit);
+        }
+        return flowers.recoverSpecies(draft);
+      });
       return this.ready;
     },
     async surveyOre(): Promise<boolean> {
@@ -298,6 +318,7 @@ export const useProductionStore = defineStore('production', {
           throw Error('Stop the Replicator goal before changing this work order.');
         if (unit.borer) throw new Error('Recover TBM-1 before resuming surface excavation.');
         if (depositId === null) {
+          if (unit.oreDepositId) cancelOrder(production, id);
           delete unit.drill;
           delete unit.oreDepositId;
           unit.progress = 0;
@@ -314,6 +335,7 @@ export const useProductionStore = defineStore('production', {
             'Place Terr-C 6–24 m beside the vein marker and within 24 m vertically. Keep its foundation clear of the deposit.'
           );
         if (unit.oreDepositId === row.deposit.id) return 'Current vein retained. Work continues.';
+        cancelOrder(production, id);
         unit.oreCursor = 0;
         delete unit.drill;
         unit.oreDepositId = row.deposit.id;
@@ -370,6 +392,7 @@ export const useProductionStore = defineStore('production', {
         if (unit.goalDrill)
           throw Error('Stop the Replicator goal before changing this work order.');
         if (unit.borer) throw new Error('Recover TBM-1 before resuming surface excavation.');
+        if (plan.mode === 'tunnel' && !unit.oreDepositId) cancelOrder(production, id);
         unit.excavationPlan = {
           mode: plan.mode,
           yaw: ((plan.yaw % 360) + 360) % 360,
@@ -430,7 +453,7 @@ export const useProductionStore = defineStore('production', {
       return this.transact(({ production }) => {
         const sites = useBuildingStore().placedBuildings,
           pad = sites.find((s) => s.id === padId && s.blueprintId === 'landing_pad_01'),
-          origin = WorldManager.getGlobalPlayerPosition();
+          origin = WorldManager.getSpatialOrigin();
         if (
           useColonyStore().data.flights[padId]?.waiting ||
           useColonyStore().data.flights[padId]?.enabled
@@ -667,7 +690,7 @@ export const useProductionStore = defineStore('production', {
         if (bay.batches) throw Error('Stop the current order first.');
         const recipe = CraftingRegistry.getById(recipeId);
         if (batches && recipe?.retired) throw Error(recipe.retired);
-        if (!recipe || bayForRecipe(recipeId) !== bay.kind)
+        if (!recipeFitsBay(recipe, bay.kind))
           throw Error('Choose a recipe supported by this machine.');
         if (recipe.level && recipe.level > useColonyStore().level)
           throw Error('Requires colony level ' + recipe.level + '.');
@@ -779,10 +802,12 @@ export const useProductionStore = defineStore('production', {
             const sites = planningSites(
               state,
               useBuildingStore().placedBuildings,
-              WorldManager.getGlobalPlayerPosition()
+              WorldManager.getSpatialOrigin()
             );
             const q = quoteLine(initial, sites, allLines(state));
             if (q.issue) throw Error(q.issue);
+            const autoIssue = newAutoBeltIssue(initial, sites);
+            if (autoIssue) throw Error(autoIssue);
             if (
               [initial.from, initial.to].some(
                 (s) => state.recovery?.['building:' + s]?.phase === 'reserved'
@@ -867,11 +892,7 @@ export const useProductionStore = defineStore('production', {
           moved += q;
         }
         if (!moved) throw Error('No loose materials to deliver.');
-        commissionLines(
-          state,
-          useBuildingStore().placedBuildings,
-          WorldManager.getGlobalPlayerPosition()
-        );
+        commissionLines(state, useBuildingStore().placedBuildings, WorldManager.getSpatialOrigin());
         finishBuildFreight(state, useBuildingStore().placedBuildings);
         return 'Delivered ' + moved;
       });
@@ -987,6 +1008,7 @@ export const useProductionStore = defineStore('production', {
       return this.transact(({ production }) => {
         if (this.site(id).blueprintId !== 'replicator_01') throw Error('Choose a Replicator.');
         const unit = unitFor(production, id);
+        migrateReplicatorRepeat(unit);
         const recipe = recipeId && CraftingRegistry.getById(recipeId);
         if (
           recipeId !== undefined &&
@@ -1012,6 +1034,7 @@ export const useProductionStore = defineStore('production', {
         if (!['replicator_01', 'refinery_01'].includes(this.site(id).blueprintId))
           throw Error('Choose a Replicator.');
         const unit = unitFor(production, id);
+        if (this.site(id).blueprintId === 'replicator_01') migrateReplicatorRepeat(unit);
         editProcessorOrder(unit, stamp, index, edit);
         return 'Queue updated.';
       });
@@ -1019,17 +1042,19 @@ export const useProductionStore = defineStore('production', {
     async configureProcessor(
       id: string,
       recipeId: string,
-      batches: number,
-      mode: 'replace' | 'append' = 'replace'
+      order: number | 'continuous',
+      mode: 'replace' | 'append' | boolean = 'replace'
     ): Promise<boolean> {
       return this.transact(({ production }) => {
         const site: ProductionSite = this.site(id);
         if (site.factoryLayout === 1 || production.units[id]?.bays)
           throw Error('Choose a factory bay to place this order.');
-        const selected = CraftingRegistry.getById(recipeId);
-        if (batches && isRefineryRecipe(recipeId))
+        const batches = order === 'continuous' ? 1 : order;
+        const recipe = CraftingRegistry.getById(recipeId);
+        const selected = recipe;
+        if (batches && isRefineryRecipe(recipeId) && site.blueprintId !== 'industrial_factory_01')
           throw Error('Choose Iron, Silicon or Aluminium at a Refinery.');
-        if (batches && (selected?.poweredOnly || selected?.requiresFactory))
+        if (batches && (selected?.poweredOnly || selected?.requiresFactory) && !isRefineryRecipe(recipeId))
           throw Error('Requires a powered industrial factory bay.');
         const retired = CraftingRegistry.getById(recipeId)?.retired;
         if (batches && retired) throw Error(retired);
@@ -1038,18 +1063,23 @@ export const useProductionStore = defineStore('production', {
           throw new Error('Requires colony level ' + level + '.');
         if (
           !['industrial_factory_01', 'replicator_01'].includes(site.blueprintId) ||
-          !CraftingRegistry.getById(recipeId) ||
+          !recipe ||
           !Number.isInteger(batches) ||
           batches < 0 ||
           batches > 100
         )
           throw new Error('Choose a recipe and 0–100 batches.');
+        if (batches && !recipeFitsProcessor(recipe, site.blueprintId))
+          throw Error('Choose a recipe supported by this machine.');
         const unit = unitFor(production, id);
+        if (site.blueprintId === 'replicator_01') migrateReplicatorRepeat(unit);
+        if (mode === true && (unit.batches || unit.progress))
+          throw new Error('Finish the current order first.');
         releaseIdleOrder(unit);
         if (site.blueprintId === 'replicator_01' && batches && !unit.batches)
           unit.skipBlocked ??= true;
         if (mode === 'append') {
-          if (!batches || site.blueprintId !== 'replicator_01')
+          if (!batches || order === 'continuous' || site.blueprintId !== 'replicator_01')
             throw Error('Choose a Replicator and 1–100 batches.');
           enqueueSupply(production, [{ id, index: -1, stage: 'planned', recipeId, batches }]);
           return 'Added to the Replicator queue.';
@@ -1062,6 +1092,13 @@ export const useProductionStore = defineStore('production', {
         delete unit.supplyFor;
         unit.recipeId = recipeId;
         unit.batches = batches;
+        delete unit.continuous;
+        if (site.blueprintId === 'replicator_01') {
+          if (order === 'continuous') {
+            unit.repeatRecipe = recipeId;
+            unit.automatic = true;
+          } else delete unit.repeatRecipe;
+        } else if (order === 'continuous') unit.continuous = true;
         unit.progress = 0;
         return batches
           ? 'Order saved. Load its ingredients into the buffer.'
@@ -1086,12 +1123,26 @@ export const useProductionStore = defineStore('production', {
           !bufferCapacity(this.site(destinationId).blueprintId)
         )
           throw new Error('Choose endpoints with item buffers.');
-        if (this.site(destinationId).blueprintId === 'rover_pad_01' && itemId !== 'maintenance_kit')
-          throw new Error('Service Depot item buffers accept Maintenance Kits.');
+        const mismatch = bufferMismatch(this.site(destinationId).blueprintId, itemId);
+        if (mismatch) throw new Error(mismatch);
         const unit = unitFor(production, id);
         setManualFreight(unit, { sourceId, destinationId, itemId });
         releaseBoreTruck(production, id);
         return 'Route saved. Cargo moves while this rover is enabled and its battery has charge.';
+      });
+    },
+    async clearRoute(id: string): Promise<boolean> {
+      return this.transact(({ production }) => {
+        if (this.site(id).blueprintId !== 'hauler_01') throw new Error('Choose a Terr-D hauler.');
+        if (
+          production.quarries?.orders.some((order) => order.routes.some((r) => r.truckId === id)) ||
+          production.quarryFreight?.some((job) => job.truckId === id && job.phase !== 'delivered')
+        )
+          throw new Error('Cancel the quarry order or finish the freight handoff first.');
+        const unit = unitFor(production, id);
+        if (unit.service) throw new Error('Finish the service trip first.');
+        setManualFreight(unit);
+        return 'Route cleared. Truck parking.';
       });
     },
     async setAutopilot(id: string, enabled: boolean): Promise<boolean> {
@@ -1116,6 +1167,24 @@ export const useProductionStore = defineStore('production', {
     },
     managePlants(id: string, action: flowers.PlantAction) {
       return this.transact((draft) => flowers.managePlants(draft, id, action));
+    },
+    issuePioneer(id: string, kind: Pioneer) {
+      return this.transact((draft) => flowers.issuePioneer(draft, id, kind));
+    },
+    spraySeeds(id: string, stackId: string) {
+      return this.transact((draft) => flowers.spraySeeds(draft, id, stackId));
+    },
+    waterStand(id: string) {
+      return this.transact((draft) => flowers.waterStand(draft, id));
+    },
+    harvestStand(id: string, plantId: number) {
+      return this.transact((draft) => flowers.tendStand(draft, id, plantId, 'seed'));
+    },
+    clearStand(id: string, plantId: number) {
+      return this.transact((draft) => flowers.tendStand(draft, id, plantId, 'clear'));
+    },
+    pickOutdoorFruit(id: string, plantId: number) {
+      return this.transact((draft) => flowers.tendStand(draft, id, plantId, 'fruit'));
     },
     spliceSeeds(id: string, aStackId: string, bStackId: string, dials: Dials = {}, name = '') {
       return this.transact((draft) =>
@@ -1200,13 +1269,9 @@ export const useProductionStore = defineStore('production', {
           quantity > 240
         )
           throw new Error('Choose 1–240 items.');
-        if (
-          direction === 'deposit' &&
-          site.blueprintId === 'rover_pad_01' &&
-          itemId !== 'maintenance_kit'
-        )
-          throw new Error('Service Depot buffers accept Maintenance Kits.');
         if (direction === 'deposit') {
+          const mismatch = bufferMismatch(site.blueprintId, itemId);
+          if (mismatch) throw new Error(mismatch);
           if (site.blueprintId === DOME && draft.production.biology?.beds[id]?.health === 0)
             throw Error('This dome has died. Withdraw its remaining supplies.');
           if (usedCapacity(unit) + quantity > bufferCapacity(site.blueprintId))
@@ -1267,7 +1332,7 @@ export const useProductionStore = defineStore('production', {
       });
     },
     async tick(
-      navigation?: () => ProductionNavigation,
+      navigation?: (state: ProductionState) => ProductionNavigation,
       irrigation?: ReadonlyMap<string, Circuit>
     ): Promise<void> {
       if (!this.ready || this.busy) return;
@@ -1275,8 +1340,12 @@ export const useProductionStore = defineStore('production', {
       const sites = useBuildingStore().placedBuildings;
       if (
         !sites.some((site) =>
-          (PRODUCTION_BLUEPRINTS as readonly string[]).includes(site.blueprintId)
+          (PRODUCTION_BLUEPRINTS as readonly string[]).includes(site.blueprintId) ||
+          !!AutomationRegistry.get(site.blueprintId)
         ) &&
+        !Object.keys(this.data.biology?.stands ?? {}).length &&
+        !this.data.biology?.forest &&
+        !Object.values(this.data.biology?.wild ?? {}).some((c) => c.mat || c.plant) &&
         !Object.keys(this.data.biology?.planters ?? {}).length &&
         !Object.keys(this.data.lineSites ?? {}).length &&
         !Object.keys(this.data.trades ?? {}).length &&
@@ -1285,7 +1354,25 @@ export const useProductionStore = defineStore('production', {
       )
         return;
       const machines = useMachineStore();
+      let dispatchId: string | undefined;
+      let ground: ProductionNavigation | undefined;
+      let retired: string[] = [];
+      const session = operator.value;
       const advanced = await this.transact((draft) => {
+        const state = draft.production;
+        retired = commissionQuarries(state, sites);
+        ground = navigation?.(state);
+        const driving = pilotedExcavator.value;
+        if (ground && driving) ground = { ...ground, drivingId: driving };
+        // The operator can aim or enter the cab while IndexedDB is opening.
+        // Hold the rig immediately, even if the next stroke arrived mid-tick.
+        const current = operator.value;
+        if (ground && current)
+          ground = {
+            ...ground,
+            control: { id: current.id, shot: session === current ? current.shot : undefined },
+          };
+        const held = driving ?? operator.value?.id;
         if (draft.production.buildFreight) {
           const materials = useMaterialStore();
           extendConstructionNetwork(
@@ -1322,9 +1409,9 @@ export const useProductionStore = defineStore('production', {
         advanceProduction(
           draft.production,
           sites,
-          (site) => Math.max(0, basePower(site) - (charge.get(site.id) ?? 0) / 5),
+          (site) => driving === site.id || !machines.isMachineEnabled(site.id) ? 0 : Math.max(0, basePower(site) - (charge.get(site.id) ?? 0) / 5),
           draft.polarSpent,
-          navigation?.(),
+          ground,
           useColonyStore().flightTime,
           useColonyStore().level,
           efficiency,
@@ -1336,8 +1423,18 @@ export const useProductionStore = defineStore('production', {
             colony,
             basePower,
             irrigation ?? machines.irrigation
-          )
+          ),
+          (id) => atClimateTarget(colony.data.atmosphere, id)
         );
+        if (ground && state.quarries)
+          dispatchId = advanceQuarryOrders(state, {
+            sites: toRaw(sites),
+            disabled: held
+              ? { ...machines.disabledBuildingIds, [held]: true }
+              : machines.disabledBuildingIds,
+            powered: efficiency > 0,
+            navigation: ground,
+          });
         return '';
       }, true);
       if (
@@ -1346,6 +1443,27 @@ export const useProductionStore = defineStore('production', {
         colony.data.refineryDraws.id === this.data.refineryReceipt
       )
         colony.savePatch({ refineryDraws: null });
+      if (session?.shot && session === operator.value && ground?.control) {
+        const unit = this.data.units[session.id];
+        const result = ground.control.result;
+        if (
+          !advanced ||
+          result ||
+          (unit?.status &&
+            /^(Paused|Output buffer full|Deposit exhausted|Ore reserve exhausted)/.test(
+              unit.status
+            ))
+        )
+          operator.value = {
+            id: session.id,
+            result: advanced
+              ? (result ?? { status: unit?.status ?? 'Tool stopped' })
+              : { status: 'Stroke not saved · try again' },
+          };
+      }
+      if (advanced && retired.length) retireQuarries(retired);
+      if (advanced && dispatchId && ground)
+        await useQuarryStore().dispatch(dispatchId, true, ground);
       if (advanced && this.data.biology)
         await useBuildingStore().spreadDomes((id) => machines.isMachineEnabled(id));
     },

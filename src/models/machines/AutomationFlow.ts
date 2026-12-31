@@ -1,13 +1,21 @@
+import { automationCapability } from './MachineAutomation';
 import { autoBeltWait, beltItem } from './TransferFlow';
+import { beltSourceAvailable } from './BeltSource';
 import { waterHubStatus } from './WaterPresentation';
 import { atmosphericProcess } from './AtmosphericProcessing';
 import { outputPaths } from './FactoryFlow';
 import { acceptsLoad } from './FactoryJunctions';
 import { gasPipe, gases } from './PipeMedia';
+import { planetIndustry, TARGET_MET } from './PlanetIndustry';
 import { LAB, DOME, MAT, COMPOSTER, GLASSHOUSE } from '../biology/Biosphere';
 import { beltKey, isModular } from './FactoryEnergy';
 import { CraftingRegistry, recipeOutputs } from '@/models/building/CraftingRecipe';
-import { wiredSites, beltSpeed, BELT_TRAVEL, type SiteLine } from '@/models/building/SitePlan';
+import {
+  wiredSites,
+  beltSpeed,
+  BELT_TRAVEL,
+  type SiteLine,
+} from '@/models/building/SitePlan';
 import { getItemDisplayName as item } from '@/models/inventory/ItemIconRegistry';
 import { getMachineDemandKw, getMachineGenerationKw, MachineRegistry } from './MachineSDK';
 import {
@@ -207,18 +215,23 @@ export function readRoute(
       'No water is crossing this span. Check demand and other connections.'
     );
   }
-  if (dest.blueprintId === DOME && data.biology?.beds[l.to]?.health === 0)
-    return blocked('Dome lost', 'Reroute the belt to another dome.', l.to);
+  const receiverReason = automationCapability(dest.blueprintId).reason(dest, data.units[dest.id]);
+  if (receiverReason)
+    return reading('ready', receiverReason, 'Supplies are held at the source until conditions change.');
+  const from = all.get(l.from);
+  const availability = (from && automationCapability(from.blueprintId).availability(from, data.units[from.id], data, 'source')) ??
+    automationCapability(dest.blueprintId).availability(dest, data.units[dest.id], data, 'destination');
+  if (availability) return blocked(availability, 'Check the connected structure.', l.to);
   const payer = isModular(all.get(l.from)) ? l.from : isModular(dest) ? l.to : null;
   if (payer) {
     if (!data.units[payer]?.meter?.runningLines.includes(l.id))
       return blocked('Belt unpowered', 'Check the factory battery and supply cable.', payer);
   } else if (!efficiency) return power();
-  const selectedItem = beltItem(data, l, dest);
+  const selectedItem = beltItem(data, l, dest, all.get(l.from));
   const stock = l.auto
     ? Object.entries(data.units[l.from]?.stock ?? {})
-        .filter(([id]) => dest.blueprintId !== 'rover_pad_01' || id === 'maintenance_kit')
-        .reduce((sum, [, n]) => sum + n, 0)
+        .filter(([id]) => automationCapability(dest.blueprintId).accepts(id))
+        .reduce((sum, [id]) => sum + beltSourceAvailable(all.get(l.from), data.units[l.from], id), 0)
     : (data.units[l.from]?.stock[l.item] ?? 0);
   const destSize = data.units[l.to] ? usedCapacity(data.units[l.to]) : 0;
   if (destSize >= bufferCapacity(dest.blueprintId))
@@ -228,7 +241,7 @@ export function readRoute(
       l.to
     );
   if (l.auto && !selectedItem) {
-    const wait = autoBeltWait(data, l, dest);
+    const wait = autoBeltWait(data, l, dest, all.get(l.from));
     return reading('ready', wait.label, wait.detail, l.from);
   }
   if (!l.auto && stock <= l.reserve) {
@@ -496,6 +509,21 @@ export function automationFlow({
         return blocked(status, 'Check the factory layout in the console.');
       if (unit?.queueSlot === -1)
         return reading('paused', 'Orders paused', 'Open the Replicator queue to resume an order.');
+      const goal = unit?.goal;
+      if (
+        (goal?.remaining || goal?.storage) &&
+        goal.status &&
+        (!unit.batches || unit.supplyFor === id)
+      ) {
+        if (goal.blocked) return blocked('Goal blocked', goal.status);
+        if (
+          goal.storage &&
+          !goal.remaining &&
+          !goal.routes.some((route) => route.from === id && route.amount > 0)
+        )
+          return reading('ready', 'Stocked', goal.status);
+        return reading('running', 'Goal active', goal.status);
+      }
       // Bay orders share a buffer. Allocate in slot order, on a private copy,
       // so two bays cannot both claim the same inputs.
       const available = { ...unit?.stock };
@@ -566,7 +594,7 @@ export function automationFlow({
               (l) =>
                 l.kind === 'belt' &&
                 l.to === id &&
-                (l.auto ? beltItem(data, l, s) === resource : l.item === resource) &&
+                (l.auto ? beltItem(data, l, s, all.get(l.from)) === resource : l.item === resource) &&
                 lineReadings.get(l.id)?.state === 'running'
             ) ??
             lines.find((l) => l.kind === 'belt' && l.to === id && (l.auto || l.item === resource));
@@ -580,7 +608,7 @@ export function automationFlow({
             all.get(route.follow)?.blueprintId === 'hauler_01'
           )
             return { ...route, detail: recipe.name + ' · ' + route.detail, follow: feed?.id };
-          if (route?.state === 'running' && (!feed?.auto || beltItem(data, feed, s) === resource))
+          if (route?.state === 'running' && (!feed?.auto || beltItem(data, feed, s, all.get(feed.from)) === resource))
             return reading(
               'ready',
               'Incoming ' + item(resource),
@@ -741,6 +769,10 @@ export function automationFlow({
     if (type === 'excavator_01' || type === 'polar_harvester_01') {
       if (used >= capacity)
         return blocked('Output full', 'Route stock to storage or move items to your pack.');
+      if (status === 'Goal supplied · waiting at station')
+        return reading('ready', 'Goal supplied', status);
+      if (/^(Clear the tracks|Load the local terrain|Return to the surveyed vein)/.test(status))
+        return blocked('Drill stopped', status);
       if (
         /exhausted|unavailable|blocked|survey|missing|unable|outside|failed|obstruct|protected|unsafe/i.test(
           status
@@ -755,6 +787,31 @@ export function automationFlow({
         (status ? status.replace(/_/g, ' ') + ' · ' : '') + space + ' items',
         undefined,
         (unit?.progress ?? 0) / (type === 'excavator_01' ? 5 : 10)
+      );
+    }
+    const industry = planetIndustry(type);
+    if (industry) {
+      if (status === TARGET_MET) return reading('ready', 'Target met', industry.effect);
+      const { item: resource, quantity, activity, seconds } = industry;
+      const remaining = unit?.planetSeconds ?? 0;
+      const stock = unit?.stock[resource] ?? 0;
+      if (!remaining && stock < quantity) {
+        const delivery = incomingFreight(data, disabled, id, resource);
+        if (delivery) return delivery;
+        return {
+          ...blocked(
+            'Need ' + item(resource),
+            'Connect a belt, send a hauler or load from your pack.'
+          ),
+          need: { itemId: resource, quantity: quantity - stock },
+        };
+      }
+      return reading(
+        remaining ? 'running' : 'ready',
+        remaining ? activity : 'Supplied',
+        `${Math.ceil(remaining)} s prepaid · ${stock} ${item(resource)} in reserve`,
+        undefined,
+        remaining / seconds
       );
     }
     if (type === 'rover_pad_01') {

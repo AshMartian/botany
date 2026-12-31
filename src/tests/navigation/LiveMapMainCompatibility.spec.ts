@@ -138,7 +138,7 @@ it('injects the browser raster/bilinear policy into tile jobs', async () => {
 });
 it('exposes snapshot-only origin conversions without changing terrain mode', () => {
   const frame = getMapRuntimeFrame();
-  expect(frame).toMatchObject({ chart: 'raster', nativeCaps: false, interpolation: 'bilinear' });
+  expect(frame).toMatchObject({ chart: 'raster', nativeCaps: true, interpolation: 'triangle' });
   const point = { x: 15, z: -7 },
     geo = frame.engineToGeographic(point);
   expect(frame.geographicToEngine(geo)).toEqual(point);

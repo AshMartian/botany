@@ -1,4 +1,10 @@
-import type { ResourceFrame } from '@/models/machines/Spatial';
+import { chartAt as requireChart } from './PlanetTopology';
+import {
+  worldPosition,
+  localPosition,
+  type Point2,
+  type ResourceFrame,
+} from '@/models/machines/Spatial';
 import { CELL, survey, surveyLocal, type Quantities } from '@/models/machines/Irrigation';
 
 export interface SurveyMarker {
@@ -26,7 +32,7 @@ export class SurveyMarkerCache {
   refresh(
     foot: { x: number; z: number },
     range: number,
-    origin: { x: number; z: number },
+    origin: Point2,
     now: number,
     sampleHeight: (x: number, z: number) => { y: number } | null,
     spent: Quantities,
@@ -37,7 +43,7 @@ export class SurveyMarkerCache {
     const center = surveyLocal(foot, spent, context);
     const radius = range >= 2 ? 2 : 1;
     const extent = radius + Number(seismic);
-    const grid = `${center.key}:${radius}:${seismic}:${origin.x}:${origin.z}:${frame.origin.x}:${frame.origin.z}`;
+    const grid = `${center.key}:${radius}:${seismic}:${origin.chart ?? 'linear'}:${origin.x}:${origin.z}:${frame.origin.x}:${frame.origin.z}`;
     const moved = grid !== this.grid;
     if (!moved && now < this.nextRefresh) return false;
     this.grid = grid;
@@ -49,11 +55,18 @@ export class SurveyMarkerCache {
           // Only the four cardinal cells extend past the original square.
           if (Math.max(Math.abs(row), Math.abs(col)) > radius && row && col) continue;
           const lens = survey({ x: center.x + col * CELL, z: center.z + row * CELL }, spent);
+          const resourceOrigin: Point2 = origin.chart
+            ? { ...frame.origin, chart: requireChart(frame.origin) }
+            : frame.origin;
+          const local = localPosition(
+            worldPosition({ position: { x: lens.x, y: 0, z: lens.z } }, resourceOrigin),
+            origin
+          );
           this.points.push({
             key: lens.key,
-            x: lens.x + frame.origin.x - origin.x,
+            x: local.x,
             y: null,
-            z: lens.z + frame.origin.z - origin.z,
+            z: local.z,
             left: lens.left,
           });
         }

@@ -1,3 +1,4 @@
+import { actionMotionPending } from '@/models/common/character/ToolMotion';
 import { useSurveyToolStore } from '@/stores/surveyToolStore';
 import { inspectionReach, resourceInspection, showResourceInspection } from './ResourceInspection';
 import { connectionTarget } from './ConnectionTarget';
@@ -13,6 +14,8 @@ import {
   type ReportResourceChange,
 } from './ActionFeedback';
 import { useInventoryStore } from '@/stores/inventoryStore';
+import { collectionReach } from '@/models/common/character/ToolMotion';
+import { collectionMotion } from '@/models/common/character/ActionMotion';
 import { useMachineGlanceStore } from '@/stores/machineGlanceStore';
 import { centerViewRay } from '@/models/scene/ViewRay';
 import { pickWorldRay } from '@/models/terrain/TerrainRayPicker';
@@ -332,12 +335,21 @@ class CrosshairService {
     showResourceInspection(inspectedFlag ?? hit, tool === 'scanner');
     const meta = hit?.hit && hit.pickedMesh?.metadata;
     const link = hit?.hit ? connectionTarget(hit) : undefined;
-    if (link && hit) glance.aim(link.id, hit.distance <= this.maxDistance, true, false, link.run);
-    else if (meta?.spanTarget) glance.aim(meta.spanTarget, false, true, true);
+    const focus = hit?.pickedPoint ?? undefined;
+    if (link && hit)
+      glance.aim(link.id, hit.distance <= this.maxDistance, true, false, link.run, focus);
+    else if (meta?.spanTarget) glance.aim(meta.spanTarget, false, true, true, undefined, focus);
     else if (meta?.station && hit)
-      glance.aim(meta.station.buildingId, hit.distance <= this.maxDistance, true);
+      glance.aim(
+        meta.station.buildingId,
+        hit.distance <= this.maxDistance,
+        true,
+        false,
+        undefined,
+        focus
+      );
     else if (meta?.type === 'placedBuilding' && hit)
-      glance.aim(meta.buildingId, hit.distance <= this.maxDistance);
+      glance.aim(meta.buildingId, hit.distance <= this.maxDistance, false, false, undefined, focus);
     else if (glance.target) glance.aim();
 
     // --- Evaluate Other Handlers (when placement is not active and we have a valid hit) ---
@@ -492,6 +504,14 @@ class CrosshairService {
         this.endHold(owner);
       }
     }
+    // Recovery is frame-quantized. Keep the hold owner until the rendered hand
+    // is free, rather than treating a transient refusal as a canceled command.
+    if (
+      !inventory.loadout.hand &&
+      this.currentHit?.pickedMesh &&
+      actionMotionPending(this.currentHit.pickedMesh.getScene())
+    )
+      return;
     // The most recently pressed action wins the shared cooldown. No OS key-repeat dependency.
     const latest = [...this.heldActions].pop();
     if (
@@ -519,6 +539,7 @@ class CrosshairService {
     const foot = this.scene?.getMeshByName('playerFoot_' + usePlayerStore().selfPlayerId);
     if (!foot || !hit.pickedPoint || foot.position.subtract(hit.pickedPoint).length() > 3.5)
       return false;
+    if (!useInventoryStore().loadout.hand && collectionReach(hit)) return false;
     for (const handler of this.interactionHandlers) {
       if (handler === this.surveyHandler || !handler.canInteract(hit)) continue;
       const prompts: Prompts = [];
@@ -570,6 +591,18 @@ class CrosshairService {
         return true;
       }
       const inv = useInventoryStore();
+      const handCollection =
+        !inv.loadout.hand &&
+        (this.currentHit?.pickedMesh?.metadata?.isTerrainChunk ||
+          isTapPickup(this.currentHit?.pickedMesh) ||
+          ['iron', 'aluminium'].includes(this.currentHit?.pickedMesh?.metadata?.resourceType));
+      // A late rendered recovery must not consume another full input cooldown.
+      if (
+        handCollection &&
+        this.currentHit?.pickedMesh &&
+        actionMotionPending(this.currentHit.pickedMesh.getScene())
+      )
+        return false;
       const shovel = handler.endStroke && inv.loadout?.hand?.id === 'shovel';
       if (held) held.handler = handler;
       this.isInteractionReady = false;
@@ -580,8 +613,11 @@ class CrosshairService {
             target: this.targetIdentity(),
             tool: inv.loadout.hand?.stackId,
           };
-      const duration =
-        shovel || inv.loadout?.hand?.id === 'pickaxe' ? 675 : this.interactionCooldown;
+      const duration = handCollection
+        ? collectionMotion.cadenceMs
+        : shovel || inv.loadout?.hand?.id === 'pickaxe'
+          ? 675
+          : this.interactionCooldown;
       showActionFeedback(displayed, duration);
       this.cooldownTimer = setTimeout(() => {
         this.isInteractionReady = true;
