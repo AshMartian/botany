@@ -20,13 +20,29 @@ async function whole(qa, locator, label, min = 0) {
   qa.check(label, r.inside && (!min || (r.w >= min && r.h >= min && r.hit)), r);
   return r;
 }
-async function inspect(qa) {
+async function inspect(qa, entry) {
   const { page, activate: a } = qa,
     panel = page.getByTestId('building-inspector'),
     ui = await qa.world();
   if (await panel.isVisible())
     await a(panel.getByRole('button', { name: 'Close building inspector', exact: true }));
   await a(ui.getByRole('button', { name: 'Manage', exact: true }));
+  if (entry === 'flow') {
+    await a(ui.getByTestId('world-flow'));
+    const picker = page.getByRole('combobox', { name: 'Find machine or route', exact: true });
+    await a(picker);
+    const list = await picker.getAttribute('aria-controls');
+    await a(
+      page
+        .locator('#' + list)
+        .locator('[role=option][data-value=' + JSON.stringify(qa.aliases.processor) + ']')
+    );
+    await a(page.getByRole('button', { name: 'Manage station', exact: true }));
+    await panel.waitFor();
+    qa.log('normal-flow-inspector-entry', { id: qa.aliases.processor });
+    return { panel, ui };
+  }
+
   const pin = ui.locator('[data-pin=' + JSON.stringify(qa.aliases.processor) + ']');
   for (let n = 0; n < 12; n++) {
     try {
@@ -65,7 +81,7 @@ export default (options) => {
         await page.setViewportSize(viewport);
         qa.log('candidate-viewport', viewport);
         if (options['skip-verified'] !== 'true') {
-          const { panel, ui } = await inspect(qa);
+          const { panel, ui } = await inspect(qa, options['inspector-entry']);
           await whole(qa, panel, 'inspector-whole-' + viewport.width);
           await a(panel.getByRole('tab', { name: 'Connections', exact: true }));
           const summary = panel.locator('.gas-ports summary');
