@@ -155,8 +155,13 @@ export class RoomQueue {
       });
       if (change === 'busy') {
         if (mode === 'tick') return undefined as T;
-        if (mode === 'action')
-          return Promise.reject(Error('The colony is busy. Retry this action.'));
+        if (mode === 'action') {
+          // The worker returns busy only after releasing the room lock.
+          // Nothing was planned or staged, so no rollback is needed.
+          const busy = Error('The colony is busy. Retry this action.');
+          this.recovered.add(busy);
+          return Promise.reject(busy);
+        }
         throw Error('Colony unavailable during initialization.');
       }
       await this.publish(change);

@@ -8,7 +8,13 @@ import {
   terrainSchema as terrain,
   buildingSchema as buildings,
 } from '@/services/GameSaves';
-import { SaveClient, readRoomLegacy, type RoomIdentity, type RoomHydrate } from '@/services/saves';
+import {
+  SaveClient,
+  readRoomLegacy,
+  type RoomIdentity,
+  type RoomHydrate,
+  type RoomOwner,
+} from '@/services/saves';
 import { gameValidators } from '@/services/saves/gameValidators';
 import { STARSHIP_STORAGE_KEY as shipKey, newShip } from '@/models/starship/ShipState';
 import { TestSavePort } from './testTransport';
@@ -691,3 +697,64 @@ it('recovers a confirmed room rejection only on explicit checkpoint retry withou
   expect(a.client.unavailable).toBe(true);
   await expect(a.client.flush()).rejects.toThrow('Reload');
 });
+
+it.each(['retry', 'newer refusal', 'uncertain retry'])(
+  'recovers a begin 423 only after an acknowledged checkpoint (%s)',
+  async (mode) => {
+    const a = await join(),
+      b = await join(a.id.code);
+    // Hold the remote writer and occupy this player's single waiter. This
+    // exercises the real begin refusal without sleeping for a 5s timeout.
+    const held = await (await auth(b.id, 'begin', { region: 'home' })).json();
+    const queued = auth(a.id, 'begin', { region: 'home', wait: true });
+    await vi.waitFor(async () => {
+      const health = await (await fetch('/api/colonies/health')).json();
+      expect(health.metrics.conflicts).toBe(1);
+    });
+    const statuses: number[] = [];
+    intercept = async (path, _init, send) => {
+      const response = await send();
+      if (path.endsWith('/begin')) statuses.push(response.status);
+      return response;
+    };
+    const plan = vi.fn(async (owner: RoomOwner | undefined) => {
+      await a.client.database(inventory, owner).saveJSON(pos, { x: 0.4, z: 0.6 });
+    });
+    const save = () => a.client.withRoomCommand(plan);
+    const first = await save().catch((error) => error);
+    expect(first.message).toMatch(/busy/);
+    expect(statuses).toEqual([423]);
+    expect(plan).not.toHaveBeenCalled();
+    expect(a.client.isConfirmedAbort(first)).toBe(false);
+    await expect(a.client.flush()).rejects.toBe(first);
+    const retry = a.client.checkpointRetry();
+    let newer: Error | undefined;
+    if (mode === 'newer refusal') {
+      newer = await save().catch((error) => error);
+      expect(statuses).toEqual([423, 423]);
+      expect(plan).not.toHaveBeenCalled();
+    }
+    await auth(b.id, 'release', { fence: held.fence });
+    await auth(a.id, 'release', { fence: (await (await queued).json()).fence });
+    if (mode === 'uncertain retry') {
+      let submitted = false;
+      intercept = async (path, _init, send) => {
+        if (!path.endsWith('/commit')) return send();
+        if (submitted) return new Response('{"rejected":true}', { status: 409 });
+        submitted = true;
+        await send();
+        throw Error('lost reply');
+      };
+      await expect(save()).rejects.toThrow();
+      retry();
+      expect(a.client.unavailable).toBe(true);
+      await expect(a.client.flush()).rejects.toThrow('Reload');
+    } else {
+      await save();
+      retry();
+      if (mode === 'newer refusal') await expect(a.client.flush()).rejects.toBe(newer);
+      else await a.client.flush();
+    }
+    expect(plan).toHaveBeenCalledTimes(1);
+  }
+);
