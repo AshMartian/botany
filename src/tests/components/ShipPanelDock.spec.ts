@@ -2,7 +2,7 @@ import '@/stores/terrainStore';
 import '@testing-library/jest-dom';
 import { beforeEach, afterEach, expect, it, vi } from 'vitest';
 import { createPinia, setActivePinia } from 'pinia';
-import { render, fireEvent, cleanup } from '@testing-library/vue';
+import { render, fireEvent, cleanup as cleanupView } from '@testing-library/vue';
 import { nextTick } from 'vue';
 import GameplayActionDock from '@/views/gui/GameplayActionDock.vue';
 import LevelPage from '@/views/LevelPage.vue';
@@ -30,7 +30,7 @@ beforeEach(() => {
   useAppStore().isWorldLoading = false;
   vi.clearAllMocks();
 });
-afterEach(cleanup);
+afterEach(cleanupView);
 function mountDock() {
   return render(GameplayActionDock, {
     global: {

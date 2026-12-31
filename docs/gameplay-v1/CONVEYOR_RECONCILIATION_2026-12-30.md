@@ -77,3 +77,10 @@ the updated desktop/portrait/compact/landscape browser matrix passes 4/4,
 including both 44 px Watch commands. Astra approved this bounded Ready gate.
 The latest local-main merge leaves those tested game inputs byte-identical.
 Physical flight and calibrated performance are outside this acceptance.
+
+The first full publisher retry was rejected before deployment: the final Game
+mock cleanup field collided with the testing-library cleanup import during
+Vitest hoisting. The two-line cleanupView alias fixes the test initialization
+without changing real components or assertions. Exact merged-source reruns
+pass five watch tests, 46 grouped tests, types and lint. The rejected full-run
+log (3,265 other tests passed) remains separate from the corrected release.
