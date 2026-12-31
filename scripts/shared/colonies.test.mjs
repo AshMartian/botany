@@ -243,3 +243,64 @@ test('32 active writers conserve a shared counter through durable localized comm
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+test('nearby peers receive live poses and committed changes over the event stream', async () => {
+  const colonies = createColonies({ filename: ':memory:' });
+  const server = createServer((req, res) => {
+    void colonies.handle(req, res);
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const base = `http://127.0.0.1:${server.address().port}/api/colonies`;
+  const call = async (route, body, player) =>
+    (
+      await fetch(base + route, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(player
+            ? { Authorization: 'Bearer ' + player.token, 'X-Colony-Connection': player.connection }
+            : {}),
+        },
+        body: JSON.stringify(body),
+      })
+    ).json();
+  const controller = new AbortController();
+  const deadline = setTimeout(() => controller.abort(), 5000);
+  try {
+    const a = await call('', { connection: connection(1) });
+    const route = '/' + a.code;
+    const b = await call(route + '/join', { connection: connection(2) });
+    const response = await fetch(base + route + '/events', {
+      headers: { Authorization: 'Bearer ' + b.token, 'X-Colony-Connection': b.connection },
+      signal: controller.signal,
+    });
+    const reader = response.body.getReader(),
+      decoder = new TextDecoder();
+    assert.match(decoder.decode((await reader.read()).value), /changed/);
+    await call(route + '/pulse', { pose: { x: 3744, y: 270, z: 3744, yaw: 0 } }, a);
+    await call(route + '/pulse', { pose: { x: 3745, y: 270, z: 3744, yaw: 0 } }, b);
+    await call(route + '/pulse', { pose: { x: 3746, y: 270, z: 3744, yaw: 0 } }, a);
+    assert.match(decoder.decode((await reader.read()).value), /"type":"pose"/);
+    const messages = colonies.metrics.poseMessages;
+    await call(route + '/pulse', { pose: { x: 3746, y: 270, z: 3744, yaw: 0 } }, a);
+    assert.equal(colonies.metrics.poseMessages, messages);
+    const lease = await call(route + '/begin', { region: 'home', after: 0 }, a);
+    await call(
+      route + '/commit',
+      {
+        fence: lease.fence,
+        base: lease.revision,
+        requestId: 'stream-commit-command',
+        patches: [patch('stream-site', { id: 'stream-site' })],
+      },
+      a
+    );
+    assert.match(decoder.decode((await reader.read()).value), /"type":"changed"/);
+  } finally {
+    clearTimeout(deadline);
+    controller.abort();
+    server.closeAllConnections();
+    await new Promise((resolve) => server.close(resolve));
+    colonies.close();
+  }
+});

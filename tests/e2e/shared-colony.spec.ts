@@ -172,6 +172,16 @@ test('two independent players share paid structures, finite stock, terrain and r
     await first.keyboard.press('KeyN');
     await chooseStructure(first, 'storage_depot_01');
     await surfaceClick(first, 420, 420);
+    await first.waitForFunction(async () => {
+      const path = '/src/stores/buildingStore.ts';
+      return (await import(/* @vite-ignore */ path)).useBuildingStore().canPlan;
+    });
+    const fill = await first.evaluate(async () => {
+      const path = '/src/stores/buildingStore.ts';
+      return (await import(/* @vite-ignore */ path)).useBuildingStore().earthworksPreview
+        .regolithNeeded;
+    });
+    if (fill) await supply(first, 'regolith', fill);
     await expect(first.getByTestId('world-place')).toBeEnabled();
     await first.getByTestId('world-place').click();
     await expect.poll(async () => (await state(first)).sites.length).toBe(1);
@@ -293,7 +303,10 @@ test('two independent players share paid structures, finite stock, terrain and r
     await resumed.locator('#canvas').click();
     await expect.poll(() => resumed.evaluate(() => !!document.pointerLockElement)).toBe(true);
     await resumed.keyboard.down('KeyW');
-    await resumed.route('**/api/colonies/**', (route) => route.abort('internetdisconnected'));
+    let interrupted = true;
+    await resumed.route('**/api/colonies/**', (route) =>
+      interrupted ? route.abort('internetdisconnected') : route.continue()
+    );
     const recovery = resumed.getByRole('alertdialog', { name: 'Colony connection interrupted' });
     await expect(recovery).toBeVisible({ timeout: 20_000 });
     expect(await resumed.evaluate(() => !!document.pointerLockElement)).toBe(false);
@@ -315,15 +328,10 @@ test('two independent players share paid structures, finite stock, terrain and r
     await captureUi(resumed, info, 'connection-recovery-desktop');
     await resumed.setViewportSize({ width: 390, height: 844 });
     await captureUi(resumed, info, 'connection-recovery-touch');
-    // Restore connectivity when the explicit reload starts; keep automatic pulses blocked.
-    await resumed.route(
-      '**/?colony=*',
-      async (route) => {
-        await resumed.unroute('**/api/colonies/**');
-        await route.continue();
-      },
-      { times: 1 }
-    );
+    // Keep pulses blocked until the player's explicit reload begins.
+    resumed.on('request', (request) => {
+      if (request.isNavigationRequest()) interrupted = false;
+    });
     const reloaded = resumed.waitForEvent('domcontentloaded');
     await recovery
       .getByRole('button', { name: 'Reconnect', exact: true })
