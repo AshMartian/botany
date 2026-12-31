@@ -112,7 +112,7 @@ function fixtures(root: TransformNode) {
   for (const source of root.getChildMeshes()) {
     const spans: PlanterSpan[] | undefined = source.metadata?.planters;
     if (!spans?.length) continue;
-    groups.push(foliage(source, spans));
+    if (spans.some((s) => s.end > s.first)) groups.push(foliage(source, spans));
     const sample = sampleFixture(source);
     for (const span of spans) {
       const slot: Slot = slots.get(span.id) ?? { span, source, distance: 0, samples: [] };

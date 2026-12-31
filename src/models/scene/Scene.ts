@@ -93,7 +93,7 @@ export default class GameScene {
 
       let lastFpsUpdate = 0;
       this.engine.runRenderLoop(() => {
-        this.babylonScene.render();
+        if (!this.babylonScene.metadata?.arrivalCinematic) this.babylonScene.render();
         if (divFps) {
           const now = performance.now();
           if (now - lastFpsUpdate >= 250) {

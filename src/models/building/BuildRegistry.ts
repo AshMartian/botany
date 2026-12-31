@@ -247,7 +247,7 @@ function createStarterBlueprints(): IBuildObject[] {
     new BuildObject(
       'hydroponics_01',
       'Hydroponic Garden',
-      'Connect water and 4 kW to grow two food rations per minute. Two jobs.',
+      'Sow soy in soil. 4 kW + 1 L/min → food, biomass and O₂.',
       { Iron: 2, Silicon: 2, Water: 1 },
       '',
       Vector3.Zero(),
@@ -380,7 +380,7 @@ function createStarterBlueprints(): IBuildObject[] {
     new BuildObject(
       'soil_reclaimer_01',
       'Soil Reclaimer',
-      'Mixes regolith with waste collected from occupied habitats. Supply regolith by hand or conveyor.',
+      'Makes Soil from Regolith and either Biomass or habitat waste.',
       { Iron: 4, Wire: 2, Regolith: 4 },
       '',
       Vector3.Zero(),

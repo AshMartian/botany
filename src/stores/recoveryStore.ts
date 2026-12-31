@@ -1,4 +1,5 @@
 import { pendingWater } from '@/models/machines/UtilityTransfers';
+import { FARM } from '@/models/machines/Irrigation';
 import { goalRemovalBlock } from '@/models/machines/ProductionGoals';
 import { dependsOn } from '@/models/machines/Worksite';
 import { defineStore } from 'pinia';
@@ -52,8 +53,18 @@ export function recoveryPaidMaterials(site: PlacedBuildingData, production: Prod
   return paid;
 }
 
-function salvageParts(site: PlacedBuildingData, production: ProductionState) {
-  return salvageQuote(recoveryPaidMaterials(site, production), materialId);
+function recoveryStock(site: PlacedBuildingData, production: ProductionState, packing = false) {
+  const stock: Record<string, number> = packing
+    ? {}
+    : salvageQuote(recoveryPaidMaterials(site, production), materialId);
+  const tray = production.soy?.[site.id];
+  if (tray?.soil) {
+    stock.soil = (stock.soil ?? 0) + 1;
+    const seeds = tray.planted + tray.savedSeeds;
+    if (seeds) stock.soy_seed = (stock.soy_seed ?? 0) + seeds;
+    if (tray.biomass) stock.biomass = (stock.biomass ?? 0) + tray.biomass;
+  }
+  return stock;
 }
 
 function occupied(site: PlacedBuildingData): boolean {
@@ -138,7 +149,7 @@ export const useRecoveryStore = defineStore('recovery', {
       const source = useBuildingStore().placedBuildings.find((s) => s.id === id);
       if (!source) return '';
       try {
-        const parts = salvageParts(source, useProductionStore().data);
+        const parts = recoveryStock(source, useProductionStore().data);
         return (
           Object.entries(parts)
             .map(([item, q]) => q + ' ' + productionItem(item).name)
@@ -169,6 +180,13 @@ export const useRecoveryStore = defineStore('recovery', {
       if (c.residents.some((r) => r.home === id || r.dome === id || r.resumeDome === id))
         return 'Occupied · rehouse residents or wait for their visit to end.';
       if (occupied(source)) return 'Move clear of the structure and wait for visitors to leave.';
+      if (source.blueprintId === FARM && Object.keys(state.biology?.planters?.[id] ?? {}).length)
+        return 'Remove plants under Specialty plants or use Move.';
+      const tray = state.soy?.[id];
+      if (tray && tray.produce > (c.gardenReceipts['soy:' + id] ?? 0) + 1e-9)
+        return 'Waiting for pantry space. Keep the garden enabled.';
+      if (tray && tray.biomass > productionItem('biomass').maxStackSize)
+        return 'Collect biomass first.';
       const stand = state.biology?.stands?.[id];
       if (stand?.water || stand?.plants.length)
         return 'Use the remaining seeder water on plants, then clear the field first.';
@@ -300,7 +318,7 @@ export const useRecoveryStore = defineStore('recovery', {
                   buildingId: id,
                   blueprintId: source.blueprintId,
                   position,
-                  stock: kit ? {} : salvageParts(source, production),
+                  stock: recoveryStock(source, production, !!kit),
                   kit,
                   phase: 'reserved',
                 };
@@ -349,6 +367,7 @@ export const useRecoveryStore = defineStore('recovery', {
           );
         delete production.units[claim.buildingId];
         delete production.biology?.beds[claim.buildingId];
+        delete production.soy?.[claim.buildingId];
         delete production.trades?.[claim.buildingId];
         removeSite(colony.data, claim.buildingId);
         colony.stage();
@@ -408,7 +427,7 @@ export const useRecoveryStore = defineStore('recovery', {
         const center = useMaterialStore().center();
         if (Math.hypot(center.x - claim.position.x, center.z - claim.position.z) > 8)
           throw new Error('Move within 8 m of the recovery cache.');
-        const cargo = claim.kit
+        const cargo: ReturnType<typeof productionItem>[] = claim.kit
           ? [
               {
                 id: 'packed:' + claim.id,
@@ -421,7 +440,9 @@ export const useRecoveryStore = defineStore('recovery', {
                 maxStackSize: 1,
               },
             ]
-          : Object.entries(claim.stock).map(([id, q]) => productionItem(id, q));
+          : [];
+        for (const [id, quantity] of Object.entries(claim.stock))
+          cargo.push(productionItem(id, quantity));
         for (const item of cargo) {
           const plan = planInventoryAddition(
             draft.items,

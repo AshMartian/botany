@@ -1,5 +1,6 @@
 import { ColonyDraft } from '@/services/ColonySession';
 import {pendingWater} from '@/models/machines/UtilityTransfers';
+import { soyDemand } from '@/models/biology/Soy';
 import { wiredSites, type SiteLine } from '@/models/building/SitePlan';
 import { planResourceConsumption } from '@/models/inventory/ResourceCost';
 import { SEEDER, MATURE_LITRES } from '@/models/machines/Irrigation';
@@ -485,7 +486,7 @@ export function routeIrrigation(
     d.spent,
     d.stored,
     d.upgrades.includes('pumping') ? 1.25 : 1,
-    planPantry(useBuildingStore().placedBuildings, d, grid, production.biology).remaining,
+    planPantry(useBuildingStore().placedBuildings, d, grid, production.biology, production.soy).remaining,
     d.inlets,
     colony.waterContext(),
     pendingWater(production)
@@ -499,6 +500,7 @@ export function routeIrrigation(
       ),
     colony.activeCore === 'Nursery' ? 2.5 : 2,
     lines,
-    siteEfficiency
+    siteEfficiency,
+    production.soy ? (id) => soyDemand(production, id) : undefined
   );
 }

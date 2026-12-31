@@ -40,7 +40,11 @@ it('grows a connected district from a single belt, including a saved, staffed ga
       ).toBeGreaterThan(radius(a) + radius(b) + 128 / 127);
     }
   const until = async (t: number) => {
-    while (colony.data.clock < t) await step();
+    while (colony.data.clock < t) {
+      const before = colony.data.clock;
+      await step();
+      if (colony.data.clock <= before) throw Error('Colony clock stalled at ' + before);
+    }
   };
   await until(305);
   expect(production.data.biology?.beds.iris.garden).toBeUndefined();

@@ -410,9 +410,20 @@ export async function runColonyScenario(scenario, options = {}) {
         '--ignore-gpu-blocklist',
       ],
     });
+    const touch = scenario.touch === true;
+    const viewport = touch ? { width: 844, height: 390 } : { width: 1280, height: 800 };
+    report.browserContext = {
+      viewport,
+      hasTouch: touch,
+      isMobile: touch,
+      reducedMotion: scenario.reducedMotion === true ? 'reduce' : 'no-preference',
+    };
     context = await browser.newContext({
-      viewport: { width: 1280, height: 800 },
-      recordVideo: { dir: path.join(out, 'video'), size: { width: 1280, height: 800 } },
+      ...report.browserContext,
+      recordVideo: {
+        dir: path.join(out, 'video'),
+        size: touch ? { width: 844, height: 844 } : viewport,
+      },
     });
     await context.tracing.start({ screenshots: true, snapshots: true });
     page = await context.newPage();
@@ -441,6 +452,23 @@ export async function runColonyScenario(scenario, options = {}) {
     await ready();
     log('player-ready');
     await checkpoint('arrival');
+    // A first landing is a player choice during boot. Entry can outlast the
+    // originating click, so the post-landing atlas guard starts after this hook.
+    if (scenario.onArrival) {
+      log('begin-arrival-input');
+      await scenario.onArrival({
+        page,
+        checkpoint,
+        check,
+        log,
+        state,
+        note(text) {
+          report.notes.push(text);
+          log('note', { text });
+        },
+      });
+      log('end-arrival-input');
+    }
     if (scenario.mode === 'fixture') {
       Object.assign(
         aliases,

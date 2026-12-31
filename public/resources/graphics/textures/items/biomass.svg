@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
+  <defs>
+    <linearGradient id="leaf" x2=".65" y2=".9">
+      <stop stop-color="#ddf984"/><stop offset=".48" stop-color="#80cf6a"/><stop offset="1" stop-color="#2d804f"/>
+    </linearGradient>
+    <linearGradient id="cord" x2="1" y2="0">
+      <stop stop-color="#c88036"/><stop offset=".45" stop-color="#ffe599"/><stop offset="1" stop-color="#b36826"/>
+    </linearGradient>
+  </defs>
+  <rect width="128" height="128" rx="22" fill="#152738"/>
+  <g transform="rotate(27 64 64)">
+    <path fill="#408d62" d="M60 79Q28 52 30 9Q59 23 62 56Q68 18 98 13Q96 53 73 79Z"/>
+    <path fill="url(#leaf)" d="M60 79Q34 38 63 4Q94 34 67 80Z"/>
+    <path fill="url(#leaf)" d="M48 79Q19 72 8 41Q43 37 59 80M69 77Q80 35 116 34Q105 76 79 81Z"/>
+    <path stroke="#afe788" stroke-width="6" stroke-linecap="round" fill="none" d="M48 111L52 79 25 53M61 114L63 35M75 112L73 79 99 51"/>
+    <path fill="url(#cord)" stroke="#815225" stroke-width="2" d="M39 71Q61 79 86 71L84 97Q62 102 42 97Z"/>
+    <path stroke="#925e2d" stroke-width="3" fill="none" d="M40 80Q61 87 86 80M41 89Q63 95 85 89"/>
+  </g>
+</svg>

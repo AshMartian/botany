@@ -288,7 +288,11 @@ export default class Move {
 
   private beforeRender() {
     // Do not apply gravity or movement until terrain is loaded and player is placed on ground
-    if (!this.appStore.isPlayerSpawned || this.appStore.isWorldLoading) {
+    if (
+      !this.appStore.isPlayerSpawned ||
+      this.appStore.isWorldLoading ||
+      this.appStore.cinematicActive
+    ) {
       return;
     }
 

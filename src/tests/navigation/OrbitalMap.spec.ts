@@ -9,6 +9,7 @@ import { useNavigationStore } from '@/stores/navigationStore';
 import { useAppStore } from '@/stores/appStore';
 import WorldManager from '@/models/terrain/WorldManager';
 import SharedPlayerState from '@/models/playerOnline/SharedPlayerState';
+import { useStarshipStore } from '@/stores/starshipStore';
 import { useGuidanceStore } from '@/stores/guidanceStore';
 
 const renderer = vi.hoisted(() => ({
@@ -18,6 +19,13 @@ const renderer = vi.hoisted(() => ({
   cancelOrbitGesture: vi.fn(),
   setSites: vi.fn(),
 }));
+const shuttle = vi.hoisted(() => ({
+  travel: vi.fn(),
+  summon: vi.fn(),
+  quote: vi.fn(() => 0.025),
+  setAutopilot: vi.fn(),
+}));
+vi.mock('@/services/PersonalStarship', () => ({ getPersonalStarship: () => shuttle }));
 vi.mock('@/models/navigation/PlanetRenderer', () => ({
   default: class {
     constructor(_canvas: unknown, select: typeof renderer.select) {
@@ -64,6 +72,9 @@ describe('atlas destination and travel flow', () => {
     vi.spyOn(useTerrainStore(), 'loadAtlasPatches').mockResolvedValue();
     window.game = { teleportToVirtualPosition: vi.fn().mockResolvedValue(false) };
     useAppStore().setMapOpen(true);
+    useStarshipStore().nearby = true;
+    shuttle.travel.mockReset().mockResolvedValue(false);
+    shuttle.summon.mockReset().mockResolvedValue(true);
   });
   it('opens on dry terrain and labels a deliberately enabled future-water scenario', async () => {
     const view = render(OrbitalMap);
@@ -91,15 +102,37 @@ describe('atlas destination and travel flow', () => {
   });
   it('requires explicit unknown-elevation acceptance and retains failed destinations', async () => {
     render(OrbitalMap);
-    const transfer = screen.getByRole('button', { name: 'Prototype transfer to destination' });
+    const transfer = screen.getByRole('button', { name: 'Fly shuttle to destination' });
     expect((transfer as HTMLButtonElement).disabled).toBe(true);
     await fireEvent.click(
       screen.getByRole('checkbox', { name: 'Proceed with unverified elevation' })
     );
     await fireEvent.click(transfer);
-    expect(window.game?.teleportToVirtualPosition).toHaveBeenCalledOnce();
-    expect((await screen.findByRole('alert')).textContent).toContain('Transfer failed');
-    expect(useAppStore().mapOpen).toBe(true);
+    expect(shuttle.travel).toHaveBeenCalledOnce();
+    expect(useNavigationStore().waypoint).toBeNull();
+    expect(useStarshipStore().pendingDestination).toBeTruthy();
+    expect((await screen.findByRole('alert')).textContent).toContain('Flight could not reach');
+    expect(useAppStore().mapOpen).toBe(false);
+  });
+  it('summons beside the player without replacing the navigation waypoint', async () => {
+    useNavigationStore().setWaypoint({ x: 700, z: 4700 });
+    render(OrbitalMap);
+    await fireEvent.click(screen.getByRole('button', { name: 'Summon ship to me' }));
+    expect(shuttle.summon).toHaveBeenCalledOnce();
+    expect(shuttle.travel).not.toHaveBeenCalled();
+    expect(useNavigationStore().waypoint).toEqual({ x: 700, z: 4700 });
+    expect(useAppStore().mapOpen).toBe(false);
+  });
+  it('blocks flight and summon commands while a ship operation is pending', () => {
+    useStarshipStore().busy = true;
+    render(OrbitalMap);
+    expect(
+      (screen.getByRole('button', { name: 'Summon ship to me' }) as HTMLButtonElement).disabled
+    ).toBe(true);
+    expect(
+      (screen.getByRole('button', { name: 'Fly shuttle to destination' }) as HTMLButtonElement)
+        .disabled
+    ).toBe(true);
   });
   it('forwards the saved waypoint independently from destination selection and honors its visibility', async () => {
     useNavigationStore().setWaypoint({ x: 700, z: 4700 });
@@ -139,21 +172,17 @@ describe('atlas destination and travel flow', () => {
   });
   it('reports the actual transfer rejection while retaining the destination for retry', async () => {
     const failure = new Error('Pre-spawner transfer failure');
-    vi.mocked(window.game!.teleportToVirtualPosition).mockRejectedValue(failure);
+    shuttle.travel.mockRejectedValue(failure);
     const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
     try {
       render(OrbitalMap);
       await fireEvent.click(
         screen.getByRole('checkbox', { name: 'Proceed with unverified elevation' })
       );
-      await fireEvent.click(
-        screen.getByRole('button', { name: 'Prototype transfer to destination' })
-      );
-      expect((await screen.findByRole('alert')).textContent).toContain(
-        'Destination retained for retry'
-      );
+      await fireEvent.click(screen.getByRole('button', { name: 'Fly shuttle to destination' }));
+      expect((await screen.findByRole('alert')).textContent).toContain('Reopen the atlas to retry');
       expect(error).toHaveBeenCalledWith('Atlas transfer failed:', failure);
-      expect(useAppStore().mapOpen).toBe(true);
+      expect(useAppStore().mapOpen).toBe(false);
     } finally {
       error.mockRestore();
     }

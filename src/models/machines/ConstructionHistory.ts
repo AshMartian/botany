@@ -143,6 +143,8 @@ export function buildUndoIssue(state: ProductionState, id: string) {
     return 'Finish the active supply operation first.';
   const blocked = goalRemovalBlock(state, id);
   if (blocked) return blocked;
+  if (state.soy?.[id]?.soil || Object.keys(state.biology?.planters?.[id] ?? {}).length)
+    return 'Garden in use. Move it or recover the supplies.';
   const unit = state.units[id];
   if (!unit) return '';
   if (Object.values(unit.stock).some((q) => q > 0))

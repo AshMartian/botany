@@ -1,5 +1,7 @@
 import { pendingWater } from '@/models/machines/UtilityTransfers';
 import { savedRecord, saveRecord, updateRecord } from '@/services/GameRecords';
+import { SOY_SECONDS } from '@/models/biology/Soy';
+import { FARM } from '@/models/machines/Irrigation';
 import { useTerraUiStore } from './terraUiStore';
 import { useMaterialStore } from './materialStore';
 import { activeOrder } from '@/models/QuestProgress';
@@ -119,6 +121,9 @@ export const useQuestStore = defineStore('quests', {
       const inventory = useInventoryStore();
       const vein = Object.values(this.oreTargets)[0];
       const pump = first('water_extractor_01');
+      const garden = sites.find(s => s.blueprintId === FARM && production.data.soy?.[s.id]?.planted && !data.disabled[s.id])?.id ?? first(FARM);
+      const tray = garden ? production.data.soy?.[garden] : undefined;
+      const needsWater = !!(garden && tray?.planted && !machines.irrigation.get(garden)?.litresPerMinute);
       const tank = first('water_tank_01');
       const digger = first('excavator_01');
       const spare = machines.powerGridStats.netPowerKw;
@@ -310,11 +315,16 @@ export const useQuestStore = defineStore('quests', {
         {
           id: 'food',
           title: 'Grow the first ration',
-          detail: has('hydroponics_01')
-            ? 'Check the water inlet and supply 4 kW. The garden uses 1 L per minute. Wait for the first ration.'
-            : 'Bottle 1 L at a Water Tank. Place the garden within 18 m of the tank and keep 4 kW free.',
-          blueprintId: 'hydroponics_01',
-          inspectId: first('hydroponics_01'),
+          detail: !garden
+            ? 'Build a garden within 18 m of water. Reserve 4 kW.'
+            : data.disabled[garden] ? 'Resume the garden.'
+            : !tray?.planted ? (tray?.soil ? 'Sow soy.' : 'Load soil and sow soy.')
+            : !machines.isMachinePowered(garden, FARM) ? 'Supply 4 kW.'
+            : needsWater ? 'Connect water within 18 m.'
+            : 'Soy growing · ' + Math.floor(100 * tray.progress / SOY_SECONDS) + '%',
+          blueprintId: FARM,
+          inspectId: garden,
+          section: needsWater && garden && !data.disabled[garden] ? 'irrigation' : 'soy-tray',
           complete: data.food >= 1,
         },
         {

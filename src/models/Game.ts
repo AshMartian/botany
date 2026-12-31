@@ -8,6 +8,8 @@ import { startRoads } from '@/services/RoadWorks';
 import { startDistrictTransit } from '@/services/DistrictTransit';
 import { startCrew } from '@/services/CrewService';
 import { startBorerView } from '@/services/BorerView';
+import { startArrivalSequence, stopArrivalSequence } from '@/services/ArrivalSequence';
+import { startPersonalStarship } from '@/services/PersonalStarship';
 import { startLandings } from '@/services/LandingService';
 import {
   Color3,
@@ -105,7 +107,7 @@ export default class Game {
     const buildingStore = useBuildingStore();
     await buildingStore.initializeBuildingStore();
     if (this.disposed) return;
-    if (!(await useProductionStore().load())) throw Error('Production unavailable.');
+    if (!(await useProductionStore().load(buildingStore.placedBuildings.slice()))) throw Error('Production unavailable.');
     await gameSaves().flush();
     if (this.disposed) return;
     appStore.setWorldLoading(true, 'Initializing scene');
@@ -133,6 +135,7 @@ export default class Game {
       teleportToVirtualPosition: (position: Vector3) =>
         this.playerSpawner.teleportToVirtualPosition(position),
       cleanup: () => this.cleanup(),
+      savePosition: () => this.saveForUpdate(),
     };
 
     await sceneModel.load(async () => {
@@ -164,6 +167,9 @@ export default class Game {
       });
 
       if (this.disposed) return;
+      const personalShip = startPersonalStarship(this.scene!);
+      await startArrivalSequence(this.scene!, personalShip, !savedPosition && !legacyHome);
+      if (this.disposed || this.scene?.isDisposed) return;
       this.startPositionPersistence();
 
       this.scene!.registerBeforeRender(() => {
@@ -492,7 +498,8 @@ export default class Game {
       clearInterval(this.positionSaveInterval);
     }
 
-    this.positionSaveInterval = window.setInterval(() => {
+    const persist = () => {
+      if (useAppStore().cinematicActive || useAppStore().isWorldLoading) return;
       const store = usePlayerStore();
       if (!store.selfPlayerId) return;
       const playerMesh = globalThis.scene?.getMeshByName('playerFoot_' + store.selfPlayerId);
@@ -501,7 +508,9 @@ export default class Game {
         const virtualPos = WorldManager.toGlobal(playerMesh.position);
         this.playerSpawner.updateGlobalMapPosition(virtualPos);
       }
-    }, 5000);
+    };
+    persist();
+    this.positionSaveInterval = window.setInterval(persist, 5000);
   }
 
   async saveForUpdate(): Promise<void> {
@@ -516,6 +525,7 @@ export default class Game {
     this.disposed = true;
     if (currentGameInstance !== this) return;
     console.log('🧹 Cleaning up game instance for HMR...');
+    stopArrivalSequence();
 
     if (this.positionSaveInterval) {
       clearInterval(this.positionSaveInterval);

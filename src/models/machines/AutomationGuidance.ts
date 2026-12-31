@@ -5,8 +5,10 @@ export function gatheringAdvice(name: string): string {
       return 'Staff a Biological Research Center. Collect the starter culture after 18 research points.';
     case 'dome spore':
       return 'Feed a Mycelium Bed to 35% quality, then collect a spore at 42 research points or harvest a mature living dome.';
+    case 'biomass':
+      return 'Collect Biomass after a soy harvest at a Hydroponic Garden.';
     case 'soil':
-      return 'Supply regolith to a Soil Reclaimer or dig along a mycelium network.';
+      return 'Reclaim Regolith with Biomass or habitat waste, or dig fertile ground.';
     case 'iron':
       return 'Collect loose surface Iron. A Pickaxe also mines fixed iron deposits; surveyed Iron Ore is the later refining route.';
     case 'aluminium':
