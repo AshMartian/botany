@@ -1,0 +1,44 @@
+# Conveyor publication and automation verification
+
+The stale `49154fc` reconciliation is retained in local main through `14ced32`
+and merge `a20e98a7`. The publisher verified the clean 4175 build `d267533b`;
+its game inputs match that merge. Current Restock, Manage-only site actions,
+terrain worker and quarry features are preserved. No gameplay source, assets,
+resource rules or save schema changed in this task.
+
+The compact Manage test now checks the current notification contract: events
+remain queued during Manage, then appear on foot after Done. Journal entry,
+dismissal and ordinary reentry preserve quest state. The seven-batch draft,
+single order write, 44 px controls, bounds and resumed production checks remain.
+
+Before publication, types, 54 focused units, Auto conveyor compatibility/reload,
+the standing Wire stock loop and three compact Manage cases passed. Initial
+stale notice-visibility failures remain in the evidence. Astra independently
+approved the source review after the QA-only adapter rerun.
+
+One QA owner records public desktop/touch material flow separately under
+`playtest-results/colony/`. These are declared prepared colonies, not funded
+fresh-save economy or optimal-layout experiments. The current pipeline is
+Terr-C → physical Terr-D → Storage → Auto conveyor → Refinery → Terr-B Wire.
+Desktop material flow passed on public `d267533b` in
+`conveyor-public-desktop-07-continuation`: five reserve units were claimed,
+four travelled physically in Terr-D, two timed ore-refining batches supplied
+one timed Wire batch, and three Wire were collected through the ordinary UI.
+The fifth ore remains in the paused drill return stroke. Before/after reload
+snapshots preserve that stroke, its held item, cursor, stock and finite ledger
+exactly. Loose rubble is measured in cubic metres, not inventory units.
+
+The desktop chain retains the exact failed setup/correction lineage from runs
+04–06. A straight wire was correctly refused for crossing the Replicator; a
+normal ground click added a bend, yielding a paid 23.9 m route below the 24 m
+limit. Existing payments and reserves were retained. Earlier selector and
+camera-helper failures remain failed artifacts.
+
+Full desktop/touch UI acceptance remains pending touch material flow, busy
+readout checks and final media review. A production counter alone does not
+certify a close view of the moving rover.
+
+Source evidence and official publication output are retained under
+`playtest-results/conveyor-publication/`. Screenshots, videos, saves and caches
+stay outside release commits. Touch uses Chromium emulation; physical-device
+and calibrated performance claims are excluded.
