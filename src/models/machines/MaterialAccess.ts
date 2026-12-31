@@ -3,7 +3,7 @@ import type { ProductionDraft, InventoryItemWithPosition } from '@/stores/invent
 import { planInventoryAddition } from '@/models/inventory/InventoryAddition';
 import {
   productionItem,
-  productionItemIds,
+  resolveProductionMaterial,
   bufferCapacity,
   unitFor,
   type ProductionSite,
@@ -22,11 +22,7 @@ export function storageDistance(a: Point2, b: Point2, origin: Point2): number {
   return distance ? distance(a, b, origin) : Math.hypot(a.x - b.x, a.z - b.z);
 }
 export function materialId(name: string): string {
-  const id = productionItemIds().find(
-    (id) =>
-      id.toLowerCase() === name.toLowerCase() ||
-      productionItem(id).name.toLowerCase() === name.toLowerCase()
-  );
+  const id = resolveProductionMaterial(name);
   if (!id) throw new Error('Unsupported material: ' + name);
   return id;
 }

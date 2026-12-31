@@ -303,6 +303,7 @@ test('@excavation saved CSG pit maps its exposed floor and survives observation 
     }
     await page.getByRole('button', { name: 'Inspect surface ↗' }).click();
     const surface = page.locator('.surface-survey');
+    await page.locator('.water-settings > summary').click();
     await page.getByRole('checkbox', { name: 'Show potential inundation' }).uncheck();
     for (
       let step = 0;
@@ -403,6 +404,7 @@ test('@excavation saved CSG pit maps its exposed floor and survives observation 
       await page.getByRole('button', { name: 'Open navigation', exact: true }).click();
     await reopenAtlas.click();
     await page.getByRole('button', { name: 'Inspect surface ↗' }).click();
+    await page.locator('.water-settings > summary').click();
     await page.getByRole('checkbox', { name: 'Show potential inundation' }).uncheck();
     for (
       let step = 0;

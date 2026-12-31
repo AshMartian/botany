@@ -394,7 +394,7 @@ async function trial(spec, artifact, assets, output, hostGuard, onBrowser) {
       async () => {
         await app.page.keyboard.press('m');
         await app.page.locator('.orbital-map').waitFor();
-        if (await app.page.getByRole('checkbox', { name: 'Show potential inundation' }).isChecked())
+        if (await app.page.getByRole('checkbox', { name: 'Show potential inundation', includeHidden: true }).isChecked())
           throw Error(
             'Protocol v2 requires both artifacts to start dry; rebuild the matched control.'
           );
@@ -438,6 +438,10 @@ async function trial(spec, artifact, assets, output, hostGuard, onBrowser) {
       LIVE_MAP_PROTOCOL.phases.pan,
       Array.from({ length: 8 }, (_, i) => () => pan(i % 2 ? 1 : -1))
     );
+    // Opening optional controls is setup, outside the measured water-input phase.
+    const planning = app.page.locator('.water-settings > summary');
+    if ((await planning.count()) && !(await planning.evaluate((el) => el.parentElement.open)))
+      await planning.click();
     const slider = app.page.locator('#future-water');
     await runPhase(
       app.page,
