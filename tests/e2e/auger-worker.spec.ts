@@ -110,6 +110,8 @@ test('auger worker cuts irregular ground across a patch corner and restores exac
   expect(Object.keys(first.excavation.patches).length).toBeGreaterThan(1);
   expect(observation.worker.completed).toBeGreaterThan(0);
   expect(observation.worker.phases.cut.calls).toBeGreaterThan(0);
+  for (const phase of ['surface', 'stitch', 'ao', 'rim', 'mask'])
+    expect(observation.worker.phases[phase]?.calls, phase).toBeGreaterThan(0);
   expect(observation.meshes.length).toBe(Object.keys(first.excavation.patches).length);
   await page.screenshot({ path: info.outputPath('auger-rough-cut.png') });
   fs.writeFileSync(
