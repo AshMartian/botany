@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { FARM } from '@/models/machines/Irrigation';
+import { COMPOSTER } from '@/models/biology/Biosphere';
 import { recipeInputs } from '@/models/machines/Production';
 import { CraftingRegistry } from '@/models/building/CraftingRecipe';
 import StorageTargets from './StorageTargets.vue';
@@ -14,6 +16,7 @@ import { useBuildingInspectorStore } from '@/stores/buildingInspectorStore';
 import { inspectorCapabilities } from '@/models/machines/BuildingCapabilities';
 import { describeQueue } from './replicatorQueue';
 import BuildingProductionStatus from './BuildingProductionStatus.vue';
+import { POWERPACK } from '@/models/machines/Powerpack';
 import GridBattery from './GridBattery.vue';
 import { GRID_BATTERY } from '@/models/machines/FactoryEnergy';
 import WorldStation from './WorldStation.vue';
@@ -37,6 +40,8 @@ const p = useProductionStore(),
   c = useColonyStore(),
   inspector = useBuildingInspectorStore();
 const state = computed(() => inspector.session(props.site.id));
+// Crop panels show their own costs and outputs. Recovery and power details live in Manage.
+const cropPanel = computed(() => [FARM, COMPOSTER].includes(props.site.blueprintId));
 const caps = computed(() => inspectorCapabilities(props.site));
 // Initial charging priority is stable throughout a visit; background ticks do not reorder controls.
 const serviceFirst = ref(
@@ -106,7 +111,12 @@ const queue = computed(() =>
       >
         <WorldBuildIcon name="build" /> Draft 1 × {{ suggestion.name }}
       </button>
-      <GridBattery v-if="site.blueprintId === GRID_BATTERY.host" :key="site.id" :id="site.id" />
+      <GridBattery
+        v-if="site.blueprintId === GRID_BATTERY.host || site.blueprintId === POWERPACK.host"
+        :key="site.id"
+        :id="site.id"
+        :stack="site.blueprintId === POWERPACK.host"
+      />
       <StorageTargets v-if="site.blueprintId === 'storage_depot_01'" :id="site.id" overview />
       <BuildingProductionStatus v-if="!caps.excavator" :site="site" /><ServicePanel
         v-if="serviceFirst"
@@ -119,10 +129,11 @@ const queue = computed(() =>
         @queue="inspector.chooseOperation(site.id, 'queue')"
       />
       <WorldStation
-        v-else
+        v-else-if="site.blueprintId !== POWERPACK.host"
         :site="site"
         :initial-bay="initialBay"
         embedded
+        :hide-recovery="cropPanel"
         @connect="(...args) => $emit('connect', ...args)"
         @rooms="$emit('rooms')"
         @haul="$emit('haul')"
@@ -133,7 +144,9 @@ const queue = computed(() =>
         v-if="caps.trade"
         :site-id="site.id"
       /><ServicePanel v-if="caps.hauler && !serviceFirst" :site-id="site.id" /><BuildingSdkPanel
+        v-if="site.blueprintId !== POWERPACK.host"
         :site="site"
+        :mode="cropPanel ? 'actions' : 'overview'"
       />
     </div>
     <BuildingCraftPanel

@@ -1,3 +1,4 @@
+import { validSoyTray, type SoyTray } from '../biology/Soy';
 import { quarryPlanIssue, type QuarryPlan } from '@/models/terrain/QuarryPlan';
 import { recoverSoil, validResidue, type Residue } from './RegolithRecovery';
 import { factoryRewardUnits } from '@/models/PassiveExperience';
@@ -70,6 +71,7 @@ import {
   type FactoryMeter,
   type FactoryAllocation,
 } from './FactoryEnergy';
+import { validPowerpack } from './Powerpack';
 import {
   advanceFactoryBelts,
   outputPaths,
@@ -137,7 +139,7 @@ import {
   validFreightOrder,
   type FreightOrder,
 } from './FreightOrders';
-import { freightDispatch, freightKey } from './FreightDispatch';
+import { freightDispatch, freightKey, gardenCargo } from './FreightDispatch';
 import { haulDock, haulDrive } from './HaulEnvironment';
 import {
   advanceQuarryFreight,
@@ -223,7 +225,9 @@ export interface ProductionUnit extends ServiceVehicle, FreightOrder {
   goalDrill?: { owner: string; deposit?: string; cursor?: number; held?: boolean };
   refinery?: RefinerySettings;
   residue?: Residue;
-  /** Absent until a lithium bank is installed at this Power Pylon. */
+  /** Present on commissioned Powerpacks. Pylon add-on banks omit this field. */
+  powerpackModules?: number;
+  /** Stored charge of a Powerpack or installed pylon bank. */
   reserveKwh?: number;
   automatic?: true;
   bays?: (FactoryBay | null)[];
@@ -267,6 +271,9 @@ export interface ProductionState {
   lineSites?: Record<string, LineSite>;
   worksites?: Record<string, Worksite>;
   biology?: Biosphere;
+  /** Absent until the first migration of a pre-soy colony. */
+  soy?: Record<string, SoyTray>;
+  soyKits?: Record<string, boolean>;
   version: 1;
   lines?: SiteLine[];
   transitPlans?: RoutePlan[];
@@ -318,6 +325,8 @@ export function productionItemIds(): string[] {
     'survey_scout',
     'regolith',
     'soil',
+    'soy_seed',
+    'biomass',
     'mycelium_culture',
     'dome_spore',
     'iron_ore',
@@ -823,10 +832,15 @@ export function advanceProduction(
       }
       const drive = haulDrive(state, sites, site, navigation);
       const port = (endpoint?: ProductionSite): CargoPort | undefined => {
+        const harvest =
+          endpoint && endpoint.id === unit.sourceId && unit.itemId === 'biomass'
+            ? gardenCargo(state, endpoint)
+            : undefined;
         if (
           !endpoint ||
           state.recovery?.['building:' + endpoint.id]?.phase === 'reserved' ||
-          (!workAt(state, endpoint.id) &&
+          (!harvest &&
+            !workAt(state, endpoint.id) &&
             !(PRODUCTION_BLUEPRINTS as readonly string[]).includes(endpoint.blueprintId)) ||
           endpoint.blueprintId === 'hauler_01'
         )
@@ -858,9 +872,10 @@ export function advanceProduction(
           id: endpoint.id,
           position: worldPosition(endpoint, navigation.engineOrigin),
           dock: haulDock(endpoint, live, navigation.engineOrigin),
-          stock: unitFor(state, endpoint.id).stock,
-          capacity:
-            bufferCapacity(endpoint.blueprintId) - internalStock(unitFor(state, endpoint.id)),
+          stock: harvest ?? unitFor(state, endpoint.id).stock,
+          capacity: harvest
+            ? 0
+            : bufferCapacity(endpoint.blueprintId) - internalStock(unitFor(state, endpoint.id)),
         };
       };
       drive.environment.obstacles.push(
@@ -1201,6 +1216,13 @@ export function restoreProduction(value: unknown): ProductionState {
     throw new Error('Survey equipment save needs recovery. Items and discoveries retained.');
   if (state?.biology !== undefined && !validBiosphere(state.biology))
     throw new Error('Invalid biosphere save. Soil, spores and research retained for recovery.');
+  if (
+    (state?.soy !== undefined &&
+      (!record(state.soy) || !Object.values(state.soy).every(validSoyTray))) ||
+    (state?.soyKits !== undefined &&
+      (!record(state.soyKits) || !Object.values(state.soyKits).every((v) => typeof v === 'boolean')))
+  )
+    throw new Error('Garden save needs recovery. Soil, seeds and harvests retained.');
   if (state?.ore !== undefined && !validOreState(state.ore))
     throw new Error(
       'Invalid underground ore save. Discoveries, reserves and stock retained for recovery.'
@@ -1324,10 +1346,12 @@ export function restoreProduction(value: unknown): ProductionState {
     if (!record(unit) || (unit.meter !== undefined && !validMeter(unit.meter)))
       throw new Error('Invalid production unit.');
     if (
-      unit.reserveKwh !== undefined &&
-      (!Number.isFinite(unit.reserveKwh) ||
-        unit.reserveKwh < 0 ||
-        unit.reserveKwh > GRID_BATTERY.capacityKwh)
+      unit.powerpackModules !== undefined
+        ? !validPowerpack(unit)
+        : unit.reserveKwh !== undefined &&
+          (!Number.isFinite(unit.reserveKwh) ||
+            unit.reserveKwh < 0 ||
+            unit.reserveKwh > GRID_BATTERY.capacityKwh)
     )
       throw new Error('Invalid grid battery charge.');
     // Older queue edits could leave a stopped order with its repeat bit set.

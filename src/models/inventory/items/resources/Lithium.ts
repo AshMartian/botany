@@ -17,6 +17,6 @@ export class Lithium extends Resource implements InventoryItemDefinition {
     return '#b1f4d9';
   }
   public override getDescription() {
-    return 'A small dose of trace metal recovered from Regolith. Install a grid battery at a Power Pylon.';
+    return 'A small dose of trace metal recovered from Regolith. Craft batteries for a Powerpack or install one at a Power Pylon.';
   }
 }

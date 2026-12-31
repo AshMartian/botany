@@ -251,6 +251,11 @@ export class ConstructionView {
       width: this.width,
     };
   }
+  /** Recenter an inspector after a narrow layout change without moving the operator or changing zoom. */
+  centerOn(p: Point2) {
+    this.target = { x: p.x, z: p.z };
+    this.update();
+  }
   frame(p: Point2 = this.home, radius = 30, top = false) {
     this.onPan?.();
     this.manual = false;

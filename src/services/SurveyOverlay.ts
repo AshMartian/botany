@@ -1,4 +1,4 @@
-import { Mesh, ShaderMaterial, VertexData, type Scene } from '@babylonjs/core';
+import { Mesh, ShaderMaterial, VertexData, VertexBuffer, type Scene } from '@babylonjs/core';
 import type { SurveyReading } from '@/models/terrain/SurveyReadings';
 
 // Separate UVs per discovery keep cell boundaries sharp. Use screen-space line widths
@@ -41,6 +41,19 @@ const shader = {
     }`,
 };
 
+// TerrainManager samples native chunk positions. Edits and seam stitching advance
+// terrainNormalRevision. Include streaming, origin changes and readiness as well.
+export function surveySurfaceKey() {
+  let key = '';
+  for (const [id, chunk] of window.terrainManager?.loadedChunks ?? []) {
+    const mesh = chunk.getMesh();
+    if (!mesh || !chunk.isFullyReady()) continue;
+    const { x, y, z } = mesh.position;
+    key += `${id}:${mesh.uniqueId}:${mesh.metadata?.terrainNormalRevision ?? 0}:${x},${y},${z};`;
+  }
+  return key;
+}
+
 export function surveyLayer(scene: Scene, water: boolean) {
   const mesh = new Mesh(water ? 'Surveyed water cells' : 'Surveyed ore veins', scene);
   mesh.isPickable = false;
@@ -53,14 +66,42 @@ export function surveyLayer(scene: Scene, water: boolean) {
   });
   material.backFaceCulling = false;
   mesh.material = material;
+  const steps = water ? 3 : 6;
+  const stride = (steps + 1) ** 2 * 2;
+  let surface: string | undefined;
+  let previous: SurveyReading[] = [];
+  let levels: number[] = [];
   return {
-    update(readings: SurveyReading[], heat: boolean) {
+    update(readings: SurveyReading[], heat: boolean, key: string) {
+      material.setFloat('heat', Number(heat));
+      // Readings are fresh snapshots. Pumping and extraction change the tint,
+      // but never move a vertex. A camera orbit alone needs no buffer uploads.
+      if (
+        surface === key &&
+        readings.length === previous.length &&
+        readings.every((r, i) => {
+          const p = previous[i];
+          return p.x === r.x && p.z === r.z && p.radius === r.radius && p.item === r.item;
+        })
+      ) {
+        let changed = false;
+        for (let i = 0; i < readings.length; i++) {
+          if (previous[i].strength === readings[i].strength) continue;
+          changed = true;
+          for (let j = i * stride + 1; j < (i + 1) * stride; j += 2)
+            levels[j] = readings[i].strength;
+        }
+        if (changed && mesh.isVisible) mesh.updateVerticesData(VertexBuffer.UV2Kind, levels);
+        previous = readings;
+        return;
+      }
+      surface = key;
+      previous = readings;
+      levels = [];
       const positions: number[] = [],
         uvs: number[] = [],
-        levels: number[] = [],
         indices: number[] = [];
       const loaded: boolean[] = [];
-      const steps = water ? 3 : 6;
       for (const reading of readings) {
         const kind = water ? 0 : reading.item === 'iron_ore' ? 1 : 2;
         for (let row = 0; row <= steps; row++)
@@ -85,7 +126,6 @@ export function surveyLayer(scene: Scene, water: boolean) {
       }
       mesh.isVisible = indices.length > 0;
       if (!mesh.isVisible) return;
-      material.setFloat('heat', Number(heat));
       const data = new VertexData();
       data.positions = positions;
       data.indices = indices;

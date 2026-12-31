@@ -35,7 +35,7 @@ export function startIrrigation(scene: Scene) {
   const colony = useColonyStore();
   const production = useProductionStore();
   colony.initializeWaterFrame();
-  void production.load().then((ready) => {
+  void production.load(buildings.placedBuildings.slice()).then((ready) => {
     if (ready) void buildings.recoverPipeSplices();
   });
   const excavation = startExcavation(scene);
@@ -134,6 +134,7 @@ export function startIrrigation(scene: Scene) {
     forest(toRaw(production.data).biology, WorldManager.getGlobalPlayerPosition(), delta / 1000);
     // Keep at most one second of debt while a previous durable commit settles.
     elapsed = Math.min(1000 + delta, elapsed + delta);
-    if (elapsed >= 1000 && scheduleTick()) elapsed -= 1000;
+    // Do not draw irrigation while a crop transaction prevents growth.
+    if (elapsed >= 1000 && !production.busy && scheduleTick()) elapsed -= 1000;
   });
 }

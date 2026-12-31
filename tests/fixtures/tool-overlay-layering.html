@@ -33,6 +33,7 @@
       import { useAppStore } from '/src/stores/appStore.ts';
       import { usePlayerStore } from '/src/stores/playerStore.ts';
       import { useInventoryStore } from '/src/stores/inventoryStore.ts';
+      import { useStarshipStore } from '/src/stores/starshipStore.ts';
       const pinia = createPinia();
       setActivePinia(pinia);
       const app = useAppStore(),
@@ -46,6 +47,13 @@
       await inv.initializeInventory('overlay-fixture');
       await inv.addItem('overlay-fixture', inv.createItemFromId('auger'));
       await inv.equipItem('overlay-fixture', inv.getItemById('auger').stackId);
+      const shipFixture = new URLSearchParams(location.search).has('ship');
+      if (shipFixture) {
+        await inv.addItem('overlay-fixture', inv.createItemFromId('scanner'));
+        useStarshipStore().$patch({ nearby: true, fuel: 0.5 });
+        document.body.style.setProperty('--minimap-bottom', app.isMobile ? '56px' : '162px');
+        document.body.style.setProperty('--guidance-bottom', '104px');
+      }
       const action = {
         key: 'F',
         text: 'Bore',
@@ -59,6 +67,20 @@
       };
       player.publishInteractions([action]);
       window.overlayFixture = {
+        async tool(id) {
+          await inv.equipItem('overlay-fixture', inv.getItemById(id).stackId);
+          await nextTick();
+        },
+        async ship(busy) {
+          useStarshipStore().$patch({
+            busy,
+            watching: busy,
+            landingTarget: busy ? { x: 0, y: 0, z: 0 } : null,
+            status: busy ? 'Returning to the colony' : 'Parked',
+            error: busy ? 'Need 1 Methane and 4 Oxygen in your pack or nearby Storage Zones.' : '',
+          });
+          await nextTick();
+        },
         async mode(mode) {
           if (mode === 'machine') {
             const buildings = useBuildingStore(),

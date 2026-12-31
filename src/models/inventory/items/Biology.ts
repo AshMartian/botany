@@ -1,6 +1,38 @@
 import { Resource } from '../Resource';
 import { originKinds, type FlowerGenes } from '../../biology/FlowerGenes';
 
+export class SoySeed extends Resource {
+  constructor(quantity = 1) {
+    super({
+      id: 'soy_seed',
+      name: 'Soy Seed',
+      quantity,
+      stackable: true,
+      maxStackSize: 99,
+      iconPath: '/resources/graphics/textures/items/soy_seed.svg',
+    });
+  }
+  override getDescription() {
+    return 'Sow in a Hydroponic Garden. Each harvest saves seeds.';
+  }
+}
+
+export class Biomass extends Resource {
+  constructor(quantity = 1) {
+    super({
+      id: 'biomass',
+      name: 'Biomass',
+      quantity,
+      stackable: true,
+      maxStackSize: 30,
+      iconPath: '/resources/graphics/textures/items/biomass.svg',
+    });
+  }
+  override getDescription() {
+    return 'Reclaim soil, recover soy seeds or craft methane at level 3.';
+  }
+}
+
 export class Soil extends Resource {
   constructor(quantity = 1) {
     super({
@@ -13,7 +45,7 @@ export class Soil extends Resource {
     });
   }
   override getDescription() {
-    return 'Dig fertile patches or reclaim habitat waste. Feed mycelium, a glasshouse or a living dome.';
+    return 'Nutrient-rich soil for gardens, mycelium, glasshouses and living domes.';
   }
 }
 export class MyceliumCulture extends Resource {

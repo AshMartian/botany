@@ -1,3 +1,4 @@
+import { POWERPACK } from '../machines/Powerpack';
 import { PLANET_INDUSTRY, industryPurpose } from '../machines/PlanetIndustry';
 import { REGOLITH_CELL_CAPACITY } from '@/models/machines/ResourceBudgets';
 // src/models/building/BuildRegistry.ts
@@ -247,7 +248,7 @@ function createStarterBlueprints(): IBuildObject[] {
     new BuildObject(
       'hydroponics_01',
       'Hydroponic Garden',
-      'Connect water and 4 kW to grow two food rations per minute. Two jobs.',
+      'Sow soy in soil. 4 kW + 1 L/min → food, biomass and O₂.',
       { Iron: 2, Silicon: 2, Water: 1 },
       '',
       Vector3.Zero(),
@@ -298,6 +299,22 @@ function createStarterBlueprints(): IBuildObject[] {
         proceduralPreset: 'wind_turbine',
         footprintRadius: 2.0,
         powerOutputKw: 18,
+      }
+    ),
+    new BuildObject(
+      POWERPACK.host,
+      'Powerpack',
+      'Store spare grid power and cover shortages automatically. Stack up to four 120 kWh modules.',
+      { ...POWERPACK.cost },
+      '',
+      Vector3.Zero(),
+      {
+        category: 'colony',
+        tier: 1,
+        tags: ['Power', 'Storage', 'Batteries', 'Battery', 'Lithium'],
+        proceduralPreset: 'powerpack',
+        powerRelayRadius: 24,
+        footprintRadius: 1.9,
       }
     ),
     new BuildObject(
@@ -380,7 +397,7 @@ function createStarterBlueprints(): IBuildObject[] {
     new BuildObject(
       'soil_reclaimer_01',
       'Soil Reclaimer',
-      'Mixes regolith with waste collected from occupied habitats. Supply regolith by hand or conveyor.',
+      'Makes Soil from Regolith and either Biomass or habitat waste.',
       { Iron: 4, Wire: 2, Regolith: 4 },
       '',
       Vector3.Zero(),

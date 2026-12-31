@@ -2,6 +2,12 @@ import { test, expect } from '@playwright/test';
 
 test('water menus and extractor placement show only recorded survey cells', async ({ page }) => {
   test.setTimeout(240_000);
+  await page.addInitScript(() =>
+    localStorage.setItem(
+      'terraform-personal-starship-v1',
+      JSON.stringify({ version: 1, arrivalSeen: true })
+    )
+  );
   await page.goto('/?quality=low');
   await page.locator('.play .button').first().click();
   await page.waitForFunction(

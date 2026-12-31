@@ -6,12 +6,15 @@ import { gases } from '../machines/PipeMedia';
 import { IInventoryItem } from '@/models/inventory/InventoryItem';
 import {
   Soil,
+  SoySeed,
+  Biomass,
   MyceliumCulture,
   DomeSpore,
   Concrete,
   Iron,
   Aluminium,
   Lithium,
+  Battery,
   Alternator,
   IronOre,
   SilicaOre,
@@ -47,6 +50,7 @@ export type CraftableItemId =
   | 'iron'
   | 'aluminium'
   | 'lithium'
+  | 'battery'
   | 'alternator'
   | 'iron_ore'
   | 'silica_ore'
@@ -58,6 +62,8 @@ export type CraftableItemId =
   | 'water'
   | 'regolith'
   | 'soil'
+  | 'soy_seed'
+  | 'biomass'
   | 'mycelium_culture'
   | 'dome_spore'
   | EquipmentId
@@ -168,6 +174,8 @@ export function createCraftedItem(outputItemId: CraftableItemId, quantity = 1): 
       return new Lithium(safeQuantity).serialize();
     case 'aluminium':
       return new Aluminium(safeQuantity).serialize();
+    case 'battery':
+      return new Battery(safeQuantity).serialize();
     case 'alternator':
       return new Alternator(safeQuantity).serialize();
     case 'iron':
@@ -188,6 +196,10 @@ export function createCraftedItem(outputItemId: CraftableItemId, quantity = 1): 
       };
     case 'water':
       return new Water(safeQuantity).serialize();
+    case 'soy_seed':
+      return new SoySeed(safeQuantity).serialize();
+    case 'biomass':
+      return new Biomass(safeQuantity).serialize();
     case 'soil':
       return new Soil(safeQuantity).serialize();
     case 'mycelium_culture':
@@ -414,7 +426,7 @@ const STARTER_RECIPES: ICraftingRecipe[] = [
     requiresBuildingId: 'refinery_01',
     requiresFactory: true,
     name: 'Recover Lithium',
-    description: 'Concentrate three wet loads into one battery dose in 60 powered seconds. Other metals accumulate too.',
+    description: 'Concentrate three wet loads into 1 Lithium in 60 powered seconds. Other metals accumulate too.',
     category: 'colony',
     tier: 1,
     level: 1,
@@ -430,6 +442,19 @@ const STARTER_RECIPES: ICraftingRecipe[] = [
     tier: 1,
     level: 1,
     tags: ['Refining', 'Metal', 'Wind', 'Power'],
+  },
+  {
+    id: 'craft_battery',
+    name: 'Craft Battery',
+    description: 'Assemble lithium cells for grid storage. A Powerpack module takes 12 batteries.',
+    category: 'colony',
+    tier: 1,
+    level: 1,
+    inputs: { Lithium: 1, Iron: 1, Wire: 2 },
+    outputItemId: 'battery',
+    outputQuantity: 1,
+    requiresBuildingId: 'replicator_01',
+    tags: ['Battery', 'Component', 'Power', 'Storage'],
   },
   {
     id: 'craft_alternator',
@@ -576,6 +601,29 @@ const STARTER_RECIPES: ICraftingRecipe[] = [
     outputItemId: 'methane',
     outputQuantity: 1,
     tags: ['Gas', 'Fuel'],
+  },
+  {
+    id: 'sort_soy_seeds',
+    name: 'Recover soy seeds',
+    description: 'Sort seeds from harvested biomass for another tray.',
+    category: 'terraforming',
+    tier: 1,
+    inputs: { Biomass: 1 },
+    outputItemId: 'soy_seed',
+    outputQuantity: 14,
+    tags: ['Seeds', 'Recycling'],
+  },
+  {
+    id: 'digest_biomass',
+    name: 'Biomass to methane',
+    description: 'Convert surplus crop residue into fuel.',
+    category: 'terraforming',
+    tier: 2,
+    level: 3,
+    inputs: { Biomass: 2 },
+    outputItemId: 'methane',
+    outputQuantity: 1,
+    tags: ['Gas', 'Fuel', 'Recycling'],
   },
   {
     id: 'mix_slag_concrete', name: 'Mix Slag Concrete',

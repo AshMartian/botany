@@ -3,8 +3,9 @@
 The stale `49154fc` reconciliation is retained in local main through `14ced32`
 and merge `a20e98a7`. The publisher verified the clean 4175 build `d267533b`;
 its game inputs match that merge. Current Restock, Manage-only site actions,
-terrain worker and quarry features are preserved. No gameplay source, assets,
-resource rules or save schema changed in this task.
+terrain worker and quarry features are preserved. The initial reconciliation
+changed no game inputs. The later HUD correction changes only three Vue
+components; resource rules, save schema, terrain and map code remain unchanged.
 
 The compact Manage test now checks the current notification contract: events
 remain queued during Manage, then appear on foot after Done. Journal entry,
@@ -37,6 +38,15 @@ camera-helper failures remain failed artifacts.
 Full desktop/touch UI acceptance remains pending touch material flow, busy
 readout checks and final media review. A production counter alone does not
 certify a close view of the moving rover.
+
+The landscape-touch preflight found a real new-release overlap: the separately
+fixed Pioneer panel intercepted the collapsed scanner title. The retained
+`conveyor-public-touch-landscape-02-continuation` failure proves the blocked tap.
+The correction moves Pioneer into the existing tool/resource/target dock,
+after those controls, with wrapping content and 44 px ship actions. Existing
+dock scrolling provides constrained-screen access. The structure readout
+continues to float outside the dock. No control is hidden or force-clicked to
+work around the overlap; Board, Refuel, Watch and visibility guards remain.
 
 Source evidence and official publication output are retained under
 `playtest-results/conveyor-publication/`. Screenshots, videos, saves and caches

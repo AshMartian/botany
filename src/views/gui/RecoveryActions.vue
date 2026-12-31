@@ -11,6 +11,7 @@ const recovery = useRecoveryStore(),
   production = useProductionStore();
 const choice = ref<RecoveryMode>();
 const error = ref('');
+const tray = computed(() => production.data.soy?.[props.buildingId]);
 const water = computed(() => useColonyStore().data.stored[props.buildingId] ?? 0);
 const parts = computed(() => recovery.quote(props.buildingId));
 const packIssue = computed(() => recovery.blocked(props.buildingId, 'pack'));
@@ -54,7 +55,8 @@ async function confirm() {
         <WorldBuildIcon name="remove" /> Dismantle
       </button>
     </div>
-    <p v-if="choice === 'pack'">
+    <p v-if="choice === 'pack' && tray?.soil">Collect kit within 8 m. Only new earthworks cost materials.</p>
+    <p v-else-if="choice === 'pack'">
       Leave one kit here. Collect it within 8 m, then choose Build / Place in Inventory. Only new
       earthworks cost materials.
     </p>
@@ -63,14 +65,21 @@ async function confirm() {
         <p data-testid="salvage-quote"><strong>Parts</strong> · {{ parts }}</p>
       </slot>
     </template>
-    <p v-if="choice === 'salvage'">
+    <p v-if="choice === 'salvage' && tray?.soil">Permanent. Collect within 8 m.</p>
+    <p v-else-if="choice === 'salvage'">
       Permanently dismantle this structure? Half of each paid material, rounded down, stays here for
       pickup within 8 m. Earthworks are excluded.
+    </p>
+    <p v-if="choice && tray?.soil" class="issue">
+      {{ tray.planted ? 'Growth resets · ' : '' }}Supplies stay here.
     </p>
     <p v-if="choice && production.data.units[buildingId]?.residue" class="issue">
       {{ choice === 'pack' ? 'Kit keeps partial metals.' : 'Dismantling loses partial metals.' }}
     </p>
-    <p v-if="choice && production.data.units[buildingId]?.reserveKwh !== undefined" class="issue">
+    <p v-if="choice && production.data.units[buildingId]?.powerpackModules" class="issue">
+      {{ choice === 'pack' ? 'Kit keeps all modules and charge.' : 'Dismantling removes all modules and stored charge.' }}
+    </p>
+    <p v-else-if="choice && production.data.units[buildingId]?.reserveKwh !== undefined" class="issue">
       {{ choice === 'pack' ? 'Kit keeps the battery and its charge.' : 'Dismantling destroys the battery and its charge.' }}
     </p>
     <p v-if="choice && water > 0 && water < 1" class="issue">

@@ -2,11 +2,15 @@ import { structureUpgrade } from '@/models/building/StructureUpgrades';
 import * as requireTopology from '@/models/terrain/PlanetTopology';
 import { DOME, lineage, validLineage } from '@/models/biology/Biosphere';
 import { animateBiosphere } from './BiosphereView';
+import { soyCanopy } from '@/models/building/IndustrialModels';
 import { homePlanters } from '@/models/biology/HomePlanters';
+import { soyCups, soyStage } from '@/models/biology/SoyView';
 import { mountHomePlanters } from './HomePlanterView';
-import { toRaw, watch } from 'vue';
+import { toRaw, watch, watchEffect } from 'vue';
 import { registerBuildingBounds } from '@/models/building/BuildingBounds';
 import { FactoryFloor } from '@/models/building/FactoryFloor';
+import { syncPowerpack } from '@/models/building/PowerpackModel';
+import { POWERPACK, powerpackModules } from '@/models/machines/Powerpack';
 import { arrangeStorage } from '@/models/building/StorageCargo';
 import { createPlacedArcology } from '@/models/building/Arcology';
 import { useProductionStore } from '@/stores/productionStore';
@@ -381,7 +385,41 @@ export default class BuildingSpawnService {
       animateBiosphere(instanceRoot, buildingData);
       if (homePlanters(buildingData).length) {
         const production = useProductionStore();
-        mountHomePlanters(instanceRoot, () => production.data.biology?.planters?.[buildingData.id]);
+        const plots = () => production.data.biology?.planters?.[buildingData.id];
+        mountHomePlanters(instanceRoot, plots);
+        if (buildingData.blueprintId === 'hydroponics_01') {
+          const draw = soyCanopy(instanceRoot);
+          const stop = watchEffect(() => {
+            const tray = production.data.soy?.[buildingData.id];
+            draw(soyStage(!!tray?.soil, tray?.progress ?? 0), soyCups(tray?.planted ?? 0, plots()));
+          });
+          instanceRoot.onDisposeObservable.addOnce(stop);
+        }
+      }
+      if (buildingData.blueprintId === POWERPACK.host) {
+        const production = useProductionStore();
+        const unit = () => production.data.units[buildingData.id];
+        const stop = watch(
+          [() => powerpackModules(unit()), () => unit()?.reserveKwh],
+          ([count, reserveKwh]) => {
+            instanceRoot.metadata.powerpackModules = count;
+            syncPowerpack(instanceRoot, { powerpackModules: count, reserveKwh }, (parts) => {
+              for (const mesh of parts) {
+                mesh.isPickable = mesh.checkCollisions = !mesh.metadata.decorative;
+                registerObjectShadow(mesh);
+              }
+              const collisions = globalThis.collisions;
+              if (!collisions) return;
+              collisions.appendCollisionByMeshes(parts, true);
+              // Reverting a stack must release the upper collision entries too.
+              parts[0].onDisposeObservable.addOnce(() => {
+                collisions.listCollisions = collisions.listCollisions.filter((m) => !parts.includes(m));
+              });
+            });
+          },
+          { immediate: true }
+        );
+        instanceRoot.onDisposeObservable.addOnce(stop);
       }
       if (modular || buildingData.blueprintId === 'storage_depot_01') {
         const production = useProductionStore();

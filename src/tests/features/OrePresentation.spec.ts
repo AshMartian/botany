@@ -1,4 +1,6 @@
 import '@/stores/terrainStore';
+import { nextTick } from 'vue';
+import { Tool } from '@/models/inventory/Tool';
 import { afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { createPinia, setActivePinia } from 'pinia';
@@ -133,7 +135,41 @@ it('confines smooth exposed-face weights to finite unspent deposit bounds', () =
   expect(edge).toBeLessThan(1);
   expect(oreWeightsAtPoint([{ ...d, spent: 48 }], d.center)).toEqual([0, 0]);
 });
+it('removes pickable flags as soon as the scanner and drone are both inactive', async () => {
+  const { service, d, production } = floorSurvey();
+  const ground = MeshBuilder.CreateGround('native', { width: 100, height: 100 }, scene);
+  ground.position.y = 10;
+  ground.metadata = { isTerrainChunk: true };
+  ground.computeWorldMatrix(true);
+  const stake = () => scene.getTransformNodeByName('ore-survey:' + d.id);
+  service.refresh();
+  expect(stake()).not.toBeNull();
+  const inventory = useInventoryStore();
+  inventory.items.push({
+    ...new Tool('scanner').serialize(),
+    stackId: 'scanner',
+    position: { type: 'hotbar', index: 0 },
+  });
+  inventory.activeHotbarSlot = -1;
+  useBuildingStore().worldBuild = null;
+  await nextTick();
+  expect(stake()).toBeNull();
+  expect(scene.meshes.some((m) => m.metadata?.oreBeacon)).toBe(false);
+  inventory.activeHotbarSlot = 0;
+  await nextTick();
+  scene.onBeforeRenderObservable.notifyObservers(scene);
+  expect(stake()).not.toBeNull();
+  inventory.activeHotbarSlot = 1;
+  await nextTick();
+  expect(stake()).toBeNull();
+  service.refresh();
+  expect(stake()).toBeNull();
+  expect(production.data.ore?.deposits[d.id].spent).toBe(0);
+  service.dispose();
+});
+
 it('tints actual CSG faces, grounds only known survey stakes, and preserves authority across rebase and depletion', () => {
+  useBuildingStore().worldBuild = { focusId: '' };
   const production = useProductionStore();
   production.ready = true;
   production.data.ore = newOreState();
@@ -306,6 +342,7 @@ it('reports only the accepted part of a loose ore pickup, preserving the unaccep
 });
 
 it('follows Terr-A100m from a fixed origin, culls origin displays, and survives walking and rebase without changing authority', () => {
+  useBuildingStore().worldBuild = { focusId: '' };
   const production = useProductionStore(),
     buildings = useBuildingStore();
   production.ready = true;
@@ -367,6 +404,7 @@ it('follows Terr-A100m from a fixed origin, culls origin displays, and survives 
   service.dispose();
 });
 it('uses the actual camera when Terr-A is absent and the origin only for camera-free fixtures', () => {
+  useBuildingStore().worldBuild = { focusId: '' };
   const production = useProductionStore(),
     buildings = useBuildingStore();
   production.ready = true;
@@ -399,6 +437,7 @@ it('uses the actual camera when Terr-A is absent and the origin only for camera-
 });
 
 function floorSurvey() {
+  useBuildingStore().worldBuild = { focusId: '' };
   WorldManager.setGlobalPlayerPosition(new Vector3(0, 0, 4608));
   const production = useProductionStore();
   production.ready = true;

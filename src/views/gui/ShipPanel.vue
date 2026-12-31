@@ -66,12 +66,11 @@ const visible = computed(
   text-transform: none;
   letter-spacing: normal;
   font-weight: 400;
-  position: fixed;
-  right: max(12px, env(safe-area-inset-right));
-  top: auto;
-  bottom: calc(112px + env(safe-area-inset-bottom));
-  z-index: 130;
-  max-width: min(340px, calc(100vw - 24px));
+  position: static;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
   padding: 10px;
   background: #102331ed;
   color: #e3f0f7;
@@ -83,7 +82,8 @@ const visible = computed(
 .ship-reading {
   display: flex;
   align-items: center;
-  gap: 16px;
+  flex-wrap: wrap;
+  gap: 4px 8px;
   margin-bottom: 8px;
 }
 .ship-reading strong {
@@ -91,17 +91,26 @@ const visible = computed(
   letter-spacing: 0.1em;
 }
 .ship-reading span {
-  margin-left: auto;
+  min-width: 0;
+  overflow-wrap: anywhere;
   color: #bcd3dc;
   font-size: 13px;
 }
 .ship-actions {
   display: flex;
-  gap: 8px;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.ship-actions > button {
+  flex: 1 1 100px;
 }
 button {
+  min-width: 44px;
   min-height: 44px;
-  padding: 6px 12px;
+  max-width: 100%;
+  box-sizing: border-box;
+  overflow-wrap: anywhere;
+  padding: 6px 8px;
   border: 1px solid #527d8f;
   border-radius: 5px;
   background: #18394c;
@@ -126,20 +135,11 @@ small {
 }
 p {
   margin: 8px 0 0;
-  max-width: 32ch;
+  max-width: 100%;
+  overflow-wrap: anywhere;
   color: #ffd09d;
 }
 .watch {
   width: 100%;
-}
-@media (pointer: coarse), (max-width: 600px) {
-  .ship-panel {
-    top: auto;
-    bottom: calc(220px + env(safe-area-inset-bottom));
-    right: 12px;
-  }
-  .ship-reading {
-    gap: 10px;
-  }
 }
 </style>

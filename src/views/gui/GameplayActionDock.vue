@@ -19,6 +19,7 @@
     <ToolSettingsOverlay />
     <ResourceInspection />
     <CrosshairTooltip docked :placement="buildings.isPlacing && !buildings.worldBuild" />
+    <ShipPanel />
   </div>
 </template>
 <script setup lang="ts">
@@ -29,6 +30,7 @@ import { useBuildingStore } from '@/stores/buildingStore';
 import ToolSettingsOverlay from './ToolSettingsOverlay.vue';
 import ResourceInspection from './ResourceInspection.vue';
 import CrosshairTooltip from './CrosshairTooltip.vue';
+import ShipPanel from './ShipPanel.vue';
 const buildings = useBuildingStore();
 const app = useAppStore();
 // A failed save needs attention even after the preview closes. It must not
@@ -116,6 +118,21 @@ const actionError = computed(() => {
   scrollbar-width: thin;
   pointer-events: auto;
 }
+/* Preserve each card's contents when the secondary ship panel joins the stack.
+   The shared dock scrolls instead of collapsing a tool slider to zero height. */
+.gameplay-action-dock:has(.ship-panel) > :deep(.tool-overlay),
+.gameplay-action-dock:has(.ship-panel) > :deep(.resource-inspection) {
+  flex-shrink: 0;
+}
+.gameplay-action-dock:has(.ship-panel) > :deep(.tool-overlay:not(.scanner)),
+.gameplay-action-dock:has(.ship-panel) > :deep(.resource-inspection) {
+  overscroll-behavior-y: auto;
+}
+/* Let a gesture on ordinary settings continue through the shared stack.
+   The fixed scanner keeps its independent scrolling region. */
+.gameplay-action-dock:has(.ship-panel) :deep(.tool-overlay:not(.scanner) .settings) {
+  overscroll-behavior-y: auto;
+}
 :global(body:has(.touch-stop) .gameplay-action-dock) {
   --dock-bottom-space: 195px;
 }
@@ -126,7 +143,7 @@ const actionError = computed(() => {
     bottom: var(--touch-actions-clearance, calc(144px + env(safe-area-inset-bottom)));
     max-height: max(44px, calc(100dvh - var(--dock-top) - var(--touch-actions-clearance, 144px)));
   }
-  .portrait-actions:has(.action-error) {
+  .portrait-actions:has(.action-error, .ship-panel) {
     overflow-y: auto;
   }
   .portrait-actions > :deep(.crosshair-tooltip) {
