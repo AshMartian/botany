@@ -504,6 +504,8 @@ for (const profile of [
       await press(inspector.getByRole('tab', { name: 'Connections', exact: true }));
       const ports = ['Power in', 'Oxygen pipe in', 'Conveyor in'];
       for (const name of ports) {
+        if (name === 'Oxygen pipe in')
+          await press(inspector.locator('.gas-ports > summary'));
         await press(inspector.getByRole('button', { name, exact: true }));
         const world = page.getByTestId('world-build-view');
         const back = world.getByTestId('connection-back');

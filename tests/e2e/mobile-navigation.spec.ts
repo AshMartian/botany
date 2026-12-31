@@ -150,6 +150,7 @@ test('phone touch movement, atlas pinch zoom, flood preview and landscape contro
     step++
   )
     await page.getByLabel('Zoom in on surface').tap();
+  await page.locator('.water-settings > summary').click();
   await page.getByRole('checkbox', { name: 'Show potential inundation' }).check();
   await page.getByLabel('Planning level').focus();
   await page.getByLabel('Planning level').press('End');

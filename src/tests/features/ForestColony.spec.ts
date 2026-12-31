@@ -1,4 +1,5 @@
 import { freshStorage } from '../persistence/gameStorage';
+import { ExclusiveTestLocks } from '../persistence/exclusiveTestLocks';
 import 'fake-indexeddb/auto';
 import { beforeEach, afterEach, expect, it, vi } from 'vitest';
 import { createPinia, setActivePinia } from 'pinia';
@@ -17,12 +18,24 @@ import { useMachineStore } from '@/stores/machineStore';
 
 freshStorage();
 
+let originalLocks: PropertyDescriptor | undefined;
 beforeEach(() => {
+  originalLocks = Object.getOwnPropertyDescriptor(navigator, 'locks');
+  // Exercise the preferred HTTPS ownership path for this long progression trial.
+  // The real save protocol/commits remain; dedicated mutex tests cover the IDB fallback.
+  Object.defineProperty(navigator, 'locks', {
+    configurable: true,
+    value: new ExclusiveTestLocks(),
+  });
   localStorage.clear();
   setActivePinia(createPinia());
   vi.stubGlobal('terrainManager', { sampleHeightAtEngine: () => ({ y: 0 }) });
 });
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  if (originalLocks) Object.defineProperty(navigator, 'locks', originalLocks);
+  else Reflect.deleteProperty(navigator, 'locks');
+  vi.unstubAllGlobals();
+});
 
 it('grows a connected district from a single belt, including a saved, staffed garden shift', async () => {
   const run = await forestColony();
@@ -127,7 +140,8 @@ it('grows a connected district from a single belt, including a saved, staffed ga
   expect(health('iris')).toBe(1);
   expect(tips.every((t, i) => health(t.id) > low[i])).toBe(true);
   // 2,150 ticks each traverse the real staged worker protocol and native commit path.
-}, 120000);
+  // Allow the full durability trial to finish on the shared publisher; this is not an FPS gate.
+}, 600000);
 
 it('conserves nutrients at the reserve floor and stops transfers when a seam is disabled or lost', () => {
   const sites: ProductionSite[] = ['root', 'left', 'right'].map((id, i) => ({

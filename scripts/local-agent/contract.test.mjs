@@ -45,6 +45,18 @@ test('paid construction requires outpost position and separation from shared dep
     )
   );
 });
+test('actual material access cannot silently fund the outpost from another player’s depot', () => {
+  const zone = { x: 500, z: 0, radius: 64 };
+  const state = {
+    position: { x: 500, z: 0 },
+    sites: [],
+    materials: { sources: [{ id: 'shared', owned: false }] },
+  };
+  assert.throws(() => buildAllowed(state, zone), /shared storage/);
+  assert.doesNotThrow(() =>
+    buildAllowed({ ...state, materials: { sources: [{ id: 'earned', owned: true }] } }, zone)
+  );
+});
 test('time passing alone cannot satisfy the progress detector', () => {
   const s = { position: { x: 1, z: 1 }, owned: [], pack: { iron: 1 }, ui: 'waiting', units: {} };
   assert.equal(progressKey({ ...s, clock: 1 }), progressKey({ ...s, clock: 100 }));

@@ -16,7 +16,10 @@ returns actual progress, and stops on obstruction or timeout without screenshots
 Choose another waypoint when blocked; never claim the target was reached unless
 reached is true. For manual corrections, physical WASD walk relative to the camera. Initial D moves east. Holds
 are at most 3000ms and always release. N opens the 3D construction drone; Done
-returns to the player. B opens construction. T opens operations; M opens the
+returns to the player. B opens construction; choose Structures to open the catalog.
+Select a design to read costs; Build starts its preview, then the placement Build
+button pays for it. A catalog’s Available count includes nearby depots, so it is
+not a measurement of your pack. T opens operations; M opens the
 orbital atlas. Use visible labels for inventory and crafting; bindings can change.
 Escape closes a panel. On-screen refs are invalid after any action: observe again
 before clicking. Observe(focus="...") filters the visible buttons. Right-drag pans
@@ -29,7 +32,9 @@ area is about 512m east of the original colony, beyond its construction depots.
 Keep all new work in this area. Do not dismantle, stop, withdraw from, rename or
 reconfigure anyone else's structures. Inspecting them is allowed. A new player
 starts with their ordinary pack; no material grants or save edits are permitted.
-Observe your actual pack before choosing a design. Construction must be paid
+Observe your actual pack and the materials source breakdown before choosing a design.
+Do all crafting, supply orders and construction in the outpost zone, clear of
+other players’ depots. The controller rejects spending from shared storage. Construction must be paid
 through normal UI. Shared colony power, food, experience and simulation still
 exist; disclose these advantages. Never claim independent outpost viability.
 
