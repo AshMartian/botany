@@ -2,7 +2,8 @@ import '@/stores/terrainStore';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { FreeCamera, NullEngine, Scene, TransformNode, Vector3 } from '@babylonjs/core';
 import { createPinia, setActivePinia } from 'pinia';
-import { newSoyTray } from '@/models/biology/Soy';
+import { soySpecimen } from '@/models/biology/Specimen';
+import { SOY_SECONDS, newSoyTray } from '@/models/biology/Soy';
 import { newBiosphere } from '@/models/biology/Biosphere';
 import { wildPlant, type FlowerPlot } from '@/models/biology/FlowerGenes';
 import { homePlanters, type PlanterSpan } from '@/models/biology/HomePlanters';
@@ -109,13 +110,28 @@ it('fits three hydroponic fruiting cups and never changes another garden sharing
   expect(batch.isPickable || batch.checkCollisions).toBe(false);
   const top = () => batch.getBoundingInfo().boundingBox.maximum.y;
   const seeds = top();
+  // Tiny shoots need the seed's gold surface to stand out against bare soil.
+  const gold = () => {
+    const colors = batch.getVerticesData('color')!;
+    let count = 0;
+    for (let i = 0; i < colors.length; i += 4)
+      if (colors[i] > 0.45 && colors[i + 1] > 0.3 && colors[i + 2] < 0.3) count++;
+    return count;
+  };
+  const seedColor = gold();
+  expect(seedColor).toBeGreaterThan(0);
+  production.data.soy.home.progress = 2;
+  await nextTick();
+  expect(gold()).toBe(seedColor);
   production.data.soy.home.progress = 6;
   await nextTick();
   const sprouted = top();
+  expect(gold()).toBe(0);
   expect(sprouted).toBeGreaterThan(seeds);
   production.data.soy.home.progress = 27;
   await nextTick();
   const mature = batch.getTotalIndices();
+  const matureShape = Array.from(batch.getVerticesData('position')!);
   expect(top()).toBeGreaterThan(sprouted);
   const slots = homePlanters({ blueprintId: 'hydroponics_01' });
   plant(Object.fromEntries(slots.map(({ id }, i) => [id, i === 0 ? tree : herb])));
@@ -127,8 +143,9 @@ it('fits three hydroponic fruiting cups and never changes another garden sharing
   await nextTick();
   expect(crop(twin)).toBeUndefined();
   expect(crop(root)).toBe(batch);
-  // Nine leaves of four triangles per occupied soy cup yield to the specialty plants.
-  expect(batch.getTotalIndices()).toBe(mature - 3 * 9 * 4 * 3);
+  // Cups 0, 3 and 6 all use the first shape. Each yields its entire specimen.
+  const shape = soySpecimen(27 / (SOY_SECONDS - 1), 0);
+  expect(batch.getTotalIndices()).toBe(mature - 3 * shape.indices!.length);
   for (const m of specimens(root)) {
     const world = m.computeWorldMatrix(true);
     const vertices = m.getVerticesData('position') ?? [];
@@ -144,12 +161,61 @@ it('fits three hydroponic fruiting cups and never changes another garden sharing
   expect(specimens(root)).toHaveLength(0);
   await nextTick();
   expect(batch.getTotalIndices()).toBe(mature);
+  expect(Array.from(batch.getVerticesData('position')!)).toEqual(matureShape);
+  production.data.soy.home.progress = 0;
+  await nextTick();
+  expect(top()).toBeCloseTo(seeds);
   expect(stock(root)[0].isVisible).toBe(true);
   production.data.soy.home.planted = 0;
   await nextTick();
   expect(top()).toBeLessThan(seeds);
   BuildingSpawnService.despawnSingleBuilding(scene, 'home');
   expect(batch.isDisposed()).toBe(true);
+});
+
+it('keeps the full growth cycle in one batch inside the greenhouse struts', async () => {
+  const root = await spawn('hydroponics_01');
+  const data = useProductionStore().data;
+  data.soy = { home: newSoyTray(14) };
+  // The struts are straight segments on the arc, each spanning pi / 16.
+  const clearance = 1.837 * Math.cos(Math.PI / 32) - 0.036;
+  for (let t = 0; t < SOY_SECONDS; t++) {
+    data.soy.home.progress = t;
+    await nextTick();
+    const batches = root.getChildMeshes().filter((m) => m.name.endsWith('_soy'));
+    expect(batches).toHaveLength(1);
+    const p = batches[0].getVerticesData('position')!;
+    let radius = 0;
+    for (let i = 0; i < p.length; i += 3)
+      radius = Math.max(radius, Math.hypot(p[i], p[i + 1] - 0.42, p[i + 2]));
+    expect(radius, 'Soy at ' + t + ' s').toBeLessThan(clearance);
+  }
+});
+
+it('grows soy within a tray icon stage and restores the same shape on a second building', async () => {
+  const first = await spawn('hydroponics_01');
+  const second = await spawn('hydroponics_01', 'other');
+  const data = useProductionStore().data;
+  data.soy = { home: { ...newSoyTray(14), progress: 7 } };
+  await nextTick();
+  const crop = (r: TransformNode) => r.getChildMeshes().find((m) => m.name.endsWith('_soy'))!;
+  const frame = (r: TransformNode) => Array.from(crop(r).getVerticesData('position')!);
+  const early = frame(first);
+  const buffer = crop(first).getVertexBuffer('position');
+  data.soy.home.progress = 7.5;
+  await nextTick();
+  expect(crop(first).getVertexBuffer('position')).toBe(buffer);
+  data.soy.other = { ...newSoyTray(14), progress: 7 };
+  data.soy.home.progress = 10;
+  await nextTick();
+  expect(frame(first)).not.toEqual(early);
+  expect(frame(second)).toEqual(early);
+  data.soy.home.progress = 7;
+  await nextTick();
+  expect(frame(first)).toEqual(early);
+  expect(frame(second)).toEqual(early);
+  BuildingSpawnService.despawnSingleBuilding(scene, 'other');
+  expect(crop(first).isDisposed()).toBe(false);
 });
 
 it('swaps only the occupied lobby rosette and restores its exact source indices out of range', async () => {
