@@ -93,7 +93,7 @@ test('drive one Terr-C from both inspectors and restore its local work position 
     global: rig.global,
   });
   await page.getByRole('button', { name: 'Configure in 3D', exact: true }).click();
-  await expect(page.getByTestId('station-inspector')).toBeVisible();
+  await expect(page.locator('.world .building-inspector')).toBeVisible();
   await page.setViewportSize({ width: 390, height: 844 });
   await drive.tap();
   await page.getByRole('tab', { name: 'Tracks', exact: true }).tap();

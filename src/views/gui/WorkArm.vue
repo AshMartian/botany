@@ -56,7 +56,7 @@ const lock = computed(() => {
   if (unit.value?.terrC && unit.value.terrC.phase !== 'working')
     return unit.value.status || 'Returning home';
   if (unit.value?.drill && unit.value.drill.travel > 0)
-    return 'Returning ore drill to home before changing tools';
+    return unit.value.drill.phase === 'return' ? unit.value.status || 'Returning ore drill home' : 'Returning ore drill home before changing tools';
   if (stored.value >= max) return 'Empty the output buffer';
   if (reserve.value?.left === 0) return 'Reserve exhausted';
   if (!target.value) return 'End of feed · change the heading';
