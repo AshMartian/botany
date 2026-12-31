@@ -304,3 +304,110 @@ test('nearby peers receive live poses and committed changes over the event strea
     colonies.close();
   }
 });
+
+test('worker capability upgrades one room, scopes personal rows and binds receipts across restart', async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'terraform-worker-'));
+  const file = path.join(dir, 'save.sqlite');
+  let h = await host(file);
+  try {
+    assert.equal((await h.request('/health')).workerSaves, 2);
+    const legacy = await h.request('', { connection: connection(1) });
+    const route = '/' + legacy.code;
+    const before = await h.request(route + '/begin', { region: 'home' }, legacy);
+    const old = await h.request(
+      route + '/commit',
+      {
+        base: 0,
+        fence: before.fence,
+        requestId: 'legacy-placement',
+        patches: [patch('old', { id: 'old' })],
+      },
+      legacy
+    );
+    assert.equal(old.status, 200);
+    const join = { workerSaves: 2, token: legacy.token, connection: connection(2) };
+    const a = await h.request(route + '/join', join);
+    assert.equal(a.workerSaves, 2);
+    assert.equal(a.playerId, legacy.playerId);
+    assert.equal((await h.request(route + '/join', { connection: connection(3) })).status, 426);
+    assert.equal((await h.request(route + '/begin', { region: 'home' }, legacy)).status, 401);
+    assert.equal((await h.request('', { connection: connection(4) })).status, 201);
+    const b = await h.request(route + '/join', { workerSaves: 2, connection: connection(5) });
+    const lease = await h.request(route + '/begin', { region: 'home' }, a);
+    assert(lease.patches.some((p) => p.key === 'old'));
+    const personal = (id) => ({
+      db: 'game-inventory',
+      store: 'game-json',
+      key: id + '/playerGlobalPosition',
+      value: '{"x":0.4,"z":0.5}',
+    });
+    const pack = (id) => ({
+      db: 'game-inventory',
+      store: 'player-inventories',
+      key: id,
+      value: [],
+    });
+    const body = {
+      region: 'home',
+      base: lease.revision,
+      fence: lease.fence,
+      requestId: 'worker-receipt',
+      patches: [pack(a.playerId), personal(a.playerId), patch('new', { id: 'new' })],
+    };
+    for (const bad of [personal(b.playerId), pack(b.playerId)]) {
+      assert.equal(
+        (await h.request(route + '/commit', { ...body, patches: [bad] }, a)).status,
+        400
+      );
+    }
+    const saved = await h.request(route + '/commit', body, a);
+    assert.equal(saved.requestId, body.requestId);
+    for (const after of [0, lease.revision]) {
+      const state = await h.request(route + '/state?after=' + after, undefined, b);
+      assert(!state.patches.some((p) => String(p.key).startsWith(a.playerId)));
+      assert(state.patches.some((p) => p.key === 'new'));
+    }
+    await h.close();
+    h = await host(file);
+    assert.equal((await h.request(route + '/join', { connection: connection(6) })).status, 426);
+    const resumed = await h.request(route + '/join', { ...join, connection: connection(7) });
+    assert.equal((await h.request(route + '/commit', body, resumed)).replay, true);
+    assert.equal(
+      (await h.request(route + '/commit', { ...body, patches: [] }, resumed)).status,
+      409
+    );
+    assert.equal((await h.request(route + '/commit', { ...body, base: 9 }, resumed)).status, 409);
+  } finally {
+    await h.close();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('a worker tick loses its fence on losing simulation, even after regaining it', async () => {
+  let time = 1000;
+  const h = await host(':memory:', () => time);
+  try {
+    const a = await h.request('', { connection: connection(1), workerSaves: 2 });
+    const route = '/' + a.code;
+    const pulse = () => h.request(route + '/pulse', { visible: true, ready: true }, a);
+    await pulse();
+    const lease = await h.request(route + '/begin', { region: 'home', kind: 'tick' }, a);
+    time += 5000;
+    await pulse();
+    const result = await h.request(
+      route + '/commit',
+      {
+        region: 'home',
+        fence: lease.fence,
+        base: 0,
+        requestId: 'expired-tick-owner',
+        patches: [patch('bad', {})],
+      },
+      a
+    );
+    assert.equal(result.status, 409);
+    assert.equal(result.rejected, true);
+  } finally {
+    await h.close();
+  }
+});
