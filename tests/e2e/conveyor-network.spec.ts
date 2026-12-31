@@ -64,7 +64,7 @@ async function seed(page: Page, mode: 'repeat' | 'network' | 'silicon') {
     )
       throw Error(p.message);
     debug.openMachineMenu(source, silicon ? 'refinery_01' : 'storage_depot_01');
-    return { source, dest, second, target };
+    return { source, dest, second, target, wind };
   }, mode);
 }
 
@@ -768,6 +768,14 @@ for (const touch of [false, true])
       await ui.activate(ui.edit);
       await ui.tap(await point(page, ids.source, 6, 0));
       await ui.activate(ui.button('Raise bend by 0.5 m'));
+      await page.evaluate(() => {
+        const stores = (document.querySelector('#app') as any).__vue_app__.config.globalProperties
+          .$pinia._s;
+        stores.get('sitePlan').$onAction(({ name, args }: any) => {
+          if (name === 'open' && !(window as any).beforeMap)
+            (window as any).beforeMap = JSON.parse(JSON.stringify(args[2].draft));
+        });
+      });
       const counter = await countUiClicks(page, 'pointerup');
       await chooseWorldTool(page, 'Site Plan', touch);
       const panel = page.getByTestId('site-planner');
@@ -817,12 +825,27 @@ for (const touch of [false, true])
       await panel.locator('input[type=number]').focus();
       await page.keyboard.press('b');
       await expect(panel).toBeVisible();
-      await ui.activate(panel.getByRole('button', { name: 'Belt settings' }));
+      await page.keyboard.press('Escape');
+      await expect(panel).toBeVisible();
+      await expect(panel.getByRole('button', { name: 'Belt settings' })).toBeFocused();
+      await expect(panel.locator('input[type=number]')).toHaveCount(0);
+      await expect(geometry).toHaveAttribute('points', points);
+      expect(await panel.getByTestId('line-materials').innerText()).toBe(invoice);
+      await ui.capture('planner-escape');
       if (touch) await ui.activate(handoff);
       else await page.keyboard.press('b');
       await expect(ui.source).toHaveAttribute('data-value', ids.source);
       await ui.activate(ui.edit);
       await expect(ui.world.locator('[data-bend]')).toHaveCount(1);
+      const { before, after } = await page.evaluate(() => {
+        const stores = (document.querySelector('#app') as any).__vue_app__.config.globalProperties
+          .$pinia._s;
+        // Compare in save format to normalise signed zero and omitted port IDs.
+        const after = JSON.parse(JSON.stringify(stores.get('building').worldBuild.draft));
+        return { before: (window as any).beforeMap, after };
+      });
+      expect(after).toEqual(before);
+      expect(before.bends).toEqual([{ x: 6, y: expect.any(Number), z: 0 }]);
       await chooseWorldTool(page, 'Site Plan', touch);
       await expect(geometry).toHaveAttribute('points', points);
       await page.evaluate(() => {
@@ -842,9 +865,14 @@ for (const touch of [false, true])
           return transact(...args);
         };
       });
-      const box = await bounds(connect);
+      await ui.activate(panel.locator('[data-port="' + ids.wind + '"] circle'));
+      await expect(panel).toContainText('Incompatible port.');
+      await expect(geometry).toHaveAttribute('points', points);
+      await expect(connect).toBeEnabled();
+      await ui.capture('planner-incompatible');
       await ui.activate(connect);
       await expect(connect).toBeDisabled();
+      const box = await bounds(connect);
       for (const el of [
         a,
         b,
@@ -863,7 +891,8 @@ for (const touch of [false, true])
       await expect(geometry).toHaveAttribute('points', points);
       await ui.capture('planner-pending');
       await page.evaluate(() => (window as any).releaseOrder());
-      await expect(panel).toContainText('Payment unavailable');
+      await expect(panel).toContainText('Payment unavailable. Retry.');
+      await expect(panel).not.toContainText('Incompatible port.');
       await expect(pay).toBeEnabled();
       await expect(geometry).toHaveAttribute('points', points);
       await ui.capture('planner-retry');
@@ -880,12 +909,13 @@ for (const touch of [false, true])
       expect(paid.lines[0]).toMatchObject({
         fromPort: 'buffer',
         toPort: 'buffer',
-        bends: [{ y: expect.any(Number) }],
+        bends: before.bends,
       });
       expect(paid.units[ids.source].stock.wire + paid.units[ids.second].stock.wire).toBe(28);
       await expect(panel).toContainText('Line connected');
       await ui.capture('planner-paid');
-      await ui.activate(page.getByRole('button', { name: 'Close build menu' }));
+      if (touch) await ui.activate(page.getByRole('button', { name: 'Close build menu' }));
+      else await page.keyboard.press('Escape');
       await expect(page.getByTestId('notifications').locator('article').first()).toBeVisible();
       await ui.capture('planner-resumed');
       await writeFile(info.outputPath('planner-paid.json'), JSON.stringify({ entry, retry, paid }));

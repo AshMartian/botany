@@ -152,7 +152,20 @@ const cargoOptions = computed(() =>
 const { rateOptions, recheck } = conveyor;
 const moreTools = ref(false);
 const showSettings = ref(false);
+const settingsToggle = ref<HTMLButtonElement>();
+const settingsPanel = ref<HTMLElement>();
 function dismissTools() {
+  if (plan.pending) return true;
+  if (
+    showSettings.value &&
+    (!moreTools.value ||
+      settingsPanel.value?.contains(document.activeElement) ||
+      settingsToggle.value === document.activeElement)
+  ) {
+    showSettings.value = false;
+    settingsToggle.value?.focus({ preventScroll: true });
+    return true;
+  }
   if (!moreTools.value) return false;
   moreTools.value = false;
   return true;
@@ -233,7 +246,7 @@ function edit(l: SiteLine) {
 }
 async function save() {
   if (plan.pending || drag) return;
-  plan.message = '';
+  hint.value = plan.message = '';
   if (draft.value.kind === 'belt') {
     if (await plan.commitConveyor(conveyor.input.value)) conveyor.repeat();
   } else if (await plan.commitLine(draft.value, editId.value)) reset();
@@ -614,6 +627,7 @@ const starter = computed(
               :disabled="plan.pending"
             />
             <button
+              ref="settingsToggle"
               aria-label="Belt settings"
               :aria-expanded="showSettings"
               @click="showSettings = !showSettings"
@@ -621,7 +635,7 @@ const starter = computed(
               <WorldBuildIcon name="settings" />{{ conveyor.rate(draft.fast) }}
             </button>
           </div>
-          <div v-if="showSettings" class="pair">
+          <div v-if="showSettings" ref="settingsPanel" class="pair">
             <QuantityControl
               label="Keep at A"
               compact
