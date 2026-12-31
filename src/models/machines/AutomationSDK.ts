@@ -1,5 +1,17 @@
 import type { ProductionSite, ProductionState, ProductionUnit } from './Production';
 
+/** Offset is in final local metres, including any floor or upgrade transform.
+ * The route adapter applies the site's yaw and translation exactly once. */
+export interface AutomationConveyorPort {
+  id: string;
+  label: string;
+  direction: 'in' | 'out' | 'bidirectional';
+  offset: { x: number; y: number; z: number };
+}
+export const bufferPort: AutomationConveyorPort = {
+  id: 'buffer', label: 'Buffer', direction: 'bidirectional', offset: { x: 0, y: 0.29, z: 0 },
+};
+
 /** Runtime-only contract: saved units remain plain data. Infinity means an
  * unrestricted buffer; zero means no current automatic demand. */
 export abstract class AutomationCapability {
@@ -11,10 +23,19 @@ export abstract class AutomationCapability {
   readonly fixedOutputs: boolean = false;
   /** Manual lines retain explicit-cargo behavior independent of Auto demand. */
   manualAccepts(_item: string): boolean { return true; }
+  /** Transit fittings occupy a deck socket and have no manufacturing shell. */
+  readonly conveyorTransit: boolean = false;
+  conveyorPorts(_site: ProductionSite): readonly AutomationConveyorPort[] { return [bufferPort]; }
   canConnect(_source: boolean): boolean { return true; }
-  manualAllows(_site: ProductionSite, _unit: ProductionUnit | undefined, _item: string): boolean { return true; }
+  /** Count same-item commitments for new loads only. Physical arrivals use tank room directly. */
+  manualAllows(_site: ProductionSite, _unit: ProductionUnit | undefined, _item: string, _incoming = 0): boolean { return true; }
+  /** Only irreversible inlet loss permits returning a load. Temporary gates
+   * (power, queue, pause or full stock) keep their physical reservation. */
+  permanentClosure(_site: ProductionSite, _state: Readonly<ProductionState>): string | undefined { return; }
   /** Pure live-state gate, evaluated against the current transaction draft. */
-  availability(_site: ProductionSite, _unit: ProductionUnit | undefined, _state: Readonly<ProductionState>, _direction: 'source' | 'destination'): string | undefined { return; }
+  availability(site: ProductionSite, _unit: ProductionUnit | undefined, state: Readonly<ProductionState>, direction: 'source' | 'destination'): string | undefined {
+    return direction === 'destination' ? this.permanentClosure(site, state) : undefined;
+  }
   reason(_site: ProductionSite, _unit: ProductionUnit | undefined, _atTarget?: (id: string) => boolean): string | undefined { return; }
   ambiguous(_unit: ProductionUnit | undefined, _item: string): boolean { return false; }
 }

@@ -1,3 +1,5 @@
+import { conveyorSites } from '@/models/machines/ConveyorNetwork';
+import WorldManager from '@/models/terrain/WorldManager';
 import { useSitePlanStore } from './sitePlanStore';
 import {
   connectionReadout,
@@ -142,7 +144,10 @@ export const useMachineGlanceStore = defineStore('machineGlance', () => {
     colony = useColonyStore(),
     inventory = useInventoryStore();
   const context = computed<FlowContext>(() => ({
-    sites: buildings.placedBuildings,
+    sites: [
+      ...buildings.placedBuildings,
+      ...conveyorSites(production.data, WorldManager.getSpatialOrigin()),
+    ],
     data: production.data,
     circuits: machines.irrigation,
     stored: colony.data.stored,

@@ -1,3 +1,4 @@
+import { conveyorSites } from '@/models/machines/ConveyorNetwork';
 import { CraftingRegistry } from '@/models/building/CraftingRecipe';
 import { acceptsLoad, beltKey } from './FactoryJunctions';
 import { routeShares, type Sink } from './BranchFlow';
@@ -144,6 +145,7 @@ export function dispatchFactoryEnergy(
       .filter((s) => !disabled[s.id] && state.recovery?.['building:' + s.id]?.phase !== 'reserved')
       .map((s) => [s.id, s])
   );
+  for (const s of conveyorSites(state, { x: 0, z: 0 })) live.set(s.id, s);
   const outgoing = new Map<string, SiteLine[]>();
   const external = new Map<string, SiteLine[]>();
   const lines = state.lines ?? [];

@@ -1,3 +1,4 @@
+import { pruneJunctions } from '@/models/machines/ConveyorNetwork';
 import { FARM } from '@/models/machines/Irrigation';
 import { goalRemovalBlock } from '@/models/machines/ProductionGoals';
 import { dependsOn } from '@/models/machines/Worksite';
@@ -363,12 +364,19 @@ export const useRecoveryStore = defineStore('recovery', {
         if (!claim || claim.phase !== 'reserved') throw new Error('No recovery reservation.');
         if (useBuildingStore().placedBuildings.some((s) => s.id === claim.buildingId))
           throw new Error('Structure deletion is not complete.');
+        if (
+          production.conveyorParcels?.some(
+            (p) => p.from === claim.buildingId || p.to === claim.buildingId
+          )
+        )
+          throw Error('Wait for conveyor cargo before completing recovery.');
         claim.phase = claim.kit || Object.keys(claim.stock).length ? 'ready' : 'claimed';
         // Reservations from older saves may already have deleted linked sites.
         if (production.lines)
           production.lines = production.lines.filter(
             (l) => l.from !== claim.buildingId && l.to !== claim.buildingId
           );
+        pruneJunctions(production);
         if (production.transitPlans)
           production.transitPlans = production.transitPlans.filter(
             (l) => l.from !== claim.buildingId && l.to !== claim.buildingId

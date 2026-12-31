@@ -1,3 +1,4 @@
+import { chooseWorldTool } from './helpers/construction';
 import { test, expect, type Page, type Locator } from '@playwright/test';
 import { chooseOption } from './helpers/selection';
 
@@ -75,7 +76,7 @@ async function wireDraft(page: Page, auto = false) {
   const quote = world.getByTestId('line-materials'),
     connect = world.getByTestId('world-connect');
   await expect(world).toBeVisible();
-  await button('Wire').tap();
+  await chooseWorldTool(page, 'Wire', true);
   await expect(quote).toHaveCount(0);
   await pin(ids.solar).tap();
   await expect(source).toHaveAttribute('data-value', ids.solar);
@@ -100,7 +101,7 @@ test('pins and pickers share a live quote with exact shortages, storage and one 
   await expect(dest).toHaveAttribute('data-value', ids.pump);
   await chooseOption(source, ids.solar);
   await expect(quote).toContainText('Missing 1');
-  await button('Conveyor').tap();
+  await chooseWorldTool(page, 'Conveyor', true);
   await expect(world.getByRole('combobox', { name: 'Cargo', exact: true })).toContainText('Auto');
   const routeEdit = world.getByTestId('edit-route');
   await expect(routeEdit).toHaveAttribute('aria-pressed', 'false');
@@ -122,7 +123,7 @@ test('pins and pickers share a live quote with exact shortages, storage and one 
   }
   await button('Cancel').tap();
   await expect(world.getByTestId('edit-route')).toHaveCount(0);
-  await button('Conveyor').tap();
+  await chooseWorldTool(page, 'Conveyor', true);
   await pin(ids.source).dragTo(pin(ids.dest));
   await expect(quote.locator('[data-material=iron]')).toContainText('Ready');
   await expect(quote.locator('[data-material=wire]')).toContainText('Missing 1');
@@ -202,7 +203,7 @@ test('pins and pickers share a live quote with exact shortages, storage and one 
   await expect(world.getByTestId('belt-incompatible')).toHaveCount(0);
   await expect(world.getByTestId('plan-run')).toBeEnabled();
   const cargo = world.getByRole('combobox', { name: 'Cargo', exact: true });
-  await expect(cargo).toContainText('waiting for demand');
+  await expect(cargo).toHaveText('Auto · no demand');
   const previousUnit = await page.evaluate(async (id) => {
     const stores = (document.querySelector('#app') as any).__vue_app__.config.globalProperties.$pinia._s;
     const production = stores.get('production');
@@ -215,7 +216,7 @@ test('pins and pickers share a live quote with exact shortages, storage and one 
       throw Error(production.message);
     return before;
   }, ids.dest);
-  await expect(cargo).toContainText('compatible cargo');
+  await expect(cargo).toHaveText('Auto');
   await cargo.tap();
   await expect(page.locator('[role="option"][data-value="silicon"]')).toContainText('requested');
   await page.keyboard.press('Escape');
@@ -228,8 +229,8 @@ test('pins and pickers share a live quote with exact shortages, storage and one 
       return '';
     }))) throw Error(production.message);
   }, { id: ids.dest, previous: previousUnit });
-  await expect(cargo).toContainText('waiting for demand');
-  await button('Pipe').tap();
+  await expect(cargo).toHaveText('Auto · no demand');
+  await chooseWorldTool(page, 'Pipe', true);
   await chooseOption(source, ids.pump);
   await chooseOption(dest, ids.tank);
   await expect(world.getByTestId('belt-incompatible')).toHaveCount(0);
@@ -261,7 +262,7 @@ test('pins and pickers share a live quote with exact shortages, storage and one 
       return '';
     });
   }, ids);
-  await button('Conveyor').tap();
+  await chooseWorldTool(page, 'Conveyor', true);
   await button('Manage').tap();
   await tapMapTarget(page, world.locator('[data-route="test-auto-belt"]'));
   await expect(world.getByRole('combobox', { name: 'Cargo', exact: true })).toContainText('Auto');

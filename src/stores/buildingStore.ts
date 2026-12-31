@@ -1556,7 +1556,14 @@ export const useBuildingStore = defineStore('building', {
       }
       let debits: Debits = { personal: [], storage: [] };
       const fill = earthworks.regolithNeeded;
-      const issue = moveIssue(production.data, this.placedBuildings, move, origin, position);
+      const issue = moveIssue(
+        production.data,
+        this.placedBuildings,
+        move,
+        origin,
+        position,
+        pose.rotation
+      );
       if (issue) {
         this.placementError = issue;
         return false;
@@ -1575,7 +1582,14 @@ export const useBuildingStore = defineStore('building', {
           const ok = await production.transact((draft) => {
             const state = draft.production;
             const job = state.worksites?.[id];
-            const problem = moveIssue(state, this.placedBuildings, move, origin, position);
+            const problem = moveIssue(
+              state,
+              this.placedBuildings,
+              move,
+              origin,
+              position,
+              pose.rotation
+            );
             if (!job || problem) throw Error(problem || 'Site changed.');
             if (JSON.stringify(job) !== JSON.stringify(previous))
               throw Error('Site changed. Reopen Manage.');
@@ -1608,11 +1622,23 @@ export const useBuildingStore = defineStore('building', {
           const key = 'move:' + Date.now() + '-' + Math.random().toString(16).slice(2) + ':' + id;
           const db = await getBuildingDb();
           const update = { ...pose, moveReceipt: key };
+          const surveys = {};
           const ok = await materials.withConstructionPayment(
             {
               id: key,
               playerId: resolvePlayerId(),
               cost: moveCost(fill),
+              surveys,
+              validate: (state) =>
+                moveIssue(
+                  state,
+                  this.placedBuildings,
+                  move,
+                  origin,
+                  position,
+                  pose.rotation,
+                  surveys
+                ),
               capture: (receipt) => {
                 debits = receipt;
               },
@@ -1623,7 +1649,8 @@ export const useBuildingStore = defineStore('building', {
                 this.placedBuildings,
                 move,
                 origin,
-                position
+                position,
+                pose.rotation
               );
               if (problem) throw Error(problem);
               validateDestination();

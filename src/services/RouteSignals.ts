@@ -10,6 +10,7 @@ interface Marker {
   headings: number[];
   phase: number;
   speed: number;
+  parcel?: number;
 }
 function geometry(scene: Scene, line: SiteLine) {
   const belt = line.kind === 'belt';
@@ -85,7 +86,10 @@ export function routeSignals(scene: Scene) {
     if (!markers.size || (reduced && reduced.matches)) return;
     const dt = Math.min(0.1, scene.getEngine().getDeltaTime() / 1000);
     for (const m of markers.values()) {
-      m.phase = (m.phase + dt * m.speed + 1) % 1;
+      m.phase =
+        m.parcel === undefined
+          ? (m.phase + dt * m.speed + 1) % 1
+          : Math.min(1, m.phase + dt * m.speed);
       locate(m);
     }
   });
@@ -95,8 +99,8 @@ export function routeSignals(scene: Scene) {
     materials.clear();
   });
   return {
-    show(line: SiteLine, path: Vector3[], speed: number) {
-      if (path.length < 2 || !speed) return;
+    show(line: SiteLine, path: Vector3[], speed: number, parcel?: number) {
+      if (path.length < 2 || (!speed && parcel === undefined)) return;
       let marker = markers.get(line.id);
       if (!marker) {
         const mesh = geometry(scene, line);
@@ -146,7 +150,10 @@ export function routeSignals(scene: Scene) {
       marker.segment = 1;
       for (let i = 1; i < path.length; i++)
         marker.cumulative.push(marker.cumulative[i - 1] + Vector3.Distance(path[i - 1], path[i]));
-      if (reduced && reduced.matches) marker.phase = 0.5;
+      if (parcel !== undefined) {
+        if (marker.parcel !== parcel || !speed) marker.phase = parcel;
+      } else if (reduced && reduced.matches) marker.phase = 0.5;
+      marker.parcel = parcel;
       locate(marker);
     },
     finish(active: Set<string>) {

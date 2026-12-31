@@ -469,12 +469,18 @@ export class ConstructionView {
     // The caller coalesces pointer motion. Never traverse the scene on idle frames.
     const hit = this.scene.pickWithRay(
       this.ray(x, y),
-      (m) => m.isEnabled() && m.isVisible && !!(m.metadata?.buildingId || m.metadata?.siteLineId)
+      (m) =>
+        m.isEnabled() &&
+        m.isVisible &&
+        !!(m.metadata?.buildingId || m.metadata?.siteLineId || m.metadata?.conveyorJunctionId)
     );
     const meta = hit?.pickedMesh?.metadata;
     return {
-      site: meta?.buildingId as string | undefined,
+      site: (meta?.conveyorJunctionId ?? meta?.buildingId) as string | undefined,
       line: meta?.siteLineId as string | undefined,
+      point: hit?.pickedPoint
+        ? { x: hit.pickedPoint.x, y: hit.pickedPoint.y, z: hit.pickedPoint.z }
+        : undefined,
     };
   }
   showReach(radius: number) {
@@ -499,7 +505,9 @@ export class ConstructionView {
     ring.color = Color3.FromHexString('#adfaff');
     this.boundary = ring;
   }
-  draw(points: Point2[], color: string) {
+  /** Pass an already sampled conveyorPath with deck=true. Other previews
+   * remain projected onto terrain even if given a site's 3D position. */
+  draw(points: (Point2 & { y?: number })[], color: string, deck = false) {
     this.preview?.dispose();
     this.preview = undefined;
     if (points.length < 2) return;
@@ -511,9 +519,13 @@ export class ConstructionView {
       for (let j = path.length ? 1 : 0; j <= count && count; j++) {
         const x = a.x + ((b.x - a.x) * j) / count,
           z = a.z + ((b.z - a.z) * j) / count;
-        const sample = window.terrainManager?.sampleHeightAtEngine(x, z);
-        if (!sample) return;
-        path.push(new Vector3(x, sample.y + 0.38, z));
+        if (deck && a.y !== undefined && b.y !== undefined) {
+          path.push(new Vector3(x, a.y + ((b.y - a.y) * j) / count, z));
+        } else {
+          const sample = window.terrainManager?.sampleHeightAtEngine(x, z);
+          if (!sample) return;
+          path.push(new Vector3(x, sample.y + 0.38, z));
+        }
       }
     }
     if (path.length < 2) return;

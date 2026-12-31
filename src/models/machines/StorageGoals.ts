@@ -66,6 +66,11 @@ export function storageBalance(state: ProductionState, storage: StockTarget, ite
     reserved += u.cargo.quantity;
     if (u.cargo.itemId === item) incoming += u.cargo.quantity;
   }
+  for (const parcel of state.conveyorParcels ?? []) {
+    if (parcel.to !== storage.id) continue;
+    reserved++;
+    if (parcel.item === item) incoming++;
+  }
   const free = Math.max(0, STOCK_CAPACITY - usedCapacity(shelf) - reserved);
   return {
     stored,

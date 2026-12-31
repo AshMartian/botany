@@ -74,9 +74,9 @@ describe('conveyor cargo suggestions', () => {
       value: 'silicon',
       description: 'Source output · requested',
     });
-    expect(requested[0].label).toBe('Auto · compatible cargo');
+    expect(requested[0].label).toBe('Auto');
     const waiting = beltCargoOptions('refinery_01', 'replicator_01', undefined, () => 0);
-    expect(waiting[0].label).toBe('Auto · waiting for demand');
+    expect(waiting[0].label).toBe('Auto · no demand');
     expect(waiting.find((option) => option.value === 'silicon')).toMatchObject({
       disabled: false,
       description: 'Source output · waiting for demand',
@@ -105,7 +105,7 @@ describe('conveyor cargo suggestions', () => {
       beltCargoOptions('refinery_01', site.blueprintId, undefined, (item) =>
         autoRequested(site, unit, item)
       );
-    expect(options()[0].label).toBe('Auto · waiting for demand');
+    expect(options()[0].label).toBe('Auto · no demand');
     unit.recipeId = 'craft_silicon_wafer';
     unit.batches = 1;
     expect(options()[1]).toMatchObject({
@@ -113,7 +113,7 @@ describe('conveyor cargo suggestions', () => {
       description: 'Source output · requested',
     });
     unit.stock.silicon = 2;
-    expect(options()[0].label).toBe('Auto · waiting for demand');
+    expect(options()[0].label).toBe('Auto · no demand');
   });
   it('uses registered capability classes for unfamiliar structures', () => {
     class TestMachine extends AutomationCapability {
@@ -147,9 +147,7 @@ describe('conveyor cargo suggestions', () => {
         value: 'silicon',
         description: 'Source output · requested',
       });
-      expect(options.find((option) => option.value === 'iron')?.description).toContain(
-        'Manual only'
-      );
+      expect(options.find((option) => option.value === 'iron')?.description).toBe('Manual only');
     } finally {
       AutomationRegistry.unregister(sourceId);
       AutomationRegistry.unregister(targetId);

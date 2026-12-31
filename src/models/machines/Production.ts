@@ -11,7 +11,7 @@ import { quarryPlanIssue, type QuarryPlan } from '@/models/terrain/QuarryPlan';
 import { recoverSoil, validResidue, type Residue } from './RegolithRecovery';
 import { factoryRewardUnits } from '@/models/PassiveExperience';
 import { planGoals, finishGoalBatch, validateGoal } from './ProductionGoals';
-import { manualGoalLimit, settleGoalDelivery } from './GoalFreight';
+import { goalIncoming, manualGoalLimit, settleGoalDelivery, unreservedSpace } from './GoalFreight';
 import { advanceDrill, drillApproaches, validDrill, type OreDrill } from './OreDrill';
 import { chartAt, projectTerrain, unprojectTerrain } from '@/models/terrain/PlanetTopology';
 import { registerSavedGeology } from '@/models/terrain/GeologyRegistration';
@@ -105,6 +105,7 @@ import {
   type OreState,
   type OreItemId,
 } from '@/models/terrain/UndergroundOre';
+import { validNetwork, type ConveyorNode, type ConveyorParcel } from './ConveyorNetwork';
 import { advanceTransfers } from './TransferFlow';
 import { validLine, type SiteLine } from '@/models/building/SitePlan';
 import { validRecovery, type RecoveryClaim } from './Recovery';
@@ -288,6 +289,9 @@ export interface ProductionState {
   soyKits?: Record<string, boolean>;
   version: 1;
   lines?: SiteLine[];
+  conveyorJunctions?: ConveyorNode[];
+  conveyorParcels?: ConveyorParcel[];
+  conveyorShares?: Record<string, number>;
   transitPlans?: RoutePlan[];
   roads?: RoadNetwork;
   excavation?: ExcavationState;
@@ -899,14 +903,20 @@ export function advanceProduction(
             capacity: stockSize(work.delivered) + Math.max(0, remaining),
           };
         }
-        return {
+        const stop = {
           id: endpoint.id,
           position: worldPosition(endpoint, navigation.engineOrigin),
           dock: haulDock(endpoint, live, navigation.engineOrigin),
-          stock: harvest ?? unitFor(state, endpoint.id).stock,
-          capacity: harvest
-            ? 0
-            : bufferCapacity(endpoint.blueprintId) - internalStock(unitFor(state, endpoint.id)),
+        };
+        if (harvest) return { ...stop, stock: harvest, capacity: 0 };
+        const buffer = unitFor(state, endpoint.id);
+        const pickup = endpoint.id === unit.destinationId && !unit.cargo;
+        return {
+          ...stop,
+          stock: buffer.stock,
+          capacity: pickup
+            ? stockSize(buffer.stock) + unreservedSpace(state, endpoint)
+            : bufferCapacity(endpoint.blueprintId) - internalStock(buffer),
         };
       };
       drive.environment.obstacles.push(
@@ -962,8 +972,11 @@ export function advanceProduction(
         continue;
       }
       const receiver = port(destination);
-      if (receiver && destination?.blueprintId === METHANE_GENERATOR.host && itemId)
-        receiver.capacity = stockSize(receiver.stock) + generatorRoom(receiver.stock, itemId);
+      if (receiver && destination?.blueprintId === METHANE_GENERATOR.host && itemId) {
+        const incoming = unit.cargo ? 0 : goalIncoming(state, destination.id, itemId);
+        const room = Math.max(0, generatorRoom(receiver.stock, itemId) - incoming);
+        receiver.capacity = Math.min(receiver.capacity, stockSize(receiver.stock) + room);
+      }
       const context = {
         ...drive,
         source: port(live.get(unit.sourceId ?? '')),
@@ -1282,6 +1295,8 @@ export function restoreProduction(value: unknown): ProductionState {
       new Set(state.lines.map((l) => l.id)).size !== state.lines.length)
   )
     throw new Error('Invalid site plan.');
+  if (!validNetwork(state, productionItemIds()))
+    throw Error('Invalid conveyor network. Cargo retained for recovery.');
   if (!validLineSites(state, productionItemIds())) throw Error('Invalid planned connection.');
   if (!validWorksites(state.worksites, productionItemIds()))
     throw Error('Invalid construction site.');

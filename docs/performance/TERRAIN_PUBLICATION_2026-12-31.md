@@ -281,3 +281,25 @@ does not claim elimination of all cold driver stalls or physical-device certific
 The reproduction command uses the updated cache oracle, which intentionally
 rejects the old duplicate-key build. Use the baseline revision's own tests when
 collecting its original timing; keep that diagnostic distinct from the RED check.
+
+### Subsequent shared-HUD integration
+
+The newer automation HUD is retained in served revision
+d912ec5473c152f8b4325fe8b42699711bcae58c. Pioneer now participates in the shared
+scrollable action dock rather than the earlier fixed left lane; the earlier layout
+captures remain historical evidence. The shader helper, both plugin hooks,
+excavation worker and coalesced notification implementation remain unchanged.
+
+Four additional actual-HTTPS desktop/touch cases pass on that same before/after
+revision: first/repeat corner cuts, zero targeted duplicate shader keys, ready
+textures, exact excavation/depletion reload, and notice/Pioneer interaction through
+portrait/landscape rotation with accepted Bore actions. This focused follow-up does
+not relabel the earlier ten-case deep-cave/Terr-C/falling-island suite as a new run.
+Lower ship actions require scrolling in short landscape; this boring test checks
+non-interception, not their full scroll recovery. That path has its separate shared
+dock regression. Entry assets/index-CAKCbUP1.js SHA-256
+ca46003fd2524c096fe03425bedb729d83e87cc75a0af1becca0879639bf6423
+matches the live artifact. Evidence is in shader-current-hud/ and
+hud-public-before.json / hud-public-after.json under the same evidence root.
+Independent review passes the bounded boring integration, retaining the explicit
+landscape scroll requirement and separate ship-recovery coverage limit.

@@ -1,4 +1,6 @@
 import { METHANE_GENERATOR, methaneStatus, methanePowerKw } from './MethaneGenerator';
+import { conveyorCargo, conveyorSites, networkSpan } from './ConveyorNetwork';
+import { conveyorSeconds } from './ConveyorRouting';
 import { recoverSoil } from './RegolithRecovery';
 import { cycleSeconds } from './ProcessorQueue';
 import { automationCapability } from './MachineAutomation';
@@ -255,6 +257,30 @@ export function readRoute(
     if (!data.units[payer]?.meter?.runningLines.includes(l.id))
       return blocked('Belt unpowered', 'Check the factory battery and supply cable.', payer);
   } else if (!efficiency) return power();
+  if (networkSpan(data, l)) {
+    const parcel = conveyorCargo(data, l.id);
+    if (parcel && l.drive && l.status === 'Moving')
+      return reading(
+        'running',
+        item(parcel.item),
+        'Leg ' +
+          (parcel.leg + 1) +
+          ' of ' +
+          parcel.path.length +
+          ' · ' +
+          Math.round(parcel.progress * 100) +
+          '%',
+        parcel.to,
+        parcel.progress
+      );
+    if (parcel)
+      return blocked(l.status || 'Held', item(parcel.item) + ' held for the receiver.', parcel.to);
+    return reading(
+      'ready',
+      l.status === 'Moving' ? 'Ready' : l.status || 'Waiting for demand',
+      'Shared route · queue work at a connected receiver.'
+    );
+  }
   const selectedItem = beltItem(data, l, dest, all.get(l.from));
   const stock = l.auto
     ? Object.entries(data.units[l.from]?.stock ?? {})
@@ -361,6 +387,7 @@ export function automationFlow({
     links = wiredSites(sites, { ...disabled, ...noSupply }, lines, (id) =>
       (data.units[id]?.reserveKwh ?? 0) > 0 && data.recovery?.['building:' + id]?.phase !== 'reserved'
     );
+  for (const s of conveyorSites(data, { x: 0, z: 0 })) if (!all.has(s.id)) all.set(s.id, s);
   const water = waterSpans(circuits);
   const throughput = new Map<string, number>();
   for (const [id, route] of circuits)
@@ -399,7 +426,8 @@ export function automationFlow({
               0.32
             : l.kind === 'wire'
               ? 0.48
-              : (l.drive ?? beltSpeed(l, dedicated ? 1 : efficiency)) / BELT_TRAVEL;
+              : (l.drive ?? beltSpeed(l, dedicated ? 1 : efficiency)) /
+                (networkSpan(data, l) ? conveyorSeconds(l) : BELT_TRAVEL);
     lineReadings.set(l.id, {
       ...signal,
       speed,
@@ -686,7 +714,10 @@ export function automationFlow({
               (l) =>
                 l.kind === 'belt' &&
                 l.to === id &&
-                (l.auto ? beltItem(data, l, s, all.get(l.from)) === resource : l.item === resource) &&
+                (l.auto
+                  ? (conveyorCargo(data, l.id)?.item ?? beltItem(data, l, s, all.get(l.from))) ===
+                    resource
+                  : l.item === resource) &&
                 lineReadings.get(l.id)?.state === 'running'
             ) ??
             lines.find((l) => l.kind === 'belt' && l.to === id && (l.auto || l.item === resource));
@@ -700,7 +731,12 @@ export function automationFlow({
             all.get(route.follow)?.blueprintId === 'hauler_01'
           )
             return { ...route, detail: recipe.name + ' · ' + route.detail, follow: feed?.id };
-          if (route?.state === 'running' && (!feed?.auto || beltItem(data, feed, s, all.get(feed.from)) === resource))
+          if (
+            route?.state === 'running' &&
+            (!feed?.auto ||
+              (conveyorCargo(data, feed.id)?.item ??
+                beltItem(data, feed, s, all.get(feed.from))) === resource)
+          )
             return reading(
               'ready',
               'Incoming ' + item(resource),

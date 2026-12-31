@@ -1,15 +1,16 @@
 import { METHANE_GENERATOR } from '@/models/machines/MethaneGenerator';
+import { explicitConveyor, resolveConveyorPort } from '../building/ConveyorGeometry';
 import { beltSourceAvailable } from './BeltSource';
 import { automationCapability } from './MachineAutomation';
-import { goalRoutes, type GoalRoute } from './GoalRoutes';
-import { goalBeltAllows, goalIncoming, goalInputs, goalReserve, settleGoalDelivery, storageGoal } from './GoalFreight';
-import { storageBalance } from './StorageGoals';
-import { buildInput, buildReserve, buildBelt } from './BuildFreight';
+import { goalRoutes } from './GoalRoutes';
+import { goalIncoming, settleGoalDelivery, unreservedSpace } from './GoalFreight';
+import { beltLimits } from './BeltRoutePolicy';
+import { recordTurn } from './ConveyorForks';
+import { advanceParcels, planConveyors, pickupConveyors } from './ConveyorRouting';
 import { DOME, MAT } from '../biology/Biosphere';
 import { BELT_TRAVEL, beltSpeed, beltAccepts, port, type SiteLine } from '../building/SitePlan';
 import { gasPipe } from './PipeMedia';
 import { forkKey, routeShares, type Sink } from './BranchFlow';
-import { bufferCapacity, usedCapacity } from './FactoryFlow';
 import type { FactoryAllocation } from './FactoryEnergy';
 import type { ProductionState, ProductionSite } from './Production';
 import { PIPE } from './Irrigation';
@@ -48,42 +49,6 @@ interface Meter {
   status: string;
   reverse?: boolean;
 }
-// Recheck at settlement, since two runs can feed the same last slot.
-function beltLimits(state: ProductionState, line: SiteLine, goals: GoalRoute[], sourceSite?: ProductionSite) {
-  const d = state.buildFreight?.find((request) => buildBelt(request, line));
-  const { from, to, item } = line;
-  const source = state.units[from];
-  if (line.kind === 'belt' && !goalBeltAllows(state, line, item))
-    return { keep: line.reserve, supplied: true };
-  const local =
-    d || source?.goal?.remaining || source?.goal?.storage || source?.supplyFor || source?.automatic
-      ? Math.max(buildReserve(source, item), goalInputs(source, item))
-      : 0;
-  const inputReserve = line.auto && sourceSite
-    ? Math.max(0, (source?.stock[item] ?? 0) - beltSourceAvailable(sourceSite, source, item))
-    : 0;
-  let supplied =
-    !!d &&
-    buildInput(d, to, item) &&
-    (state.units[to]?.stock[item] ?? 0) >= buildReserve(state.units[to], item);
-  if (goals.length && line.kind === 'belt') {
-    const matching = goals.filter((r) => r.to === to && r.item === item);
-    const assigned = matching.filter((r) => r.from === from);
-    if (assigned.length) {
-      const storage = storageGoal(source, item);
-      const balance = storage && storageBalance(state, storage, item);
-      const incoming = balance?.incoming ?? goalIncoming(state, to, item);
-      supplied ||= balance?.needed === 0 || incoming >= assigned.reduce((sum, r) => sum + r.amount, 0);
-    } else {
-      // A mixed belt mustn't fill the hopper with unrelated output while
-      // waiting for an ingredient. Keep explicit unrelated runs independent.
-      if (matching.length || (line.auto && goals.some((r) => r.from === from && r.to === to)))
-        supplied = true;
-      return { keep: Math.max(line.reserve, Math.max(local, inputReserve) + goalReserve(goals, from, item, state)), supplied };
-    }
-  }
-  return { keep: Math.max(line.reserve, local), supplied };
-}
 // Auto belts select only stock accepted by the destination; sorting keeps selection stable.
 export function beltItem(state: ProductionState, line: SiteLine, destination: ProductionSite, source?: ProductionSite, atTarget?: (id: string) => boolean) {
 
@@ -94,7 +59,12 @@ export function beltItem(state: ProductionState, line: SiteLine, destination: Pr
       const limits = beltLimits(state, { ...line, item }, goalRoutes(state), source);
       return (
         automationCapability(destination.blueprintId).accepts(item) &&
-        automationCapability(destination.blueprintId).requested(destination, state.units[destination.id], item, atTarget) > 0 &&
+        automationCapability(destination.blueprintId).requested(
+          destination,
+          state.units[destination.id],
+          item,
+          atTarget
+        ) > goalIncoming(state, destination.id, item) &&
         !limits.supplied &&
         beltSourceAvailable(source, state.units[line.from], item) > 0 &&
         (state.units[line.from]?.stock[item] ?? 0) > limits.keep
@@ -117,7 +87,13 @@ export function autoBeltWait(state: ProductionState, line: SiteLine, destination
     return { label: 'Output origin unknown', detail: 'This older buffer has no output record. Choose a filtered conveyor to move a specific item.' };
   const stocked = items.filter((id) => beltSourceAvailable(source, unit, id) > 0);
   if (!stocked.length) return { label: 'Waiting for stock', detail: 'Add compatible output to the pickup buffer.' };
-  if (stocked.every((id) => receiver.requested(destination, state.units[destination.id], id, atTarget) <= 0))
+  if (
+    stocked.every(
+      (id) =>
+        receiver.requested(destination, state.units[destination.id], id, atTarget) <=
+        goalIncoming(state, destination.id, id)
+    )
+  )
     return { label: 'Waiting for demand', detail: 'Queue work or make space for the next batch.' };
   if (stocked.every((id) => (unit?.stock[id] ?? 0) <= line.reserve))
 
@@ -135,17 +111,18 @@ export function transferFlow(
   atTarget?: (blueprintId: string) => boolean
 ) {
   const goals = goalRoutes(state);
+  const dispatch = planConveyors(state, live, power, grid, energy, atTarget);
   const meters = new Map<string, Meter>(),
     moves: Move[] = [];
   const forks = new Map<string, SiteLine[]>(),
     pipes = new Map<string, SiteLine[]>();
   const actualLines = new Map((state.lines ?? []).map((line) => [line.id, line]));
   const room = (s: ProductionSite) =>
-    usedCapacity(state.units[s.id]) < bufferCapacity(s.blueprintId);
+    unreservedSpace(state, s) > 0;
   const unavailable = (s: ProductionSite) =>
     state.recovery?.['building:' + s.id]?.phase === 'reserved';
   for (const l of state.lines ?? []) {
-    if (l.paused || (l.kind !== 'belt' && !gasPipe(l))) continue;
+    if (l.paused || dispatch.meters.has(l.id) || (l.kind !== 'belt' && !gasPipe(l))) continue;
     const a = live.get(l.from),
       b = live.get(l.to);
     const m = { drive: 0, status: 'Port unavailable' };
@@ -155,6 +132,8 @@ export function transferFlow(
       !b ||
       unavailable(a) ||
       unavailable(b) ||
+      (explicitConveyor(l) &&
+        (!resolveConveyorPort(a, true, l.fromPort) || !resolveConveyorPort(b, false, l.toPort))) ||
       !port(l.kind, a.blueprintId, true, l.item) ||
       !port(l.kind, b.blueprintId, false, l.item)
     )
@@ -212,7 +191,9 @@ export function transferFlow(
       m.status = 'Waiting for stock';
       continue;
     }
-    if (!l.auto && !automationCapability(b.blueprintId).manualAllows(b, state.units[b.id], selected)) {
+    if (!l.auto && !automationCapability(b.blueprintId).manualAllows(
+      b, state.units[b.id], selected, goalIncoming(state, b.id, selected)
+    )) {
       m.status = 'Check output goal or buffered inputs';
       continue;
     }
@@ -307,7 +288,9 @@ export function transferFlow(
           paths.set(l.to, next);
           if (b.blueprintId === PIPE) continue;
           const accepting = room(b) &&
-            automationCapability(b.blueprintId).manualAllows(b, state.units[b.id], item);
+            automationCapability(b.blueprintId).manualAllows(
+              b, state.units[b.id], item, goalIncoming(state, b.id, item)
+            );
           const capacity = Math.min(
             ...next.map((edge) => {
               const meter = meters.get(edge.id)!;
@@ -333,7 +316,18 @@ export function transferFlow(
       routeShares(1, sinks, true, (l) => 1 - (meters.get(l.id)?.drive ?? 0));
     }
   }
-  return { meters, moves };
+  for (const [id, meter] of dispatch.meters) meters.set(id, meter);
+  for (const { path: [line], item } of dispatch.direct)
+    moves.push({
+      from: line.from,
+      to: line.to,
+      line,
+      drive: meters.get(line.id)?.drive ?? 0,
+      item,
+      pathReserve: line.reserve,
+      reverse: false,
+    });
+  return { meters, moves, dispatch };
 }
 
 // A received unit cannot be sent on a second run during the same tick.
@@ -347,7 +341,8 @@ export function advanceTransfers(...args: Parameters<typeof transferFlow>) {
         state.units[line.gasAutoTarget]?.stock[line.item] ?? 0
       );
     }
-  const { meters, moves } = transferFlow(...args);
+  const { meters, moves, dispatch } = transferFlow(...args);
+  pickupConveyors(state, dispatch);
   const goals = goalRoutes(state);
   const incoming = new Map<string, number>();
   for (const l of state.lines) {
@@ -387,13 +382,16 @@ export function advanceTransfers(...args: Parameters<typeof transferFlow>) {
       line.drive = 0;
       continue;
     }
-    if ((line.auto && target.requested(b, receiver, item, atTarget) <= 0) ||
-        (!line.auto && !target.manualAllows(b, receiver, item))) {
+    const reserved = goalIncoming(state, b.id, item);
+    if (
+      (line.auto && target.requested(b, receiver, item, atTarget) <= reserved) ||
+      (!line.auto && !target.manualAllows(b, receiver, item, reserved))
+    ) {
       line.status = 'Input supplied';
       line.drive = 0;
       continue;
     }
-    if (usedCapacity(receiver) >= bufferCapacity(b.blueprintId)) {
+    if (unreservedSpace(state, b) < 1) {
       line.status = 'Destination full';
       line.drive = 0;
       continue;
@@ -412,7 +410,12 @@ export function advanceTransfers(...args: Parameters<typeof transferFlow>) {
       line.gasAutoTarget = to;
       line.gasAutoSeen = receiver.stock[item];
     }
-    if (line.kind === 'belt') settleGoalDelivery(state, from, b.id, item, 1, goals);
+    if (line.kind === 'belt') {
+      const turn = dispatch.direct.find((choice) => choice.path[0].id === line.id);
+      if (turn) recordTurn((state.conveyorShares ??= {}), turn);
+      settleGoalDelivery(state, from, b.id, item, 1, goals);
+    }
     incoming.set(key(b.id), (incoming.get(key(b.id)) ?? 0) + 1);
   }
+  advanceParcels(state, live, atTarget);
 }

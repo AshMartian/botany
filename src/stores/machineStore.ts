@@ -107,6 +107,8 @@ export function computePowerGridStats(
     }
   }
 
+  const ports = new Set(placedBuildings.map((s) => s.id));
+  for (const node of production?.conveyorJunctions ?? []) ports.add(node.id);
   for (const line of lines) {
     if (
       line.kind !== 'belt' ||
@@ -115,11 +117,7 @@ export function computePowerGridStats(
       disabledBuildingIds[line.to]
     )
       continue;
-    if (
-      !placedBuildings.some((s) => s.id === line.from) ||
-      !placedBuildings.some((s) => s.id === line.to)
-    )
-      continue;
+    if (!ports.has(line.from) || !ports.has(line.to)) continue;
     if (factories.has(line.from) || factories.has(line.to)) plantLoad += line.fast ? 2 : 1;
     totalDemandKw += line.fast ? 2 : 1;
     consumerCount++;

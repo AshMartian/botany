@@ -1,3 +1,5 @@
+import { conveyorSites } from '@/models/machines/ConveyorNetwork';
+import WorldManager from '@/models/terrain/WorldManager';
 import { indexTransit } from '@/models/building/TransitQueries';
 import { localRoads } from './RoadWorks';
 import { roadBarriers } from './RoadSurvey';
@@ -651,8 +653,9 @@ export function startDistrictTransit(scene: Scene) {
     if (!nodes.length && !network) return;
     const plans = toRaw(production.data.transitPlans) ?? [];
     const utilities = toRaw(production.data.lines) ?? [];
+    const expanded = (id: string) => !!production.data.units[id]?.expanded;
     const stamp =
-      JSON.stringify(utilities.map((l) => [l.kind, l.from, l.to, l.bends])) +
+      JSON.stringify(utilities.map((l) => [l.kind, l.from, l.fromPort, l.to, l.toPort, l.bends])) +
       JSON.stringify(plans) +
       JSON.stringify(production.data.roads ?? []) +
       nearby
@@ -661,6 +664,7 @@ export function startDistrictTransit(scene: Scene) {
             b.id,
             b.blueprintId,
             b.factoryLayout,
+            b.factoryLayout && expanded(b.id),
             b.position.x,
             b.position.y,
             b.position.z,
@@ -683,7 +687,7 @@ export function startDistrictTransit(scene: Scene) {
     if (signature !== stamp || edited) {
       survey = [];
       const links = districtRoutes(
-        nearby,
+        [...nearby, ...conveyorSites(production.data, WorldManager.getSpatialOrigin())],
         (x, z) => {
           const y = height(x, z);
           survey.push([x, z, y]);
@@ -691,7 +695,8 @@ export function startDistrictTransit(scene: Scene) {
         },
         plans,
         utilities,
-        roadBarriers(localRoads(production.data.roads))
+        roadBarriers(localRoads(production.data.roads)),
+        expanded
       );
       signature = stamp;
       if (
