@@ -90,7 +90,8 @@ for (const [name, side, cuts] of [
         if (s.patch.key !== patches[0].key) {
           const prior = existing.parts[s.patch.key];
           s.existing = { ...prior.geometry!, normals: prior.normals };
-          // This fixture changes only sector zero; service uses the same 4m halo.
+          // This fixture changes only sector zero. The service uses a 5m halo;
+          // sector starts here are 8m apart, so the same four targets qualify.
           s.refresh = args.incremental !== 'true' || (s.origin.x <= 12 && s.origin.z <= 12);
         }
       const view = prepareView(job, buildVolumePatch);

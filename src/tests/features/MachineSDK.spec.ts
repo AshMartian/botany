@@ -383,10 +383,16 @@ describe('MachineMenu.vue', () => {
     await fireEvent.update(search, '');
     expect(view.queryByTestId('recipe-card-refine_iron')).toBeNull();
     await chooseManual('mix_concrete');
+    const crafting = vi.spyOn(buildings, 'craftRecipe');
     await fireEvent.click(view.getByTestId('craft-button-mix_concrete'));
     await waitFor(() => expect(buildings.getResourceCount('Concrete')).toBe(4));
     expect(buildings.getResourceCount('Regolith')).toBe(15);
     expect(buildings.getResourceCount('Water')).toBe(0);
+    // The inventory becomes observable during commit, before the shared save
+    // operation releases its ownership. Await that actual action, not a 1s
+    // DOM poll racing the durable operation on a busy host.
+    expect(crafting).toHaveBeenCalledOnce();
+    expect(await crafting.mock.results[0].value).toMatchObject({ success: true });
     await waitFor(() => expect(view.queryByRole('button', { name: 'Saving craft…' })).toBeNull());
     await chooseManual('craft_wire');
     await fireEvent.click(view.getByTestId('craft-button-craft_wire'));

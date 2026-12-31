@@ -132,3 +132,23 @@ diagnostics, not calibrated FPS or physical iPad certification. Initial loading
 of a complete mine, genuinely new shader finalization, GPU uploads, durable saves
 and complex support/settlement can still take time. No universal realtime or
 freeze-elimination claim follows from this change.
+
+## Release-gate replay
+
+The first normal combined release attempt (`75fad54e`) did not publish: 3,746
+unit cases passed, two existing cases were skipped, and three failed. The
+biosphere field-play case hit its existing 5s deadline; the 360-unit quarry loop
+hit its existing 180s deadline. Both files passed separately with unchanged
+limits. The latter uses a stubbed excavation callback and does no terrain mesh
+work. All new terrain cases passed in the failed full run.
+
+The machine SDK inspector case reproduced independently. It observed credited
+inventory before the asynchronous shared crafting operation had finished, then
+raced its one-second DOM poll for the disappearance of “Saving craft…”. The
+QA-only repair spies on the real crafting action, awaits its actual returned
+promise and asserts success before the unchanged DOM/payment/output checks.
+No runtime crafting code or timeout was changed. All ten SDK cases passed after
+this correction; the merged TypeScript check passed again. Original failed/full and targeted logs are retained under the
+evidence root. Latest main was merged without conflict; terrain runtime bytes
+still match the compiled `533846ee` candidate. The publisher must run the full
+combined gate again before this feature is accepted as live.
