@@ -178,8 +178,8 @@ Long error/busy content combined with a full survey overlay was not newly
 certified; that conditional limit is separate from the repaired default overlap.
 
 The responsive correction passes TypeScript, all 22 notification-placement unit
-cases and both source gameplay cases. Normal publication and final HTTPS replay
-of this correction are pending; the worker/layout runtime above is already live.
+cases and both source gameplay cases. It is included in the final served shader
+release below; its final public desktop/touch cut-and-reload cases pass.
 
 ## Proven duplicate shader-key fix
 
@@ -236,5 +236,48 @@ ba65c26191ee1e36e130c75017c490e3c46379969b3b23e7d596fc04e3def51a
 and its complete source/asset manifest are archived. Newer main changes are retained
 through the normal merge. After integrating the newer Terr-C controls, TypeScript,
 all fourteen material tests and the two latest-main touch cut/control/reload cases
-pass again. Normal publisher and final HTTPS confirmation remain pending. Cold driver finalization of genuinely new variants remains possible;
+pass again. Cold driver finalization of genuinely new variants remains possible;
 none of these observations certifies physical iPad performance.
+
+## Final verified release
+
+Ready 9b6305ca5ce80ad27ccb2665c6382c12052c225b was integrated and served as
+15a9d20b21d239ee23d29dfb6f886efe57c491c9 through the normal publisher. The combined
+source retains newer solar/weather, Terr-C controls, Pioneer, shared-colony, map,
+polar, geology and persistence changes. The publisher passed TypeScript,
+474 files / 3,292 tests with two existing skips, production build and its compiled
+Chromium touch install/worker/reload/Play/HUD/Perf check.
+
+HTTPS entry assets/index--oNwfiIx.js SHA-256
+1a0503a2f3f41b5144bc7c97e13c08c4139af80f8d7a6c8fe47209ffab3f0dad
+matches the published artifact. The excavation worker remains byte-identical to
+the worker-view release (SHA-256 23bc1b5d02f5ab01301a9450206cf9016f3ac25bbccebd4fa1ac0a58c85a1918).
+The reviewed helper and notification sources are retained exactly.
+
+Ten final actual-host cases pass on that same before/after HTTPS revision:
+
+- Balanced desktop and Low touch first/repeat auger cuts across a patch corner,
+  with zero targeted duplicate shader keys, ready non-debug textures and exact reload.
+- Both deep saved benches and unsupported cross-sector island settling, including
+  preserved excavation/depletion and no additional resource credit.
+- Actual powered Terr-C shallow strokes, pause and exact work restoration in both
+  desktop and touch.
+- Both notice/nearby-Pioneer cases, including portrait/landscape disclosure,
+  accepted landscape and portrait Bore, normal expiry and exact reload.
+
+Independent review of representative public overlap/reload and touch controls
+passes. Desktop and touch reload palettes report zero suspicious-red samples;
+all six textures are ready. No new rectangular border or control interception is
+visible in those reviewed states. Longer ship errors, combined full survey layout
+and universal cave geometry remain outside that bounded visual acceptance.
+
+The public cache RED, compiled/source GREEN, both publisher journals, exact
+identities, source manifests and final acceptance are retained under the evidence
+root above. See shader-acceptance.json and shader-public-final/. No personal player
+profile or deposit was reset to obtain a pass. Engineering fixtures and shared-host
+timing limits still apply. This release reduces avoidable CPU/compilation work; it
+does not claim elimination of all cold driver stalls or physical-device certification.
+
+The reproduction command uses the updated cache oracle, which intentionally
+rejects the old duplicate-key build. Use the baseline revision's own tests when
+collecting its original timing; keep that diagnostic distinct from the RED check.
