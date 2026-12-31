@@ -41,6 +41,7 @@ const pending = ref<Split[]>(),
 const policy = computed(() => pending.value ?? percentages(props.lines));
 const manual = computed(() => props.lines.some((l) => l.split));
 const palette = ['#67ecc5', '#ffbd69', '#9ac7ff', '#eba9ff', '#ebf28b'];
+const idleStatuses = new Set(['No work queued', 'Inputs supplied', 'Inputs en route', 'Cargo en route', 'Waiting for priority', 'Route busy']);
 function adjust(index: number, event: Event) {
   const value = Number((event.target as HTMLInputElement).value);
   pending.value = percentages(
@@ -118,6 +119,7 @@ const rows = computed(() => {
       name: dest ? stationName(dest, colony.data.names) : 'Missing port',
       rate,
       status,
+      neutral: idleStatuses.has(status),
       ...policy.value[i],
       color: palette[i % palette.length],
     };
@@ -163,7 +165,7 @@ watch(
       <div class="target">
         <b>{{ i + 1 }}</b
         ><span>{{ r.name }}</span
-        ><output>{{ r.rate }}</output>
+        ><output :class="{ stopped: !!r.status, neutral: r.neutral }">{{ r.status || r.rate }}</output>
       </div>
       <div class="tune">
         <input
@@ -190,7 +192,6 @@ watch(
           <option value="0">Last</option>
         </select>
       </div>
-      <small v-if="r.status">{{ r.status }}</small>
     </div>
     <div class="actions">
       <button
@@ -302,13 +303,21 @@ small {
   font-size: 13px;
   line-height: 1.35;
 }
-.leg small,
+.target output.stopped,
 [role='alert'] {
   color: #ffca85;
 }
+.target output {
+  max-width: 60%;
+  text-align: right;
+  overflow-wrap: anywhere;
+}
+.target output.stopped.neutral {
+  color: #bcd5e3;
+}
 .actions button {
-  flex: 1;
-  min-width: 0;
+  flex: 0 0 auto;
+  min-width: 88px;
   white-space: normal;
 }
 @media (pointer: coarse), (max-width: 820px) {

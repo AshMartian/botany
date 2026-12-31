@@ -1,6 +1,6 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { chooseOption } from '../ui-select.mjs';
+import { chooseOption as choosePointerOption } from '../ui-select.mjs';
 
 // Prepared buildings and pack funding only; all loading, wiring, orders and motion
 // after setup use ordinary controls and the real-time colony simulation.
@@ -27,6 +27,20 @@ export default function scenario(options = {}) {
     async run(qa) {
       const { page, activate, aliases: ids, waitFor, check, checkpoint } = qa;
       const inspector = page.getByTestId('building-inspector');
+      const chooseOption = async (control, value) => {
+        if (!qa.touch) return choosePointerOption(control, value);
+        if (await control.evaluate(element => element.tagName === 'SELECT')) {
+          qa.log('native-form-choice', { value });
+          return control.selectOption(String(value));
+        }
+        await activate(control);
+        const list = page.locator('#' + await control.getAttribute('aria-controls'));
+        const option = list.locator('[role=option][data-value=' + JSON.stringify(String(value)) + ']');
+        await option.waitFor({ state: 'visible' });
+        if (await option.getAttribute('aria-disabled') === 'true') throw Error('Locked option: ' + value);
+        await activate(option);
+      };
+
       const initialCompleted = (await qa.state()).production.completed;
       const wireTarget = (initialCompleted.craft_wire ?? 0) + 2;
       const waferTarget = (initialCompleted.craft_silicon_wafer ?? 0) + 2;
@@ -106,9 +120,9 @@ export default function scenario(options = {}) {
         );
       }
       await page.evaluate(() => {
-        window.__demandClicks = { clicks: 0, keys: 0 };
+        window.__demandClicks = { clicks: 0, touchClicks: 0, keys: 0 };
         document.addEventListener('click', (event) => {
-          if (event.isTrusted) window.__demandClicks.clicks++;
+          if (event.isTrusted) { window.__demandClicks.clicks++; if (event.pointerType === 'touch') window.__demandClicks.touchClicks++; }
         });
         document.addEventListener('keydown', (event) => {
           if (event.isTrusted) window.__demandClicks.keys++;
@@ -305,7 +319,7 @@ export default function scenario(options = {}) {
       await qa.view('orbit');
       await checkpoint('finished-oblique');
       qa.note(
-        'Fixture-funded feature trial; not fresh-save economy, optimal layout or physical-device performance evidence. Keyboard camera navigation disclosed for touch profiles.'
+        'Fixture-funded feature trial; not fresh-save economy, optimal layout or physical-device performance evidence. Touch profiles use trusted taps for inspector actions and icon pickers, native form input, disclosed keyboard camera navigation and pointer-based paid relay placement.'
       );
     },
     async afterReload(qa, before, after) {
