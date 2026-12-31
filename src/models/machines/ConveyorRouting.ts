@@ -50,6 +50,10 @@ function spanMeter(
     !resolveConveyorPort(b, false, line.toPort)
   )
     return stop('Port unavailable');
+  const dedicated = energy && (a.factoryLayout === 1 || b.factoryLayout === 1);
+  // Direct siblings keep their paid factory motor during grid outages.
+  // Factory dispatch already excludes disabled or closing endpoints.
+  const directMotor = dedicated && !networkSpan(state, line);
   for (const s of [a, b]) {
     if (state.recovery?.['building:' + s.id]?.phase === 'reserved') return stop('Port closing');
     const capability = automationCapability(s.blueprintId);
@@ -60,9 +64,8 @@ function spanMeter(
       s === a ? 'source' : 'destination'
     );
     if (reason) return stop(reason);
-    if (!capability.conveyorTransit && !power(s)) return stop('Port offline');
+    if (!directMotor && !capability.conveyorTransit && !power(s)) return stop('Port offline');
   }
-  const dedicated = energy && (a.factoryLayout === 1 || b.factoryLayout === 1);
   if (dedicated ? !energy.line(line.id) : grid <= 0) return stop('Belt unpowered');
   return { drive: beltSpeed(line, dedicated ? 1 : grid), status: 'Moving' };
 }

@@ -5,7 +5,7 @@ import { conveyorCargo, conveyorPaths } from '@/models/machines/ConveyorNetwork'
 import { planConveyors, spanDemand } from '@/models/machines/ConveyorRouting';
 import { dispatchFactoryEnergy } from '@/models/machines/FactoryEnergy';
 import { computePowerGridStats } from '@/stores/machineStore';
-import { advanceTransfers } from '@/models/machines/TransferFlow';
+import { advanceTransfers, productionPower } from '@/models/machines/TransferFlow';
 import { freightDispatch } from '@/models/machines/FreightDispatch';
 import { goalBelt, goalIncoming, goalReserve } from '@/models/machines/GoalFreight';
 import { storageBalance } from '@/models/machines/StorageGoals';
@@ -554,4 +554,42 @@ it('alternates separate manual and Auto forks competing for scarce upstream carg
   }
   expect(n.unit('x').stock.iron).toBe(3);
   expect(n.unit('y').stock.iron).toBe(3);
+});
+
+it('keeps a direct outlet on its factory pack during a grid outage after a sibling is tapped', () => {
+  const n = tree();
+  Object.assign(n.site('a'), { blueprintId: 'industrial_factory_01', factoryLayout: 1 });
+  const factory = n.unit('a');
+  Object.assign(factory, { stock: { iron: 3 }, produced: { iron: 3 } });
+  const direct = edge('a', 'x');
+  direct.split = { priority: 2, weight: 50 };
+  const sibling = edge('a', 'y');
+  sibling.split = { priority: 1, weight: 50 };
+  // An ordinary motor needs grid power even before the tap.
+  n.state.lines = [direct, sibling, edge('b', 'z')];
+  dispatchFactoryEnergy(n.state, n.sites, {});
+  if (!factory.meter) throw Error('Missing factory pack');
+  factory.meter.chargeKwh = 17 / 3600;
+  function step(disabled: Record<string, boolean> = {}) {
+    const allocation = dispatchFactoryEnergy(n.state, n.sites, disabled);
+    const grid = allocation.gridEfficiency;
+    const power = productionPower(disabled, grid, allocation);
+    expect(grid).toBe(0);
+    expect(power(n.site('x'))).toBe(0);
+    advanceTransfers(n.state, n.live, power, grid, allocation);
+    return allocation.line(direct.id);
+  }
+  for (let i = 0; i < 4; i++) expect(step()).toBe(true);
+  expect(n.unit('x').stock.iron).toBe(1);
+  n.state.lines = [direct, { ...sibling, to: 'j' }, edge('j', 'y'), edge('j', 'z')];
+  expect(step({ x: true })).toBe(false);
+  expect(direct.progress).toBe(0);
+  for (let i = 0; i < 4; i++) expect(step()).toBe(true);
+  expect(n.unit('x').stock.iron).toBe(2);
+  expect(factory.meter.chargeKwh).toBeCloseTo(0, 10);
+  expect(factory.meter.usedKwh).toBeCloseTo(17 / 3600, 10);
+  for (let i = 0; i < 4; i++) expect(step()).toBe(false);
+  expect(direct.progress).toBe(0);
+  expect(factory.stock.iron).toBe(1);
+  expect(n.state.conveyorParcels ?? []).toHaveLength(0);
 });
