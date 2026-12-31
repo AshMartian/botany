@@ -224,30 +224,60 @@ watch(
   () => !props.defer && notices.queue.length > 0,
   (active, _, cleanup) => {
     if (!active) return;
-    position();
-    // Reposition as controls expand or disappear, including before the next
-    // frame when the scanner opens. The interval also catches position-only moves.
-    const observer =
-      typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(position);
-    const observeObstacles = () => {
-      document.querySelectorAll(obstacles).forEach((node) => observer?.observe(node));
-      position();
+    // Layout-changing controls and live feedback can notify several observers
+    // in one frame. Measure the unchanged obstacles once at the next paint.
+    let frame: number | undefined;
+    let closed = false;
+    let refreshTargets = true;
+    const observed = new Set<Element>();
+    const schedule = () => {
+      if (closed || frame !== undefined) return;
+      frame = requestAnimationFrame(() => {
+        frame = undefined;
+        if (closed) return;
+        if (refreshTargets) {
+          refreshTargets = false;
+          const targets = new Set<Element>(document.querySelectorAll(obstacles));
+          if (stack.value) targets.add(stack.value);
+          for (const node of observed)
+            if (!targets.has(node)) {
+              observer?.unobserve(node);
+              observed.delete(node);
+            }
+          for (const node of targets)
+            if (!observed.has(node)) {
+              observed.add(node);
+              observer?.observe(node);
+            }
+        }
+        position();
+      });
     };
-    const mutations = new MutationObserver(observeObstacles);
+    const observer =
+      typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(schedule);
+    const mutations = new MutationObserver(() => {
+      refreshTargets = true;
+      schedule();
+    });
     mutations.observe(document.body, {
       childList: true,
       subtree: true,
       attributes: true,
       attributeFilter: ['open', 'data-drone-focus'],
     });
-    observeObstacles();
-    const interval = setInterval(position, 180);
-    window.addEventListener('resize', position);
+    position();
+    schedule();
+    // Preserve tracking of position-only SVG/inspector moves without a busy loop.
+    const interval = setInterval(schedule, 180);
+    window.addEventListener('resize', schedule);
     cleanup(() => {
+      closed = true;
+      if (frame !== undefined) cancelAnimationFrame(frame);
       clearInterval(interval);
       observer?.disconnect();
+      observed.clear();
       mutations.disconnect();
-      window.removeEventListener('resize', position);
+      window.removeEventListener('resize', schedule);
     });
   },
   { immediate: true, flush: 'post' }

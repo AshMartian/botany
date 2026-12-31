@@ -1,5 +1,16 @@
 import fs from 'node:fs';
 import { expect, type Page, type TestInfo } from '@playwright/test';
+/** Engineering saved-location fixture, preserving the legacy pre-arrival workface.
+ * This is not a fresh Pioneer mission test. Reload keeps its actual saved position. */
+export async function seedLegacyTerrainLocation(page: Page) {
+  await page.addInitScript(() => {
+    if (!localStorage.getItem('playerGlobalPosition'))
+      localStorage.setItem(
+        'playerGlobalPosition',
+        JSON.stringify({ position: { x: 3744 / 18432, z: 3744 / 9216 }, timestamp: Date.now() })
+      );
+  });
+}
 const loggedRenderers = new WeakSet<Page>();
 export async function ready(page: Page) {
   await page.waitForFunction(

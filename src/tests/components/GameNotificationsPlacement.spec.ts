@@ -103,6 +103,7 @@ it('defers a no-room compact popup without losing the queued quest or its visibl
   expect(notices.queue[0].questId).toBe('ore-survey');
   popup.remove();
   window.dispatchEvent(new Event('resize'));
+  vi.advanceTimersToNextFrame();
   await nextTick();
   expect(view.getByRole('button', { name: /Open quest/ })).toBeVisible();
   await vi.advanceTimersByTimeAsync(9999);
@@ -121,6 +122,7 @@ it('defers a no-room floating reading without losing the queued quest or its vis
   expect(notices.queue[0].questId).toBe('ore-survey');
   popup.remove();
   window.dispatchEvent(new Event('resize'));
+  vi.advanceTimersToNextFrame();
   await nextTick();
   expect(view.getByRole('button', { name: /Open quest/ })).toBeVisible();
   await vi.advanceTimersByTimeAsync(9999);
@@ -146,6 +148,7 @@ it('keeps both portrait toolbar rows usable and restores the quest beside a wide
   vi.stubGlobal('innerWidth', 1280);
   market.getBoundingClientRect = () => rect(740, 95, 525, 734);
   window.dispatchEvent(new Event('resize'));
+  vi.advanceTimersToNextFrame();
   await nextTick();
   expect(view.getByRole('button', { name: /Open quest/ })).toBeVisible();
   expect(overlaps(articleBounds(view), market.getBoundingClientRect())).toBe(false);
@@ -203,6 +206,7 @@ it('keeps a visible quest when the player enters the cab and returns to a crowde
 
   popup.remove();
   window.dispatchEvent(new Event('resize'));
+  vi.advanceTimersToNextFrame();
   await nextTick();
   expect(view.getByRole('button', { name: /Open quest/ })).toBeVisible();
   await vi.advanceTimersByTimeAsync(9999);
@@ -250,6 +254,7 @@ it('defers notices behind a full-height building drawer and shows them after it 
   expect(notices.queue).toHaveLength(1);
   drawer.remove();
   window.dispatchEvent(new Event('resize'));
+  vi.advanceTimersToNextFrame();
   await nextTick();
   expect(view.getByRole('button', { name: /Open quest/ })).toBeVisible();
 });
@@ -406,4 +411,37 @@ it('retains a notice during spatial work and gives it a full lifetime on returni
   expect(view.getAllByRole('article')).toHaveLength(1);
   await vi.advanceTimersByTimeAsync(10000);
   expect(notices.queue).toHaveLength(0);
+});
+
+it('coalesces ResizeObserver and window resize bursts into one paint without losing safe placement', async () => {
+  const callbacks: (() => void)[] = [];
+  class FakeResizeObserver {
+    constructor(callback: () => void) {
+      callbacks.push(callback);
+    }
+    observe = vi.fn();
+    unobserve = vi.fn();
+    disconnect = vi.fn();
+  }
+  vi.stubGlobal('ResizeObserver', FakeResizeObserver);
+  const node = obstacle('gameplay-action-dock', rect(36, 660, 318, 100));
+  const measure = vi.fn(() => rect(36, 660, 318, 100));
+  node.getBoundingClientRect = measure;
+  const { view } = await mountNotice();
+  await vi.advanceTimersByTimeAsync(32);
+  measure.mockClear();
+  for (let i = 0; i < 30; i++) {
+    callbacks.forEach((callback) => callback());
+    window.dispatchEvent(new Event('resize'));
+  }
+  expect(measure).not.toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(32);
+  expect(measure.mock.calls.length).toBeGreaterThan(0);
+  expect(measure.mock.calls.length).toBeLessThanOrEqual(2);
+  expect(overlaps(articleBounds(view), node.getBoundingClientRect())).toBe(false);
+  view.unmount();
+  measure.mockClear();
+  callbacks.forEach((callback) => callback());
+  await vi.advanceTimersByTimeAsync(250);
+  expect(measure).not.toHaveBeenCalled();
 });

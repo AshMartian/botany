@@ -5,7 +5,13 @@ import {
 } from './helpers/terrainAlbedo';
 import { test, expect } from '@playwright/test';
 import fs from 'node:fs';
-import { ready, snapshot, failureState, cutProjectionInvariant } from './helpers/excavatorReview';
+import {
+  seedLegacyTerrainLocation,
+  ready,
+  snapshot,
+  failureState,
+  cutProjectionInvariant,
+} from './helpers/excavatorReview';
 
 // Compiled saved-state engineering fixture: real automatic support repair,
 // native collision and WASM. No paid-progression or physical-device FPS claim.
@@ -22,6 +28,7 @@ test('a legacy unsupported cross-sector island falls, reforms and restores witho
   await page.route('https://ashmartian.com/mars/patch_*.raw', (r) =>
     r.fulfill({ body: raw, contentType: 'application/octet-stream' })
   );
+  await seedLegacyTerrainLocation(page);
   await page.goto('/?quality=' + (info.project.use.hasTouch ? 'low' : 'balanced'));
   const play = page.getByRole('button', { name: /^play/i }).first();
   if (info.project.use.hasTouch) await play.tap();
