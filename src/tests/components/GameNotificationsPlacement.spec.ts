@@ -401,7 +401,7 @@ it('retains a notice during spatial work and gives it a full lifetime on returni
   expect(notices.queue).toHaveLength(0);
 });
 
-it('coalesces resize and mutation bursts into one paint without losing safe placement', async () => {
+it('coalesces ResizeObserver and window resize bursts into one paint without losing safe placement', async () => {
   const callbacks: (() => void)[] = [];
   class FakeResizeObserver {
     constructor(callback: () => void) {
