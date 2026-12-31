@@ -4,6 +4,7 @@ import type { Lineage } from '../biology/Biosphere';
 import { buildArcology } from './Arcology';
 import { buildRefinery } from './RefineryModel';
 import { buildPrintArm, buildPumpDrive } from './ProductionRig';
+import { buildPowerpack } from './PowerpackModel';
 import { buildAtmospheric } from './AtmosphericModels';
 import { buildMyceliumDome } from './MyceliumDome';
 import { MachineParts, batchStaticParts, type Point } from './MachineParts';
@@ -992,6 +993,22 @@ export function createProceduralBuilding(
       break;
     case 'wind_turbine':
       buildWindTurbine(root, namePrefix, scene, palette);
+      break;
+    case 'powerpack':
+      buildPowerpack(
+        root,
+        palette,
+        createMaterial(namePrefix + '_mat_copper', scene, {
+          albedo: '#ff941e',
+          metallic: 0.39,
+          roughness: 0.36,
+        }),
+        createMaterial(namePrefix + '_mat_cell', scene, {
+          albedo: '#087b84',
+          metallic: 0.22,
+          roughness: 0.34,
+        })
+      );
       break;
     case 'power_pylon':
       buildPowerPylon(root, namePrefix, scene, palette);

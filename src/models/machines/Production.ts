@@ -78,6 +78,7 @@ import {
   type FactoryMeter,
   type FactoryAllocation,
 } from './FactoryEnergy';
+import { validPowerpack } from './Powerpack';
 import {
   advanceFactoryBelts,
   outputPaths,
@@ -232,7 +233,9 @@ export interface ProductionUnit extends ServiceVehicle, FreightOrder {
   goalDrill?: { owner: string; deposit?: string; cursor?: number; held?: boolean };
   refinery?: RefinerySettings;
   residue?: Residue;
-  /** Absent until a lithium bank is installed at this Power Pylon. */
+  /** Present on commissioned Powerpacks. Pylon add-on banks omit this field. */
+  powerpackModules?: number;
+  /** Stored charge of a Powerpack or installed pylon bank. */
   reserveKwh?: number;
   automatic?: true;
   bays?: (FactoryBay | null)[];
@@ -1371,10 +1374,12 @@ export function restoreProduction(value: unknown): ProductionState {
     if (!record(unit) || (unit.meter !== undefined && !validMeter(unit.meter)))
       throw new Error('Invalid production unit.');
     if (
-      unit.reserveKwh !== undefined &&
-      (!Number.isFinite(unit.reserveKwh) ||
-        unit.reserveKwh < 0 ||
-        unit.reserveKwh > GRID_BATTERY.capacityKwh)
+      unit.powerpackModules !== undefined
+        ? !validPowerpack(unit)
+        : unit.reserveKwh !== undefined &&
+          (!Number.isFinite(unit.reserveKwh) ||
+            unit.reserveKwh < 0 ||
+            unit.reserveKwh > GRID_BATTERY.capacityKwh)
     )
       throw new Error('Invalid grid battery charge.');
     // Older queue edits could leave a stopped order with its repeat bit set.

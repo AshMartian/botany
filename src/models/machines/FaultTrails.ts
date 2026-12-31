@@ -1,5 +1,5 @@
 import { usedCapacity, bufferCapacity } from './Production';
-import type { SiteLine } from '@/models/building/SitePlan';
+import { wireRelay, type SiteLine } from '@/models/building/SitePlan';
 import type { automationFlow, FlowContext } from './AutomationFlow';
 
 export interface FaultLeg {
@@ -98,7 +98,7 @@ export function faultTrails(ctx: FlowContext, flow: Network, inlets: Record<stri
               outlets.find((l) => flow.lines.get(l.id)?.follow === l.to) ??
               outlets.find((l) => l.paused);
         }
-        if (sites.get(id)?.blueprintId === 'power_pylon_01')
+        if (wireRelay(sites.get(id)?.blueprintId))
           line =
             feeds.find((l) => l.kind === 'wire' && !l.paused) ??
             feeds.find((l) => l.kind === 'wire');

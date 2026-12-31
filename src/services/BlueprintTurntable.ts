@@ -99,6 +99,7 @@ const portraits: Partial<Record<ProceduralBuildingPreset, number>> = {
   industrial_factory: 0.52,
   wind_turbine: 0.28,
   power_pylon: -0.76,
+  powerpack: 0.52,
   commons: -0.89,
   habitat_dome: 0.46,
   solar_array: 0.51,

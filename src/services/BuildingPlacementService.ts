@@ -37,6 +37,7 @@ import {
 } from '@/models/building/FoundationFootprint';
 import { useMaterialStore } from '@/stores/materialStore';
 import { centerViewRay } from '@/models/scene/ViewRay';
+import { POWERPACK, powerpackModules } from '@/models/machines/Powerpack';
 import { useProductionStore } from '@/stores/productionStore';
 import { localPosition, finitePoint, type Point2 } from '@/models/machines/Spatial';
 import { useColonyStore } from '@/stores/colonyStore';
@@ -166,6 +167,7 @@ export default class BuildingPlacementService {
   private targetGhostPosition: Vector3 = Vector3.Zero();
   private isGhostVisible = false;
   private lastWithinPlayerRange = false;
+  private stackPreview?: { id: string; count: number };
   private lastWorldAim: { x: number; z: number } | null = null;
 
   constructor(scene: Scene) {
@@ -361,6 +363,7 @@ export default class BuildingPlacementService {
   }
 
   public rotateGhost(deltaRadians = Math.PI / 4): void {
+    if (this.buildingStore.powerpackTarget) return;
     if (!Number.isFinite(deltaRadians) || this.buildingStore.isPlacementPending) return;
     this.currentRotationY = (this.currentRotationY + deltaRadians) % (Math.PI * 2);
     const rotationQuat = Quaternion.FromEulerAngles(0, this.currentRotationY, 0);
@@ -414,6 +417,7 @@ export default class BuildingPlacementService {
     console.log(`[Placement Start] Starting placement for: ${blueprint.name}`);
     const generation = ++this.placementGeneration;
     this.currentBlueprint = blueprint;
+    this.stackPreview = undefined;
     this.routeConflict = '';
     this.buildingStore.placementBlock = '';
     this.buildingStore.setPlacementStatus(false);
@@ -515,6 +519,46 @@ export default class BuildingPlacementService {
     const terrainManager = window.terrainManager;
     const world = this.buildingStore.worldBuild;
     const aim = this.buildingStore.worldAim;
+    // A module occupies the existing supports and inherits the host's rotation.
+    // Never flatten, re-pay the foundation or create a second grid node.
+    const stack = this.buildingStore.powerpackTarget;
+    if (stack && this.currentBlueprint.id === POWERPACK.host) {
+      const count = powerpackModules(useProductionStore().data.units[stack.id]);
+      if (!this.stackPreview) {
+        this.clearEarthworksDebounce();
+        this.isEarthworksSettled = false;
+        this.lastEarthworks = { regolithNeeded: 0, regolithYield: 0 };
+        this.buildingStore.setEarthworksPreview(0, 0);
+        this.lastScheduledEarthworksPoint.set(Infinity, Infinity, Infinity);
+        this.refreshMaterials();
+      }
+      const { x, y, z } = stack.position;
+      if (this.stackPreview?.id !== stack.id || this.stackPreview.count !== count)
+        this.stackPreview = { id: stack.id, count };
+      this.lastWorldAim = aim;
+      this.hasValidRayHit = true;
+      this.lastHitGroundPoint.set(x, y, z);
+      this.targetGhostPosition.set(x, y + count * POWERPACK.pitch, z);
+      this.ghostMeshRoot.position.copyFrom(this.targetGhostPosition);
+      this.ghostMeshRoot.rotationQuaternion?.copyFromFloats(
+        stack.rotation.x, stack.rotation.y, stack.rotation.z, stack.rotation.w
+      );
+      const full = count >= POWERPACK.maxModules;
+      if (this.isGhostVisible === full) this.setGhostVisibility(!full);
+      if (useColonyStore().aim?.x !== x || useColonyStore().aim?.z !== z) useColonyStore().aim = { x, z };
+      this.routeConflict = '';
+      this.lastWithinPlayerRange = false;
+      this.refreshDroneRange();
+      if (full) this.routeConflict = 'Stack full · choose open ground';
+      this.buildingStore.canPlan = !full && this.lastWithinPlayerRange;
+      this.syncPlacementFeedback(this.buildingStore.canPlan && this.cachedCanAffordEarthworks);
+      return;
+    }
+    if (this.stackPreview) {
+      this.stackPreview = undefined;
+      this.hasValidRayHit = false;
+      this.lastWorldAim = null;
+    }
     const shouldRaycast = world
       ? aim !== this.lastWorldAim ||
         (!!aim && !this.hasValidRayHit && now - this.lastRaycastTime >= EARTHWORKS_DEBOUNCE_MS)
@@ -880,7 +924,8 @@ export default class BuildingPlacementService {
     // A clear, unfunded blueprint can still be staked in drone mode.
     const clear =
       isValid ||
-      (this.buildingStore.canPlan &&
+      (!this.stackPreview &&
+        this.buildingStore.canPlan &&
         !!this.buildingStore.worldBuild &&
         this.currentBlueprint?.id !== DOME &&
         !this.buildingStore.placingFromInventoryStackId &&
@@ -919,9 +964,10 @@ export default class BuildingPlacementService {
     const candidate = previewBoundary(
       this.currentBlueprint,
       this.targetGhostPosition,
-      this.currentRotationY,
+      this.buildingStore.powerpackTarget ? rotationYaw(this.buildingStore.powerpackTarget.rotation) : this.currentRotationY,
       this.foundationId
     );
+    if (this.stackPreview) return { candidate, blockers: [] };
     const conflicts = structureConflicts(
       candidate,
       this.placementSites(this.buildingStore.worldBuild?.moving?.id),
@@ -1150,6 +1196,7 @@ export default class BuildingPlacementService {
   }
 
   public async planSite() {
+    if (this.stackPreview || this.buildingStore.powerpackTarget) return;
     if (
       !this.currentBlueprint ||
       !this.buildingStore.worldBuild ||
@@ -1259,11 +1306,31 @@ export default class BuildingPlacementService {
     return '';
   }
 
+  private async stackModule(id: string) {
+    const buildings = this.buildingStore;
+    const production = useProductionStore();
+    buildings.isPlacementPending = true;
+    buildings.placementError = null;
+    try {
+      if (!(await production.addPowerpackModule(id))) buildings.placementError = production.message;
+    } finally {
+      buildings.isPlacementPending = false;
+    }
+  }
+
   public confirmPlacementAttempt(): void {
+    if (this.buildingStore.isPlacementPending) return;
     if (this.buildingStore.worldBuild && this.lastWorldAim !== this.buildingStore.worldAim) return;
     if (this.buildingStore.worldBuild && this.hasValidRayHit) {
       this.refreshDroneRange();
       if (!this.lastWithinPlayerRange) return;
+    }
+    if (this.stackPreview || this.buildingStore.powerpackTarget) {
+      const target = this.buildingStore.powerpackTarget;
+      if (target && this.stackPreview?.id === target.id && this.buildingStore.canPlace &&
+        this.stackPreview.count === powerpackModules(useProductionStore().data.units[target.id]))
+        void this.stackModule(target.id);
+      return;
     }
     if (this.buildingStore.worldBuild?.moving && this.hasValidRayHit) {
       const previous = this.lastEarthworks;

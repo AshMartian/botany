@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import { startAtConstructionSite } from './helpers/construction';
 import { captureUi, countUiClicks } from './helpers/uiAudit';
 
 test.use({ hasTouch: true, viewport: { width: 906, height: 566 } });
@@ -7,6 +8,7 @@ test('recover trace metals, install one pylon battery and store grid surplus', a
 }, info) => {
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(e.message));
+  await startAtConstructionSite(page);
   await page.goto('/?quality=low');
   await page.locator('.play .button').first().tap();
   await page.waitForFunction(

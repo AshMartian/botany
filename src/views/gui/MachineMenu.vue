@@ -1,4 +1,8 @@
 <template>
+  <MenuCameraSurface
+    v-if="isOpen && activeBlueprintId !== 'terr_a'"
+    class="inspector-camera"
+  />
   <aside
     v-if="isOpen && activeBlueprintId !== 'terr_a'"
     ref="buildingDrawer"
@@ -742,6 +746,7 @@ import TradePanel from './TradePanel.vue';
 import ServicePanel from './ServicePanel.vue';
 import RecoveryPanel from './RecoveryPanel.vue';
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
+import MenuCameraSurface from './MenuCameraSurface.vue';
 import { useDialogFocus } from './useDialogFocus';
 import { storeToRefs } from 'pinia';
 import { MachinePowerMode, useMachineStore } from '@/stores/machineStore';
@@ -2736,6 +2741,9 @@ onUnmounted(() => {
 </style>
 
 <style scoped>
+.inspector-camera {
+  z-index: 3;
+}
 .building-drawer {
   position: fixed;
   z-index: 260;
@@ -2748,6 +2756,11 @@ onUnmounted(() => {
 }
 .building-drawer.expanded {
   width: min(640px, calc(100vw - 16px));
+}
+@media (max-width: 540px) {
+  .building-drawer {
+    top: calc(max(8px, env(safe-area-inset-top)) + clamp(80px, 16dvh, 140px));
+  }
 }
 .building-drawer.collapsed {
   bottom: auto;

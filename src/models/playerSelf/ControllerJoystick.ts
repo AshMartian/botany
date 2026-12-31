@@ -12,9 +12,8 @@ export function isGameplayInputBlocked(): boolean {
   return useMachineStore().isOpen || isMovementBlocked();
 }
 
-export function isMovementBlocked(): boolean {
+function fieldInputBlocked(): boolean {
   const app = useAppStore();
-  const machine = useMachineStore();
   return (
     app.cinematicActive ||
     app.mapOpen ||
@@ -23,7 +22,14 @@ export function isMovementBlocked(): boolean {
     usePerformanceStore().panelOpen ||
     app.isWorldLoading ||
     !!useBorerStore().activeId ||
-    useInventoryStore().isOpen ||
+    useInventoryStore().isOpen
+  );
+}
+
+export function isMovementBlocked(): boolean {
+  const machine = useMachineStore();
+  return (
+    fieldInputBlocked() ||
     !!useBuildingStore().worldBuild ||
     useBuildingStore().isBuildModeActive ||
     (machine.isOpen && !machine.workshop)
@@ -48,8 +54,11 @@ export class CameraDrag {
   constructor(
     private area: HTMLElement,
     mouse?: { start: (button: number) => void; tap: (button: number) => void },
-    touchTap?: (x: number, y: number) => void
+    touchTap?: (x: number, y: number) => void,
+    // The dedicated backdrop never requests lock, walks, places, or fires an action.
+    menu?: { droneOrbit(dx: number, dy: number): void; tap(event: PointerEvent): void }
   ) {
+    const blocked = menu ? fieldInputBlocked : isMovementBlocked;
     const options = { passive: false, signal: this.listeners.signal };
     let button = 0,
       dragging = false,
@@ -65,8 +74,9 @@ export class CameraDrag {
     area.addEventListener(
       'pointerdown',
       (e) => {
-        if (isMovementBlocked()) return;
+        if (blocked()) return;
         if (document.pointerLockElement) {
+          if (menu) return;
           // Locked look never starts a drag. Route the two preview edits here,
           // leaving primary click to the placement service exactly once.
           if (
@@ -87,7 +97,7 @@ export class CameraDrag {
         if (this.pointer !== null && (!touch || !this.touches.size)) return;
         if (
           e.pointerType === 'mouse' &&
-          (e.button < 0 || e.button > 2 || (!mouse && e.button === 1))
+          (e.button < 0 || e.button > 2 || (!mouse && !menu && e.button === 1))
         )
           return;
         e.preventDefault();
@@ -116,7 +126,7 @@ export class CameraDrag {
       if (e.pointerId !== this.pointer && !this.touches.has(e.pointerId)) return;
       if (
         document.pointerLockElement ||
-        isMovementBlocked() ||
+        blocked() ||
         (desktop && !(e.buttons & (button === 1 ? 4 : button === 2 ? 2 : 1)))
       )
         return this.reset();
@@ -125,7 +135,7 @@ export class CameraDrag {
         if (this.touches.size > 1) {
           e.preventDefault();
           const distance = this.distance();
-          if (distance > 0 && this.pinchDistance && this.pinchDistance > 0)
+          if (!menu && distance > 0 && this.pinchDistance && this.pinchDistance > 0)
             globalThis.camera?.zoomByRatio(this.pinchDistance / distance);
           this.pinchDistance = distance;
           return;
@@ -140,6 +150,10 @@ export class CameraDrag {
       e.preventDefault();
       this.lastX = e.clientX;
       this.lastY = e.clientY;
+      if (menu && useBuildingStore().worldBuild) {
+        menu.droneOrbit(dx, dy);
+        return;
+      }
       const workshop = useMachineStore().workshop;
       if (workshop) {
         workshop.yaw += dx * 0.008;
@@ -177,15 +191,16 @@ export class CameraDrag {
         (e.clientX - this.lastX) ** 2 + (e.clientY - this.lastY) ** 2 < (desktop ? 16 : 64) &&
         e.target === area &&
         !document.pointerLockElement &&
-        !isGameplayInputBlocked();
+        (menu ? button === 0 && !blocked() : !isGameplayInputBlocked());
       this.reset();
       if (click) {
-        if (touchTap && (!desktop || button === 0)) touchTap(e.clientX, e.clientY);
+        if (menu) menu.tap(e);
+        else if (touchTap && (!desktop || button === 0)) touchTap(e.clientX, e.clientY);
         else if (desktop) mouse?.tap(button);
       }
     };
     // The mobile look area also accepts synthetic, non-bubbling touch events.
-    const surface = mouse ? window : area;
+    const surface = mouse || menu ? window : area;
     const gestureOptions = { ...options, capture: true };
     surface.addEventListener('pointermove', move as EventListener, gestureOptions);
     surface.addEventListener('pointerup', end as EventListener, gestureOptions);
