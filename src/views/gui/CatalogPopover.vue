@@ -11,6 +11,8 @@ const props = withDefaults(
     id?: string;
     dismissible?: boolean;
     suspended?: boolean;
+    /** Long interactive ingredient flows may cover their anchor to remain readable. */
+    reading?: boolean;
   }>(),
   { dismissible: true }
 );
@@ -62,7 +64,7 @@ async function place() {
   const tabs = inspector && inspector.querySelector('[role="tablist"]')?.getBoundingClientRect();
   // A full-width market sits below the drone toolbar. Its top edge is
   // the usable boundary for details even when the panel flips above a tile.
-  const reserved = tabs ? tabs.bottom + 4 : dockRect?.top ?? 0;
+  const reserved = tabs ? tabs.bottom + 4 : (dockRect?.top ?? 0);
   const top = bottom - reserved >= 140 ? Math.max(v.top + 8, reserved) : v.top + 8;
   layout.value.width =
     Math.max(0, Math.min(360, v.width - 16, docked ? dockRoom : Infinity)) + 'px';
@@ -105,7 +107,7 @@ async function place() {
     const above = Math.max(0, a.top - top - 8),
       below = Math.max(0, bottom - a.bottom - 8);
     const room = Math.min(Math.max(above, below), maxHeight);
-    if (room >= 64) {
+    if (!props.reading && room >= 64) {
       maxHeight = Math.floor(room);
       height = Math.min(naturalHeight, maxHeight);
       chosen = {
@@ -115,7 +117,8 @@ async function place() {
       };
     }
   }
-  placement.value = fits?.side ?? (maxHeight < v.height - 16 ? chosen.side : 'clamped');
+  placement.value =
+    fits?.side ?? (props.reading ? 'clamped' : maxHeight < v.height - 16 ? chosen.side : 'clamped');
   layout.value = {
     ...layout.value,
     maxHeight: maxHeight + 'px',
@@ -227,6 +230,8 @@ watch(
   },
   { immediate: true, flush: 'post' }
 );
+// Content navigation changes geometry, not dialog ownership or focus.
+watch(() => props.reading, schedule, { flush: 'post' });
 onBeforeUnmount(stop);
 </script>
 <template>

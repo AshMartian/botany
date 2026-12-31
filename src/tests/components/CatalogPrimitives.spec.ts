@@ -1,6 +1,6 @@
 import '@testing-library/jest-dom';
 import { afterEach, expect, it, vi } from 'vitest';
-import { render, cleanup, fireEvent } from '@testing-library/vue';
+import { render, cleanup, fireEvent, waitFor } from '@testing-library/vue';
 import { h, ref, nextTick } from 'vue';
 import CatalogGrid from '@/views/gui/CatalogGrid.vue';
 import CatalogPopover from '@/views/gui/CatalogPopover.vue';
@@ -8,6 +8,7 @@ afterEach(() => {
   cleanup();
   document.body.querySelectorAll('[data-anchor]').forEach((el) => el.remove());
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
 });
 function anchor() {
   const el = document.createElement('button');
@@ -122,4 +123,42 @@ it('suspends portal focus and Escape handling without unmounting an in-flight ow
   expect(view.emitted().close).toBeUndefined();
   await view.rerender({ suspended: false });
   expect(await view.findByRole('dialog')).toBeVisible();
+});
+
+it('gives long ingredient flows the available height without changing ordinary tooltip or desktop docking', async () => {
+  vi.stubGlobal('innerWidth', 320);
+  vi.stubGlobal('innerHeight', 568);
+  const target = anchor(),
+    dock = anchor();
+  vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (
+    this: HTMLElement
+  ) {
+    if (this === dock)
+      return innerWidth < 620 ? new DOMRect(8, 160, 304, 400) : new DOMRect(834, 8, 438, 804);
+    if (this === target) return new DOMRect(16, 260, 90, 92);
+    if (this.classList.contains('catalog-popover'))
+      return new DOMRect(8, 360, innerWidth < 620 ? 304 : 360, 158);
+    if (this.tagName === 'HEADER') return new DOMRect(8, 360, 304, 44);
+    return new DOMRect();
+  });
+  vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockImplementation(function (
+    this: HTMLElement
+  ) {
+    return this.classList.contains('catalog-popover-body') ? 556 : 0;
+  });
+  const view = render(CatalogPopover, {
+    props: { open: true, anchor: target, dock, label: 'Ingredient' },
+  });
+  const panel = await view.findByRole('dialog');
+  await waitFor(() => expect(panel.style.maxHeight).toBe('200px'));
+  await view.rerender({ reading: true });
+  await waitFor(() => expect(panel.style.maxHeight).toBe('400px'));
+  expect(panel.style.top).toBe('160px');
+  expect(panel).toHaveAttribute('data-placement', 'clamped');
+  await view.rerender({ reading: false });
+  await waitFor(() => expect(panel.style.maxHeight).toBe('200px'));
+  vi.stubGlobal('innerWidth', 1280);
+  await view.rerender({ reading: true });
+  await waitFor(() => expect(panel).toHaveAttribute('data-placement', 'dock-left'));
+  expect(panel.style.left).toBe('466px');
 });
