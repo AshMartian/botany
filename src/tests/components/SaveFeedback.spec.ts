@@ -1,7 +1,7 @@
 import '@/stores/terrainStore';
 import { beforeEach, expect, it, vi } from 'vitest';
 import { createPinia, setActivePinia } from 'pinia';
-import { fireEvent, render, within } from '@testing-library/vue';
+import { fireEvent, render } from '@testing-library/vue';
 import { failRecord, freshStorage } from '../persistence/gameStorage';
 import { gameSaves, inventorySchema } from '@/services/GameSaves';
 import { useColonyStore } from '@/stores/colonyStore';
@@ -50,7 +50,7 @@ it('keeps confirmed history across an overlapping rejected preview and a rejecte
   const colony = useColonyStore();
   const view = render(RobotWorkshop);
   const read = () => gameSaves().database(inventorySchema).readJSON('terraform-colony-v1');
-  const slide = within(view.container.querySelector<HTMLElement>('.edges')!).getByRole('slider', { name: 'Edge rounding' }) as HTMLInputElement;
+  const slide = view.getByRole('slider', { name: 'Edge rounding' }) as HTMLInputElement;
   const undo = view.getByRole('button', { name: 'Undo' });
   const revise = async (value: number) => {
     await fireEvent.update(slide, String(value));
@@ -119,7 +119,7 @@ it.each([
   });
   const client = gameSaves();
   let view = render(RobotWorkshop);
-  const slider = () => within(view.container.querySelector<HTMLElement>('.edges')!).getByRole('slider', { name: 'Edge rounding' }) as HTMLInputElement;
+  const slider = () => view.getByRole('slider', { name: 'Edge rounding' }) as HTMLInputElement;
   const revise = async (value: number) => {
     await fireEvent.update(slider(), String(value));
     await fireEvent.change(slider());
@@ -135,7 +135,7 @@ it.each([
     view.unmount();
     view = render(RobotWorkshop);
     expect(slider().value).toBe('101');
-    expect(within(view.container.querySelector('nav')!).getByRole('button', { name: 'Favorite' }).hasAttribute('disabled')).toBe(true);
+    expect(view.getByRole('button', { name: 'Favorite' }).hasAttribute('disabled')).toBe(true);
     if (newer) await revise(102);
     release();
     await blocker;
@@ -146,7 +146,7 @@ it.each([
     expect(colony.data.bevel).toBe(expected);
     const db = client.database(inventorySchema);
     expect((await db.readJSON('terraform-colony-v1')).bevel).toBe(expected);
-    await fireEvent.click(within(view.container.querySelector('nav')!).getByRole('button', { name: 'Favorite' }));
+    await fireEvent.click(view.getByRole('button', { name: 'Favorite' }));
     await vi.waitFor(() => expect(feedback.textContent).toMatch(/Saved/));
     expect((await db.readJSON('terraform-terr-a-favorites-v1'))[0].frame.bevel).toBe(expected);
   } finally {
@@ -172,7 +172,7 @@ it.each(
   if (op !== 'create') await saveRecord(favoriteKey, [old]);
   const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true);
   let view = render(RobotWorkshop);
-  const name = () => within(view.container.querySelector<HTMLElement>('.favorites form')!).getByLabelText('Design name') as HTMLInputElement;
+  const name = () => view.getByLabelText('Design name') as HTMLInputElement;
   const button = () =>
     view.container.querySelector<HTMLButtonElement>(
       op === 'remove' ? '[aria-label="Remove Mars"]' : '.favorites form button'
