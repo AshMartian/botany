@@ -183,3 +183,11 @@ The estimate was 4 m/s and 0.3 percentage points. The actual correction used 0.1
 prior=playtest-results/colony/pioneer-orbit-circularize-01
 npm run qa:colony -- --scenario=scripts/qa/scenarios/pioneer-flight-circularize.mjs --label=pioneer-orbit-circularize-02 --port=4263 --resume="$prior/05-estimate-save.json" --prior-report="$prior/report.json"
 ```
+
+## Combined map check after atlas integration
+
+On merged draft `91da93ce`, the retained orbital fixture tested whether coast and selected deorbit paths remained visible through repeated updates, with one shuttle locator and usable flight controls after Close. Source SHA-256 prefixes were `5c172bb694bb` for OrbitalMap, `8786f42cba62` for FlightTrajectoryLayer and `2d1d6a4fc7ef` for the map scenario. No burn was requested.
+
+- `pioneer-orbit-map-07` timed out on initial navigation at 300 seconds before gameplay. The failed setup remains in the evidence directory.
+- `pioneer-orbit-map-08` passed 15/15 checks. An isolated runner copy allowed 600 seconds for initial navigation with a matching overall allowance. Setup took 27.9 seconds. Gameplay and reload deadlines were unchanged. The runner diff is in `playtest-results/colony/pioneer-public-prep/navigation-only.diff`.
+- Six frames in each emulated touch layout showed both traces. Cyan/amber pixel counts ranged from 788–797/98–105 in landscape and 437–445/78–97 in portrait. Captures 04–08 and 10–14 and the recording show clear Ship, Ap and Pe markers and a single Locate shuttle control. After Close, joystick yaw rates reached 0.253 and 0.332 rad/s and fell below 0.0003 rad/s after release. Reload restored the manual coast and retained the fuel. No page errors or developer mutations were recorded.
