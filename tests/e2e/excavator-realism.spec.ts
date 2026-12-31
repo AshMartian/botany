@@ -1,5 +1,6 @@
 import { test, expect } from '@playwright/test';
 import fs from 'node:fs';
+import { captureUi, countUiClicks } from './helpers/uiAudit';
 import { ready } from './helpers/excavatorReview';
 
 // Engineering fixture, not a paid economy playthrough: only the rigs are seeded.
@@ -30,6 +31,31 @@ test('backhoe executes separate shallow powered strokes, pauses and restores its
     (id) => !!window.scene.getTransformNodeByName(`placed_${id}_backhoe`),
     id
   );
+  async function lookAway() {
+    const viewport = page.viewportSize()!;
+    const start = { x: viewport.width * 0.85, y: viewport.height * 0.65 };
+    const end = { x: viewport.width * 0.5, y: start.y };
+    if (info.project.use.hasTouch) {
+      const cdp = await page.context().newCDPSession(page);
+      await cdp.send('Input.dispatchTouchEvent', {
+        type: 'touchStart',
+        touchPoints: [{ ...start, id: 1 }],
+      });
+      await cdp.send('Input.dispatchTouchEvent', {
+        type: 'touchMove',
+        touchPoints: [{ ...end, id: 1 }],
+      });
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+      await cdp.detach();
+    } else {
+      await page.mouse.move(start.x, start.y);
+      await page.mouse.down({ button: 'right' });
+      await page.mouse.move(end.x, end.y, { steps: 8 });
+      await page.mouse.up({ button: 'right' });
+    }
+    await expect(page.getByTestId('machine-glance')).toBeHidden();
+  }
+  await lookAway();
   const camera = await page.evaluate(async (id) => {
     const stores = (document.querySelector('#app') as any).__vue_app__.config.globalProperties
         .$pinia._s,
@@ -74,8 +100,9 @@ test('backhoe executes separate shallow powered strokes, pauses and restores its
     return { source: JSON.parse(JSON.stringify(site.position)), origin };
   }, id);
   const began = Date.now(),
-    samples: any[] = [];
-  for (let i = 0; i < 180; i++) {
+    samples: any[] = [],
+    captured = new Set<string>();
+  for (let i = 0; i < 450; i++) {
     samples.push(
       await page.evaluate((id) => {
         const stores = (document.querySelector('#app') as any).__vue_app__.config.globalProperties
@@ -107,16 +134,58 @@ test('backhoe executes separate shallow powered strokes, pauses and restores its
           power: stores.get('machine').powerGridStats.efficiency,
           stamp: p.units[id]?.excavationOrderStamp,
           phase: rig.metadata?.mechanismPhase,
+          bucketStage: rig.metadata?.bucketStage,
+          bucketLoad: rig.metadata?.bucketLoad,
+          finitePose: rig
+            .getChildMeshes()
+            .every((mesh) => Array.from(mesh.getWorldMatrix().asArray()).every(Number.isFinite)),
+          receipt: p.units[id]?.excavationScoop,
+          soilVisible: window.scene.getMeshByName(`placed_${id}_backhoe_soil_load`)?.isEnabled(),
+          grainsVisible: window.scene
+            .getMeshByName(`placed_${id}_backhoe_soil_grains`)
+            ?.isEnabled(),
           activity: rig.metadata?.mechanismActivity,
           boom: boom.rotation.x,
           visible: rig.isEnabled(),
         };
       }, id)
     );
-    if (i === 30) await page.screenshot({ path: info.outputPath('bucket-working.png') });
+    const sample = samples.at(-1);
+    if (
+      sample.receipt &&
+      ['lift', 'carry', 'unload', 'cut'].includes(sample.bucketStage) &&
+      !captured.has(sample.bucketStage)
+    ) {
+      captured.add(sample.bucketStage);
+      await captureUi(page, info, `bucket-${sample.bucketStage}.png`);
+      if (['carry', 'unload'].includes(sample.bucketStage)) {
+        // Declared review-camera closeup, not a hidden inspector/animation switch.
+        const previous = await page.evaluate((id) => {
+          const review = window.scene.activeCamera as any;
+          const previous = {
+            position: review.position.asArray(),
+            target: review.getTarget().asArray(),
+          };
+          const bucket = window.scene.getTransformNodeByName(`placed_${id}_bucket`)!;
+          bucket.computeWorldMatrix(true);
+          const point = bucket.getAbsolutePosition();
+          review.position.set(point.x + 3, point.y + 2.8, point.z - 3);
+          review.setTarget(point);
+          return previous;
+        }, id);
+        await captureUi(page, info, `bucket-${sample.bucketStage}-detail.png`);
+        await page.evaluate((previous) => {
+          const review = window.scene.activeCamera as any,
+            V = review.position.constructor;
+          review.position.set(...previous.position);
+          review.setTarget(new V(...previous.target));
+        }, previous);
+      }
+    }
+    if (i === 60) await captureUi(page, info, 'bucket-working.png');
     const initial = samples[0].cuts.length;
     if (samples.at(-1).cuts.length - initial >= 4) break;
-    await page.waitForTimeout(500);
+    await page.waitForTimeout(200);
   }
   fs.writeFileSync(
     info.outputPath('runtime-observation.json'),
@@ -124,6 +193,13 @@ test('backhoe executes separate shallow powered strokes, pauses and restores its
   );
   const events = samples.filter((s, i) => i > 0 && s.cuts.length > samples[i - 1].cuts.length);
   expect(events.length).toBeGreaterThanOrEqual(4);
+  expect(samples.every((s) => s.finitePose)).toBe(true);
+  expect([...captured].sort()).toEqual(['carry', 'cut', 'lift', 'unload']);
+  expect(
+    samples.some((s) => s.bucketStage === 'carry' && s.bucketLoad === 1 && s.soilVisible)
+  ).toBe(true);
+  expect(samples.some((s) => s.bucketStage === 'unload' && s.grainsVisible)).toBe(true);
+  expect(samples.every((s) => !s.soilVisible || s.receipt?.volume > 0)).toBe(true);
   for (let i = 1; i < events.length; i++)
     expect(events[i].at - events[i - 1].at).toBeGreaterThanOrEqual(4000);
   for (let i = 1; i < samples.length; i++)
@@ -138,6 +214,7 @@ test('backhoe executes separate shallow powered strokes, pauses and restores its
     (id) => (window as any).__GAME_DEBUG__.openMachineMenu(id, 'excavator_01'),
     id
   );
+  const counter = await countUiClicks(page, !!info.project.use.hasTouch);
   const manage = page.getByRole('tab', { name: 'Manage', exact: true });
   if (info.project.use.hasTouch) await manage.tap();
   else await manage.click();
@@ -146,6 +223,7 @@ test('backhoe executes separate shallow powered strokes, pauses and restores its
   if (info.project.use.hasTouch) await power.tap();
   else await power.click();
   await expect(page.getByRole('button', { name: 'Resume building', exact: true })).toBeVisible();
+  await captureUi(page, info, 'bucket-paused-inspector.png');
   if (info.project.use.hasTouch)
     await page.getByRole('button', { name: 'Close building inspector', exact: true }).tap();
   else await page.keyboard.press('Escape');
@@ -179,30 +257,14 @@ test('backhoe executes separate shallow powered strokes, pauses and restores its
       );
     }, id);
   const before = await snapshot();
+  const pauseInputs = {
+    clicks: await counter.count(),
+    keys: info.project.use.hasTouch ? [] : ['Escape'],
+  };
+  await counter.stop();
   // The contextual glance follows the player's own gaze, independently of
   // the declared review camera. Look away normally before framing the work.
-  const viewport = page.viewportSize()!;
-  const start = { x: viewport.width * 0.85, y: viewport.height * 0.65 };
-  const end = { x: viewport.width * 0.5, y: start.y };
-  if (info.project.use.hasTouch) {
-    const cdp = await page.context().newCDPSession(page);
-    await cdp.send('Input.dispatchTouchEvent', {
-      type: 'touchStart',
-      touchPoints: [{ ...start, id: 1 }],
-    });
-    await cdp.send('Input.dispatchTouchEvent', {
-      type: 'touchMove',
-      touchPoints: [{ ...end, id: 1 }],
-    });
-    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
-    await cdp.detach();
-  } else {
-    await page.mouse.move(start.x, start.y);
-    await page.mouse.down({ button: 'right' });
-    await page.mouse.move(end.x, end.y, { steps: 8 });
-    await page.mouse.up({ button: 'right' });
-  }
-  await expect(page.getByTestId('machine-glance')).toBeHidden();
+  await lookAway();
   // The first working frame proves arm motion, not the resulting excavation.
   // Observe the actual paused cuts from a declared review-camera fixture;
   // aiming at the workface keeps the contextual machine card off that result.
@@ -219,7 +281,7 @@ test('backhoe executes separate shallow powered strokes, pauses and restores its
     review.setTarget(new review.position.constructor(x, y, z));
   }, camera);
   await ready(page);
-  await page.screenshot({ path: info.outputPath('bucket-after-strokes.png') });
+  await captureUi(page, info, 'bucket-after-strokes.png');
 
   const paused = await page.evaluate(
     (id) => window.scene.getTransformNodeByName(`placed_${id}_boom`)!.rotation.x,
@@ -238,12 +300,62 @@ test('backhoe executes separate shallow powered strokes, pauses and restores its
   else await reloadPlay.click();
   await ready(page);
   expect(await snapshot()).toEqual(before);
+  const expectedPausedLoad = !!before.unit.excavationScoop && before.unit.progress / 5 < 0.518;
+  await page.waitForFunction(
+    ({ id, loaded }) =>
+      !!window.scene.getMeshByName(`placed_${id}_backhoe_soil_load`)?.isEnabled() === loaded,
+    { id, loaded: expectedPausedLoad }
+  );
+  // Engineering lifecycle probe through the real work-order transaction while paused.
+  // It changes no terrain/stock and is excluded from the player's resume input count.
+  await page.evaluate(async (id) => {
+    const stores = (document.querySelector('#app') as any).__vue_app__.config.globalProperties
+      .$pinia._s;
+    const production = stores.get('production');
+    if (!(await production.configureExcavation(id, { mode: 'quarry', yaw: 0, pitch: 0 })))
+      throw Error(production.message);
+  }, id);
+  await page.waitForFunction(
+    (id) => !window.scene.getMeshByName(`placed_${id}_backhoe_soil_load`)?.isEnabled(),
+    id
+  );
+  const cleared = await snapshot();
+  expect(cleared.unit.excavationScoop).toBeUndefined();
+  expect(cleared.excavation).toEqual(before.excavation);
+  expect(cleared.unit.stock).toEqual(before.unit.stock);
+  await page.evaluate(
+    (id) => (window as any).__GAME_DEBUG__.openMachineMenu(id, 'excavator_01'),
+    id
+  );
+  const resumeCounter = await countUiClicks(page, !!info.project.use.hasTouch);
+  if (info.project.use.hasTouch) await manage.tap();
+  else await manage.click();
+  const resume = page.getByRole('button', { name: 'Resume building', exact: true });
+  if (info.project.use.hasTouch) {
+    await resume.tap();
+    await page.getByRole('button', { name: 'Close building inspector', exact: true }).tap();
+  } else {
+    await resume.click();
+    await page.keyboard.press('Escape');
+  }
+  const resumeInputs = {
+    clicks: await resumeCounter.count(),
+    keys: info.project.use.hasTouch ? [] : ['Escape'],
+  };
+  await resumeCounter.stop();
+  await page.waitForFunction((volume) => {
+    const stores = (document.querySelector('#app') as any).__vue_app__.config.globalProperties
+      .$pinia._s;
+    return stores.get('production').data.excavation.removedVolume > volume;
+  }, before.excavation.removedVolume);
   expect(errors).toEqual([]);
   fs.writeFileSync(
     info.outputPath('runtime.json'),
     JSON.stringify(
       {
         camera,
+        pauseInputs,
+        resumeInputs,
         elapsed: Date.now() - began,
         samples,
         events: events.map((e) => ({ at: e.at, cuts: e.cuts.length })),

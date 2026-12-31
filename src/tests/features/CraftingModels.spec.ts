@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs';
-import { NullEngine, PBRMaterial, Scene, VertexBuffer } from '@babylonjs/core';
+import { NullEngine, PBRMaterial, Scene, Vector3, VertexBuffer } from '@babylonjs/core';
 import { expect, it } from 'vitest';
 import { setSurfaceQuality } from '@/models/scene/SurfaceMaterials';
 import { createProceduralBuilding } from '@/models/building/ProceduralBuildingBuilder';
@@ -46,6 +46,28 @@ it('keeps fabrication assemblies bounded and supplies valid mapping for every ba
       assembly.dispose(false, true);
     }
     expect(scene.meshes.length).toBe(0);
+  } finally {
+    scene.dispose();
+    engine.dispose();
+  }
+});
+
+it('keeps the Terr-C body and processing hopper within its existing two-metre footprint', () => {
+  const engine = new NullEngine(),
+    scene = new Scene(engine);
+  try {
+    const assembly = createProceduralBuilding('excavator', 'footprint', scene);
+    for (const mesh of assembly.getChildMeshes().filter((m) => !m.metadata?.machineMovingPart)) {
+      mesh.computeWorldMatrix(true);
+      const positions = mesh.getVerticesData(VertexBuffer.PositionKind)!;
+      for (let i = 0; i < positions.length; i += 3) {
+        const point = Vector3.TransformCoordinates(
+          Vector3.FromArray(positions, i),
+          mesh.getWorldMatrix()
+        );
+        expect(Math.hypot(point.x, point.z), mesh.name).toBeLessThanOrEqual(2.001);
+      }
+    }
   } finally {
     scene.dispose();
     engine.dispose();

@@ -7,6 +7,7 @@ import {
   onMounted,
   onBeforeUnmount,
   ref,
+  watch,
   watchPostEffect,
   type CSSProperties,
 } from 'vue';
@@ -26,6 +27,17 @@ const glance = useMachineGlanceStore(),
   player = usePlayerStore();
 const reading = computed(() => glance.card?.reading);
 const missing = computed(() => reading.value && missingInputs(reading.value));
+const expanded = ref(false);
+const detail = computed(() => {
+  const signal = (glance.connection && reading.value?.compact) || reading.value;
+  return signal && signal.detail !== signal.label ? signal.detail : '';
+});
+const hint = computed(() => glance.feedback || glance.card?.hint || glance.trace);
+const extraTrace = computed(() => glance.trace !== hint.value && glance.trace);
+const hasDetails = computed(() => !!(detail.value || glance.stats.length || extraTrace.value));
+watch([() => glance.readingKey, hasDetails], () => {
+  expanded.value = false;
+});
 const controls = useMachineControlsStore();
 const sites = useBuildingStore();
 const residence = computed(
@@ -39,8 +51,10 @@ const keys = computed(() =>
     const action = player.interactions.find((a) => a.key === id);
     if (!action) return [];
     if (app.isMobile) return [];
-    const key = controls.bindings.key[id];
-    const pad = controls.connected ? controls.bindings.pad[id] : '';
+    const power = action.alias === 'POWER';
+    const key = controls.bindings.key[id] || (power && controls.bindings.key.Power);
+    const pad =
+      controls.connected && (controls.bindings.pad[id] || (power && controls.bindings.pad.Power));
     if (!key && !pad) return [];
     return [
       {
@@ -58,6 +72,7 @@ const keys = computed(() =>
 // Project the current engine-space hit, outside the scrolling tool dock.
 // Reuse the world-label placement rules and keep the aimed target clear.
 const panel = ref<HTMLElement>();
+const pinHeader = ref(false);
 const position = ref<CSSProperties>({
   position: 'fixed',
   visibility: 'hidden',
@@ -105,7 +120,7 @@ async function place() {
   const width = Math.max(
     0,
     Math.min(
-      glance.indicator ? 330 : 296,
+      keys.value.length > 2 ? (controls.connected ? 366 : 318) : 284,
       innerWidth - 2 * margin,
       innerWidth < 620 && dock?.width ? Math.max(140, dock.left - 2 * margin) : Infinity
     )
@@ -126,7 +141,8 @@ async function place() {
       }
     )
   );
-  const sideFits = anchor.x - margin >= width + 32 || innerWidth - margin - anchor.x >= width + 32;
+  const leftFits = anchor.x - margin >= width + 32;
+  const sideFits = leftFits || innerWidth - margin - anchor.x >= width + 32;
   const maxHeight = Math.max(
     44,
     Math.min(
@@ -142,6 +158,9 @@ async function place() {
   };
   await nextTick();
   if (!alive || panel.value !== node) return;
+  // Keep Close within reach unless a wrapped heading would obscure the readings.
+  const header = node.querySelector('header');
+  pinHeader.value = !!(expanded.value && header && header.offsetHeight + 48 <= maxHeight);
   const height = Math.min(node.scrollHeight + 2, maxHeight);
   const keepClear =
     dock?.width && dock.height
@@ -153,12 +172,19 @@ async function place() {
         }
       : undefined;
   const label = layoutLabels(
-    [{ ...anchor, id: 'reading', width, rx: 18, ry: 18 }],
+    // Leave the lamp above the crosshair visible when there is room.
+    [{ ...anchor, id: 'reading', width, rx: 18, ry: sideFits ? width / 2 : 84 }],
     innerWidth,
     top,
     Math.max(top + height, bottom),
     height,
-    keepClear
+    keepClear,
+    // The third-person player stands to the right of the crosshair.
+    leftFits
+      ? { x: anchor.x + 48, y: anchor.y, rx: 48, ry: 24 }
+      : !sideFits && anchor.y - top >= height + 32
+        ? { x: anchor.x, y: anchor.y + 90, rx: 48, ry: 90 }
+        : undefined
   ).get('reading');
   if (!label) return;
   const center = label.end;
@@ -180,6 +206,7 @@ watchPostEffect(() => {
   void reading.value;
   void glance.target;
   void glance.indicator;
+  void expanded.value;
   schedule();
 });
 onMounted(() => {
@@ -233,44 +260,52 @@ onBeforeUnmount(() => {
       @click.stop
       @wheel.stop
       @touchstart.stop
-      :class="{ instrument: glance.indicator }"
       data-testid="machine-glance"
       :data-state="reading.state"
     >
-      <header>
-        <span>{{ glance.name }}</span
-        ><strong>{{ reading.state }}</strong>
+      <header :class="{ pinned: pinHeader }">
+        <div class="identity">
+          <div class="headline">
+            <strong>{{ glance.name }}</strong>
+            <span class="signal">
+              <FlowShortage v-if="missing" :label="reading.label" :missing="missing" />
+              <template v-else>{{
+                (glance.connection && reading.compact?.label) || reading.label
+              }}</template>
+            </span>
+          </div>
+          <div v-if="glance.connection" class="endpoints" data-testid="line-endpoints">
+            {{ glance.connection.endpoints }}
+          </div>
+        </div>
+        <button
+          v-if="hasDetails"
+          type="button"
+          class="details-toggle"
+          :aria-label="expanded ? 'Hide details' : 'Show details'"
+          :aria-expanded="expanded"
+          @click="expanded = !expanded"
+          @keydown.esc.stop.prevent="expanded = false"
+        >
+          <WorldBuildIcon :name="expanded ? 'cancel' : 'info'" />
+        </button>
       </header>
-      <div class="endpoints" v-if="glance.connection" data-testid="line-endpoints">
-        {{ glance.connection.endpoints }}
-      </div>
-      <div class="signal">
-        <FlowShortage v-if="missing" :label="reading.label" :missing="missing" />
-        <template v-else>{{ reading.label }}</template>
-      </div>
       <progress
         v-if="reading.progress != null"
         :value="reading.progress"
         max="1"
         :aria-label="reading.label"
       />
-      <div v-if="reading.detail !== reading.label" class="detail">{{ reading.detail }}</div>
-      <dl v-if="glance.stats.length" class="stats">
-        <div v-for="stat in glance.stats" :key="stat.label">
-          <dt>{{ stat.label }}</dt>
-          <dd>{{ stat.value }}</dd>
-        </div>
-      </dl>
-      <div v-if="glance.trace" class="hint">{{ glance.trace }}</div>
-      <div v-if="glance.feedback || glance.card?.hint" class="hint">
-        {{ glance.feedback || glance.card?.hint }}
-      </div>
+      <div v-if="hint" class="hint">{{ hint }}</div>
       <footer v-if="glance.span">Aim at the station for controls</footer>
       <footer v-else-if="!glance.near">Move closer to interact</footer>
-      <footer v-else-if="keys.length">
+      <footer v-else-if="keys.length" class="commands">
         <span v-for="command in keys" :key="command.id" class="glance-action">
           <ActionFeedback :action="command.action" />
-          <WorldBuildIcon v-if="command.icon" :name="command.icon" />
+          <WorldBuildIcon
+            v-if="keys.length < 3 && !controls.connected && command.icon"
+            :name="command.icon"
+          />
           <small v-if="actionFeedback.remainingMs > 0" class="cooldown-countdown">{{
             cooldownLabel()
           }}</small>
@@ -278,10 +313,20 @@ onBeforeUnmount(() => {
           <kbd v-if="command.pad" class="pad" :aria-label="'Gamepad ' + command.pad">{{
             command.pad
           }}</kbd>
-          {{ command.label }}
+          <span>{{ command.label }}</span>
         </span>
       </footer>
       <footer v-else-if="!app.isMobile">Set shortcuts in Menu › Machine controls</footer>
+      <section v-if="expanded" class="details" aria-label="Target details">
+        <div v-if="detail">{{ detail }}</div>
+        <div v-if="extraTrace" class="hint">{{ extraTrace }}</div>
+        <dl v-if="glance.stats.length" class="stats">
+          <div v-for="stat in glance.stats" :key="stat.label">
+            <dt>{{ stat.label }}</dt>
+            <dd>{{ stat.value }}</dd>
+          </div>
+        </dl>
+      </section>
     </aside>
   </Teleport>
 </template>
@@ -290,7 +335,7 @@ onBeforeUnmount(() => {
   position: relative;
   isolation: isolate;
   border-radius: 5px;
-  padding: 4px;
+  padding: 2px 0;
 }
 .cooldown-countdown {
   color: #caffec;
@@ -301,27 +346,15 @@ onBeforeUnmount(() => {
 .glance-action :deep(.action-feedback) {
   z-index: -1;
 }
-.endpoints {
-  color: #d4f5ff;
-  margin: 4px 0;
-  line-height: 1.25;
-  font-weight: 650;
-}
-
 .destination {
-  position: absolute;
-  left: 50%;
-  bottom: calc(50% + 100px);
-  transform: translateX(-50%);
   display: flex;
   gap: 12px;
-  white-space: nowrap;
+  flex-wrap: wrap;
   padding: 7px 11px;
   border-radius: 8px;
   background: #081d2dda;
   color: #dcebf0;
   font: 12px/1.4 system-ui;
-  pointer-events: none;
 }
 .destination span + span {
   color: #91e8ec;
@@ -329,13 +362,8 @@ onBeforeUnmount(() => {
 
 .glance {
   --accent: #a0d9ff;
-  position: absolute;
-  top: 50%;
-  right: clamp(60px, 9vw, 116px);
-  transform: translateY(-68%);
-  width: min(296px, 39vw);
-  box-sizing: border-box;
-  padding: 10px 13px;
+  container-type: inline-size;
+  padding: 6px 10px;
   border-radius: 3px 10px 10px 3px;
   border-left: 3px solid var(--accent);
   color: #f5fbff;
@@ -348,7 +376,6 @@ onBeforeUnmount(() => {
   text-transform: none;
   text-align: left;
   overflow-wrap: anywhere;
-  pointer-events: none;
 }
 .glance[data-state='blocked'] {
   --accent: #ffcb83;
@@ -359,50 +386,66 @@ onBeforeUnmount(() => {
 .glance[data-state='paused'] {
   --accent: #ded2ff;
 }
-.glance::before {
-  content: '';
-  position: absolute;
-  top: 68%;
-  left: 100%;
-  width: clamp(42px, calc(9vw - 18px), 98px);
-  border-top: 1px solid var(--accent);
-}
 header,
-footer,
-footer span {
+.headline,
+.glance-action,
+.commands {
   display: flex;
   align-items: center;
-  gap: 6px;
 }
-footer:has(kbd) {
-  flex-direction: column;
-  align-items: flex-start;
+header:has([aria-expanded='true']) {
+  margin: -6px -10px 0;
+  padding: 6px 10px 3px;
+  background: #0c1e2b;
 }
-header span {
-  text-overflow: ellipsis;
-  overflow: hidden;
-  white-space: nowrap;
-  font-weight: 650;
+header.pinned {
+  position: sticky;
+  top: -6px;
+  z-index: 1;
+}
+.identity,
+.glance-action,
+.glance-action > span,
+.signal {
+  min-width: 0;
+}
+.headline {
+  flex-wrap: wrap;
+  gap: 2px 10px;
 }
 strong {
-  margin-left: auto;
-  font-size: 10px;
-  letter-spacing: 0.07em;
-  text-transform: uppercase;
-  color: var(--accent);
+  font-size: 14px;
 }
 .signal {
   color: var(--accent);
-  font-size: 16px;
-  font-weight: 700;
-  margin: 3px 0;
+  font-weight: 650;
 }
-.detail {
+.endpoints,
+.details {
   color: #c4d9e6;
-  overflow: hidden;
-  display: -webkit-box;
-  -webkit-line-clamp: 3;
-  -webkit-box-orient: vertical;
+}
+.endpoints {
+  margin-top: 2px;
+}
+.details-toggle {
+  margin: -5px -9px -5px auto;
+  flex: none;
+  width: 44px;
+  height: 44px;
+  border: 0;
+  border-radius: 8px;
+  color: #b9d9e6;
+  background: transparent;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+.details-toggle:is(:hover, :focus-visible, [aria-expanded='true']) {
+  background: #abfff51a;
+  color: white;
+}
+.details-toggle:focus-visible {
+  outline: 2px solid #a3f5ff;
+  outline-offset: -3px;
 }
 .hint {
   color: #ffe0ae;
@@ -410,7 +453,7 @@ strong {
 }
 progress {
   display: block;
-  margin: 6px 0;
+  margin: 4px 0;
   width: 100%;
   height: 5px;
   accent-color: var(--accent);
@@ -422,13 +465,36 @@ progress::-webkit-progress-bar {
 progress::-webkit-progress-value {
   background: var(--accent);
 }
-footer {
-  margin-top: 8px;
-  padding-top: 7px;
+footer,
+.details {
+  margin-top: 5px;
+  padding-top: 5px;
   border-top: 1px solid #a0e3ff30;
-  flex-wrap: wrap;
-  column-gap: 14px;
+}
+.commands {
+  gap: 6px 10px;
   font-size: 12px;
+  overflow-wrap: normal;
+}
+.glance-action {
+  gap: 4px;
+}
+.glance-action:first-child,
+.glance-action:nth-child(3) {
+  flex-shrink: 0;
+}
+@container (max-width: 250px) {
+  .commands {
+    flex-wrap: wrap;
+  }
+  .glance-action:first-child,
+  .glance-action:nth-child(3) {
+    flex-shrink: 1;
+  }
+}
+.glance-action > .build-icon {
+  width: 16px;
+  height: 16px;
 }
 kbd {
   font: 700 12px system-ui;
@@ -437,63 +503,28 @@ kbd {
   color: #08202c;
   background: #e6f3ff;
 }
-footer span:last-child:not(:first-child) kbd:not(.pad) {
+footer .glance-action + .glance-action kbd:not(.pad) {
   background: var(--accent);
 }
-@media (max-width: 760px) and (min-height: 521px) {
-  .glance {
-    left: 50%;
-    right: auto;
-    top: auto;
-    bottom: clamp(42px, calc(36dvh - 200px), 115px);
-    width: min(300px, 88vw);
-    transform: translateX(-50%);
-  }
-  .glance::before {
-    top: 100%;
-    left: 50%;
-    width: 0;
-    height: clamp(14px, calc(36dvh - 228px), 87px);
-    border-right: 1px solid var(--accent);
-  }
-}
-@media (max-height: 520px) {
-  .glance {
-    left: auto;
-    right: 40px;
-    width: min(276px, 40vw);
-    transform: translateY(-75%);
-    padding: 6px 9px;
-    font-size: 12px;
-  }
-  .glance::before {
-    left: 100%;
-    top: 75%;
-    width: 20px;
-  }
-  .signal {
-    font-size: 14px;
-  }
-  .detail {
-    -webkit-line-clamp: 2;
-  }
-}
-
 .stats {
   display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 7px 12px;
-  margin: 9px 0 4px;
-  padding: 8px 0 3px;
-  border-top: 1px solid #a0e3ff30;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 108px), 1fr));
+  gap: 3px 14px;
+  margin: 4px 0 0;
+}
+.stats div {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  column-gap: 5px;
 }
 .stats dt {
-  color: #a3c4d4;
-  font-size: 11px;
+  color: #b5cedb;
 }
 .stats dd {
+  color: #f5fbff;
   margin: 0;
-  font-size: 14px;
   font-weight: 650;
   font-variant-numeric: tabular-nums;
 }
@@ -503,53 +534,6 @@ footer span kbd.pad {
   color: var(--accent);
   background: #0a1926;
 }
-@media (max-width: 760px) and (min-height: 521px) {
-  .glance.instrument {
-    bottom: clamp(28px, calc(50dvh - 364px), 74px);
-    max-width: 94vw;
-    width: 330px;
-    padding: 7px 11px;
-  }
-  .glance.instrument::before {
-    height: clamp(13px, calc(50dvh - 379px), 59px);
-  }
-}
-@media (max-height: 700px) {
-  .glance.instrument {
-    padding: 5px 9px;
-  }
-  .stats {
-    margin: 4px 0;
-    padding-top: 4px;
-    gap: 2px 6px;
-  }
-  .stats div {
-    display: flex;
-    align-items: center;
-    gap: 4px;
-    flex-wrap: wrap;
-  }
-  .stats dd,
-  .stats dt {
-    font-size: 11px;
-  }
-  .glance.instrument footer {
-    margin-top: 4px;
-    padding-top: 4px;
-  }
-  .glance.instrument .detail {
-    -webkit-line-clamp: 2;
-  }
-}
-@media (max-height: 520px) {
-  .glance.instrument {
-    transform: translateY(-52%);
-  }
-  .glance.instrument::before {
-    top: 52%;
-  }
-}
-
 .floating-reading {
   z-index: 102;
   overflow: auto;
@@ -557,18 +541,6 @@ footer span kbd.pad {
   scrollbar-width: thin;
   pointer-events: auto;
   box-sizing: border-box;
-}
-.floating-reading header span {
-  white-space: normal;
-  overflow: visible;
-  overflow-wrap: anywhere;
-}
-.destination.floating-reading {
-  flex-wrap: wrap;
-  white-space: normal;
-}
-.glance.floating-reading::before {
-  display: none;
 }
 .machine-reading-leader {
   position: fixed;

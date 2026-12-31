@@ -36,6 +36,7 @@ function fixture(blueprintId = 'replicator_01') {
 it('offers only the missing input for one batch and explains short packs or buffers', () => {
   const { unit, read } = fixture();
   Object.assign(unit, { recipeId: 'refine_iron_ore', batches: 10, stock: { iron_ore: 0 } });
+  expect(read(0)).toMatchObject({ hint: 'None in pack' });
   expect(read(1)).toMatchObject({ hint: 'Pack short by 1 Iron Ore' });
   expect(read(1)?.offer).toBeUndefined();
   expect(read(10)?.offer).toMatchObject({ kind: 'deposit', quantity: 2, itemId: 'iron_ore' });

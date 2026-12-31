@@ -3,7 +3,9 @@ import { chooseOption } from './helpers/selection';
 
 async function spawn(page: Page, distance = 5) {
   await page.goto('/?quality=low');
-  await page.locator('.play .button').first().click({ timeout: 45000 });
+  const play = page.locator('.play .button').first();
+  if (await page.evaluate(() => navigator.maxTouchPoints > 0)) await play.tap({ timeout: 45000 });
+  else await play.click({ timeout: 45000 });
   await page.waitForFunction(
     () => (window as any).__GAME_DEBUG__?.getState().isPlayerSpawned,
     null,
@@ -28,7 +30,7 @@ async function spawn(page: Page, distance = 5) {
       !(await p.transact(({ production }: any) => {
         production.units[id] = {
           stock: { regolith: 1 },
-          recipeId: 'refine_iron',
+          recipeId: 'craft_replicator_kit',
           progress: 0,
           batches: 2,
           condition: 87,
@@ -69,7 +71,7 @@ async function aim(page: Page, part: string) {
     part,
     { timeout: 15000 }
   );
-  await expect(page.getByTestId('machine-glance').locator('.stats')).toBeVisible();
+  await expect(page.getByTestId('machine-glance')).toBeVisible();
 }
 test('inspect a pole, remap keys and use a held gamepad button once', async ({ page }, info) => {
   const errors: string[] = [];
@@ -90,10 +92,22 @@ test('inspect a pole, remap keys and use a held gamepad button once', async ({ p
     Object.defineProperty(navigator, 'getGamepads', { value: () => [w.pad] });
   });
   await spawn(page);
+  await page.evaluate(async () => {
+    const stores = (document.querySelector('#app') as any).__vue_app__.config.globalProperties.$pinia._s;
+    const inv = stores.get('inventory');
+    await inv.addItem(inv.currentPlayerId, inv.createItemFromId('auger'));
+    await inv.equipItem(inv.currentPlayerId, inv.getItemById('auger').stackId);
+  });
   await aim(page, 'lens');
   const card = page.getByTestId('machine-glance');
+  const details = card.getByRole('button', { name: 'Show details' });
+  await expect(card.locator('.stats')).toBeHidden();
+  await details.focus();
+  await page.keyboard.press('Enter');
   await expect(card).toContainText('87%');
   await expect(card).toContainText('1 / 64');
+  await page.keyboard.press('Escape');
+  await expect(details).toBeFocused();
   await expect(card).toContainText('Load 2 Regolith');
   await page.screenshot({ path: info.outputPath('lamp-inspect.png') });
   await page.getByRole('button', { name: 'Open mission menu' }).click();
@@ -123,6 +137,16 @@ test('inspect a pole, remap keys and use a held gamepad button once', async ({ p
       },
       { index, pressed }
     );
+  const tool = page.getByRole('slider', { name: 'Dig radius' });
+  await expect(tool).toBeVisible();
+  await page.keyboard.press('KeyQ');
+  await expect.poll(state).toMatchObject({ off: true });
+  await expect(tool).toBeVisible();
+  await page.waitForTimeout(700);
+  await page.keyboard.press('KeyQ');
+  await expect.poll(state).toMatchObject({ off: false });
+  await expect(tool).toBeVisible();
+  await page.waitForTimeout(700);
   await page.keyboard.press('KeyE');
   expect((await state()).count).toBe(1);
   await button(5, true);
@@ -135,7 +159,9 @@ test('inspect a pole, remap keys and use a held gamepad button once', async ({ p
   await expect.poll(state).toMatchObject({ off: false });
   await button(5, false);
   await page.waitForTimeout(700);
+  await expect(page.getByTestId('open-quest-journal').locator('kbd')).toHaveCount(0);
   await page.keyboard.press('KeyJ');
+  await expect(page.getByRole('dialog', { name: 'Quest journal' })).toBeHidden();
   await expect.poll(state).toMatchObject({ count: 3, open: false });
   await page.waitForTimeout(700);
   await button(3, true);
@@ -147,6 +173,7 @@ test('a distant indicator is read only and an obstruction hides it', async ({ pa
   await aim(page, 'lens');
   const card = page.getByTestId('machine-glance');
   await expect(card).toContainText('Move closer');
+  await card.getByRole('button', { name: 'Show details' }).click();
   await expect(card).toContainText('87%');
   await page.keyboard.press('KeyE');
   await page.keyboard.press('KeyF');
@@ -173,8 +200,13 @@ test.describe('phone', () => {
     await spawn(page, 7.2);
     await aim(page, 'warning');
     const card = page.getByTestId('machine-glance');
-    await expect(card).toContainText('Batches left');
+    await expect(card).toContainText('Need 2 Regolith');
     await page.screenshot({ path: info.outputPath('lamp-phone.png') });
+    await card.getByRole('button', { name: 'Show details' }).tap();
+    await expect(card).toContainText('Batches left');
+    await page.screenshot({ path: info.outputPath('lamp-details.png') });
+    await card.getByRole('button', { name: 'Hide details' }).tap();
+    await expect(card.locator('.stats')).toBeHidden();
     await page.getByRole('button', { name: 'Load 2 Regolith' }).tap();
     await expect
       .poll(() =>

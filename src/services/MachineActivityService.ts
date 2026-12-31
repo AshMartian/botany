@@ -1,11 +1,14 @@
+import { BackhoeSoilView } from './BackhoeSoilView';
+import { backhoeMotion, type ScoopContact } from '@/models/terrain/BackhoeMotion';
 import { productionAnimator } from './ProductionAnimation';
 import { productionPower } from '@/models/machines/TransferFlow';
 import { useColonyStore } from '@/stores/colonyStore';
 import { updateOreRig } from '@/models/building/OreRig';
 import { Vector3 } from '@babylonjs/core';
-import { getBackhoeRig, poseBackhoe, ensureAuger } from '@/models/building/BackhoeRig';
+import { getBackhoeRig, poseBackhoeContact, ensureAuger } from '@/models/building/BackhoeRig';
 import {
   BACKHOE_CYCLE_SECONDS,
+  BACKHOE_STROKES,
   backhoeStroke,
   backhoeWorkKey,
   backhoeHeading,
@@ -41,8 +44,9 @@ export function startMachineActivity(scene: Scene) {
   const oreCursors = new Map<string, number | undefined>();
   const clocks = new Map<
     string,
-    { progress: number; elapsed: number; key: string; from: Vector3 }
+    { progress: number; elapsed: number; key: string; rigId: number }
   >();
+  const soils = new Map<string, BackhoeSoilView>();
   const observer = scene.onBeforeRenderObservable.add(() => {
     if (scene.isDisposed || document.hidden || useAppStore().mapOpen) return;
     const data = toRaw(production.data);
@@ -95,8 +99,14 @@ export function startMachineActivity(scene: Scene) {
         previousCursor !== undefined && cursor !== undefined && cursor > previousCursor;
       oreCursors.set(site.id, cursor);
       const activity = machineActivity({
-        enabled: !unit?.borer && operator.value?.id !== site.id && pilotedExcavator.value !== site.id && machines.isMachineEnabled(site.id),
-        powerFraction: machines.powerDispatch?.siteEfficiency?.get(site.id) ?? machines.powerGridStats.efficiency,
+        enabled:
+          !unit?.borer &&
+          operator.value?.id !== site.id &&
+          pilotedExcavator.value !== site.id &&
+          machines.isMachineEnabled(site.id),
+        powerFraction:
+          machines.powerDispatch?.siteEfficiency?.get(site.id) ??
+          machines.powerGridStats.efficiency,
         condition: unit?.condition,
         canWork: production.ready && excavatorWorkEligible(site, data, oreCursorAdvanced),
       });
@@ -115,7 +125,20 @@ export function startMachineActivity(scene: Scene) {
           mechanismRate: activity.rate,
         };
         drive.setEnabled(boring);
-        if (!boring && activity.rate > 0 && unit) {
+        soils.get(site.id)?.pause();
+        if (
+          !unit?.excavationScoop ||
+          boring ||
+          operator.value?.id === site.id ||
+          pilotedExcavator.value === site.id
+        )
+          soils.get(site.id)?.clear();
+        if (
+          !boring &&
+          unit &&
+          operator.value?.id !== site.id &&
+          pilotedExcavator.value !== site.id
+        ) {
           const source = excavationSitePoint(site),
             key = backhoeWorkKey(
               site.id,
@@ -123,13 +146,15 @@ export function startMachineActivity(scene: Scene) {
               activeOreFrame(),
               backhoeHeading(site.rotation, unit.excavationPlan)
             ),
-            index = data.excavation?.autoOrdinal[key] ?? 0;
+            index = Math.min(BACKHOE_STROKES - 1, data.excavation?.autoOrdinal[key] ?? 0);
           const probe = backhoeStroke(
             source,
             backhoeHeading(site.rotation, unit.excavationPlan),
             index,
             source.y
           );
+          const savedScoop = unit.excavationScoop?.key === key ? unit.excavationScoop : undefined;
+          if (!savedScoop) soils.get(site.id)?.clear();
           if (probe) {
             const point = orePointToEngine(probe.center),
               top = window.terrainManager?.sampleHeightAtEngine(point.x, point.z)?.y;
@@ -142,15 +167,23 @@ export function startMachineActivity(scene: Scene) {
                     index,
                     top
                   );
-            if (stroke?.reachable) {
+            const targetStroke = stroke?.reachable ? stroke : savedScoop;
+            if (
+              targetStroke &&
+              (activity.rate > 0 || clocks.get(site.id)?.rigId !== rig.root.uniqueId)
+            ) {
               let clock = clocks.get(site.id);
-              if (!clock || clock.progress !== unit.progress || clock.key !== key) {
-                const old = rig.root.metadata.target;
+              if (
+                !clock ||
+                clock.progress !== unit.progress ||
+                clock.key !== key ||
+                clock.rigId !== rig.root.uniqueId
+              ) {
                 clock = {
                   progress: unit.progress,
                   elapsed: 0,
                   key,
-                  from: new Vector3(old.x, old.y, old.z),
+                  rigId: rig.root.uniqueId,
                 };
                 clocks.set(site.id, clock);
               }
@@ -163,31 +196,52 @@ export function startMachineActivity(scene: Scene) {
                 0.999,
                 (unit.progress + clock.elapsed) / BACKHOE_CYCLE_SECONDS
               );
-              const lower = Math.min(1, Math.max(0, (phase - 0.2) / 0.2)),
-                pull = Math.min(1, Math.max(0, (phase - 0.4) / 0.6));
-              const target = orePointToEngine({
-                x: stroke.center.x + stroke.axis.x * (1 - 2 * pull),
-                y: stroke.center.y + (1 - lower) * 1.8,
-                z: stroke.center.z + stroke.axis.z * (1 - 2 * pull),
-              });
               const parent = rig.root.parent as import('@babylonjs/core').TransformNode;
               parent.computeWorldMatrix(true);
-              let localTarget = Vector3.TransformCoordinates(
-                target,
-                parent.getWorldMatrix().clone().invert()
+              const inverse = parent.getWorldMatrix().clone().invert();
+              const contacts = (cut: {
+                center: { x: number; y: number; z: number };
+                axis: { x: number; y: number; z: number };
+                radius: number;
+              }): ScoopContact => {
+                const point = (direction: number) =>
+                  Vector3.TransformCoordinates(
+                    orePointToEngine({
+                      x: cut.center.x + direction * cut.axis.x,
+                      y: cut.center.y - cut.radius,
+                      z: cut.center.z + direction * cut.axis.z,
+                    }),
+                    inverse
+                  );
+                return { start: point(1), end: point(-1) };
+              };
+              const scoop = savedScoop;
+              const motion = backhoeMotion(
+                phase,
+                contacts(targetStroke),
+                scoop ? contacts(scoop) : undefined
               );
-              if (phase < 0.2) {
-                const t = phase / 0.2,
-                  eased = t * t * (3 - 2 * t);
-                localTarget = Vector3.Lerp(clock.from, localTarget, eased);
-                localTarget.y += Math.sin(Math.PI * t);
-              }
-              poseBackhoe(rig, localTarget, pull);
+              poseBackhoeContact(
+                rig,
+                new Vector3(motion.contact.x, motion.contact.y, motion.contact.z),
+                motion.curl
+              );
+              if (scoop) {
+                let soil = soils.get(site.id);
+                if (!soil || soil.rig !== rig) {
+                  soil?.dispose();
+                  soils.set(site.id, (soil = new BackhoeSoilView(rig)));
+                }
+                soil.update(motion, scoop.volume);
+              } else soils.get(site.id)?.update(motion, 0);
+              if (activity.rate <= 0) soils.get(site.id)?.pause();
               rig.root.metadata = {
                 ...rig.root.metadata,
                 mechanismActivity: activity.state,
                 mechanismPhase: phase,
                 stroke: index,
+                bucketStage: motion.stage,
+                bucketLoad: scoop ? motion.load : 0,
               };
             }
           }
@@ -211,6 +265,8 @@ export function startMachineActivity(scene: Scene) {
       if (!live.has(id)) {
         oreCursors.delete(id);
         clocks.delete(id);
+        soils.get(id)?.dispose();
+        soils.delete(id);
       }
   });
   const stop = () => {
@@ -220,6 +276,8 @@ export function startMachineActivity(scene: Scene) {
     pumpCredits.clear();
     oreCursors.clear();
     clocks.clear();
+    for (const soil of soils.values()) soil.dispose();
+    soils.clear();
   };
   scene.onDisposeObservable.addOnce(stop);
   return stop;

@@ -8,6 +8,7 @@
     class="crosshair-tooltip"
     :class="{
       side: app.isMobile,
+      'line-actions': app.isMobile && glance.connection && interactions.length === 2,
       docked,
       supplies: interactions.some((a) => a.delivery?.length),
       working: working && !placement,
@@ -169,14 +170,19 @@ export default defineComponent({
         resourceFeedbackKey(action, receipt.resourceItemId) === resourceFeedbackKey(receipt)
       );
     };
-    const displayAction = (action: PlayerState['interactions'][number]) =>
-      matchesReceipt(action) && resourceReceipt.action
-        ? {
-            ...action,
-            resourceItemId: resourceReceipt.action.resourceItemId,
-            resourceDelta: resourceReceipt.action.resourceDelta,
-          }
-        : action;
+    const displayAction = (action: PlayerState['interactions'][number]) => {
+      if (matchesReceipt(action) && resourceReceipt.action)
+        return {
+          ...action,
+          resourceItemId: resourceReceipt.action.resourceItemId,
+          resourceDelta: resourceReceipt.action.resourceDelta,
+        };
+      if (app.isMobile && glance.connection && action.text.endsWith(' line'))
+        return { ...action, displayText: action.text.slice(0, -5) };
+      if (app.isMobile && glance.card && !glance.connection && action.key === 'F')
+        return { ...action, displayText: 'Console' };
+      return action;
+    };
     const completedOnly = computed(() => {
       const receipt = resourceReceipt.action;
       if (
@@ -540,6 +546,27 @@ export default defineComponent({
   flex: none;
 }
 
+.crosshair-tooltip.side.line-actions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.crosshair-tooltip.side.line-actions .tooltip-content {
+  display: flex;
+  flex-direction: column-reverse;
+  justify-content: center;
+  gap: 2px;
+  padding: 4px 2px;
+  text-align: center;
+  min-width: 0;
+}
+.crosshair-tooltip.side.line-actions .tooltip-content + .tooltip-content {
+  box-shadow: -1px 0 #afdee12e;
+}
+.crosshair-tooltip.side.line-actions .copy {
+  flex: none;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
 .crosshair-tooltip.docked .tooltip-content.blocked-target {
   grid-template-columns: max-content minmax(0, 1fr);
   opacity: 1;

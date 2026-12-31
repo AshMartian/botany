@@ -9,6 +9,36 @@ export const BACKHOE_LAYERS = 18;
 export const BACKHOE_STROKES = BACKHOE_STROKES_PER_LAYER * BACKHOE_LAYERS;
 export const BACKHOE_CYCLE_SECONDS = 5;
 
+/** Last committed scoop, for presentation only. Never grants resource credit. */
+export interface BackhoeScoop {
+  key: string;
+  ordinal: number;
+  center: VolumePoint;
+  axis: VolumePoint;
+  radius: number;
+  volume: number;
+}
+
+export function validBackhoeScoop(value: unknown): value is BackhoeScoop {
+  if (!value || typeof value !== 'object') return false;
+  const scoop = value as BackhoeScoop;
+  return (
+    typeof scoop.key === 'string' &&
+    scoop.key.length <= 256 &&
+    Number.isSafeInteger(scoop.ordinal) &&
+    scoop.ordinal >= 0 &&
+    scoop.ordinal < BACKHOE_STROKES &&
+    [scoop.center, scoop.axis].every(
+      (point) => point && [point.x, point.y, point.z].every(Number.isFinite)
+    ) &&
+    scoop.radius === BACKHOE_RADIUS &&
+    Number.isFinite(scoop.volume) &&
+    scoop.volume > 0 &&
+    scoop.volume <= 4096 &&
+    Math.hypot(scoop.axis.x, scoop.axis.y, scoop.axis.z) <= BACKHOE_HALF_DRAG + 1e-6
+  );
+}
+
 export interface BackhoeStroke {
   center: VolumePoint;
   axis: VolumePoint;

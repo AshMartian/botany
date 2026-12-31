@@ -101,6 +101,16 @@ export class MachineQuickActionHandler extends MachineInteractionHandler {
     return [(matches && glance.action?.label) || '', 'E', this.priority];
   }
 
+  getActions(hit: PickingInfo | null) {
+    const [text, key] = this.getInteractionText(hit);
+    if (!text) return [];
+    // Standby leaves one Enable prompt. Both the quick and power bindings still operate it.
+    const glance = useMachineGlanceStore();
+    const alias =
+      hit?.pickedMesh?.metadata?.station && glance.powerAction === text ? 'POWER' : undefined;
+    return [{ text, key, icon: this.icon, alias }];
+  }
+
   onInteract(hit: PickingInfo | null, key?: string) {
     if (key !== 'E' || !this.canInteract(hit)) return;
     const line = onConnection(hit);

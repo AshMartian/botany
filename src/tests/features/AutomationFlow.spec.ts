@@ -70,6 +70,17 @@ const setup = () => {
     route: () => automationFlow(ctx).lines.get(belt.id),
   };
 };
+it('names the resource in a standalone reading and omits the repetition beside a belt name', () => {
+  const { source, belt, route } = setup();
+  source.stock.regolith = belt.reserve;
+  source.status = 'Collecting regolith';
+  expect(route()).toMatchObject({
+    state: 'ready',
+    label: 'Collecting Regolith',
+    compact: { label: 'Collecting', detail: 'Waiting for the next extraction' },
+  });
+});
+
 it('distinguishes a lab waiting for full power from a disabled lab', () => {
   const { ctx, read } = setup();
   ctx.sites = [site('lab', 'biology_lab_01')];

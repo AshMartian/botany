@@ -29,6 +29,8 @@ import { useBuildingStore } from './buildingStore';
 import { useColonyStore } from './colonyStore';
 import { useInventoryStore, planInventoryAddition, type ProductionDraft } from './inventoryStore';
 import { useMachineStore } from './machineStore';
+import { useMachineControlsStore } from './machineControlsStore';
+import { usePlayerStore } from './playerStore';
 import { useProductionStore } from './productionStore';
 
 type Offer =
@@ -95,7 +97,9 @@ export function machineGlance(
     const room = bufferCapacity(site.blueprintId) - usedCapacity(unit);
     const hint =
       held < quantity
-        ? 'Pack short by ' + (quantity - held) + ' ' + item(itemId)
+        ? held === 0 && (reading.missing?.length ?? 0) <= 1
+          ? 'None in pack'
+          : 'Pack short by ' + (quantity - held) + ' ' + item(itemId)
         : room < quantity
           ? 'Free ' + (quantity - room) + (quantity - room === 1 ? ' buffer slot' : ' buffer slots')
           : undefined;
@@ -386,3 +390,15 @@ export const useMachineGlanceStore = defineStore('machineGlance', () => {
     aim,
   };
 });
+
+// Global HUD shortcuts yield only to an action the current target actually offers.
+export function machineKeyInUse(key: string) {
+  const command = useMachineControlsStore().lookup('key', key);
+  return (
+    !!command &&
+    !!useMachineGlanceStore().card &&
+    usePlayerStore().interactions.some(
+      (action) => action.key === command || action.alias === command.toUpperCase()
+    )
+  );
+}
