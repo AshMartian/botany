@@ -21,7 +21,7 @@ export const collectionMotion = {
   palmPaddingM: 0.015,
   contactToleranceM: 0.05,
   cancelTravelM: 0.32,
-  maxDropM: 0.5,
+  maxDropM: 0.6,
   weightShiftM: 0.14,
   cadenceMs: 675,
 } as const;

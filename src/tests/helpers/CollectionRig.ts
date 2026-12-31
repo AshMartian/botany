@@ -107,6 +107,8 @@ export async function collectionRig(
   reset();
   return {
     scene,
+    skeleton,
+    groups: asset.animationGroups,
     root,
     target,
     hit,
