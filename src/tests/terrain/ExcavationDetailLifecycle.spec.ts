@@ -2,6 +2,7 @@ import { afterAll, afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { writeFileSync } from 'node:fs';
 import { Mesh, NullEngine, Scene, VertexData } from '@babylonjs/core';
 import { updateExcavationDetails } from '@/services/ExcavationDetailService';
+import type { ViewResult } from '@/models/terrain/ExcavationView';
 
 // Geometry is deterministic and tiny; the service, mesh parenting and observer
 // lifecycles are real. CSG/ambient visibility geometry has separate coverage.
@@ -151,6 +152,49 @@ test('parent and scene teardown preserve unrelated callbacks and clear all owned
     expect(first.onDisposeObservable.observers).toHaveLength(0);
     expect(second.onDisposeObservable.observers).toHaveLength(0);
     expect(world.scene.meshes).toHaveLength(0);
+  } finally {
+    world.dispose();
+  }
+});
+
+test('partial worker publications preserve distant rims and retire them on unload', async () => {
+  const world = fixture(),
+    near = world.sector('near'),
+    far = world.sector('far');
+  updateExcavationDetails(world.scene, [near, far], () => 0);
+  const farRim = world.scene.getMeshByName('excavation-rim:far') as Mesh;
+  const disposed = vi.spyOn(farRim, 'dispose');
+  const detail = {
+    ao: new Float32Array(3).fill(1),
+    rim: {
+      positions: new Float32Array([0, 0, 0, 1, 0, 0, 0, 0, 1]),
+      indices: new Uint32Array([0, 1, 2]),
+      normals: new Float32Array([0, 1, 0, 0, 1, 0, 0, 1, 0]),
+      uvs: new Float32Array(6),
+      native: new Float32Array(9),
+      occlusion: new Float32Array(3).fill(1),
+      rocks: 0,
+      segments: 1,
+    },
+  };
+  const prepared: ViewResult = {
+    parts: { near: { normals: new Float32Array(9), detail, geometry: undefined } },
+    masks: {},
+  };
+  try {
+    for (let i = 0; i < 100; i++) {
+      updateExcavationDetails(world.scene, [near, far], () => 0, prepared);
+      await vi.runAllTimersAsync();
+      expect(world.scene.getMeshByName('excavation-rim:far')).toBe(farRim);
+      expect(far.onDisposeObservable.observers).toHaveLength(1);
+      expect(near.onDisposeObservable.observers).toHaveLength(1);
+      expect(world.scene.meshes).toHaveLength(4);
+    }
+    expect(disposed).not.toHaveBeenCalled();
+    updateExcavationDetails(world.scene, [near], () => 0, { parts: {}, masks: {} });
+    await vi.runAllTimersAsync();
+    expect(disposed).toHaveBeenCalledTimes(1);
+    expect(far.onDisposeObservable.observers).toHaveLength(0);
   } finally {
     world.dispose();
   }

@@ -1,6 +1,11 @@
 import { expect, it } from 'vitest';
 import { VertexData } from '@babylonjs/core/Meshes/mesh.vertexData';
-import { prepareView, prepareMask, type ViewJob } from '@/models/terrain/ExcavationView';
+import {
+  prepareView,
+  prepareMask,
+  viewSectorAffected,
+  type ViewJob,
+} from '@/models/terrain/ExcavationView';
 import {
   surfaceOcclusion,
   excavationRimSupport,
@@ -176,4 +181,45 @@ it('returns typed native masks with exact source face identities and order-indep
   }
   expect(kept * 3).toBe(result.indices.length);
   expect(kept).toBeLessThan(original.length / 3);
+});
+
+it('reuses distant sectors while matching full workface lighting and normals at the affected joins', () => {
+  const { job, geometry } = fixture();
+  const far = structuredClone(job.sectors[0]);
+  far.patch.key = 'far';
+  far.patch.origin.x += 24;
+  far.origin.x += 24;
+  job.sectors.push(far);
+  const initial = prepareView(structuredClone(job), () => structuredClone(geometry));
+  const changed = structuredClone(job);
+  const old = initial.parts.far;
+  changed.sectors[1].existing = { ...old.geometry!, normals: old.normals };
+  changed.sectors[1].refresh = false;
+  const before = JSON.stringify(changed);
+  const partial = prepareView(structuredClone(changed), () => structuredClone(geometry));
+  changed.sectors[1].refresh = true;
+  const full = prepareView(structuredClone(changed), () => structuredClone(geometry));
+  expect(partial.parts.far).toBeUndefined();
+  expect(partial.parts.pit).toEqual(full.parts.pit);
+  expect(
+    JSON.stringify({
+      ...changed,
+      sectors: [changed.sectors[0], { ...changed.sectors[1], refresh: false }],
+    })
+  ).toBe(before);
+  // A stale "unchanged" hint cannot suppress newly loaded geometry.
+  changed.sectors[1].existing = undefined;
+  changed.sectors[1].refresh = false;
+  expect(prepareView(changed, () => structuredClone(geometry)).parts.far.geometry).toBeDefined();
+});
+
+it('invalidates the complete detail halo, including removals, corner joins and fractional origins', () => {
+  const box = { origin: { x: -12.25, y: -30, z: 5.5 }, width: 8, depth: 8 };
+  expect(viewSectorAffected({ ...box, origin: { ...box.origin, x: 0.75, z: 18.5 } }, [box])).toBe(
+    true
+  );
+  expect(viewSectorAffected({ ...box, origin: { ...box.origin, x: 0.7501 } }, [box])).toBe(false);
+  expect(viewSectorAffected(box, [])).toBe(false);
+  // Removed neighbors use their old footprint, not a missing replacement mesh.
+  expect(viewSectorAffected(box, [{ ...box, origin: { ...box.origin, x: -25.25 } }])).toBe(true);
 });

@@ -2,7 +2,7 @@ import { Mesh, Scene, VertexData } from '@babylonjs/core';
 import { prepareDetails, type ViewResult } from '@/models/terrain/ExcavationView';
 import { registerObjectShadow } from '@/models/scene/ObjectShadows';
 
-const states = new WeakMap<Scene, { signature: string; meshes: Mesh[] }>();
+const states = new WeakMap<Scene, { signature: string; meshes: Map<Mesh, Mesh | undefined> }>();
 /** Rebuild only after committed cavity meshes change; no animation-frame generation. */
 export function updateExcavationDetails(
   scene: Scene,
@@ -12,12 +12,17 @@ export function updateExcavationDetails(
 ): void {
   const signature = meshes.map((m) => m.uniqueId).join(':');
   const previous = states.get(scene);
-  if (previous?.signature === signature) return;
-  for (const mesh of previous?.meshes ?? []) mesh.dispose();
-  const state = { signature, meshes: [] as Mesh[] };
+  if (!prepared && previous?.signature === signature) return;
+  const state = { signature, meshes: previous?.meshes ?? new Map<Mesh, Mesh | undefined>() };
+  const live = new Set(meshes);
+  for (const [parent, rim] of state.meshes)
+    if (!live.has(parent)) {
+      rim?.dispose();
+      state.meshes.delete(parent);
+    }
   states.set(scene, state);
   const details = prepared
-    ? meshes.map((m) => prepared.parts[m.metadata.patchKey].detail)
+    ? meshes.map((m) => prepared.parts[m.metadata.patchKey]?.detail)
     : prepareDetails(
         meshes.map((mesh) => ({
           positions: mesh.getVerticesData('position')!,
@@ -39,7 +44,12 @@ export function updateExcavationDetails(
         meshes.map((m) => m.metadata.nativeTerrainOffset)
       );
   meshes.forEach((mesh, i) => {
-    const { ao, rim: data } = details[i];
+    const detail = details[i];
+    // A partial worker view deliberately leaves distant supported rims intact.
+    if (!detail) return;
+    state.meshes.get(mesh)?.dispose();
+    state.meshes.set(mesh, undefined);
+    const { ao, rim: data } = detail;
     if (!prepared) mesh.setVerticesData('tbOcclusion', ao, false, 1);
     if (!data) return;
     const rim = new Mesh(`excavation-rim:${mesh.metadata.patchKey}`, scene),
@@ -76,7 +86,7 @@ export function updateExcavationDetails(
       segments: data.segments,
     };
     registerObjectShadow(rim, true);
-    state.meshes.push(rim);
+    state.meshes.set(mesh, rim);
     const parentDisposal = mesh.onDisposeObservable.addOnce(() => rim.dispose());
     // Replacement disposes rims before their unchanged parent sector unloads.
     // Remove only this rim's listener, safely even during parent notification.
