@@ -214,3 +214,31 @@ it('pins new quarry capacity without renewing a legacy depleted cell', () => {
     left: 0,
   });
 });
+
+it('retains one completed Terr-C powered cycle while worker terrain is pending, then consumes it once', () => {
+  const state = newProduction(),
+    site = sites[1];
+  state.units.c = { stock: {}, progress: 4, batches: 0 };
+  let calls = 0;
+  const nav = {
+    engineOrigin: { x: 0, z: 0 },
+    ground: { sample: () => 0, obstacles: [] },
+    excavate: () =>
+      ++calls < 3
+        ? { itemReady: false, worked: false, pending: true, status: 'Preparing terrain' }
+        : { itemReady: true, worked: true, status: 'One committed bucket' },
+  };
+  for (let i = 0; i < 2; i++) {
+    advanceProduction(state, [site], power, {}, nav);
+    expect(state.units.c.progress).toBe(5);
+    expect(state.units.c.stock.regolith ?? 0).toBe(0);
+    expect(Object.values(state.groundSpent).reduce((a, b) => a + b, 0)).toBe(0);
+  }
+  advanceProduction(state, [site], power, {}, nav);
+  expect(state.units.c.stock.regolith).toBe(1);
+  expect(state.units.c.progress).toBe(0);
+  expect(Object.values(state.groundSpent).reduce((a, b) => a + b, 0)).toBe(1);
+  advanceProduction(state, [site], power, {}, nav);
+  expect(calls).toBe(3);
+  expect(state.units.c.stock.regolith).toBe(1);
+});

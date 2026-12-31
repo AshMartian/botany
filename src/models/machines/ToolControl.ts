@@ -11,6 +11,7 @@ export interface Aim {
   pitch: number;
 }
 export interface ToolResult {
+  pending?: boolean;
   status: string;
   credited?: boolean;
 }

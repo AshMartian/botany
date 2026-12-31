@@ -17,6 +17,8 @@ export interface VolumeBrush {
   id: string;
   center: VolumePoint;
   radius: number;
+  /** Absent on legacy exact primitives; versioned deterministic cut geometry. */
+  profile?: 'rough-v1';
   /** A cylinder from center - axis to center + axis. Absent for spherical scoops. */
   axis?: VolumePoint;
   protectedColumns?: VolumeProtectedColumn[];
