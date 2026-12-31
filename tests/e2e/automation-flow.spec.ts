@@ -90,6 +90,11 @@ test('trace a starved recipe in the world, restart its supply and see the actual
   }, ids.dest);
   await page.mouse.move(point.x, point.y);
   await expect(tip).toContainText('Need 3 Regolith');
+  const missing = tip.locator('.resource-item-icon');
+  await expect(missing).toHaveAttribute('data-item-id', 'regolith');
+  await expect
+    .poll(() => missing.evaluate((img: HTMLImageElement) => img.naturalWidth))
+    .toBeGreaterThan(0);
   await expect(tip).toContainText('Source off');
   await expect(tip).toContainText('Enable Storage Zone');
   await expect(tip).toHaveCSS('pointer-events', 'none');
@@ -97,6 +102,7 @@ test('trace a starved recipe in the world, restart its supply and see the actual
   await captureUi(page, info, 'blocked-model.jpg', 94);
   await target(ids.source).hover();
   await expect(tip).toContainText('Regolith belt · Source off');
+  await expect(missing).toHaveCount(0);
   await expect(target(ids.source)).toHaveAccessibleDescription(/Enable Storage Zone/);
   await captureUi(page, info, 'blocked-link.jpg', 94);
   await page.mouse.move(3, 3);
@@ -117,6 +123,7 @@ test('trace a starved recipe in the world, restart its supply and see the actual
   await captureUi(page, info, 'blocked-belt.jpg', 94);
   await pin(ids.dest).hover();
   await expect(tip).toContainText('Source off');
+  await expect(missing).toHaveAttribute('data-item-id', 'regolith');
   await captureUi(page, info, 'blocked-flow.jpg', 94);
   await pin(ids.dest).click();
   await expect(flow).toContainText('Feed conveyor · Source off');

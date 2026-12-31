@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test';
+import { captureUi } from './helpers/uiAudit';
 import { writeFileSync } from 'node:fs';
 test('grid and anchored popover retain geometry, scrolling, Escape and focus', async ({
   page,
@@ -108,6 +109,8 @@ test('shared crafting tile selection reveals information while leaving the paid 
     Math.max(0, Math.min(box.x + box.width, a.x + a.width) - Math.max(box.x, a.x)) *
       Math.max(0, Math.min(box.y + box.height, a.y + a.height) - Math.max(box.y, a.y))
   ).toBe(0);
+  const art = await tile.locator('.recipe-visual').boundingBox();
+  expect(button.y).toBeGreaterThanOrEqual(art!.y + art!.height);
   expect(button.width).toBeGreaterThanOrEqual(44);
   expect(button.height).toBeGreaterThanOrEqual(44);
   expect(
@@ -129,6 +132,22 @@ test('shared crafting tile selection reveals information while leaving the paid 
     await expect(popup).toHaveAttribute('data-placement', 'dock-left');
     const owner = await page.locator('.building-inspector').boundingBox();
     expect(box.x + box.width).toBeLessThanOrEqual(owner!.x - 8 + 0.1);
+    if (!info.project.use.hasTouch) {
+      const shovel = page.getByTestId('recipe-card-craft_shovel');
+      const shovelAction = page.getByTestId('craft-button-craft_shovel');
+      await expect(shovelAction).toBeEnabled();
+      await shovel.locator('.caption').hover();
+      await expect(popup).toBeVisible();
+      await expect(shovelAction).toBeHidden();
+      await captureUi(page, info, 'pinned-crossing.png');
+      await shovel.locator('.caption').click();
+      await expect(shovelAction).toBeVisible();
+      await expect(action).toBeHidden();
+      await expect.poll(() => page.evaluate(() => (window as any).catalogFixture.inventory()))
+        .toEqual({ iron: 10, wire: 0 });
+      await select.click();
+      await expect(popup).toBeVisible();
+    }
     const other = unavailable.getByRole('button', { name: 'Assemble Field Auger details' });
     await other.hover();
     await expect(popup).toBeVisible(); // explicit selection pins details while crossing the grid
@@ -142,10 +161,18 @@ test('shared crafting tile selection reveals information while leaving the paid 
     await expect(popup).toBeVisible();
   }
   await expect(tile.locator('.caption')).toHaveText('Wire');
-  await page.screenshot({ path: info.outputPath('shared-craft.png') });
+  await captureUi(page, info, 'shared-craft.png');
   const beforeCraft = await popup.boundingBox();
   if (info.project.use.hasTouch) await action.tap();
-  else await action.click();
+  else {
+    await page.mouse.move(1, 1);
+    await select.focus();
+    await page.keyboard.press('Tab');
+    await expect(action).toBeFocused();
+    await page.waitForTimeout(500);
+    await expect(action).toBeFocused();
+    await page.keyboard.press('Enter');
+  }
   await expect
     .poll(() => page.evaluate(() => (window as any).catalogFixture.inventory()))
     .toEqual({ iron: 8, wire: 3 });
@@ -153,7 +180,7 @@ test('shared crafting tile selection reveals information while leaving the paid 
   const afterCraft = await popup.boundingBox();
   expect(afterCraft!.x).toBeCloseTo(beforeCraft!.x, 1);
   expect(afterCraft!.y).toBeCloseTo(beforeCraft!.y, 1);
-  await page.screenshot({ path: info.outputPath('shared-craft-paid.png') });
+  await captureUi(page, info, 'shared-craft-paid.png');
   await page.keyboard.press('Escape');
   await expect(popup).toHaveCount(0);
   await expect(select).toBeFocused();
@@ -178,4 +205,28 @@ test('shared crafting tile selection reveals information while leaving the paid 
   expect(
     await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)
   ).toBeLessThanOrEqual(1);
+});
+
+test('hub keyboard actions share the title row without losing focus or paying twice', async ({ page }, info) => {
+  test.skip(!!info.project.use.hasTouch, 'Desktop keyboard');
+  await page.goto('/tests/fixtures/craft-catalog.html?hub');
+  const tile = page.getByTestId('recipe-card-craft_wire');
+  const book = tile.getByTestId('inspect-recipe-craft_wire');
+  const craft = tile.getByTestId('craft-button-craft_wire');
+  await expect(book).toBeHidden();
+  await expect(craft).toBeHidden();
+  await tile.locator('.recipe-select').focus();
+  for (const button of [book, craft]) {
+    await page.keyboard.press('Tab');
+    await expect(button).toBeFocused();
+    await page.waitForTimeout(500);
+    await expect(button).toBeFocused();
+  }
+  await captureUi(page, info, 'hub-actions.png');
+  await page.keyboard.press('Enter');
+  await expect.poll(() => page.evaluate(() => (window as any).catalogFixture.inventory()))
+    .toEqual({ iron: 8, wire: 3 });
+  await page.keyboard.press('Escape');
+  await expect(craft).toBeHidden();
+  await expect(tile.locator('.recipe-select')).toBeFocused();
 });

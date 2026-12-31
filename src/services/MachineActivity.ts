@@ -1,3 +1,4 @@
+import { batchReady, replicatorBatch } from '@/models/machines/ReplicatorBatch';
 import { backhoeHeading, backhoeWorkKey } from '@/models/terrain/BackhoeWorkPlan';
 import { activeOreFrame } from '@/models/terrain/OreCoordinates';
 import { excavationSitePoint } from './ExcavationRoots';
@@ -97,4 +98,18 @@ export function machineActivity(signal: MachineActivitySignal) {
 /** Unwrapped radians, at most half a revolution per active second at full output. */
 export function advanceMechanismPhase(phase: number, rate: number, seconds: number) {
   return phase + Math.PI * Math.max(0, Math.min(1, rate)) * Math.max(0, Math.min(0.1, seconds));
+}
+
+/** The processor's committed work state plus live batch readiness prevents stale completion effects. */
+export function processorWorkEligible(
+  unit: import('@/models/machines/Production').ProductionUnit | undefined,
+  level: number
+) {
+  return (
+    !!unit?.recipeId &&
+    unit.batches > 0 &&
+    unit.queueSlot !== -1 &&
+    unit.status === 'Processing' &&
+    batchReady(replicatorBatch(unit.recipeId, level), unit.stock)
+  );
 }

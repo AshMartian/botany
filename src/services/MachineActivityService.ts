@@ -1,3 +1,6 @@
+import { productionAnimator } from './ProductionAnimation';
+import { productionPower } from '@/models/machines/TransferFlow';
+import { useColonyStore } from '@/stores/colonyStore';
 import { updateOreRig } from '@/models/building/OreRig';
 import { Vector3 } from '@babylonjs/core';
 import { getBackhoeRig, poseBackhoe, ensureAuger } from '@/models/building/BackhoeRig';
@@ -17,7 +20,12 @@ import { useBuildingStore } from '@/stores/buildingStore';
 import { useMachineStore } from '@/stores/machineStore';
 import { useProductionStore } from '@/stores/productionStore';
 import { useAppStore } from '@/stores/appStore';
-import { advanceMechanismPhase, excavatorWorkEligible, machineActivity } from './MachineActivity';
+import {
+  advanceMechanismPhase,
+  excavatorWorkEligible,
+  machineActivity,
+  processorWorkEligible,
+} from './MachineActivity';
 
 const started = new WeakSet<Scene>();
 /** Presentation only. Animation cannot collect, consume, repair or persist resources. */
@@ -27,6 +35,9 @@ export function startMachineActivity(scene: Scene) {
   const production = useProductionStore(),
     buildings = useBuildingStore(),
     machines = useMachineStore();
+  const animator = productionAnimator(scene);
+  const colony = useColonyStore();
+  const pumpCredits = new Map<string, { credit: number; age: number }>();
   const oreCursors = new Map<string, number | undefined>();
   const clocks = new Map<
     string,
@@ -36,7 +47,43 @@ export function startMachineActivity(scene: Scene) {
     if (scene.isDisposed || document.hidden || useAppStore().mapOpen) return;
     const data = toRaw(production.data);
     const live = new Set<string>();
+    const power = productionPower(
+      machines.disabledBuildingIds,
+      machines.powerGridStats.efficiency,
+      machines.powerDispatch
+    );
+    const routes = machines.irrigation;
     for (const site of toRaw(buildings.placedBuildings)) {
+      if (['replicator_01', 'refinery_01', 'water_extractor_01'].includes(site.blueprintId)) {
+        live.add(site.id);
+        const unit = data.units[site.id];
+        const pump = site.blueprintId === 'water_extractor_01';
+        const credit = unit?.waterExtractionCredit ?? 0;
+        const previousCredit = pumpCredits.get(site.id);
+        const sample = {
+          credit,
+          age:
+            previousCredit && previousCredit.credit === credit
+              ? previousCredit.age +
+                Math.max(0, Math.min(0.1, scene.getEngine().getDeltaTime() / 1000))
+              : previousCredit
+                ? 0
+                : Infinity,
+        };
+        if (pump) pumpCredits.set(site.id, sample);
+        // Direct refinery supply accumulates powered throughput between litre deliveries.
+        const drawing = (routes.get(site.id)?.drawn ?? 0) > 1e-9 || sample.age < 1.05;
+        const enabled =
+          machines.isMachineEnabled(site.id) &&
+          data.recovery?.['building:' + site.id]?.phase !== 'reserved';
+        const activity = machineActivity({
+          enabled,
+          powerFraction: power(site),
+          canWork: production.ready && (pump ? drawing : processorWorkEligible(unit, colony.level)),
+        });
+        animator.update(site, unit, activity, scene.getEngine().getDeltaTime() / 1000);
+        continue;
+      }
       if (site.blueprintId !== 'excavator_01') continue;
       live.add(site.id);
       const drive = scene.getTransformNodeByName(`placed_${site.id}_auger_drive`);
@@ -158,6 +205,8 @@ export function startMachineActivity(scene: Scene) {
         mechanismPhase: drive.rotation.y,
       };
     }
+    animator.retain(live);
+    for (const id of pumpCredits.keys()) if (!live.has(id)) pumpCredits.delete(id);
     for (const id of oreCursors.keys())
       if (!live.has(id)) {
         oreCursors.delete(id);
@@ -167,6 +216,8 @@ export function startMachineActivity(scene: Scene) {
   const stop = () => {
     if (observer) scene.onBeforeRenderObservable.remove(observer);
     started.delete(scene);
+    animator.dispose();
+    pumpCredits.clear();
     oreCursors.clear();
     clocks.clear();
   };

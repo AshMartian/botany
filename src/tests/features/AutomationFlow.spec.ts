@@ -1,7 +1,8 @@
 import '@/stores/terrainStore';
 import { NullEngine, Scene, Vector3 } from '@babylonjs/core';
 import { it, expect } from 'vitest';
-import { automationFlow, type FlowContext } from '@/models/machines/AutomationFlow';
+import { DOME, GLASSHOUSE, newBiosphere, newHabitat } from '@/models/biology/Biosphere';
+import { automationFlow, missingInputs, type FlowContext } from '@/models/machines/AutomationFlow';
 import { connectionReadout } from '@/models/machines/ConnectionReadout';
 import { AIR_TERMINAL } from '@/models/machines/PlanetIndustry';
 import {
@@ -15,6 +16,11 @@ import { waterSpans } from '@/models/machines/WaterSpans';
 import { routeSignals } from '@/services/RouteSignals';
 import { blockedFlowHint } from '@/models/machines/ConnectionReadout';
 import type { SiteLine } from '@/models/building/SitePlan';
+
+function requiredReading<T>(value: T | undefined) {
+  if (!value) throw Error('Expected a flow reading');
+  return value;
+}
 
 const site = (id: string, blueprintId: string, x = 0) => ({
   id,
@@ -107,7 +113,13 @@ it('explains a blocked line at both endpoints, follows the recipe shortage and c
     context: 'Store → Mill',
     detail: 'Enable Store.',
   });
-  expect(hint('dst')).toMatchObject({ label: 'Need 3 Regolith', detail: 'Enable Store.', more: 0 });
+  expect(hint('src')?.missing).toBeUndefined();
+  expect(hint('dst')).toMatchObject({
+    label: 'Need 3 Regolith',
+    missing: [{ itemId: 'regolith', quantity: 3 }],
+    detail: 'Enable Store.',
+    more: 0,
+  });
   expect(hint('unrelated')).toBeUndefined();
   ctx.disabled.src = false;
   expect(hint('src')).toBeUndefined();
@@ -117,6 +129,81 @@ it('explains a blocked line at both endpoints, follows the recipe shortage and c
   expect(hint('dst')).toBeUndefined();
   belt.paused = true;
   expect(hint('src')).toBeUndefined();
+});
+
+it('shows only outstanding next-batch inputs without expanding the one-item load action', () => {
+  const { ctx, dest, read } = setup();
+  dest.batches = 8;
+  delete dest.stock.water;
+  const signal = () => requiredReading(read().machines.get('dst'));
+  const regolith = { itemId: 'regolith', quantity: 3 };
+  const water = { itemId: 'water', quantity: 1 };
+  expect(signal().need).toEqual(regolith);
+  expect(missingInputs(signal())).toEqual([regolith, water]);
+  dest.stock.regolith += 3;
+  expect(missingInputs(signal())).toEqual([water]);
+  ctx.disabled.dst = true;
+  expect(missingInputs(signal())).toBeUndefined();
+  ctx.disabled.dst = false;
+  dest.stock.water = 1;
+  expect(missingInputs(signal())).toBeUndefined();
+});
+
+it('reports dedicated inlet shortages separately from shared stock and conveyor faults', () => {
+  const { ctx, dest, read } = setup();
+  ctx.sites = [site('dst', 'industrial_factory_01')];
+  const received = { regolith: 1 };
+  dest.bays = [{ kind: 'mill', recipeId: 'mix_concrete', batches: 2, progress: 0, received }];
+  dest.stock = { regolith: 12 };
+  dest.belts = [{ from: -1, to: 0, item: 'regolith' }];
+  const signal = () => requiredReading(read().machines.get('dst'));
+  expect(missingInputs(signal())).toEqual([
+    { itemId: 'regolith', quantity: 2 },
+    { itemId: 'water', quantity: 1 },
+  ]);
+  dest.belts[0].off = true;
+  expect(signal().label).toBe('Bay 1 · Belt off');
+  expect(missingInputs(signal())).toBeUndefined();
+  dest.belts[0].off = false;
+  dest.belts[0].cargo = { progress: 0.5, quantity: 2 };
+  expect(missingInputs(signal())).toBeUndefined();
+});
+
+it('only identifies routed supplies when the route is out of the requested resource', () => {
+  const { belt, source, route } = setup();
+  const inputs = () => missingInputs(requiredReading(route()));
+  source.stock = {};
+  expect(inputs()).toBeUndefined(); // Held by the pickup reserve.
+  belt.reserve = 0;
+  expect(inputs()).toEqual([{ itemId: 'regolith' }]);
+  belt.kind = 'pipe';
+  belt.status = 'Need 1 L';
+  expect(inputs()).toEqual([{ itemId: 'water' }]);
+  belt.status = 'Buffer full';
+  expect(inputs()).toBeUndefined();
+  belt.item = 'oxygen';
+  belt.status = 'Waiting for oxygen';
+  expect(inputs()).toEqual([{ itemId: 'oxygen' }]);
+  belt.status = 'Destination full';
+  expect(inputs()).toBeUndefined();
+});
+
+it('presents soil and water as alternatives only where the bed accepts both', () => {
+  const { ctx, dest, read } = setup();
+  ctx.sites = [site('dst', DOME)];
+  ctx.data.biology = newBiosphere();
+  ctx.data.biology.beds.dst = { ...newHabitat('dst'), growth: 1, nutrients: 0 };
+  dest.stock = {};
+  const signal = () => requiredReading(read().machines.get('dst'));
+  expect(missingInputs(signal())).toEqual([
+    { itemId: 'soil', quantity: 1 },
+    { itemId: 'water', quantity: 1, alternative: true },
+  ]);
+  dest.stock.water = 1;
+  expect(missingInputs(signal())).toBeUndefined();
+  ctx.sites[0].blueprintId = GLASSHOUSE;
+  dest.status = 'Add soil for plant growth';
+  expect(missingInputs(signal())).toEqual([{ itemId: 'soil', quantity: 1 }]);
 });
 
 it('traces an actual stalled recipe and follows powered progress without changing anything', () => {

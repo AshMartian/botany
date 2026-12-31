@@ -3,6 +3,7 @@ import '@/stores/terrainStore';
 import { expect, it } from 'vitest';
 import { createPinia, setActivePinia } from 'pinia';
 import { machineGlance, useMachineGlanceStore } from '@/stores/machineGlanceStore';
+import { DOME, newBiosphere, newHabitat } from '@/models/biology/Biosphere';
 import { type FlowContext } from '@/models/machines/AutomationFlow';
 import { newProduction, productionItem, unitFor } from '@/models/machines/Production';
 import { useBuildingStore } from '@/stores/buildingStore';
@@ -137,4 +138,14 @@ it('keys scrolling to target context without resetting for a moving hit point', 
   const connection = glance.readingKey;
   glance.aim('other', true, true, false, 'second');
   expect(glance.readingKey).not.toBe(connection);
+});
+
+it('offers Water for a hungry dome when the pack has no Soil', () => {
+  const { ctx, site } = fixture(DOME);
+  ctx.data.biology = newBiosphere();
+  ctx.data.biology.beds.bench = { ...newHabitat('bench'), growth: 1, nutrients: 0 };
+  const pack = planInventoryAddition([], productionItem('water', 2), 4).items;
+  expect(machineGlance(ctx, site, pack, 4)?.offer).toMatchObject({
+    kind: 'deposit', itemId: 'water', quantity: 1,
+  });
 });

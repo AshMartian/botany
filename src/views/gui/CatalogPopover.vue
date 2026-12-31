@@ -55,13 +55,15 @@ async function place() {
     bottom = v.top + v.height - 8;
   const dockRect = props.dock?.isConnected ? props.dock.getBoundingClientRect() : undefined;
   const dockRoom = dockRect ? dockRect.left - left - 8 : 0;
-  const docked = !!dockRect && dockRoom >= 304 && v.width >= 320 && dockRect.left - 8 <= right;
+  const docked = !!dockRect && dockRoom >= 252 && v.width >= 320 && dockRect.left - 8 <= right;
   // A narrow inspector shares its column with recipe details. Keep its tabs
   // reachable and let long details scroll in the space beside the anchor.
   const inspector = !docked && props.anchor?.closest('.building-inspector');
   const tabs = inspector && inspector.querySelector('[role="tablist"]')?.getBoundingClientRect();
-  const top =
-    tabs && bottom - tabs.bottom >= 140 ? Math.max(v.top + 8, tabs.bottom + 4) : v.top + 8;
+  // A full-width market sits below the drone toolbar. Its top edge is
+  // the usable boundary for details even when the panel flips above a tile.
+  const reserved = tabs ? tabs.bottom + 4 : dockRect?.top ?? 0;
+  const top = bottom - reserved >= 140 ? Math.max(v.top + 8, reserved) : v.top + 8;
   layout.value.width =
     Math.max(0, Math.min(360, v.width - 16, docked ? dockRoom : Infinity)) + 'px';
   await nextTick();

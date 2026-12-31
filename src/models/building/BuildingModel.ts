@@ -1,3 +1,4 @@
+import { printArmFor } from './ProductionRig';
 import { modularTower } from './ModularTower';
 import type { Lineage } from '../biology/Biosphere';
 import { createPlacedArcology } from './Arcology';
@@ -76,6 +77,7 @@ export async function createBuildingModel(
     root.metadata = { modelSource: 'procedural' };
   }
 
+  if (type === 'replicator') printArmFor(root);
   const materials = new Set<Material>();
   let bottom = Infinity;
   for (const mesh of root.getChildMeshes()) {

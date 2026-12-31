@@ -1,14 +1,16 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch, watchEffect } from 'vue';
+import { computed, nextTick, ref, watch, watchEffect } from 'vue';
 import { useBuildingStore } from '@/stores/buildingStore';
 import { useMaterialStore } from '@/stores/materialStore';
 import { orderRecipes, portableRecipe } from '@/models/building/BuildJourney';
 import type { ICraftingRecipe } from '@/models/building/CraftingRecipe';
 import { ingredientId } from '@/models/machines/FactoryBays';
+import CatalogTile from './CatalogTile.vue';
 import CatalogGrid from './CatalogGrid.vue';
 import ResourceRecipeGuide from './ResourceRecipeGuide.vue';
 import IconSelect from './IconSelect.vue';
 import { categoryIcons } from './StructureIcons';
+import { useCatalogDetails } from './useCatalogDetails';
 import CatalogPopover from './CatalogPopover.vue';
 import QuantityControl from './QuantityControl.vue';
 import ResourceItemIcon from './ResourceItemIcon.vue';
@@ -96,75 +98,18 @@ const visible = computed(() =>
           .includes(query.value.trim().toLowerCase()))
   )
 );
-const anchor = ref<HTMLElement | null>(null),
-  infoId = ref(''),
-  infoOpen = ref(false);
-const info = computed(() => recipes.value.find((r) => r.id === infoId.value));
-const ingredient = ref<{ item: string; amount: number }>();
-const ingredientPending = ref(false);
-let ingredientName = '';
-function showIngredient(name: string, amount: number) {
-  pinned = true;
-  ingredientName = name;
-  ingredient.value = { item: ingredientId(name), amount };
-}
-async function returnToRecipe() {
-  ingredient.value = undefined;
-  await nextTick();
-  [
-    ...(document
-      .getElementById('craft-info-' + props.owner)
-      ?.querySelectorAll<HTMLButtonElement>('button') ?? []),
-  ]
-    .find((button) => button.getAttribute('aria-label') === 'How to make ' + ingredientName)
-    ?.focus();
-}
-watch(infoId, () => {
-  ingredient.value = undefined;
+const {
+  root, dock, anchor, focusFallback, current: infoId, open: infoOpen, inspect, enter, leave,
+  close: closeInfo, pin, ingredient, ingredientPending, showIngredient, returnToItem,
+} = useCatalogDetails({
+  panelId: () => 'craft-info-' + props.owner,
+  busy: () => !!saving.value,
 });
-let timer: ReturnType<typeof setTimeout> | undefined,
-  suppressFocus = false,
-  pinned = false;
-function leave() {
-  clearTimeout(timer);
-  if (!pinned && !ingredientPending.value && !saving.value)
-    timer = setTimeout(() => {
-      infoOpen.value = false;
-    }, 400);
-}
-function enter() {
-  clearTimeout(timer);
-}
-function show(r: ICraftingRecipe, event: Event, pin = false) {
-  if (ingredientPending.value || saving.value) return;
-  // A synthetic mouseenter after a touch can land on the newly mounted dialog.
-  if (event.type === 'mouseenter' && window.matchMedia?.('(hover: none)').matches) return;
-  if (suppressFocus && event.type === 'focus') return;
-  if (pinned && !pin && event.type === 'mouseenter' && infoId.value !== r.id) return;
-  clearTimeout(timer);
-  infoId.value = r.id;
-  anchor.value = event.currentTarget as HTMLElement;
-  infoOpen.value = true;
-  if (pin) pinned = true;
-}
+const info = computed(() => recipes.value.find((r) => r.id === infoId.value));
 function choose(r: ICraftingRecipe, event: Event) {
   if (ingredientPending.value || saving.value) return;
   selection.value = r.id;
-  show(r, event, true);
-}
-function closeInfo() {
-  if (ingredientPending.value || saving.value) return;
-  ingredient.value = undefined;
-  clearTimeout(timer);
-  pinned = false;
-  infoOpen.value = false;
-  suppressFocus = true;
-  setTimeout(() => {
-    suppressFocus = false;
-  }, 0);
-}
-function keyFocus(r: ICraftingRecipe, event: FocusEvent) {
-  show(r, event);
+  inspect(r.id, event, true);
 }
 const blocked = computed(
   () => saving.value !== '' || ingredientPending.value || materials.pending || !props.enabled
@@ -181,8 +126,7 @@ async function craft(r: ICraftingRecipe) {
       [...(root.value?.querySelectorAll<HTMLElement>('[data-recipe]') ?? [])]
         .find((tile) => tile.dataset.recipe === id)
         ?.querySelector<HTMLElement>('.recipe-select') ?? anchor.value;
-    pinned = true;
-    clearTimeout(timer);
+    pin();
   }
   saving.value = id;
   message.value = '';
@@ -203,11 +147,6 @@ async function craft(r: ICraftingRecipe) {
 watch([() => props.enabled, ingredientPending, saving], () => {
   if (!props.enabled && !ingredientPending.value && !saving.value) closeInfo();
 });
-const root = ref<HTMLElement>();
-const dock = ref<HTMLElement | null>(null);
-const focusFallback = computed(
-  () => root.value?.querySelector<HTMLElement>('input[type="search"]') ?? null
-);
 async function reveal(id: string) {
   query.value = '';
   category.value = 'all';
@@ -223,24 +162,6 @@ async function reveal(id: string) {
   tile?.querySelector<HTMLElement>('.recipe-select')?.focus();
 }
 defineExpose({ reveal, blocked });
-function outside(event: PointerEvent) {
-  const target = event.target as Node;
-  const panel = document.getElementById('craft-info-' + props.owner);
-  const action = (event.target as Element)?.closest?.('.craft-action');
-  if (action && root.value?.contains(action)) return;
-  if (infoOpen.value && !anchor.value?.contains(target) && !panel?.contains(target)) closeInfo();
-}
-onMounted(() => {
-  dock.value =
-    root.value?.closest<HTMLElement>('.build-menu-container,.building-inspector') ??
-    root.value ??
-    null;
-  window.addEventListener('pointerdown', outside, true);
-});
-onBeforeUnmount(() => {
-  clearTimeout(timer);
-  window.removeEventListener('pointerdown', outside, true);
-});
 </script>
 <template>
   <section ref="root" class="craft-catalog" :data-craft-owner="owner" aria-label="Craft catalog">
@@ -283,11 +204,14 @@ onBeforeUnmount(() => {
       <label><input v-model="budgetOnly" type="checkbox" :disabled="blocked" />In budget</label>
     </div>
     <CatalogGrid
-      ><article
+      ><CatalogTile
         v-for="r in visible"
         :key="r.id"
-        data-catalog-tile
         :data-recipe="r.id"
+        @mouseenter="inspect(r.id, $event)"
+        @mouseleave="leave"
+        @focusin="enter"
+        @focusout="leave"
         :data-testid="'recipe-card-' + r.id"
         :class="{ selected: selection === r.id, unavailable: !check(r.id).ok }"
       >
@@ -297,10 +221,7 @@ onBeforeUnmount(() => {
           :aria-label="r.name + ' details'"
           :aria-expanded="infoOpen && infoId === r.id"
           :aria-controls="infoOpen && infoId === r.id ? 'craft-info-' + owner : undefined"
-          @mouseenter="show(r, $event)"
-          @mouseleave="leave"
-          @focus="keyFocus(r, $event)"
-          @blur="leave"
+          @focus="inspect(r.id, $event)"
           @click="choose(r, $event)"
         >
           <span class="recipe-visual"
@@ -309,21 +230,30 @@ onBeforeUnmount(() => {
             ></span
           ><span class="caption">{{ caption(r) }}</span>
         </button>
-        <button v-if="owner === 'hub'" class="book-action" type="button" :disabled="blocked" :data-testid="'inspect-recipe-' + r.id" :aria-label="'Recipe book: ' + r.name" @click="emit('book', r.id)"><WorldBuildIcon name="supply" /></button>
+        <button
+          v-if="owner === 'hub'"
+          class="book-action"
+          type="button"
+          :disabled="blocked"
+          :data-testid="'inspect-recipe-' + r.id"
+          :aria-label="'Recipe book: ' + r.name"
+          @click="closeInfo(); emit('book', r.id)"
+        >
+          <WorldBuildIcon name="supply" />
+        </button>
         <button
           class="craft-action"
           type="button"
           :data-testid="'craft-button-' + r.id"
           :aria-label="saving === r.id ? 'Saving craft…' : r.name + ' · Craft ×' + count"
           :disabled="blocked || !check(r.id).ok"
-          :title="check(r.id).reason || 'Craft ×' + count"
           @click="craft(r)"
         >
-          <WorldBuildIcon name="build" /><span class="sr-only">{{
+          <WorldBuildIcon name="build" /><span :class="{ 'sr-only': owner === 'hub' }">{{
             saving === r.id ? 'Saving craft…' : 'Craft'
           }}</span>
         </button>
-      </article></CatalogGrid
+      </CatalogTile></CatalogGrid
     >
     <p v-if="!visible.length">No recipes match. Clear search or filters to see more.</p>
     <p v-if="message || saving" role="status" aria-live="polite" data-testid="craft-feedback-toast">
@@ -347,7 +277,7 @@ onBeforeUnmount(() => {
         :amount="ingredient.amount"
         :return-label="info?.name ?? 'Recipe'"
         :enabled="enabled"
-        @back="returnToRecipe"
+        @back="returnToItem"
         @pending="ingredientPending = $event"
       />
       <template v-else-if="info"
@@ -359,7 +289,11 @@ onBeforeUnmount(() => {
             type="button"
             :aria-label="'How to make ' + name"
             @click="
-              showIngredient(String(name), Math.max(1, q * count - materials.count(String(name))))
+              showIngredient(
+                ingredientId(String(name)),
+                String(name),
+                Math.max(1, q * count - materials.count(String(name)))
+              )
             "
           >
             <span
@@ -461,16 +395,16 @@ button {
   width: 18px;
   height: 18px;
 }
-article {
+.catalog-tile {
   border: 1px solid #35596b;
   border-radius: 7px;
   background: #102835;
 }
-.craft-catalog article.unavailable {
+.craft-catalog .catalog-tile.unavailable {
   border-color: #53606a;
   background: #1b2932;
 }
-.craft-catalog article.unavailable .recipe-select {
+.craft-catalog .catalog-tile.unavailable .recipe-select {
   filter: saturate(0);
   opacity: 0.65;
 }
@@ -483,10 +417,10 @@ article {
 }
 .recipe-select {
   display: grid;
-  grid-template-rows: 72px auto;
-  gap: 3px;
+  grid-template-rows: 72px 44px;
+  align-items: center;
   width: 100%;
-  padding: 4px;
+  padding: 0 3px;
   border: 0;
   background: transparent;
   text-align: center;
@@ -511,65 +445,15 @@ article {
   padding: 1px 3px;
   border-radius: 4px;
 }
-.caption {
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
-  font-size: 11px;
-  line-height: 1.3;
-  min-height: 29px;
-  overflow-wrap: anywhere;
-}
-.book-action {
-  position: absolute; left: 0; top: 32px; width: 44px; height: 44px;
-  display: grid; place-items: center; opacity: 0; visibility: hidden; pointer-events: none;
-}
-article:hover .book-action, article:focus-within .book-action, article.selected .book-action {
-  opacity: 1; visibility: visible; pointer-events: auto;
-}
-.book-action :deep(svg) { width: 16px; height: 16px; }
-.craft-action {
-  position: absolute;
-  right: 0;
-  top: 32px;
-  width: 44px;
-  height: 44px;
-  min-width: 44px;
-  min-height: 44px;
-  display: grid;
-  place-items: center;
-  opacity: 0;
-  visibility: hidden;
-  pointer-events: none;
-  background: #225364ee;
-}
-.craft-catalog .craft-action :deep(svg) {
-  width: 16px;
-  height: 16px;
-}
-article:hover .craft-action,
-article:focus-within .craft-action,
-article.selected .book-action {
-  position: absolute; left: 0; top: 32px; width: 44px; height: 44px;
-  display: grid; place-items: center; opacity: 0; visibility: hidden; pointer-events: none;
-}
-article:hover .book-action, article:focus-within .book-action, article.selected .book-action {
-  opacity: 1; visibility: visible; pointer-events: auto;
-}
-.book-action :deep(svg) { width: 16px; height: 16px; }
-.craft-action {
-  visibility: visible;
-  opacity: 1;
-  pointer-events: auto;
+.craft-catalog .craft-action {
+  --build-icon-color: currentColor;
+  background: #75deee;
+  color: #08212e;
 }
 .craft-action:disabled {
   cursor: default;
-}
-article:hover .craft-action:disabled,
-article:focus-within .craft-action:disabled,
-article.selected .craft-action:disabled {
-  opacity: 0.45;
+  background: #284051;
+  color: #afc3cd;
 }
 button:focus-visible {
   outline: 2px solid #9ff1e5;
