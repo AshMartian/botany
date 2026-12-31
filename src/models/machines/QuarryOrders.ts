@@ -21,6 +21,7 @@ import { lowReserve } from './SupplyRunway';
 export const SCAN_SECONDS = 8;
 const RETRY_SECONDS = 20;
 const MOBILE_QUARRY_HOLD = 'Return Terr-C home before replacing this quarry';
+const MINE_QUARRY_HOLD = 'Stop the mine and remove its lift before replacing this quarry';
 export const MAX_REPLACEMENTS = 5;
 export const DEPOT_RANGE = 80;
 export interface QuarryOrder {
@@ -267,8 +268,15 @@ export function commissionQuarries(state: ProductionState, sites: readonly Site[
   const retire: string[] = [];
   if (!state.quarries?.orders.length) return retire;
   for (const order of state.quarries.orders) {
-    if (state.units[order.sourceId]?.terrC) { order.hold = MOBILE_QUARRY_HOLD; continue; }
-    if (order.hold === MOBILE_QUARRY_HOLD) delete order.hold;
+    if (state.units[order.sourceId]?.mine?.enabled || state.units[order.sourceId]?.mine?.lift) {
+      order.hold = MINE_QUARRY_HOLD;
+      continue;
+    }
+    if (state.units[order.sourceId]?.terrC) {
+      order.hold = MOBILE_QUARRY_HOLD;
+      continue;
+    }
+    if (order.hold === MOBILE_QUARRY_HOLD || order.hold === MINE_QUARRY_HOLD) delete order.hold;
     const next = sites.find((s) => s.replacesQuarryId === order.sourceId);
     const candidate = order.candidate;
     if (
@@ -316,8 +324,15 @@ export function advanceQuarryOrders(
   }
   let scanned = false;
   for (const order of book.orders) {
-    if (state.units[order.sourceId]?.terrC) { order.hold = MOBILE_QUARRY_HOLD; continue; }
-    if (order.hold === MOBILE_QUARRY_HOLD) delete order.hold;
+    if (state.units[order.sourceId]?.mine?.enabled || state.units[order.sourceId]?.mine?.lift) {
+      order.hold = MINE_QUARRY_HOLD;
+      continue;
+    }
+    if (state.units[order.sourceId]?.terrC) {
+      order.hold = MOBILE_QUARRY_HOLD;
+      continue;
+    }
+    if (order.hold === MOBILE_QUARRY_HOLD || order.hold === MINE_QUARRY_HOLD) delete order.hold;
     const site = ctx.sites.find((s) => s.id === order.sourceId);
     // Another tab may have committed the rig before this scene loaded it.
     if (!site) {

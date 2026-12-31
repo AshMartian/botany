@@ -4,6 +4,7 @@ import { useBuildingStore } from '@/stores/buildingStore';
 import { useProductionStore } from '@/stores/productionStore';
 import { useMachineStore } from '@/stores/machineStore';
 import { useTerrCControlStore } from '@/stores/terrCControlStore';
+import { useMineStore } from '@/stores/mineStore';
 import { oreApproachIssue } from '@/models/machines/OreDrill';
 import { terrCWorkSite } from '@/models/machines/TerrCLocal';
 import { bufferCapacity, stockSize } from '@/models/machines/Production';
@@ -25,6 +26,8 @@ const feedback = computed(() => {
   const unit = production.data.units[props.id],
     home = buildings.placedBuildings.find((s) => s.id === props.id);
   if (!production.ready || !home) return { text: 'Loading Terr-C…' };
+  const mines = useMineStore();
+  if (mines.siteId === props.id && mines.error) return { text: mines.message, dismiss: true };
   if (!machines.isMachineEnabled(props.id))
     return { text: 'Terr-C is paused. Resume it below to work.' };
   if (!machines.isMachinePowered(props.id, 'excavator_01'))
@@ -35,6 +38,12 @@ const feedback = computed(() => {
     };
   if (unit?.condition === 0)
     return { text: 'Terr-C needs repair.', action: 'Service Terr-C', tab: 'manage' as const };
+  if (unit?.mine?.lift?.blocked)
+    return {
+      text: unit.mine.lift.status || 'Check the mine lift',
+      action: 'Inspect lift',
+      tab: 'manage' as const,
+    };
   if (unit && stockSize(unit.stock) >= bufferCapacity('excavator_01'))
     return {
       text: 'Home storage full · unload it to keep digging.',
@@ -61,6 +70,9 @@ const feedback = computed(() => {
 <template>
   <div class="terr-c-status" data-testid="terr-c-status">
     <p role="status">{{ feedback.text }}</p>
+    <button v-if="feedback.dismiss" type="button" @click="useMineStore().error = false">
+      Dismiss message
+    </button>
     <button v-if="feedback.tab" type="button" @click="emit('navigate', feedback.tab)">
       {{ feedback.action }}
     </button>

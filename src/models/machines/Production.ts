@@ -13,6 +13,13 @@ import {
 } from '@/models/machines/MethaneGenerator';
 import { validSoyTray, type SoyTray } from '../biology/Soy';
 import { quarryPlanIssue, type QuarryPlan } from '@/models/terrain/QuarryPlan';
+import {
+  validMineState,
+  mineAtDepth,
+  mineRouteLength,
+  type MineState,
+} from '@/models/terrain/MinePath';
+import { advanceMineLift, advanceMineWork } from './TerrCMine';
 import { recoverSoil, validResidue, type Residue } from './RegolithRecovery';
 import { factoryRewardUnits } from '@/models/PassiveExperience';
 import { planGoals, finishGoalBatch, validateGoal } from './ProductionGoals';
@@ -220,12 +227,22 @@ export interface ProductionNavigation {
   /** Terrain-backed live simulations move the rig to the shaft and home. */
   mobileDrill?: true;
   localRigGround?: (height: number) => GroundEnvironment;
+  minePoint?: (plan: QuarryPlan, distance: number) => import('./Spatial').WorldPoint;
+  rigClear?: (point: import('./Spatial').WorldPoint, height: number) => boolean;
+  mineLiftClear?: (site: ProductionSite, state: ProductionState) => string;
+  extendMineLift?: (
+    site: ProductionSite,
+    state: ProductionState,
+    from: number,
+    to: number
+  ) => { ready: boolean; pending?: boolean; status: string };
   mineOre?: (
     site: ProductionSite,
     state: ProductionState
   ) => { itemId?: OreItemId; status: string; pending?: boolean };
 }
 export interface ProductionUnit extends ServiceVehicle, FreightOrder {
+  mine?: MineState;
   /** Unused powered extractor throughput accumulated for a connected refinery. */
   waterExtractionCredit?: number;
   borer?: BorerState;
@@ -687,7 +704,13 @@ export function advanceProduction(
       unit.status = 'Factory layout needs recovery';
       continue;
     }
-    const efficiency = Math.max(0, Math.min(1, power(site))) * conditionFactor(unit.condition);
+    let efficiency = Math.max(0, Math.min(1, power(site))) * conditionFactor(unit.condition);
+    const manualMine = navigation?.drivingId === site.id || navigation?.control?.id === site.id;
+    if (unit.mine && manualMine) unit.mine.enabled = false;
+    if (unit.mine) efficiency = advanceMineLift(site, state, unit, navigation, efficiency);
+    if (unit.mine) unit.mine.workRate = efficiency;
+    if (unit.mine?.enabled && !unit.terrC && navigation?.drivingId !== site.id)
+      advanceMineWork(site, state, unit, navigation, live, efficiency);
     if (site.blueprintId === 'excavator_01' && unit.terrC) {
       if (!efficiency) {
         unit.status = 'Restore power to Terr-C';
@@ -704,8 +727,22 @@ export function advanceProduction(
         bufferCapacity('excavator_01')
       );
       if (trip.unloaded) storeOutput(unit, trip.unloaded, 1);
+      for (const [item, n] of Object.entries(trip.unloadedItems ?? {})) storeOutput(unit, item, n);
       if (trip.busy) continue;
+      if (unit.mine) {
+        if (!unit.mine.enabled && !manualMine) {
+          unit.status = mineAtDepth(unit.quarryPlan, unit.mine)
+            ? 'Planned depth reached · extend the mine to continue'
+            : 'Mine paused';
+          continue;
+        }
+        if (advanceMineWork(site, state, unit, navigation, live, efficiency)) continue;
+      }
       site = terrCWorkSite(site, unit, navigation?.engineOrigin ?? origin);
+    }
+    if (unit.mine && !unit.mine.enabled && !unit.terrC) {
+      unit.status = unit.mine.lift?.parcels.length ? 'Lift delivering to home' : 'Mine paused';
+      continue;
     }
 
     // The powered launch dock lends its motor to TBM-1. Never run a
@@ -1492,6 +1529,32 @@ export function restoreProduction(value: unknown): ProductionState {
       throw Error('Invalid excavation resource address.');
     if (unit.quarryPlan !== undefined && quarryPlanIssue(unit.quarryPlan))
       throw new Error('Invalid quarry boundary.');
+    if (
+      unit.mine !== undefined &&
+      (!unit.quarryPlan?.mine ||
+        !validMineState(unit.mine) ||
+        unit.mine.lift?.parcels.some((p) => !productionItemIds().includes(p.item)))
+    )
+      throw new Error('Invalid autonomous mine state.');
+    if (unit.terrC?.route && !unit.mine) throw new Error('Mine route requires its saved plan.');
+    if (
+      unit.mine &&
+      unit.quarryPlan?.mine &&
+      (unit.mine.frontier > mineRouteLength(unit.quarryPlan) + 0.1 ||
+        unit.borer ||
+        unit.oreDepositId ||
+        (unit.terrC?.route && Math.abs(unit.terrC.route.work - unit.mine.frontier) > 0.001) ||
+        (unit.mine.lift &&
+          (unit.quarryPlan.mine.pattern !== 'spiral' ||
+            unit.mine.lift.built + unit.mine.lift.sections >
+              Math.ceil((unit.quarryPlan.mine.depth + (unit.mine.lift.headRise ?? 0)) / 4))))
+    )
+      throw new Error('Mine route or lift budget does not match its saved plan.');
+    if (
+      unit.terrC?.hopper &&
+      Object.keys(unit.terrC.hopper).some((id) => !productionItemIds().includes(id))
+    )
+      throw new Error('Invalid Terr-C hopper.');
     if (unit.excavationScoop !== undefined && !validBackhoeScoop(unit.excavationScoop))
       throw new Error('Invalid excavation scoop receipt.');
     if (

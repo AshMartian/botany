@@ -8,6 +8,13 @@ import { localPosition, worldPosition, type WorldPoint } from './Spatial';
 import { groundDistance, segmentClear, type GroundEnvironment } from './GroundNavigation';
 import { Quaternion } from '@babylonjs/core/Maths/math.vector';
 import { BuildRegistry } from '../building/BuildRegistry';
+import {
+  MINE_HOPPER,
+  mineLanding,
+  minePathPoint,
+  mineFeederLength,
+  MINE_SECTION,
+} from '../terrain/MinePath';
 export const TERR_C_RADIUS = 64;
 export interface TerrCLocal {
   position: WorldPoint;
@@ -20,6 +27,9 @@ export interface TerrCLocal {
   pitch?: number;
   roll?: number;
   cargo?: string;
+  hopper?: Record<string, number>;
+  /** Parametric mine route. Manual routes retain their original breadcrumb format. */
+  route?: { position: number; work: number; unload: number };
   parkHome?: true;
 }
 export function validTerrCLocal(local: TerrCLocal) {
@@ -40,7 +50,16 @@ export function validTerrCLocal(local: TerrCLocal) {
     (local.pitch === undefined || Number.isFinite(local.pitch)) &&
     (local.roll === undefined || Number.isFinite(local.roll)) &&
     (local.parkHome === undefined || local.parkHome === true) &&
-    (local.cargo === undefined || (typeof local.cargo === 'string' && local.phase === 'return'))
+    (local.cargo === undefined || (typeof local.cargo === 'string' && local.phase === 'return')) &&
+    (!local.hopper ||
+      (Object.values(local.hopper).every((n) => Number.isSafeInteger(n) && n > 0) &&
+        Object.values(local.hopper).reduce((a, b) => a + b, 0) <= MINE_HOPPER)) &&
+    (!local.route ||
+      ([local.route.position, local.route.work, local.route.unload].every(
+        (n) => Number.isFinite(n) && n >= 0 && n <= 1300
+      ) &&
+        local.route.position <= local.route.work + 1e-6 &&
+        local.route.unload <= local.route.work))
   );
 }
 /** Working pose is separate from the home used by wires, storage and freight. */
@@ -99,9 +118,10 @@ export function advanceTerrCLocal(
   live: ReadonlyMap<string, ProductionSite>,
   power: number,
   homeCapacity = Infinity
-): { busy: boolean; unloaded?: string } {
+): { busy: boolean; unloaded?: string; unloadedItems?: Record<string, number> } {
   const local = unit.terrC;
   if (!local || local.phase === 'working') return { busy: false };
+  if (local.route) return advanceMineTrip(home, state, unit, nav, live, power, homeCapacity);
   if (!nav?.mobileDrill) {
     unit.status = 'Load the local terrain to bring Terr-C home';
     return { busy: true };
@@ -125,7 +145,10 @@ export function advanceTerrCLocal(
       y: local.position.y + (target.y - local.position.y) * ratio,
     };
     const floor = ground.sample(next);
+    const bearing = ground.sample(local.position);
     if (
+      bearing === null ||
+      Math.abs(bearing - local.position.y) > 0.2 ||
       floor === null ||
       Math.abs(floor - next.y) > 0.2 ||
       !segmentClear(local.position, next, ground)
@@ -174,6 +197,14 @@ export function advanceTerrCLocal(
 }
 export function holdTerrCOutput(unit: ProductionUnit, item: string) {
   if (!unit.terrC) return false;
+  if (unit.mine && unit.terrC.route) {
+    const hopper = (unit.terrC.hopper ??= {});
+    if (Object.values(hopper).reduce((a, b) => a + b, 0) >= MINE_HOPPER)
+      throw Error('Unload Terr-C before collecting another load.');
+    hopper[item] = (hopper[item] ?? 0) + 1;
+    if (Object.values(hopper).reduce((a, b) => a + b, 0) >= MINE_HOPPER) beginMineReturn(unit);
+    return true;
+  }
   if (unit.terrC.cargo) throw Error('Unload Terr-C before collecting another load.');
   unit.terrC.cargo = item;
   unit.terrC.phase = 'return';
@@ -184,6 +215,8 @@ export function holdTerrCOutput(unit: ProductionUnit, item: string) {
 export function returnTerrCHome(unit: ProductionUnit) {
   const local = unit.terrC;
   if (!local) return;
+  if (unit.mine) unit.mine.enabled = false;
+  if (local.route) local.route.unload = 0;
   local.cursor =
     local.phase === 'working'
       ? local.trail.length - 2
@@ -193,4 +226,122 @@ export function returnTerrCHome(unit: ProductionUnit) {
   local.phase = 'return';
   local.parkHome = true;
   unit.status = 'Returning to home dock';
+}
+
+export function hopperSize(unit: ProductionUnit) {
+  return Object.values(unit.terrC?.hopper ?? {}).reduce((a, b) => a + b, 0);
+}
+export function beginMineReturn(unit: ProductionUnit) {
+  const local = unit.terrC;
+  if (!local?.route) return;
+  local.phase = 'return';
+  local.route.unload = 0;
+  // A commissioned landing avoids hauling all the way up the ramp.
+  const landing = unit.mine?.lift && unit.quarryPlan ? mineLandingDistance(unit) : 0;
+  if (landing) local.route.unload = landing;
+  unit.status = landing ? 'Taking hopper to the lift' : 'Returning home with hopper';
+}
+function mineLandingDistance(unit: ProductionUnit) {
+  const plan = unit.quarryPlan!,
+    lift = unit.mine!.lift!;
+  const s = mineLanding(plan, unit.mine!.frontier);
+  const depth = plan.surfaceY - minePathPoint(plan, s).y;
+  return s && lift.built * MINE_SECTION >= depth + (lift.headRise ?? 0) ? s : 0;
+}
+function advanceMineTrip(
+  home: ProductionSite,
+  state: ProductionState,
+  unit: ProductionUnit,
+  nav: ProductionNavigation | undefined,
+  live: ReadonlyMap<string, ProductionSite>,
+  power: number,
+  capacity: number
+) {
+  const local = unit.terrC!,
+    route = local.route!,
+    plan = unit.quarryPlan!;
+  if (!nav?.minePoint || !nav.mobileDrill) {
+    unit.status = 'Load the mine route to continue';
+    return { busy: true };
+  }
+  const target = local.phase === 'return' ? route.unload : route.work;
+  let budget = 1.5 * power;
+  while (Math.abs(target - route.position) > 1e-6 && budget > 1e-6) {
+    const ds =
+      Math.sign(target - route.position) * Math.min(0.4, budget, Math.abs(target - route.position));
+    const next = nav.minePoint(plan, route.position + ds),
+      ground = terrCGround(
+        home,
+        state,
+        nav.localRigGround ? { ...nav, ground: nav.localRigGround(local.position.y) } : nav,
+        live
+      );
+    const floor = ground.sample(next);
+    const bearing = ground.sample(local.position);
+    if (
+      bearing === null ||
+      Math.abs(bearing - local.position.y) > 0.2 ||
+      floor === null ||
+      Math.abs(floor - next.y) > 0.2 ||
+      !segmentClear(local.position, next, ground) ||
+      (nav.rigClear && !nav.rigClear(next, 7.2))
+    ) {
+      unit.status = 'Mine route blocked · clear the marked ramp';
+      return { busy: true };
+    }
+    const old = local.position;
+    local.position = { ...next, y: floor };
+    route.position += ds;
+    budget -= Math.abs(ds);
+    local.yaw = Math.atan2(next.x - old.x, next.z - old.z);
+    local.pitch = -Math.atan2(next.y - old.y, Math.hypot(next.x - old.x, next.z - old.z));
+  }
+  if (Math.abs(target - route.position) > 1e-6) {
+    unit.status = local.phase === 'return' ? 'Hauling hopper' : 'Returning to work';
+    return { busy: true };
+  }
+  if (local.phase === 'outbound') {
+    local.phase = 'working';
+    unit.status = 'At mine workface';
+    return { busy: true };
+  }
+  const items = (local.hopper ??= {});
+  if (route.unload > 0 && unit.mine?.lift) {
+    const lift = unit.mine.lift,
+      size = lift.parcels.reduce((n, p) => n + p.amount, 0),
+      amount = hopperSize(unit);
+    if (size + amount > 16) {
+      unit.status = 'Lift full · clear home output';
+      return { busy: true };
+    }
+    const depth = plan.surfaceY - minePathPoint(plan, route.unload).y;
+    const travel = depth + (lift.headRise ?? 0) + mineFeederLength(plan, lift);
+    for (const [item, n] of Object.entries(items))
+      lift.parcels.push({ item, amount: n, remaining: travel });
+    local.hopper = {};
+    local.phase = 'outbound';
+    unit.status = 'Hopper unloaded into lift';
+    return { busy: true };
+  }
+  let free = Math.max(0, capacity - Object.values(unit.stock).reduce((a, b) => a + b, 0));
+  const unloadedItems: Record<string, number> = {};
+  for (const [item, n] of Object.entries(items)) {
+    const amount = Math.min(n, free);
+    if (amount) {
+      unloadedItems[item] = amount;
+      items[item] -= amount;
+      free -= amount;
+      if (!items[item]) delete items[item];
+    }
+  }
+  if (hopperSize(unit)) unit.status = 'Home storage full · unload it to receive the hopper';
+  else if (local.parkHome) {
+    delete unit.terrC;
+    unit.progress = 0;
+    unit.status = 'Parked at home';
+  } else {
+    local.phase = 'outbound';
+    unit.status = 'Hopper unloaded · returning to work';
+  }
+  return { busy: true, unloadedItems };
 }

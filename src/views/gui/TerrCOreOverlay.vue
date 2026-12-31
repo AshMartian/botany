@@ -12,6 +12,12 @@ import { drillOrigin } from '@/models/machines/OreTargets';
 import { drillPose, oreApproachIssue } from '@/models/machines/OreDrill';
 import { terrCWorkSite } from '@/models/machines/TerrCLocal';
 import { sceneGroundNavigation } from '@/services/RoverService';
+import { mineManualTrail } from '@/services/MineNavigation';
+import { mineLiftSurvey } from '@/services/MineNavigation';
+import { mineFeederPath } from '@/models/terrain/MinePath';
+import { quarryAtWorkface } from '@/services/QuarryView';
+import { engineToOre, orePointToEngine } from '@/models/terrain/OreCoordinates';
+import { useMineStore } from '@/stores/mineStore';
 const props = defineProps<{ siteId?: string }>();
 const machines = useMachineStore(),
   buildings = useBuildingStore(),
@@ -33,7 +39,8 @@ function line(name: string, points: Vector3[], color: string) {
 }
 function refresh() {
   clear();
-  const id = props.siteId || controls.activeId || (machines.isOpen ? machines.activeBuildingId : '');
+  const id =
+    props.siteId || controls.activeId || (machines.isOpen ? machines.activeBuildingId : '');
   const home = buildings.placedBuildings.find(
     (s) => s.id === id && s.blueprintId === 'excavator_01'
   );
@@ -41,6 +48,24 @@ function refresh() {
   const unit = production.data.units[home.id],
     nav = sceneGroundNavigation(window.scene, true),
     site = terrCWorkSite(home, unit, nav.engineOrigin);
+  if (useMineStore().previewId === home.id && unit?.quarryPlan && !unit.mine?.lift) {
+    const survey = mineLiftSurvey(unit.quarryPlan);
+    if (!survey.issue) {
+      const active = quarryAtWorkface(unit.quarryPlan, engineToOre({ x: 0, y: 0, z: 0 }));
+      const path = mineFeederPath(active, { ...survey, built: 0, assembly: 0, parcels: [] }).map(
+        (p) => {
+          const q = orePointToEngine(p);
+          return new Vector3(q.x, q.y + 0.12, q.z);
+        }
+      );
+      for (const offset of [-0.38, 0.38])
+        line(
+          'Planned mine feeder',
+          path.map((p) => p.add(new Vector3(offset, 0, 0))),
+          '#80e8f2'
+        );
+    }
+  }
   const origin = drillOrigin(site);
   const surface = (x: number, z: number) => window.terrainManager?.sampleHeightAtEngine(x, z)?.y;
   for (const row of knownOreRows(production.data.ore, origin, oreToEngine)
@@ -65,7 +90,11 @@ function refresh() {
       );
   }
   if (unit?.terrC) {
-    const route = unit.terrC.trail.map((p) => {
+    const waypoints =
+      unit.terrC.route && unit.quarryPlan
+        ? mineManualTrail(unit.quarryPlan, unit.terrC.route.work)
+        : unit.terrC.trail;
+    const route = waypoints.map((p) => {
       const e = WorldManager.toEngine(new Vector3(p.x, p.y, p.z));
       return new Vector3(e.x, e.y + 0.16, e.z);
     });

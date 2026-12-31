@@ -49,6 +49,8 @@ Fresh scenarios must use the atlas UI to travel. Its transfer is currently a pro
 
 Fixture setup bypasses costs, placement validation and progression locks. It does **not** verify that a player can construct that layout. Test construction through `qa.place` or the normal build UI separately, including rejected placement, costs and correction. No hidden grants, direct store writes, teleport, clock replacement or injected simulation ticks are allowed after setup. The runner blocks developer debug mutations and permits trusted atlas UI travel during play. That guard is diagnostic, not a security sandbox: review the scenario source and trace for direct imports or other mutations before accepting a fresh-save claim.
 
+A fixture may declare `terrain: 'flat'` for repeatable clearance checks. The runner replaces incoming RAW terrain with a constant height before loading the scene and records that assistance. Omit it for natural planetary terrain. Fresh scenarios reject this option; a flat fixture cannot establish natural-site suitability.
+
 ## Write a scenario
 
 Copy `scripts/qa/scenarios/colony-layout.mjs` to a task-specific `.mjs`, and run:

@@ -9,6 +9,16 @@ import {
 import { frameHeadingDelta, PLANET_WIDTH, type TerrainChart } from './PlanetTopology';
 import type { VolumePoint, VolumeBrush } from './VolumeTypes';
 import { BACKHOE_RADIUS, BACKHOE_REACH, type BackhoeStroke } from './BackhoeWorkPlan';
+import {
+  minePathPoint,
+  minePathDistance,
+  minePathProjection,
+  mineRouteLength,
+  minePillar,
+  MINE_WIDTH,
+  validMineSettings,
+  type MineSettings,
+} from './MinePath';
 
 export const QUARRY_WORK_CLEARANCE = 7.2;
 export const QUARRY_GRID = 0.85;
@@ -26,6 +36,7 @@ export interface QuarryPlan {
   surfaceY: number;
   yaw: number;
   stageDepth: number;
+  mine?: MineSettings;
 }
 export interface QuarryStroke extends BackhoeStroke {
   floorY: number;
@@ -58,6 +69,16 @@ export function quarryPlanIssue(plan: QuarryPlan): string {
     return 'Choose a valid quarry plan.';
   const issue = outlineIssue(plan.opening, QUARRY_MAX_SPAN);
   if (issue) return issue;
+  if (plan.mine) {
+    if (!validMineSettings(plan.mine))
+      return 'Choose a mine pattern and depth between 12 and 120 m.';
+    const length = mineRouteLength(plan);
+    for (let s = 0; s <= length + 0.1; s += Math.min(2, length)) {
+      const p = minePathPoint(plan, s);
+      if (Math.hypot(p.x - plan.base.x, p.z - plan.base.z) + MINE_WIDTH / 2 > 64)
+        return 'Mine exceeds the 64 m work radius · reduce depth or choose a spiral.';
+    }
+  }
   if (plan.opening.some((p) => Math.hypot(p.x - plan.base.x, p.z - plan.base.z) > 64))
     return 'Keep the opening within 64 m of the base.';
   const center = quarryCenter(plan.opening),
@@ -128,6 +149,23 @@ function along(plan: QuarryPlan, p: Point2) {
 /** The surface lip is fixed. Once below ground, the forward work envelope widens
  * below a retained cover; the original base and approach are never a back-dig target. */
 export function quarryFloor(plan: QuarryPlan, source: VolumePoint, p: Point2): number | undefined {
+  if (plan.mine) {
+    const near = minePathDistance(plan, source),
+      q = minePathProjection(plan, p, near);
+    if (minePillar(plan, p, near)) return;
+    const width = plan.mine.pattern === 'spiral' ? MINE_WIDTH / 2 : 7.7;
+    if (
+      q.distance < Math.max(minePathDistance(plan, source) + 2.7, 0) ||
+      q.distance > mineRouteLength(plan) ||
+      q.lateral > width - BACKHOE_RADIUS
+    )
+      return;
+    const floor = minePathPoint(plan, q.distance).y;
+    const edge = polygonDistance(plan.opening, p.x, p.z);
+    // A ramp must enter through the opening before it can pass under retained cover.
+    if (edge > -BACKHOE_RADIUS && plan.surfaceY - floor < QUARRY_WORK_CLEARANCE + 1.25) return;
+    return floor;
+  }
   const distance = polygonDistance(plan.opening, p.x, p.z),
     forward = along(plan, p);
   const entrance = Math.min(...plan.opening.map((p) => along(plan, p)));
@@ -151,6 +189,23 @@ export function quarryCeiling(plan: QuarryPlan, p: Point2, native: number) {
 }
 /** Fixed metric lattice, independent of engine origin and the relocated chassis. */
 export function quarryCells(plan: QuarryPlan, source: VolumePoint): Point2[] {
+  if (plan.mine) {
+    const s = minePathDistance(plan, source),
+      a = minePathPoint(plan, s),
+      b = minePathPoint(plan, s + 0.1);
+    const length = Math.hypot(b.x - a.x, b.z - a.z) || 1;
+    const d = { x: (b.x - a.x) / length, z: (b.z - a.z) / length },
+      right = { x: d.z, z: -d.x };
+    const width = plan.mine.pattern === 'spiral' ? MINE_WIDTH / 2 : 7.7;
+    const cells: Point2[] = [];
+    for (let j = 3; j <= 9; j++)
+      for (let i = -Math.floor(width / QUARRY_GRID); i <= Math.floor(width / QUARRY_GRID); i++)
+        cells.push({
+          x: source.x + d.x * j * QUARRY_GRID + right.x * i * QUARRY_GRID,
+          z: source.z + d.z * j * QUARRY_GRID + right.z * i * QUARRY_GRID,
+        });
+    return cells;
+  }
   const d = quarryDirection(plan),
     right = { x: d.z, z: -d.x };
   const x = (source.x - plan.base.x) * right.x + (source.z - plan.base.z) * right.z,
@@ -196,7 +251,10 @@ export function quarryStroke(
   const previous = step?.previous ?? start - layer * QUARRY_LAYER;
   if (previous <= target + 1e-6) return;
   const floorY = Math.max(target, step?.floor ?? start - (layer + 1) * QUARRY_LAYER);
-  const ceiling = quarryCeiling(plan, p, native);
+  const ceiling = Math.min(
+    quarryCeiling(plan, p, native),
+    plan.mine ? target + QUARRY_WORK_CLEARANCE + 0.2 : Infinity
+  );
   if (
     polygonDistance(plan.opening, p.x, p.z) > -BACKHOE_RADIUS &&
     ceiling - target < QUARRY_WORK_CLEARANCE
@@ -270,7 +328,8 @@ export function quarryWorkStrokes(
     let previous = Math.min(
       native,
       source.y + QUARRY_WORK_CLEARANCE,
-      quarryCeiling(plan, p, native)
+      quarryCeiling(plan, p, native),
+      plan.mine ? target + QUARRY_WORK_CLEARANCE + 0.2 : Infinity
     );
     for (let layer = 0; layer < 40 && previous > target + 1e-6; layer++) {
       let floor = Math.max(target, previous - QUARRY_LAYER);
