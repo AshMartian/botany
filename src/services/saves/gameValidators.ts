@@ -1,3 +1,5 @@
+import { validBindings, validQuestId } from '@/models/ControlBindings';
+import { equipment, readFrame } from '@/models/common/character/Workshop';
 import { validateColony, restoreLegacyColony } from '@/models/ColonyState';
 import { isQualityMode } from '@/models/performance/QualityProfiles';
 import { restorePlaytest } from '@/models/machines/OnboardingMetrics';
@@ -78,8 +80,16 @@ export const gameValidators: Validators = {
   navigation(v: any) {
     return check(
       record(v) &&
-        (!v.waypoint || (Number.isFinite(v.waypoint.x) && Number.isFinite(v.waypoint.z))) &&
-        (v.planningWaterLevel === undefined || Number.isFinite(v.planningWaterLevel)),
+        (v.waypoint == null || (Number.isFinite(v.waypoint.x) && Number.isFinite(v.waypoint.z))) &&
+        (v.waypointLabel === undefined ||
+          (typeof v.waypointLabel === 'string' &&
+            !!v.waypointLabel.trim() &&
+            v.waypointLabel.length <= 100)) &&
+        (v.waypointQuestId == null || validQuestId(v.waypointQuestId)) &&
+        (v.planningWaterLevel === undefined ||
+          (Number.isFinite(v.planningWaterLevel) &&
+            v.planningWaterLevel >= 0 &&
+            v.planningWaterLevel <= 512)),
       v
     );
   },
@@ -87,33 +97,33 @@ export const gameValidators: Validators = {
     return check(
       record(v) &&
         (v.version === undefined || v.version === 1) &&
-        (!v.submittedIds || strings(v.submittedIds)) &&
+        (v.trackedQuestId == null || validQuestId(v.trackedQuestId)) &&
+        (v.submittedIds === undefined ||
+          (Array.isArray(v.submittedIds) && v.submittedIds.every(validQuestId))) &&
         ['questsVisible', 'waypointsVisible', 'entrancesVisible'].every(
           (k) => !(k in v) || typeof v[k] === 'boolean'
         ),
       v
     );
   },
-  bindings(v: any) {
-    return check(
-      record(v) &&
-        ['key', 'pad'].every((device) =>
-          ['F', 'E', 'Power'].every((k) => typeof v[device]?.[k] === 'string')
-        ),
-      v
-    );
-  },
+  bindings: (v) => check(validBindings(v), v),
   recipe(v: any) {
     return check(
       typeof v?.recipe === 'string' && (v.live === undefined || typeof v.live === 'string'),
       v
     );
   },
-  favorites: (v) =>
-    check(
-      Array.isArray(v) && v.every((item) => typeof item?.name === 'string' && record(item.frame)),
+  favorites(v) {
+    const allowed = equipment(Infinity, true, true, true);
+    return check(
+      Array.isArray(v) &&
+        v.every(
+          (item) =>
+            typeof item?.name === 'string' && !!item.name.trim() && !!readFrame(item.frame, allowed)
+        ),
       v
-    ),
+    );
+  },
   settings: (v) =>
     check(
       Array.isArray(v) &&

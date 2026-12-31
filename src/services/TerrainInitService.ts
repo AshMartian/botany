@@ -5,8 +5,10 @@ import { Vector3 } from '@babylonjs/core';
 import { useInventoryStore } from '@/stores/inventoryStore';
 
 export default class TerrainInitService {
-  static async init(spawnPosition: Vector3) {
-    await useInventoryStore().loadPolarDeposits();
+  static async init(spawnPosition: Vector3, current = () => true) {
+    const loaded = await useInventoryStore().loadPolarDeposits();
+    if (!current()) return;
+    if (!loaded) throw Error('Could not load polar deposits.');
     window.terrainManager = new TerrainManager(
       window.scene,
       128,

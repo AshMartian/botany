@@ -76,5 +76,8 @@ export function publishColony(live: ColonyData, saved: ColonyData) {
   publishRecord(COLONY_KEY, saved);
 }
 
-export type ColonyEdit = (data: ColonyData) => boolean | void;
-export type OwnedColonyEdit = (edit: ColonyEdit) => Promise<boolean>;
+export type ColonyEdit = (
+  data: ColonyData,
+  production?: import('@/models/machines/Production').ProductionState
+) => boolean | void;
+export type OwnedColonyEdit = (edit: ColonyEdit, includeProduction?: boolean) => Promise<boolean>;

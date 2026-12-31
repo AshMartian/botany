@@ -3,35 +3,23 @@ import { defineStore } from 'pinia';
 
 // These are the logical interaction IDs used by CrosshairService and touch.
 // Physical shortcuts only override them when the player has a machine target.
-export const commands = ['F', 'E', 'Power'] as const;
-export type Command = (typeof commands)[number];
-export const titles = { F: 'Open console', E: 'Quick action', Power: 'Toggle standby' };
-export const keys = ['F', 'E', 'H', 'J', 'K', 'L', 'O', 'Q', 'U', 'Y', 'Z'];
-export const padButtons = ['A', 'B', 'X', 'Y', 'LB', 'RB', 'LT', 'RT'];
-const choices = { key: keys, pad: padButtons };
-type Device = keyof typeof choices;
-type Bindings = Record<Device, Record<Command, string>>;
+import {
+  commands,
+  padButtons,
+  choices,
+  type Command,
+  type Device,
+  type Bindings,
+} from '@/models/ControlBindings';
+export { commands, padButtons, keys, titles, type Command } from '@/models/ControlBindings';
 const defaults = (): Bindings => ({
   key: { F: 'F', E: 'E', Power: 'Q' },
   pad: { F: 'A', E: 'X', Power: '' },
 });
 const storageKey = 'terraform.machine-controls.v1';
 function load(): Bindings {
-  try {
-    const saved = savedRecord(storageKey);
-    for (const d of ['key', 'pad'] as const) {
-      const used = new Set<string>();
-      for (const id of commands) {
-        const value = saved?.[d]?.[id];
-        if (value === '') continue;
-        if (!choices[d].includes(value) || used.has(value)) return defaults();
-        used.add(value);
-      }
-    }
-    return { key: { ...saved.key }, pad: { ...saved.pad } };
-  } catch {
-    return defaults();
-  }
+  const saved = savedRecord<Bindings>(storageKey);
+  return saved ? { key: { ...saved.key }, pad: { ...saved.pad } } : defaults();
 }
 export const useMachineControlsStore = defineStore('machine-controls', {
   state: () => ({ bindings: load(), connected: false, saved: true, saving: 0 }),

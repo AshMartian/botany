@@ -329,6 +329,7 @@
           v-model="recipeId"
           label="Automatic recipe"
           @change="selectRecipe"
+          :busy="pendingRecipe"
           :options="
             recipes.map((r) => ({
               value: r.id,
@@ -342,6 +343,7 @@
             }))
           "
         />
+        <small v-if="recipeError" role="alert">{{ recipeError }}</small>
         <RepeatOrder v-model="repeat" />
         <QuantityControl
           v-if="!repeat"
@@ -401,7 +403,7 @@
   </section>
 </template>
 <script setup lang="ts">
-import { initialRecipe, manualFeed, rememberRecipe } from './replicatorChoice';
+import { initialRecipe, manualFeed, useRecipePreference } from './replicatorChoice';
 import ProductionFlow from './ProductionFlow.vue';
 import RecipeRoutes from './RecipeRoutes.vue';
 import ResourceItemIcon from './ResourceItemIcon.vue';
@@ -680,11 +682,20 @@ function suggestFeed(id: string) {
   resource.value = feed.id;
   quantity.value = feed.quantity;
 }
+const { chooseRecipe, pendingRecipe, recipeError } = useRecipePreference(
+  () => site.value,
+  () => unit.value,
+  (value) => {
+    recipeId.value = value;
+    repeat.value = unit.value?.repeatRecipe === value;
+    suggestFeed(value);
+  }
+);
 function selectRecipe() {
   if (!site.value) return;
   draftEdited.value = true;
   if (replicator.value) repeat.value = unit.value?.repeatRecipe === recipeId.value;
-  rememberRecipe(site.value, unit.value?.recipeId, recipeId.value);
+  void chooseRecipe(recipeId.value);
   suggestFeed(recipeId.value);
 }
 // Follow promotion of a queued recipe without resetting a hand-edited draft on every tick.

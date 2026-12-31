@@ -23,7 +23,7 @@ import {
   type ProductionUnit,
 } from '@/models/machines/Production';
 import { refineryWater } from '@/models/machines/RefineryWater';
-import { CELL, survey } from '@/models/machines/Irrigation';
+import { CELL, survey, surveyIntakeCells } from '@/models/machines/Irrigation';
 import { useSitePlanStore } from '@/stores/sitePlanStore';
 import { quoteLine } from '@/models/building/SitePlan';
 import type { SiteLine } from '@/models/building/SitePlan';
@@ -625,4 +625,103 @@ it('meters three litres for lithium across reload without draining a reserve or 
     lithium: 1,
   });
   expect(useColonyStore().data.stored.tank).toBe(1);
+});
+
+it.each(['tank', 'shared lens'])(
+  'conserves the last litre between a farm and refinery in joint mode from %s',
+  async (source) => {
+    const c = useColonyStore(),
+      p = useProductionStore();
+    const farm = {
+      ...tank,
+      id: 'farm',
+      blueprintId: 'hydroponics_01',
+      position: { x: 4, y: 0, z: 4 },
+    };
+    const pump = {
+      ...tank,
+      id: 'pump',
+      blueprintId: 'water_extractor_01',
+      position: { x: 0, y: 0, z: 0 },
+    };
+    const second = { ...pump, id: 'irrigation' };
+    const grid = { ...tank, id: 'solar', blueprintId: 'solar_array_01' };
+    const network = [farm, grid, sites[1], ...(source === 'tank' ? [tank] : [second, pump])];
+    useBuildingStore().placedBuildings = network;
+    const cells = surveyIntakeCells(pump, {}, c.waterContext());
+    const key = cells[0].key,
+      capacity = cells[0].capacity;
+    expect(
+      await c.edit((d) => {
+        d.stored = { tank: 1 };
+        d.inlets.farm = source === 'tank' ? tank.id : second.id;
+        for (const cell of cells) d.spent[cell.key] = cell.capacity;
+        d.spent[key]--;
+      })
+    ).toBe(true);
+    await seed((unit, feed) => {
+      unit.recipeId = 'refine_silicon';
+      unit.batches = 1;
+      if (source !== 'tank') feed.from = 'pump';
+    });
+    if (source !== 'tank')
+      await p.transact(({ production }) => {
+        unitFor(production, pump.id).waterExtractionCredit = 1;
+        return '';
+      });
+    await p.tick(undefined, 'colony');
+    expect(c.data.clock, p.message).toBe(1);
+    const balance = source === 'tank' ? c.data.stored.tank : capacity - c.data.spent[key];
+    expect(balance).toBeGreaterThan(0);
+    expect(balance).toBeLessThan(1);
+    expect(p.data.units.plant.stock.water ?? 0).toBe(0);
+    await hydrateRecords();
+    await load();
+    useBuildingStore().placedBuildings = network;
+    await useProductionStore().tick(undefined, 'colony');
+    const d = useColonyStore().data;
+    expect(d.clock).toBe(2);
+    expect(source === 'tank' ? d.stored.tank : capacity - d.spent[key]).toBeCloseTo(
+      2 * balance - 1
+    );
+    expect(useProductionStore().data.units.plant.stock.water ?? 0).toBe(0);
+  }
+);
+
+it('does not enumerate retired pump or lens histories during a single feed', () => {
+  const c = new ColonyDraft(useColonyStore().data),
+    state = newProduction();
+  const pump = { ...tank, id: 'pump', blueprintId: 'water_extractor_01' };
+  const history = Object.fromEntries(Array.from({ length: 20000 }, (_, i) => ['retired' + i, 1]));
+  const ownKeys = () => {
+    throw Error('History walk');
+  };
+  c.data.spent = new Proxy({ ...history }, { ownKeys });
+  c.data.waterProduced = new Proxy({ ...history }, { ownKeys });
+  state.lines = [{ ...pipe(), from: pump.id }];
+  unitFor(state, pump.id).waterExtractionCredit = 1;
+  const unit = unitFor(state, 'plant');
+  unit.recipeId = 'refine_silicon';
+  unit.batches = 1;
+  refineryWater(state, [pump, sites[1]], c)?.(sites[1], unit);
+  expect(unit.stock.water).toBe(1);
+  expect(c.data.waterProduced.pump).toBe(1);
+  expect(c.data.spent.retired1).toBe(1);
+});
+
+it('continues consecutive simulation seconds with an unfillable pending refill', async () => {
+  const { reconcileBeforeTick } = await import('@/services/IrrigationService');
+  const p = useProductionStore();
+  await p.transact(({ production }) => {
+    production.waterCredits = {
+      pending: { id: 'pending', litres: 2, tankId: 'gone', status: 'pending' },
+    };
+    return '';
+  });
+  for (let i = 0; i < 3; i++) {
+    await reconcileBeforeTick();
+    await p.tick(undefined, 'colony');
+  }
+  expect(useColonyStore().data.clock).toBe(3);
+  expect(p.data.waterCredits?.pending.status).toBe('pending');
 });

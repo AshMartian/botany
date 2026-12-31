@@ -191,13 +191,15 @@ export default class Game {
 
     const appStore = useAppStore();
     appStore.setWorldLoading(true, 'Loading Mars terrain');
-    await TerrainInitService.init(spawnPosition);
+    const current = () => !this.disposed && currentGameInstance === this;
+    await TerrainInitService.init(spawnPosition, current);
     if (this.disposed) return;
 
     appStore.setWorldLoading(true, 'Spawning player');
-    await new Promise<void>((resolve) => PlayerSelf.init(resolve));
+    await new Promise<void>((resolve) => PlayerSelf.init(resolve, current));
     if (this.disposed) return;
-    await PlayerInitService.spawnPlayerAndSetupShadows(this.playerSpawner, spawnPosition);
+    await PlayerInitService.spawnPlayerAndSetupShadows(this.playerSpawner, spawnPosition, current);
+    if (!current()) return;
     await gameSaves().flush();
     if (this.disposed) return;
     await new Promise<void>((resolve) => this.scene?.executeWhenReady(resolve));

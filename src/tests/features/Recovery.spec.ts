@@ -1,4 +1,6 @@
-import { seedSites } from '@/tests/persistence/gameStorage';
+import { useColonyStore } from '@/stores/colonyStore';
+import { hydrateRecords } from '@/services/GameRecords';
+import { seedSites, freshStorage, failRecord } from '@/tests/persistence/gameStorage';
 import 'fake-indexeddb/auto';
 import '@/stores/terrainStore';
 import { beforeEach, expect, it, vi } from 'vitest';
@@ -12,6 +14,7 @@ import { useInventoryStore } from '@/stores/inventoryStore';
 import { useProductionStore } from '@/stores/productionStore';
 import { usePlayerStore } from '@/stores/playerStore';
 import { salvageQuote } from '@/models/machines/Recovery';
+freshStorage();
 const source = {
   id: 'salvage',
   blueprintId: 'hauler_01',
@@ -85,4 +88,30 @@ it('recovers a committed delete after reload and holds a full-inventory cache in
     iron: 2,
     wire: 1,
   });
+});
+
+it('retains the entire reservation and live disabled state when dismantling cleanup aborts', async () => {
+  const c = useColonyStore(),
+    key = 'building:' + source.id;
+  await c.edit((d) => {
+    d.disabled[source.id] = true;
+    d.names[source.id] = 'Original';
+  });
+  const quota = failRecord();
+  expect(await useRecoveryStore().dismantle(source.id)).toBe(false);
+  expect(c.data.disabled[source.id]).toBe(true);
+  expect(useProductionStore().data.recovery?.[key].phase).toBe('reserved');
+  quota.mockRestore();
+  await hydrateRecords();
+  setActivePinia(createPinia());
+  usePlayerStore().setPlayerId('recovery');
+  await useInventoryStore().initializeInventory('recovery');
+  await useBuildingStore().initializeBuildingStore();
+  await useProductionStore().load();
+  expect(useColonyStore().data.disabled[source.id]).toBe(true);
+  expect(useColonyStore().data.names[source.id]).toBe('Original');
+  await useRecoveryStore().reconcile();
+  expect(useProductionStore().data.recovery?.[key].phase).toBe('ready');
+  expect(useColonyStore().data.disabled[source.id]).toBeUndefined();
+  expect(useColonyStore().data.names[source.id]).toBeUndefined();
 });

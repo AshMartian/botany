@@ -1,4 +1,4 @@
-import { seedColony } from '../persistence/gameStorage';
+import { freshStorage, seedColony } from '../persistence/gameStorage';
 import 'fake-indexeddb/auto';
 import '@/stores/terrainStore';
 import { expect, it } from 'vitest';
@@ -105,6 +105,7 @@ function run(state: ProductionState, seconds: number, powered: boolean) {
   }
 }
 
+freshStorage();
 it('requires a paid multi-stage factory build, persists belt cargo, then releases one kit into the pack', async () => {
   localStorage.clear();
   setActivePinia(createPinia());
@@ -156,11 +157,13 @@ it('requires a paid multi-stage factory build, persists belt cargo, then release
   expect(ok, production.message).toBe(true);
   expect(activeJobs()).toEqual(['borer-workshop']);
   colony.data.xp = levelStart(BORER_LEVEL) - 1;
+  await seedColony();
   const remaining = { ...production.data.units.storage.stock };
   expect(await production.buildStarterLine('floor', 'borer')).toBe(false);
   expect(production.message).toMatch(/level 8/);
   expect(production.data.units.storage.stock).toEqual(remaining);
   colony.data.xp++;
+  await seedColony();
   for (const id of borerPartIds)
     expect(buildings.canCraftRecipe(borerParts[id].recipe).reason).toMatch(/powered industrial/);
   expect(await production.buildStarterLine('floor', 'borer'), production.message).toBe(true);
@@ -278,10 +281,12 @@ it('opens individual jobs at levels five through eight, with no bypass by direct
   ] as const) {
     const { recipe, level } = borerParts[id];
     colony.data.xp = levelStart(level) - 1;
+    await seedColony();
     expect(await production.orderBay('floor', index, recipe, 1)).toBe(false);
     expect(production.message).toContain('level ' + level);
     expect(production.data.units.floor.bays?.[index]?.batches).toBe(0);
     colony.data.xp++;
+    await seedColony();
     expect(await production.orderBay('floor', index, recipe, 1), production.message).toBe(true);
     expect(production.data.units.floor.bays?.[index]).toMatchObject({
       recipeId: recipe,

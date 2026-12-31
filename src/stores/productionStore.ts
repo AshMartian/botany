@@ -52,7 +52,7 @@ import {
   type JunctionSide,
 } from '@/models/machines/FactoryJunctions';
 import type { Split as FactoryShare } from '@/models/machines/BranchFlow';
-import { refineryWater } from '@/models/machines/RefineryWater';
+import { refineryWater, settleRefineryDraw } from '@/models/machines/RefineryWater';
 import type { Circuit } from '@/models/machines/Irrigation';
 import { productionPower } from '@/models/machines/TransferFlow';
 import { starterLine, type FactoryStarter } from '@/models/machines/FactoryStarters';
@@ -266,12 +266,12 @@ export const useProductionStore = defineStore('production', {
       return false;
     },
     async setStorageGoal(id: string, recipeId: string, depotId: string, target: number) {
-      return this.transact(({ production }) => {
+      return this.transact(({ production, colony }) => {
         const bench = this.site(id),
           depot = this.site(depotId);
         if (bench.blueprintId !== 'replicator_01') throw Error('Choose a Replicator.');
         const recipe = CraftingRegistry.getById(recipeId);
-        if (!recipe || !validGoalRecipe(recipeId, useColonyStore().level))
+        if (!recipe || !validGoalRecipe(recipeId, colony.level))
           throw Error('Choose an unlocked Replicator recipe.');
         const unit = unitFor(production, id);
         const g = unit.goal;
@@ -291,7 +291,7 @@ export const useProductionStore = defineStore('production', {
       });
     },
     async setProductionGoal(id: string, recipeId?: string, batches = 1) {
-      return this.transact(({ production }) => {
+      return this.transact(({ production, colony }) => {
         if (this.site(id).blueprintId !== 'replicator_01') throw Error('Choose a Replicator.');
         const u = unitFor(production, id);
         if (recipeId === undefined) {
@@ -299,7 +299,7 @@ export const useProductionStore = defineStore('production', {
           stopGoal(production, id);
           return active ? 'Goal stopped. Running batches finish.' : 'Goal cleared.';
         }
-        if (!validGoalRecipe(recipeId, useColonyStore().level))
+        if (!validGoalRecipe(recipeId, colony.level))
           throw Error('Choose an unlocked Replicator recipe.');
         if (!Number.isInteger(batches) || batches < 1 || batches > 100)
           throw Error('Choose 1–100 batches.');
@@ -451,14 +451,11 @@ export const useProductionStore = defineStore('production', {
       repeat: boolean,
       shipment?: Shipment
     ): Promise<boolean> {
-      return this.transact(({ production }) => {
+      return this.transact(({ production, colony }) => {
         const sites = useBuildingStore().placedBuildings,
           pad = sites.find((s) => s.id === padId && s.blueprintId === 'landing_pad_01'),
           origin = WorldManager.getSpatialOrigin();
-        if (
-          useColonyStore().data.flights[padId]?.waiting ||
-          useColonyStore().data.flights[padId]?.enabled
-        )
+        if (colony.data.flights[padId]?.waiting || colony.data.flights[padId]?.enabled)
           throw new Error('Finish or pause starter aid before scheduling paid trade.');
         if (
           !pad ||
@@ -493,9 +490,11 @@ export const useProductionStore = defineStore('production', {
       });
     },
     async pauseTrade(id: string): Promise<boolean> {
-      return this.transact(({ production }) => {
+      return this.transact(({ production, colony }) => {
         const o = production.trades?.[id];
         if (!o) throw new Error('Trade unavailable.');
+        if (!o.enabled && (colony.data.flights[id]?.enabled || colony.data.flights[id]?.waiting))
+          throw Error('Finish or pause starter aid before resuming paid trade.');
         o.enabled = !o.enabled;
         return o.enabled ? 'Trade resumed.' : 'Trade paused. Reserved cargo retained.';
       });
@@ -548,7 +547,7 @@ export const useProductionStore = defineStore('production', {
         const unit = draft.production.units[id];
         if (bays.some(Boolean) || unit.belts?.length) throw Error('Choose an empty factory floor.');
         const plan = starterLine(choice, unit.expanded);
-        if (plan.level > useColonyStore().level)
+        if (plan.level > draft.colony.level)
           throw Error('Requires colony level ' + plan.level + '.');
         for (const [i, bay] of plan.bays.entries()) {
           if (bay) checkPlacement(site, plan.bays, i, bay.pose ?? defaultPose(i), !!unit.expanded);
@@ -692,7 +691,7 @@ export const useProductionStore = defineStore('production', {
       });
     },
     async orderBay(id: string, index: number, recipeId: string, batches: number): Promise<boolean> {
-      return this.transact(({ production }) => {
+      return this.transact(({ production, colony }) => {
         const bay = factorySlots(production, this.site(id), index)[index];
         if (!bay) throw Error('Install a machine in this bay first.');
         if (!Number.isInteger(batches) || batches < 0 || batches > 100)
@@ -708,7 +707,7 @@ export const useProductionStore = defineStore('production', {
         if (batches && recipe?.retired) throw Error(recipe.retired);
         if (!recipeFitsBay(recipe, bay.kind))
           throw Error('Choose a recipe supported by this machine.');
-        if (recipe.level && recipe.level > useColonyStore().level)
+        if (recipe.level && recipe.level > colony.level)
           throw Error('Requires colony level ' + recipe.level + '.');
         if (!recipeFitsBelts(recipe, index, production.units[id].belts ?? []))
           throw Error('Disconnect incompatible belts before choosing this recipe.');
@@ -736,7 +735,7 @@ export const useProductionStore = defineStore('production', {
     },
     supplyPlan(cost: Record<string, number>, draft?: ProductionDraft, siteId?: string) {
       const stock = useMaterialStore(),
-        colony = useColonyStore();
+        colony = draft?.colony ?? useColonyStore();
       const center = stock.center(),
         origin = stock.spatialOrigin();
       const sites = useBuildingStore().placedBuildings.filter(
@@ -883,7 +882,7 @@ export const useProductionStore = defineStore('production', {
           state,
           useBuildingStore().placedBuildings,
           request,
-          useColonyStore().data.disabled
+          draft.colony.data.disabled
         );
         return plan.issues[0] ?? 'Site queued.';
       });
@@ -954,7 +953,7 @@ export const useProductionStore = defineStore('production', {
             storage.stock[item] = (storage.stock[item] ?? 0) + quantity;
             pack[item] -= quantity;
           }
-          startBuildFreight(state, sites, request, useColonyStore().data.disabled);
+          startBuildFreight(state, sites, request, draft.colony.data.disabled);
           refreshBuildStock(state, pack, useMaterialStore().sources());
         }
         return 'Production queued.';
@@ -1023,7 +1022,7 @@ export const useProductionStore = defineStore('production', {
       });
     },
     async setRepeatRecipe(id: string, recipeId?: string) {
-      return this.transact(({ production }) => {
+      return this.transact(({ production, colony }) => {
         if (this.site(id).blueprintId !== 'replicator_01') throw Error('Choose a Replicator.');
         const unit = unitFor(production, id);
         migrateReplicatorRepeat(unit);
@@ -1034,7 +1033,7 @@ export const useProductionStore = defineStore('production', {
             recipe.retired ||
             recipe.requiresFactory ||
             recipe.poweredOnly ||
-            (recipe.level ?? 1) > useColonyStore().level)
+            (recipe.level ?? 1) > colony.level)
         )
           throw Error('Choose an unlocked fabrication recipe.');
         releaseIdleOrder(unit);
@@ -1063,7 +1062,7 @@ export const useProductionStore = defineStore('production', {
       order: number | 'continuous',
       mode: 'replace' | 'append' | boolean = 'replace'
     ): Promise<boolean> {
-      return this.transact(({ production }) => {
+      return this.transact(({ production, colony }) => {
         const site: ProductionSite = this.site(id);
         if (site.factoryLayout === 1 || production.units[id]?.bays)
           throw Error('Choose a factory bay to place this order.');
@@ -1081,7 +1080,7 @@ export const useProductionStore = defineStore('production', {
         const retired = CraftingRegistry.getById(recipeId)?.retired;
         if (batches && retired) throw Error(retired);
         const level = CraftingRegistry.getById(recipeId)?.level;
-        if (batches && level && level > useColonyStore().level)
+        if (batches && level && level > colony.level)
           throw new Error('Requires colony level ' + level + '.');
         if (
           !['industrial_factory_01', 'replicator_01'].includes(site.blueprintId) ||
@@ -1250,7 +1249,7 @@ export const useProductionStore = defineStore('production', {
           if (stock[item]) stock[item]--;
           else {
             if (
-              !researchers(useColonyStore().data).length ||
+              !researchers(draft.colony.data).length ||
               useMachineStore().powerGridStats.efficiency < 1
             )
               throw Error('Restore power and staff the lab.');
@@ -1359,7 +1358,7 @@ export const useProductionStore = defineStore('production', {
     ): Promise<string[]> {
       if (!this.ready || this.busy) return [];
       let publishTick: ReturnType<typeof stageTick> | undefined;
-      const colony = useColonyStore();
+      const owner = useColonyStore();
       const sites = useBuildingStore().placedBuildings;
       if (
         irrigation !== 'colony' &&
@@ -1376,7 +1375,7 @@ export const useProductionStore = defineStore('production', {
         !Object.keys(this.data.trades ?? {}).length &&
         !hasGridBattery(this.data) &&
         !this.data.surveyEquipment &&
-        !colony.data.refineryDraws
+        !owner.data.refineryDraws
       )
         return [];
       const machines = useMachineStore();
@@ -1429,13 +1428,12 @@ export const useProductionStore = defineStore('production', {
           state
         );
         const efficiency = energy?.gridEfficiency ?? grid.efficiency;
-        const routes = routeIrrigation(
-          state.lines ?? [],
-          efficiency,
-          energy?.siteEfficiency,
-          colony,
-          state
-        );
+        settleRefineryDraw(state, sites, colony);
+        const routes =
+          irrigation === 'colony' ||
+          state.lines?.some((l) => l.kind === 'pipe' && l.item === 'water')
+            ? routeIrrigation(state.lines ?? [], efficiency, energy?.siteEfficiency, colony, state)
+            : new Map<string, Circuit>();
         const basePower = productionPower(colony.data.disabled, efficiency, energy);
         const foot =
           globalThis.scene?.getMeshByName('playerFoot_' + usePlayerStore().selfPlayerId)
@@ -1483,7 +1481,7 @@ export const useProductionStore = defineStore('production', {
         if (irrigation === 'colony') {
           let surplus = grid.netPowerKw;
           for (const kw of energy?.batteryKw?.values() ?? []) surplus += kw;
-          publishTick = stageTick(colony, sites, routes, efficiency, surplus, state);
+          publishTick = stageTick(owner, colony, sites, routes, efficiency, surplus, state);
         }
         if (colony.data.refineryDraws?.id === state.refineryReceipt && colony.data.refineryDraws)
           colony.stage({ refineryDraws: null });
@@ -1509,7 +1507,7 @@ export const useProductionStore = defineStore('production', {
       }
       const changed = advanced && publishTick ? publishTick() : [];
       if (!advanced && irrigation === 'colony')
-        colony.message = 'Colony save failed. Clock paused. Check storage and retry.';
+        owner.message = 'Colony save failed. Clock paused. Check storage and retry.';
       if (advanced && dispatchId && ground)
         await useQuarryStore().dispatch(dispatchId, true, ground);
       if (advanced && this.data.biology)

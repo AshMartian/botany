@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { useBuildingInspectorStore } from '@/stores/buildingInspectorStore';
-import { initialRecipe, manualFeed, rememberRecipe } from './replicatorChoice';
+import { initialRecipe, manualFeed, useRecipePreference } from './replicatorChoice';
 import RecipeRoutes from './RecipeRoutes.vue';
 import IconSelect from './IconSelect.vue';
 import QuantityControl from './QuantityControl.vue';
@@ -175,6 +175,14 @@ const draftBaseline = computed({
   },
 });
 const message = ref('');
+const { chooseRecipe, pendingRecipe, recipeError } = useRecipePreference(
+  () => props.site,
+  () => unit.value,
+  (value) => {
+    recipe.value = value;
+  }
+);
+
 function savedRepeat(id: string) {
   return props.site.blueprintId === 'replicator_01'
     ? !!id && unit.value?.repeatRecipe === id
@@ -518,7 +526,8 @@ const pauseLabel = computed(
               class="recipe-field"
               v-model="recipe"
               label="Automatic recipe"
-              @change="rememberRecipe(site, unit?.recipeId, recipe)"
+              @change="chooseRecipe(recipe)"
+              :busy="pendingRecipe"
               :options="
                 recipes.map((r) => ({
                   value: r.id,
@@ -536,6 +545,7 @@ const pauseLabel = computed(
                 }))
               "
             />
+            <small v-if="recipeError" role="alert">{{ recipeError }}</small>
             <RepeatOrder v-model="repeat" />
             <QuantityControl
               v-if="!repeat"

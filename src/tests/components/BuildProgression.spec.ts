@@ -179,3 +179,32 @@ it('uses the same paid-kit breakdown for the rich preview and actual recovery qu
     lost: 'Lose 2 Regolith.',
   });
 });
+
+it('queues a second submitted name while the first write is pending, including a revert', async () => {
+  const c = useColonyStore();
+  await c.setSite('names', site.id, 'A');
+  const view = render(MachineIdentity, { props: { siteId: site.id, fallback: 'Mine' } });
+  const field = view.getByLabelText('Building name');
+  const form = field.closest('form');
+  if (!form) throw Error('Missing editor');
+  let release!: () => void;
+  const blocked = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const active = gameSaves().withCommand('inventory', () => blocked);
+  try {
+    await fireEvent.update(field, 'B');
+    await fireEvent.submit(form);
+    await fireEvent.update(field, 'A');
+    await fireEvent.blur(field);
+    expect(c.data.names[site.id]).toBe('A');
+  } finally {
+    release();
+    await active;
+  }
+  await gameSaves().flush();
+  await flushPromises();
+  expect(c.data.names[site.id]).toBe('A');
+  expect(field).toHaveValue('A');
+  expect(view.queryByRole('alert')).toBeNull();
+});

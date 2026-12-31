@@ -62,8 +62,8 @@
         <button
           v-for="(color, name) in paints"
           :key="color"
-          :aria-pressed="d.paint === color"
-          @click="d.paint !== color && colony.edit(data => {data.paint = color})"
+          :aria-pressed="paint === color"
+          @click="choosePaint(color)"
         >
           <i :style="{ background: color }"></i>{{ name }}
         </button>
@@ -229,7 +229,7 @@
           </button>
           <button
             v-else-if="colony.canRequestAid(id)"
-            @click="toggleRoute(id)"
+            @click="colony.toggleRoute(id)"
           >
             {{ flight.enabled ? 'Pause' : 'Resume' }} route
           </button>
@@ -258,7 +258,9 @@
         </select>
       </label>
     </details>
-    <p v-if="colony.message" role="status">{{ colony.message }}</p>
+    <p v-if="preview !== undefined" role="status">Saving…</p>
+    <p v-else-if="choiceError" role="alert">{{ choiceError }}</p>
+    <p v-else-if="colony.message" role="status">{{ colony.message }}</p>
   </section>
 </template>
 <script setup lang="ts">
@@ -272,7 +274,7 @@ import HabitatPlan from './HabitatPlan.vue';
 import { defaultLayout, swapBay } from '@/services/CrewRoute';
 import ResidentRoster from './ResidentRoster.vue';
 import CrewRigs from './CrewRigs.vue';
-import { computed } from 'vue';
+import { computed, ref, watch } from 'vue';
 import { useColonyStore, skills, Skill, cargo, readiness } from '@/stores/colonyStore';
 import { useBuildingStore } from '@/stores/buildingStore';
 import { useMachineStore } from '@/stores/machineStore';
@@ -303,17 +305,42 @@ function openQuestJournal() {
   document.exitPointerLock?.();
 }
 const paidFlight = computed(() => useProductionStore().data.trades?.[id.value]);
-const layout = computed(() => d.layouts[id.value] ?? defaultLayout);
+const preview = ref<string>(),
+  choiceError = ref('');
+let revision = 0;
+watch(
+  id,
+  () => {
+    revision++;
+    preview.value = undefined;
+    choiceError.value = '';
+  },
+  { flush: 'sync' }
+);
+const paint = computed(() => preview.value ?? d.paint);
+const layout = computed(() => preview.value ?? d.layouts[id.value] ?? defaultLayout);
+async function select(value: string, save: () => Promise<boolean>) {
+  const request = ++revision;
+  preview.value = value;
+  choiceError.value = '';
+  const ok = await save();
+  if (request !== revision) return;
+  preview.value = undefined;
+  if (!ok) choiceError.value = 'Change not saved. Try again.';
+}
+function choosePaint(color: string) {
+  if (paint.value !== color)
+    void select(color, () =>
+      colony.edit((data) => {
+        data.paint = color;
+      })
+    );
+}
 function saveRooms(value: string) {
-  if (value!==layout.value) void colony.setSite('layouts',id.value,value);
+  const target = id.value;
+  if (value !== layout.value) void select(value, () => colony.setSite('layouts', target, value));
 }
-function toggleRoute(target:string) {
-  void colony.edit(data => {
-    const route=data.flights[target];
-    if (!route || route.waiting || !colony.canRequestAid(target,data)) return false;
-    route.enabled=!route.enabled;
-  });
-}
+
 function changeBay(slot: number, event: Event) {
   saveRooms(swapBay(layout.value, slot, Number((event.target as HTMLSelectElement).value)));
 }

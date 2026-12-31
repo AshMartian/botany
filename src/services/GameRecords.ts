@@ -14,6 +14,7 @@ export function savedRecord<T = any>(key: string): T | undefined {
   return records.get(key) as T | undefined;
 }
 export function publishRecord(key: string, value: unknown, client = gameSaves()) {
+  if (client !== gameSaves()) return;
   if (owner !== client) {
     owner = client;
     records = new Map();

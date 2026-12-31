@@ -33,18 +33,25 @@ export default class PlayerSpawner {
   /**
    * Spawn player at specified global position
    */
-  public async spawnPlayer(spawnGlobalPosition: Vector3): Promise<void> {
+  public async spawnPlayer(spawnGlobalPosition: Vector3, current = () => true): Promise<void> {
+    if (!current()) return;
     const store = usePlayerStore();
     const playerId = store.selfPlayerId;
     const playerMesh = this.scene.getMeshByName('playerFoot_' + playerId);
 
     if (!playerMesh) {
-      console.error('Player mesh not found');
-      return;
+      throw Error('Player mesh not found');
     }
 
     // Use the unified positioning method with isInitialSpawn=true
-    await this.positionPlayerOnTerrain(playerMesh, spawnGlobalPosition, true);
+    const placed = await this.positionPlayerOnTerrain(
+      playerMesh,
+      spawnGlobalPosition,
+      true,
+      current
+    );
+    if (!current()) return;
+    if (!placed) throw Error('Unable to place the player on terrain.');
 
     // Enable physics/controls after spawning
     if (window.playerController?.enableControls) {
@@ -152,7 +159,8 @@ export default class PlayerSpawner {
   private async positionPlayerOnTerrain(
     playerMesh: AbstractMesh,
     globalPos: Vector3,
-    isInitialSpawn = false
+    isInitialSpawn = false,
+    current = () => true
   ): Promise<boolean> {
     console.log(
       `Positioning player at global: ${globalPos.toString()} (Initial Spawn: ${isInitialSpawn})`
@@ -190,6 +198,7 @@ export default class PlayerSpawner {
 
       if (!centerChunk) {
         await terrainManager.clearAllChunks();
+        if (!current() || window.terrainManager !== terrainManager) return false;
         console.log(`Loading center chunk ${centerChunkKey} with high priority...`);
         centerChunk = await terrainManager.loadChunk(chunkX, chunkY);
       } else {
@@ -197,6 +206,7 @@ export default class PlayerSpawner {
       }
 
       if (
+        !current() ||
         generation !== this.placementGeneration ||
         window.terrainManager !== terrainManager ||
         !WorldManager.getGlobalPlayerPosition().equals(globalPos)
@@ -249,6 +259,7 @@ export default class PlayerSpawner {
             // STEP 7: Load surrounding chunks asynchronously AFTER successful placement
             setTimeout(() => {
               if (
+                current() &&
                 generation === this.placementGeneration &&
                 window.terrainManager === terrainManager &&
                 WorldManager.getGlobalPlayerPosition().equals(globalPos)
@@ -266,7 +277,11 @@ export default class PlayerSpawner {
             }, 100); // Small delay before starting background load
 
             await this.savePlayerPosition(globalPos);
-            return true; // Successful placement
+            return (
+              current() &&
+              generation === this.placementGeneration &&
+              window.terrainManager === terrainManager
+            );
           } else {
             // Log failure reason
             console.warn(
@@ -303,13 +318,14 @@ export default class PlayerSpawner {
       // Update and save position even if we used fallback height
       await this.savePlayerPosition(globalPos);
 
-      // Enable player controls if not initial spawn (even on failure?)
+      if (!current() || window.terrainManager !== terrainManager) return false;
       if (!isInitialSpawn && window.playerController?.enableControls) {
         window.playerController.enableControls();
       }
 
       return false; // Indicate placement failed
     } catch (error) {
+      if (!current() || window.terrainManager !== terrainManager) return false;
       console.error('Failed to position player on terrain:', error);
       if (terrainManager) {
         terrainManager.lockForTeleport(false); // Ensure unlock on error

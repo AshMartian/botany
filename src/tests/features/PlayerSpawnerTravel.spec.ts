@@ -164,3 +164,31 @@ describe('Atlas transfer loading registration and cleanup', () => {
     expect(WorldManager.getGlobalPlayerPosition().asArray()).toEqual([500, 0, 600]);
   });
 });
+
+it('does not enable controls on a replacement mission after delayed position persistence', async () => {
+  let finish!: () => void,
+    current = true;
+  const original = window.playerController,
+    enableControls = vi.fn();
+  const gate = new Promise<void>((resolve) => {
+    finish = resolve;
+  });
+  const saving = vi.spyOn(spawner, 'savePlayerPosition').mockReturnValue(gate);
+  try {
+    const spawning = spawner.spawnPlayer(new Vector3(500, 0, 600), () => current);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(saving).toHaveBeenCalledOnce();
+    current = false;
+    window.playerController = { enableControls } as unknown as NonNullable<
+      typeof window.playerController
+    >;
+    finish();
+    await spawning;
+    await vi.advanceTimersByTimeAsync(200);
+    expect(enableControls).not.toHaveBeenCalled();
+    expect(terrain.loadSurroundingChunksAsync).not.toHaveBeenCalled();
+  } finally {
+    finish();
+    window.playerController = original;
+  }
+});

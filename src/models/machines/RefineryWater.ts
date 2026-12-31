@@ -27,10 +27,7 @@ function refund(
   state: ProductionState,
   tanks: ReadonlyMap<string, number>
 ) {
-  const stored = { ...colony.data.stored };
-  const waterOutbox = { ...colony.data.waterOutbox };
-  const spent = { ...colony.data.spent };
-  const waterProduced = { ...colony.data.waterProduced };
+  const { stored, waterOutbox, spent, waterProduced } = colony.data;
   for (const well of draws.wells ?? []) {
     const amount = well.litres ?? 1;
     spent[well.key] = Math.max(0, (spent[well.key] ?? 0) - amount);
@@ -47,7 +44,22 @@ function refund(
     // A dismantled or refilled tank has no room. Use the existing retriable bottle delivery.
     else waterOutbox[draws.id + '-' + i] = { tankId, litres: 1 };
   }
-  colony.stage({ stored, spent, waterProduced, waterOutbox, refineryDraws: null });
+  colony.stage({ refineryDraws: null });
+}
+
+// A legacy refund must be visible to route planning as well as the refinery.
+export function settleRefineryDraw(
+  state: ProductionState,
+  sites: readonly ProductionSite[],
+  colony: Colony
+) {
+  const pending = colony.data.refineryDraws;
+  if (!pending) return;
+  if (pending.id === state.refineryReceipt) return colony.stage({ refineryDraws: null });
+  const tanks = new Map(
+    sites.filter((s) => s.blueprintId === TANK).map((s) => [s.id, tankCapacity(s)])
+  );
+  refund(pending, colony, state, tanks);
 }
 
 /** Called inside the serialized inventory transaction after belt deliveries.
@@ -59,16 +71,21 @@ export function refineryWater(
   power: (site: ProductionSite) => number = () => 1,
   circuits: ReadonlyMap<string, Circuit> = new Map()
 ) {
-  const pending = colony.data.refineryDraws;
-  if (!pending && !state.lines?.some((l) => l.kind === 'pipe' && l.item === 'water')) return;
-  const tanks = new Map(
-    sites.filter((s) => s.blueprintId === TANK).map((s) => [s.id, tankCapacity(s)])
-  );
-  if (pending) {
-    if (pending.id !== state.refineryReceipt) refund(pending, colony, state, tanks);
-    else colony.stage({ refineryDraws: null });
+  settleRefineryDraw(state, sites, colony);
+  if (!state.lines?.some((l) => l.kind === 'pipe' && l.item === 'water')) return;
+  // Irrigation is charged by the colony tick later in the same draft.
+  // Reserve its finite sources first, across all pumps sharing each lens.
+  const reserved = new Map<string, number>();
+  for (const route of circuits.values()) {
+    if (route.depositKey && route.drawn > 0)
+      reserved.set(route.depositKey, (reserved.get(route.depositKey) ?? 0) + route.drawn);
   }
-
+  function availableCells(site: ProductionSite) {
+    return surveyIntakeCells(site, colony.data.spent, colony.waterContext()).map((cell) => ({
+      ...cell,
+      left: Math.max(0, cell.left - (reserved.get(cell.key) ?? 0)),
+    }));
+  }
   // The refinery's final inlet may be connected through any number of water
   // junctions. Trunk pipes are bidirectional, as in the irrigation network.
   // A closed, paused or disabled span never grants access to a tank.
@@ -133,7 +150,7 @@ export function refineryWater(
       for (const path of paths(feed)) if (path.pump) pumps.add(path.source);
   for (const id of pumps) {
     const site = byId.get(id)!;
-    const cells = surveyIntakeCells(site, colony.data.spent, colony.waterContext());
+    const cells = availableCells(site);
     if (cells.reduce((sum, cell) => sum + cell.left, 0) < 1 - 1e-9) continue;
     const rate = 0.1 * power(site) * (colony.data.upgrades.includes('pumping') ? 1.25 : 1);
     const available = Math.max(0, rate - (circuits.get(id)?.drawn ?? 0));
@@ -185,7 +202,7 @@ export function refineryWater(
       feed.status = 'Need 1 L';
       for (const path of candidates) {
         const pump = path.pump ? byId.get(path.source) : undefined;
-        const cells = pump ? surveyIntakeCells(pump, colony.data.spent, colony.waterContext()) : [];
+        const cells = pump ? availableCells(pump) : [];
         const credit = pump ? (unitFor(state, pump.id).waterExtractionCredit ?? 0) : 0;
         const stock = colony.data.stored[path.source] ?? 0;
         if (
@@ -193,17 +210,16 @@ export function refineryWater(
             ? !power(pump) ||
               credit < 1 - 1e-9 ||
               cells.reduce((sum, cell) => sum + cell.left, 0) < path.reserve + 1 - 1e-9
-            : stock < path.reserve + 1
+            : stock + Math.min(0, circuits.get(path.source)?.storedDelta ?? 0) < path.reserve + 1
         )
           continue;
-        const spent = { ...colony.data.spent };
+        const { spent, waterProduced, stored } = colony.data;
         let left = 1;
         const wells: NonNullable<RefineryDraws['wells']> = [];
         if (pump)
           for (const cell of cells) {
             const litres = Math.min(left, cell.left);
             if (litres <= 1e-9) continue;
-            spent[cell.key] = (spent[cell.key] ?? 0) + litres;
             wells.push({ key: cell.key, pump: pump.id, litres });
             left -= litres;
             if (left <= 1e-9) break;
@@ -217,18 +233,10 @@ export function refineryWater(
               ? { wells: draws.wells }
               : {}),
         };
-        colony.stage({
-          ...(pump
-            ? {
-                spent,
-                waterProduced: {
-                  ...colony.data.waterProduced,
-                  [pump.id]: (colony.data.waterProduced[pump.id] ?? 0) + 1,
-                },
-              }
-            : { stored: { ...colony.data.stored, [path.source]: stock - 1 } }),
-          refineryDraws: next,
-        });
+        colony.stage({ refineryDraws: next });
+        for (const well of wells) spent[well.key] = (spent[well.key] ?? 0) + (well.litres ?? 1);
+        if (pump) waterProduced[pump.id] = (waterProduced[pump.id] ?? 0) + 1;
+        else stored[path.source] = stock - 1;
         draws = next;
         if (pump) unitFor(state, pump.id).waterExtractionCredit = 0;
         state.refineryReceipt = next.id;

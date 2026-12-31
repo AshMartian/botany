@@ -10,18 +10,20 @@ const label = computed(() => colony.data.names[props.siteId] || props.fallback);
 const draft = ref<string>();
 const error = ref('');
 const saving = ref(false);
-let revision = 0;
+let revision = 0,
+  submitted: string | undefined;
 function discard() {
   revision++;
+  submitted = undefined;
   saving.value = false;
   draft.value = undefined;
   error.value = '';
 }
 watch(() => props.siteId, discard);
 async function save() {
-  if (draft.value === undefined || saving.value) return;
+  if (draft.value === undefined || submitted === draft.value) return;
   const name = draft.value.trim();
-  if (name === label.value) return discard();
+  if (!saving.value && name === label.value) return discard();
   if (!name) {
     error.value = 'Enter a name or press Escape to restore it.';
     return;
@@ -29,9 +31,12 @@ async function save() {
   const site = props.siteId,
     text = draft.value,
     request = ++revision;
+  submitted = text;
   saving.value = true;
+  error.value = '';
   const ok = await colony.setSite('names', site, name);
   if (request !== revision || props.siteId !== site) return;
+  submitted = undefined;
   saving.value = false;
   if (draft.value !== text) return;
   if (ok) discard();

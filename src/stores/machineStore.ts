@@ -366,8 +366,9 @@ export const useMachineStore = defineStore('machine', {
     },
 
     async executeAction(actionId: string): Promise<string> {
+      const target = this.activeBuildingId;
       const message = await this.runMachineAction(actionId);
-      this.lastActionMessage = message;
+      if (target === this.activeBuildingId) this.lastActionMessage = message;
       return message;
     },
     async runMachineAction(
@@ -401,10 +402,14 @@ export const useMachineStore = defineStore('machine', {
       }
 
       if (actionId === 'toggle-power') {
-        if(!(await this.toggleMachineEnabled(buildingId))) return 'Power change not saved. Try again.';
+        if (!(await this.toggleMachineEnabled(buildingId))) {
+          const message = 'Power change not saved. Try again.';
+          if (this.activeBuildingId === buildingId) this.lastActionMessage = message;
+          return message;
+        }
         const isNowEnabled = this.isMachineEnabled(buildingId);
         const message = `${def.title} ${isNowEnabled ? 'powered online' : 'switched to standby'}.`;
-        this.lastActionMessage = message;
+        if (this.activeBuildingId === buildingId) this.lastActionMessage = message;
         return message;
       }
 
@@ -447,9 +452,9 @@ export const useMachineStore = defineStore('machine', {
           togglePower: () => this.toggleMachineEnabled(buildingId),
           dismantle: async () => {
             const buildingStore = useBuildingStore();
-            await buildingStore.removeBuilding(buildingId);
-            await useColonyStore().remove(buildingId);
-            this.closeMachine();
+            if (!(await buildingStore.removeBuilding(buildingId)))
+              throw Error(buildingStore.placementError || 'Dismantling failed.');
+            if (this.activeBuildingId === buildingId) this.closeMachine();
           },
         };
 

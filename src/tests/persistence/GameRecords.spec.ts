@@ -168,3 +168,156 @@ it('refuses to initialize a scene if building hydration fails', async () => {
     game.cleanup();
   }
 });
+
+it.each([
+  [
+    'terraform.machine-controls.v1',
+    { key: { F: 'F', E: 'F', Power: 'Q' }, pad: { F: 'A', E: 'X', Power: '' } },
+  ],
+  [
+    'terraform.machine-controls.v1',
+    { key: { F: 'W', E: 'E', Power: 'Q' }, pad: { F: 'A', E: 'X', Power: '' } },
+  ],
+  ['terraform-navigation-v1', { waypointLabel: 7 }],
+  ['terraform-guidance-v1', { trackedQuestId: false }],
+  ['terraform-terr-a-favorites-v1', [{ name: 'Damaged', frame: {} }]],
+] as const)('rejects malformed authoritative %s and preserves the row', async (key, value) => {
+  const db = saves.gameSaves().database(saves.inventorySchema);
+  await db.saveJSON(key, value);
+  await expect(hydrateRecords()).rejects.toThrow();
+  expect(await db.readJSON(key)).toEqual(value);
+});
+
+it.each(['water', 'waypoint'])(
+  'rolls back only the failed %s when another map edit succeeds',
+  async (first) => {
+    const { useNavigationStore } = await import('@/stores/navigationStore');
+    const key = 'terraform-navigation-v1',
+      map = useNavigationStore();
+    const a = { x: 3010, z: 4000 },
+      b = { x: 6010, z: 1000 };
+    await map.setWaypoint(a, 'A');
+    await map.setWaterLevel(20);
+    const failed = failRecord(key);
+    const setPoint = () => map.setWaypoint(b, 'B'),
+      setWater = () => map.setWaterLevel(40);
+    const result = await Promise.all(
+      first === 'water' ? [setWater(), setPoint()] : [setPoint(), setWater()]
+    );
+    failed.mockRestore();
+    expect(result).toEqual([false, true]);
+    expect(map.storageMessage).toMatch(/not saved/);
+    expect(map.waypointLabel).toBe(first === 'water' ? 'B' : 'A');
+    expect(map.waypoint).toEqual(first === 'water' ? b : a);
+    expect(map.planningWaterLevel).toBe(first === 'water' ? 20 : 40);
+    expect(savedRecord(key)).toMatchObject({
+      waypoint: map.waypoint,
+      planningWaterLevel: map.planningWaterLevel,
+    });
+    const duplicate = failRecord(key);
+    await map.setWaypoint(map.waypoint, map.waypointLabel);
+    await map.setWaterLevel(map.planningWaterLevel);
+    expect(duplicate).not.toHaveBeenCalled();
+  }
+);
+
+it('never includes a failed sea-level preview in a legacy waypoint-only record', async () => {
+  const { useNavigationStore } = await import('@/stores/navigationStore');
+  const key = 'terraform-navigation-v1';
+  localStorage.setItem(key, JSON.stringify({ waypoint: { x: 1, z: 1 } }));
+  await hydrateRecords();
+  const map = useNavigationStore();
+  const failed = failRecord(key);
+  try {
+    expect(await Promise.all([map.setWaterLevel(40), map.setWaypoint({ x: 3, z: 4 })])).toEqual([
+      false,
+      true,
+    ]);
+  } finally {
+    failed.mockRestore();
+  }
+  await restart();
+  expect(useNavigationStore().planningWaterLevel).toBe(256);
+  expect(useNavigationStore().waypoint).toEqual({ x: 3, z: 4 });
+});
+
+it.each([false, true])(
+  'keeps delayed craft hooks with their owner and skips replaced clients (replaced %s)',
+  async (replace) => {
+    const { startColonyExperience } = await import('@/services/ColonyExperience');
+    const { useInventoryStore } = await import('@/stores/inventoryStore');
+    const { useProductionStore } = await import('@/stores/productionStore');
+    const { productionItem } = await import('@/models/machines/Production');
+    const a = useColonyStore(),
+      buildings = useBuildingStore(),
+      inventory = useInventoryStore();
+    usePlayerStore().setPlayerId('crafter');
+    await inventory.initializeInventory('crafter');
+    await useProductionStore().load();
+    await inventory.addItem('crafter', productionItem('iron', 2));
+    const switchOnSuccess = buildings.$onAction(({ name, after }) => {
+      if (name === 'craftRecipe')
+        after(() => {
+          if (replace) saves.setGameSaveClient(createTestGameClient());
+        });
+    });
+    const stop = startColonyExperience();
+    try {
+      let release!: () => void;
+      const gate = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      const blocked = saves.gameSaves().withCommand('inventory', () => gate);
+      const crafting = buildings.craftRecipe('craft_wire');
+      setActivePinia(createPinia());
+      const b = useColonyStore();
+      release();
+      await blocked;
+      expect((await crafting).success).toBe(true);
+      await saves.gameSaves().flush();
+      expect(a.data.xp).toBe(replace ? 0 : 1);
+      expect(b.data.xp).toBe(0);
+      if (replace) expect(savedRecord(COLONY_KEY)).toBeUndefined();
+    } finally {
+      stop();
+      switchOnSuccess();
+    }
+  }
+);
+
+it('keeps late production publication on its original Pinia store', async () => {
+  const { useInventoryStore } = await import('@/stores/inventoryStore');
+  const { useProductionStore } = await import('@/stores/productionStore');
+  localStorage.setItem(COLONY_KEY, '{"xp":2}');
+  await hydrateRecords();
+  const a = useColonyStore();
+  usePlayerStore().setPlayerId('producer');
+  await useInventoryStore().initializeInventory('producer');
+  const p = useProductionStore();
+  await p.load();
+  const saving = p.transact(({ colony }) => {
+    colony.stage({ xp: 5 });
+    return '';
+  });
+  setActivePinia(createPinia());
+  const b = useColonyStore();
+  expect(await saving).toBe(true);
+  expect(a.data.xp).toBe(5);
+  expect(b.data.xp).toBe(2);
+});
+
+it('refuses failed polar data and cancellation after polar load before installing a manager', async () => {
+  const { useInventoryStore } = await import('@/stores/inventoryStore');
+  const { default: TerrainInitService } = await import('@/services/TerrainInitService');
+  const { Vector3 } = await import('@babylonjs/core');
+  const original = window.terrainManager;
+  const load = vi.spyOn(useInventoryStore(), 'loadPolarDeposits').mockResolvedValueOnce(false);
+  await expect(TerrainInitService.init(Vector3.Zero())).rejects.toThrow(/polar/);
+  expect(window.terrainManager).toBe(original);
+  let current = true;
+  load.mockResolvedValueOnce(true);
+  const pending = TerrainInitService.init(Vector3.Zero(), () => current);
+  current = false;
+  await pending;
+  expect(window.terrainManager).toBe(original);
+});

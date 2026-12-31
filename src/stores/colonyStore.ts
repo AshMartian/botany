@@ -369,6 +369,7 @@ function planTick(
 // The roster is reconciled by publishColony. Keep building and climate
 // presentation isolated too, until the enclosing transaction commits.
 export function stageTick(
+  owner: { climateReport: ClimateReport | null },
   draft: ColonyDraft,
   sites: Site[],
   routes: Map<string, Circuit>,
@@ -379,7 +380,7 @@ export function stageTick(
   const planned = sites.map((site) => ({ ...site }));
   const result = planTick(draft, planned, routes, efficiency, surplus, production);
   return () => {
-    useColonyStore().climateReport = result.climate;
+    owner.climateReport = result.climate;
     const changed = new Set(result.changed);
     planned.forEach((site, i) => {
       if (changed.has(site.id) && sites[i]?.id === site.id)
@@ -389,9 +390,32 @@ export function stageTick(
   };
 }
 
+export function removeSite(d: ColonyData, id: string) {
+  if (d.aidPadId === id && d.aidState === 'reserved') d.aidState = 'used';
+  delete d.flights[id];
+  delete d.mines[id];
+  delete d.names[id];
+  delete d.stored[id];
+  delete d.gardenReceipts[id];
+  delete d.inlets[id];
+  for (const [consumer, source] of Object.entries(d.inlets))
+    if (source === id) delete d.inlets[consumer];
+  delete d.layouts[id];
+  delete d.disabled[id];
+}
+
+// Different Pinia roots must not share mutable publication targets, even
+// when both bootstrap from the same worker cache. Histories are replaced
+// wholesale on publication and are only ever edited in an owned draft.
+function presentationData(): ColonyData {
+  const row = savedRecord<ColonyData>(COLONY_KEY);
+  return row
+    ? { ...row, residents: row.residents.map((resident) => ({ ...resident })) }
+    : initial();
+}
 export const useColonyStore = defineStore('colony', {
   state: () => ({
-    data: savedRecord<ColonyData>(COLONY_KEY) ?? initial(),
+    data: presentationData(),
     climateReport: null as ClimateReport | null,
     preview: null as import('@/models/common/character/Workshop').Frame | null,
     scan: false,
@@ -430,12 +454,17 @@ export const useColonyStore = defineStore('colony', {
   actions: {
     // Pure planners also power isolated previews. Only the explicit in-memory
     // adapter skips the inventory command and durable transaction.
-    async edit(edit: ColonyEdit, owned?: OwnedColonyEdit): Promise<boolean> {
-      if (memoryOnly.has(this)) return edit(this.data) !== false;
+    async edit(
+      edit: ColonyEdit,
+      owned?: OwnedColonyEdit,
+      includeProduction = false
+    ): Promise<boolean> {
+      if (memoryOnly.has(this))
+        return edit(this.data, includeProduction ? useProductionStore().data : undefined) !== false;
       try {
         return await (owned
-          ? owned(edit)
-          : withInventoryCommand(({ editColony }) => editColony(edit)));
+          ? owned(edit, includeProduction)
+          : withInventoryCommand(({ editColony }) => editColony(edit, includeProduction), this));
       } catch (error) {
         console.warn('Colony save failed', error);
         this.message = 'Local save failed. Free storage and try again.';
@@ -536,35 +565,45 @@ export const useColonyStore = defineStore('colony', {
     },
     remove(id: string) {
       return this.edit((d) => {
-        if (d.aidPadId === id && d.aidState === 'reserved') d.aidState = 'used';
-        delete d.flights[id];
-        delete d.mines[id];
-        delete d.names[id];
-        delete d.stored[id];
-        delete d.gardenReceipts[id];
-        delete d.inlets[id];
-        for (const [consumer, source] of Object.entries(d.inlets))
-          if (source === id) delete d.inlets[consumer];
-        delete d.layouts[id];
-        delete d.disabled[id];
+        removeSite(d, id);
       });
     },
-    canRequestAid(id: string, draft?: ColonyData): boolean {
+    canRequestAid(id: string, draft?: ColonyData, production = useProductionStore().data): boolean {
       const d = draft ?? this.data;
-      const trade = useProductionStore().data.trades?.[id];
+      const trade = production.trades?.[id];
       if (trade?.escrow || (trade?.enabled && trade.phase !== 'complete')) return false;
       return d.aidState === 'available' || (d.aidState === 'reserved' && d.aidPadId === id);
     },
     setRoute(id: string, item: Cargo) {
-      return this.edit((d) => {
-        if (!cargo.includes(item) || d.flights[id]?.waiting || !this.canRequestAid(id, d)) {
-          this.message = 'Starter aid is limited to one shipment per world.';
-          return false;
-        }
-        d.aidState = 'reserved';
-        d.aidPadId = id;
-        d.flights[id] = { item, enabled: true, elapsed: 0, waiting: 0 };
-      });
+      return this.edit(
+        (d, production) => {
+          if (
+            !cargo.includes(item) ||
+            d.flights[id]?.waiting ||
+            !this.canRequestAid(id, d, production)
+          ) {
+            this.message = 'Starter aid is limited to one shipment per world.';
+            return false;
+          }
+          d.aidState = 'reserved';
+          d.aidPadId = id;
+          d.flights[id] = { item, enabled: true, elapsed: 0, waiting: 0 };
+        },
+        undefined,
+        true
+      );
+    },
+    toggleRoute(id: string) {
+      return this.edit(
+        (d, production) => {
+          const route = d.flights[id];
+          if (!route || route.waiting || (!route.enabled && !this.canRequestAid(id, d, production)))
+            return false;
+          route.enabled = !route.enabled;
+        },
+        undefined,
+        true
+      );
     },
     async deliver(item: Cargo, quantity: number) {
       if (this.busy) return false;
@@ -678,7 +717,7 @@ export const useColonyStore = defineStore('colony', {
       }
       let publish: ReturnType<typeof stageTick> | undefined;
       const ok = await this.edit((d) => {
-        publish = stageTick(new ColonyDraft(d), sites, routes, efficiency, surplus);
+        publish = stageTick(this, new ColonyDraft(d), sites, routes, efficiency, surplus);
       });
       if (!ok || !publish) {
         this.message = 'Colony save failed. Evacuation clock paused. Free storage and retry.';

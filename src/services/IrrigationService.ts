@@ -29,6 +29,11 @@ import { useQuestStore } from '@/stores/questStore';
 import { useProductionStore } from '@/stores/productionStore';
 import { useMachineStore } from '@/stores/machineStore';
 
+export async function reconcileBeforeTick() {
+  await useUtilityStore().reconcile();
+  await useRecoveryStore().reconcile();
+}
+
 export function startIrrigation(scene: Scene) {
   const buildings = useBuildingStore();
   const machines = useMachineStore();
@@ -55,8 +60,8 @@ export function startIrrigation(scene: Scene) {
   const scheduleTick = postRenderTask(scene, async () => {
     if (!(await colony.initializeWaterFrame())) return;
     BuildingSpawnService.reconcileLegacyAnchors();
-    void useUtilityStore().reconcile();
-    void useRecoveryStore().reconcile();
+    await reconcileBeforeTick();
+    if (scene.isDisposed) return;
     const changed = await performanceService.measure('simulation.colony', () =>
       production.tick(
         (state) => ({

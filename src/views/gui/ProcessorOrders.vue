@@ -21,7 +21,7 @@ import type { LineKind } from '@/models/building/SitePlan';
 import { useBuildingInspectorStore } from '@/stores/buildingInspectorStore';
 import { useProductionStore } from '@/stores/productionStore';
 import { useColonyStore } from '@/stores/colonyStore';
-import { initialRecipe, rememberRecipe } from './replicatorChoice';
+import { initialRecipe, useRecipePreference } from './replicatorChoice';
 import { useStockTransferLimits } from './stockTransfer';
 import IconSelect from './IconSelect.vue';
 import QuantityControl from './QuantityControl.vue';
@@ -256,8 +256,15 @@ function transfer(item: string, n: number, dir: 'deposit' | 'withdraw') {
     dir === 'withdraw' ? n + ' ' + name(item) + ' moved to pack' : undefined
   );
 }
+const { chooseRecipe, pendingRecipe, recipeError } = useRecipePreference(
+  () => props.site,
+  () => unit.value,
+  (value) => {
+    draft.value.recipe = value;
+  }
+);
 function remember(value: string | number | boolean) {
-  rememberRecipe(props.site, unit.value?.recipeId, String(value));
+  void chooseRecipe(String(value));
   notice.value = '';
 }
 </script>
@@ -411,7 +418,9 @@ function remember(value: string | number | boolean) {
       :options="recipes"
       :disabled="locked"
       @change="remember"
+      :busy="pendingRecipe"
     />
+    <small v-if="recipeError" role="alert">{{ recipeError }}</small>
     <StorageGoalPanel
       v-if="stockMode && selected"
       :owner="site.id"

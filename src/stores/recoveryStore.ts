@@ -4,7 +4,7 @@ import { dependsOn } from '@/models/machines/Worksite';
 import { defineStore } from 'pinia';
 import { useProductionStore } from './productionStore';
 import { hasSavedConstruction, useBuildingStore, type PlacedBuildingData } from './buildingStore';
-import { useColonyStore } from './colonyStore';
+import { useColonyStore, removeSite } from './colonyStore';
 import { useMachineStore } from './machineStore';
 import { useMaterialStore } from './materialStore';
 import { useInventoryStore, planInventoryAddition } from './inventoryStore';
@@ -320,7 +320,8 @@ export const useRecoveryStore = defineStore('recovery', {
       }
     },
     async finish(key: string): Promise<boolean> {
-      const p = useProductionStore();
+      const p = useProductionStore(),
+        machine = useMachineStore();
       const pending = p.data.recovery?.[key];
       if (
         !pending ||
@@ -330,7 +331,7 @@ export const useRecoveryStore = defineStore('recovery', {
         this.message = 'No deleted structure awaiting recovery.';
         return false;
       }
-      const success = await p.transact(({ production }) => {
+      const success = await p.transact(({ production, colony }) => {
         const claim = production.recovery?.[key];
         if (!claim || claim.phase !== 'reserved') throw new Error('No recovery reservation.');
         if (useBuildingStore().placedBuildings.some((s) => s.id === claim.buildingId))
@@ -348,15 +349,14 @@ export const useRecoveryStore = defineStore('recovery', {
         delete production.units[claim.buildingId];
         delete production.biology?.beds[claim.buildingId];
         delete production.trades?.[claim.buildingId];
+        removeSite(colony.data, claim.buildingId);
+        colony.stage();
         if (claim.kit) return 'Packed. Collect the kit at the former site within 8 m.';
         return claim.phase === 'ready'
           ? 'Dismantled. Collect the parts at the former site within 8 m.'
           : 'Dismantled. No whole parts recovered.';
       });
       if (success) {
-        await useColonyStore().remove(pending.buildingId);
-        const machine = useMachineStore();
-        delete machine.disabledBuildingIds[pending.buildingId];
         if (machine.activeBuildingId === pending.buildingId) machine.closeMachine();
       }
       this.message = p.message;

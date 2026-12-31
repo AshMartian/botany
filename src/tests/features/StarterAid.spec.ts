@@ -125,3 +125,43 @@ it('allows only the lowest stable legacy flight to finish, even after reload', a
   expect(restored.data.flights.z.waiting).toBe(0);
   expect(restored.data.aidState).toBe('used');
 });
+
+it.each(['aid', 'trade'])(
+  'uses both durable rows when another store reserved %s first',
+  async (first) => {
+    const { useProductionStore } = await import('@/stores/productionStore');
+    const { useBuildingStore } = await import('@/stores/buildingStore');
+    const a = useColonyStore(),
+      b = createPinia();
+    setActivePinia(b);
+    usePlayerStore().setPlayerId('aid-test');
+    await useInventoryStore().initializeInventory('aid-test');
+    const p = useProductionStore();
+    await p.load();
+    useBuildingStore().placedBuildings = ['pad', 'source', 'dest'].map((id) => ({
+      ...pad(id),
+      blueprintId: id === 'pad' ? 'landing_pad_01' : 'storage_depot_01',
+      rotation: { x: 0, y: 0, z: 0, w: 1 },
+      placedByPlayerId: 'aid-test',
+    }));
+    const trade = () => p.configureTrade('pad', 'silicon', 'source', 'dest', true);
+    if (first === 'aid') {
+      expect(await a.setRoute('pad', 'iron')).toBe(true);
+      expect(await trade()).toBe(false);
+      expect(await a.toggleRoute('pad')).toBe(true);
+      expect(await trade()).toBe(true);
+      expect(await a.toggleRoute('pad')).toBe(false);
+    } else {
+      expect(await trade()).toBe(true);
+      expect(await a.setRoute('pad', 'iron')).toBe(false);
+      expect(await p.pauseTrade('pad')).toBe(true);
+      expect(await a.setRoute('pad', 'iron')).toBe(true);
+      expect(await p.pauseTrade('pad')).toBe(false);
+    }
+    await hydrateRecords();
+    await p.load();
+    setActivePinia(createPinia());
+    expect(useColonyStore().data.flights.pad.enabled).toBe(first === 'trade');
+    expect(p.data.trades?.pad.enabled).toBe(first === 'aid');
+  }
+);

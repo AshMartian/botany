@@ -1,3 +1,4 @@
+import { validQuestId as validId } from '@/models/ControlBindings';
 import { savedRecord, updateRecord } from '@/services/GameRecords';
 import { useColonyStore } from './colonyStore';
 import { activeOrder, questReward } from '@/models/QuestProgress';
@@ -8,8 +9,6 @@ import { useQuestStore, type QuestObjective } from './questStore';
 
 export const GUIDANCE_STORAGE_KEY = 'terraform-guidance-v1';
 export type GuidanceVisibility = 'quests' | 'waypoints' | 'entrances';
-const validId = (id: unknown): id is string =>
-  typeof id === 'string' && id.length > 0 && id.length <= 240;
 
 function restore() {
   const defaults = {

@@ -115,7 +115,13 @@
             ><button @click="openSurvey">Inspect surface ↗</button>
           </div>
           <button class="primary-action" @click="setWaypoint">
-            {{ navigation.saving ? 'Saving…' : waypointSet ? 'Waypoint saved ✓' : 'Set waypoint' }}
+            {{
+              navigation.pending.waypoint
+                ? 'Saving…'
+                : waypointSet && !navigation.errors.waypoint
+                  ? 'Waypoint saved ✓'
+                  : 'Set waypoint'
+            }}
           </button>
           <small v-if="navigation.storageMessage" role="alert">{{
             navigation.storageMessage

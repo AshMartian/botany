@@ -1070,6 +1070,15 @@ watch(
 );
 
 const busyActionId = ref<string | null>(null);
+let actionRevision = 0;
+watch(
+  activeBuildingId,
+  () => {
+    actionRevision++;
+    busyActionId.value = null;
+  },
+  { flush: 'sync' }
+);
 const localFeedback = ref<{ type: 'success' | 'error' | 'info'; message: string } | null>(null);
 
 const isActiveMachineEnabled = computed(() => {
@@ -1267,13 +1276,14 @@ const getActionLabel = (actionId: string, defaultLabel: string): string => {
 
 const handleAction = async (actionId: string) => {
   if (busyActionId.value) return;
+  const request = ++actionRevision;
   confirmingRemoval.value = false;
   busyActionId.value = actionId;
   localFeedback.value = null;
   try {
     await machineStore.executeAction(actionId);
   } finally {
-    busyActionId.value = null;
+    if (request === actionRevision) busyActionId.value = null;
   }
 };
 

@@ -24,7 +24,10 @@ export function onExperienceGain(listener: ExperienceListener): () => void {
 }
 
 /** Persist an XP gain and, if supplied, its one-time receipt in the same save. */
-export async function gainExperience(input: ExperienceGain): Promise<ExperienceResult> {
+export async function gainExperience(
+  input: ExperienceGain,
+  owner = useColonyStore()
+): Promise<ExperienceResult> {
   const gain: ExperienceGain = {
     ...input,
     ...(input.once && {
@@ -32,7 +35,7 @@ export async function gainExperience(input: ExperienceGain): Promise<ExperienceR
     }),
   };
   let status: ExperienceResult = 'save-failed';
-  const saved = await useColonyStore().edit((data) => {
+  const saved = await owner.edit((data) => {
     status = planExperience(data, gain);
     return status === 'awarded';
   });

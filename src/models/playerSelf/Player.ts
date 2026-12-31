@@ -19,7 +19,8 @@ class Player {
   private moveInstance: Cleanable | null = null;
   private isInitialized = false; // Flag to prevent multiple inits without cleanup
 
-  init(callbackLoad: any) {
+  init(callbackLoad: () => void, current = () => true) {
+    if (!current()) return callbackLoad();
     // Prevent duplicate character/body instances if init is called while already initialized
     if (this.isInitialized) {
       console.warn(
@@ -40,7 +41,9 @@ class Player {
 
     // Ensure characterInstance has a load method before calling it
     if (this.characterInstance && typeof (this.characterInstance as any).load === 'function') {
-      (this.characterInstance as any).load(() => {
+      const character = this.characterInstance;
+      (character as any).load(() => {
+        if (!current() || character !== this.characterInstance) return callbackLoad();
         console.log('   - Character loaded, initializing camera, controller, move...');
         this.cameraInstance = new Camera(); // Assuming Camera might have dispose/cleanup
         globalThis.camera = this.cameraInstance as Camera; // Store the specific instance, cast back if needed

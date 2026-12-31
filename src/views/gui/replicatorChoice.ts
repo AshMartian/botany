@@ -1,3 +1,4 @@
+import { ref, watch, onScopeDispose } from 'vue';
 import { savedRecord, saveRecord } from '@/services/GameRecords';
 import { CraftingRegistry } from '@/models/building/CraftingRecipe';
 import { recipeInputs, type ProductionUnit } from '@/models/machines/Production';
@@ -19,6 +20,46 @@ export async function rememberRecipe(site: Site, live: string | undefined, recip
   } catch {
     return false;
   }
+}
+
+// Keep the picker draft separate from a confirmed production order. A
+// response belongs only to the same player, site, order and pending edit.
+export function useRecipePreference(
+  target: () => Site | null | undefined,
+  unit: () => ProductionUnit | undefined,
+  restore: (recipe: string) => void
+) {
+  const pendingRecipe = ref(false),
+    recipeError = ref('');
+  let revision = 0;
+  function reset() {
+    revision++;
+    pendingRecipe.value = false;
+    recipeError.value = '';
+  }
+  watch(
+    () => [target()?.id, unit()?.recipeId, useInventoryStore().currentPlayerId] as const,
+    (next, prev) => {
+      if (next.some((value, i) => value !== prev[i])) reset();
+    },
+    { flush: 'sync' }
+  );
+  onScopeDispose(reset);
+  async function chooseRecipe(recipe: string) {
+    const site = target();
+    if (!site || site.blueprintId !== 'replicator_01') return;
+    const request = ++revision;
+    pendingRecipe.value = true;
+    recipeError.value = '';
+    const saved = await rememberRecipe(site, unit()?.recipeId, recipe);
+    if (request !== revision) return;
+    pendingRecipe.value = false;
+    if (!saved) {
+      restore(initialRecipe(site, unit()));
+      recipeError.value = 'Recipe choice not saved. Try again.';
+    }
+  }
+  return { chooseRecipe, pendingRecipe, recipeError };
 }
 
 function packCounts() {

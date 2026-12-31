@@ -1,3 +1,8 @@
+import { freshStorage, failRecord } from '../persistence/gameStorage';
+import { useColonyStore } from '@/stores/colonyStore';
+import { flushPromises } from '@vue/test-utils';
+import ColonyPanel from '@/views/gui/ColonyPanel.vue';
+import ProcessorOrders from '@/views/gui/ProcessorOrders.vue';
 import { gameSaves } from '@/services/GameSaves';
 import '@/stores/terrainStore';
 import { beforeEach, expect, it, vi } from 'vitest';
@@ -14,6 +19,7 @@ import { useProductionStore } from '@/stores/productionStore';
 import { useBuildingStore } from '@/stores/buildingStore';
 import { useMachineStore } from '@/stores/machineStore';
 import { productionItem } from '@/models/machines/Production';
+freshStorage();
 const site = {
   id: 'console-ux',
   blueprintId: 'replicator_01',
@@ -388,4 +394,74 @@ it('shows the recorded crafted kit recovery quote on the management surface', as
   expect(view.getByTestId('salvage-preview').textContent).toContain('1 Rotor Blade');
   expect(view.getByTestId('salvage-preview').textContent).toContain('1 Wire');
   expect(view.queryByTestId('salvage-quote')).toBeNull();
+});
+
+it('preserves fast paint reversals and consecutive bay choices while writes are pending', async () => {
+  const machines = useMachineStore(),
+    colony = useColonyStore();
+  machines.openMachine('terr_a', 'terr_a');
+  await colony.edit((d) => {
+    d.paint = '#f1a33b';
+  });
+  const view = render(ColonyPanel, {
+    global: {
+      stubs: { AtmospherePanel: true, ResidentRoster: true, CrewRigs: true, HabitatPlan: true },
+    },
+  });
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const blocked = gameSaves().withCommand('inventory', () => gate);
+  try {
+    await fireEvent.click(view.getByRole('button', { name: 'Pearl' }));
+    await fireEvent.click(view.getByRole('button', { name: 'Ochre' }));
+    machines.openMachine('home', 'habitat_dome_01');
+    await nextTick();
+    await fireEvent.update(view.getByLabelText(/Bay 1/), '1');
+    await fireEvent.update(view.getByLabelText(/Bay 3/), '3');
+  } finally {
+    release();
+    await blocked;
+  }
+  await gameSaves().flush();
+  expect(colony.data.paint).toBe('#f1a33b');
+  expect(colony.data.layouts.home).toBe('1032');
+});
+
+it.each(['panel', 'station', 'orders'])(
+  'restores the picker and reports a failed recipe preference in %s',
+  async (pane) => {
+    const view =
+      pane === 'panel'
+        ? render(ProductionPanel)
+        : pane === 'station'
+          ? render(WorldStation, { props: { site } })
+          : render(ProcessorOrders, { props: { site } });
+    const picker = () => view.getByRole('combobox', { name: 'Automatic recipe' });
+    const original = picker().getAttribute('data-value');
+    const quota = failRecord(
+      'replicator:recipe:' + JSON.stringify([useInventoryStore().currentPlayerId, site.id])
+    );
+    try {
+      await choose(view, 'craft_rotor_blade');
+      expect(await view.findByText(/Recipe choice not saved/)).toBeTruthy();
+      expect(picker().getAttribute('data-value')).toBe(original);
+    } finally {
+      quota.mockRestore();
+    }
+  }
+);
+
+it('keeps power failure feedback scoped to the original machine', async () => {
+  const machine = useMachineStore();
+  const fail = failRecord();
+  await machine.executeAction('toggle-power');
+  expect(machine.lastActionMessage).toMatch(/not saved/);
+  fail.mockRestore();
+  const pending = machine.executeAction('toggle-power');
+  machine.openMachine('other', 'replicator_01');
+  await pending;
+  await flushPromises();
+  expect(machine.lastActionMessage).toBeNull();
 });
