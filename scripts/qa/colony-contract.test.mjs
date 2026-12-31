@@ -15,12 +15,15 @@ test('fresh strategy trials reject each kind of setup assistance', () => {
     { location: { latitude: 0, longitude: 0 } },
     { layout: [{ name: 'depot', blueprint: 'storage_depot_01', x: 0, z: 8 }] },
     { inventory: { iron: 1 } },
+    { terrain: 'flat' },
   ])
     assert.throws(() => validateScenario({ ...fresh(), ...setup }), /Fresh runs cannot seed/);
   assert.equal(validateScenario(fresh()).mode, 'fresh');
 });
 test('fixtures reject ambiguous location and layout inputs before opening a browser', () => {
   const base = scenario();
+  assert.equal(validateScenario({ ...base, terrain: 'flat' }).terrain, 'flat');
+  assert.throws(() => validateScenario({ ...base, terrain: 'unknown' }), /Fixture terrain/);
   for (const location of [
     { latitude: 91, longitude: 0 },
     { latitude: 0, longitude: 180 },

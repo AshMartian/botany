@@ -104,14 +104,18 @@ export function startMachineActivity(scene: Scene) {
       if (!drive || drive.isDisposed()) continue;
       const unit = data.units[site.id];
       if ((unit?.terrC || localPoses.has(site.id)) && pilotedExcavator.value !== site.id) {
-        if (unit?.terrC) localPoses.add(site.id); else localPoses.delete(site.id);
+        if (unit?.terrC) localPoses.add(site.id);
+        else localPoses.delete(site.id);
         site = terrCWorkSite(site, unit, WorldManager.getSpatialOrigin());
         const root = scene.getTransformNodeByName(`placed_${site.id}_root`);
         if (root) {
-          const t = unit?.terrC?.phase === 'working' ? 1 : 1 - Math.exp(-8 * Math.min(.1, scene.getEngine().getDeltaTime()/1000));
-          root.position.x += (site.position.x-root.position.x)*t;
-          root.position.y += (site.position.y-root.position.y)*t;
-          root.position.z += (site.position.z-root.position.z)*t;
+          const t =
+            unit?.terrC?.phase === 'working' && unit.mine?.advance === undefined
+              ? 1
+              : 1 - Math.exp(-8 * Math.min(0.1, scene.getEngine().getDeltaTime() / 1000));
+          root.position.x += (site.position.x - root.position.x) * t;
+          root.position.y += (site.position.y - root.position.y) * t;
+          root.position.z += (site.position.z - root.position.z) * t;
           const q = site.rotation;
           root.rotationQuaternion = new Quaternion(q.x, q.y, q.z, q.w);
           root.computeWorldMatrix(true);
@@ -125,11 +129,13 @@ export function startMachineActivity(scene: Scene) {
       const activity = machineActivity({
         enabled:
           !unit?.borer &&
+          (!unit?.mine || (unit.mine.enabled && unit.mine.advance === undefined)) &&
           (!unit?.terrC || unit.terrC.phase === 'working') &&
           operator.value?.id !== site.id &&
           pilotedExcavator.value !== site.id &&
           machines.isMachineEnabled(site.id),
         powerFraction:
+          unit?.mine?.workRate ??
           machines.powerDispatch?.siteEfficiency?.get(site.id) ??
           machines.powerGridStats.efficiency,
         condition: unit?.condition,
