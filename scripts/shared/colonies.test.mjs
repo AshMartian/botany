@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
+import { DatabaseSync } from 'node:sqlite';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -409,5 +410,95 @@ test('a worker tick loses its fence on losing simulation, even after regaining i
     assert.equal(result.rejected, true);
   } finally {
     await h.close();
+  }
+});
+
+test('keeps 4096 worker receipts per room and fences an evicted request after restart', async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'terraform-receipts-'));
+  const file = path.join(dir, 'save.sqlite');
+  let h = await host(file);
+  const commit = async (player, requestId, quantity) => {
+    const path = '/' + player.code;
+    const lease = await h.request(path + '/begin', { region: 'home' }, player);
+    const body = {
+      region: 'home',
+      base: lease.revision,
+      fence: lease.fence,
+      requestId,
+      patches: [
+        {
+          db: 'game-inventory',
+          store: 'player-inventories',
+          key: player.playerId,
+          value: [{ id: 'iron', quantity }],
+        },
+      ],
+    };
+    const response = await h.request(path + '/commit', body, player);
+    assert.equal(response.status, 200);
+    assert.equal(response.replay, false);
+    return body;
+  };
+  try {
+    const legacy = await h.request('', { connection: connection(1) });
+    await commit(legacy, 'v1-before-upgrade', 4);
+    const a = await h.request('/' + legacy.code + '/join', {
+      workerSaves: 2,
+      connection: connection(2),
+      token: legacy.token,
+    });
+    const b = await h.request('', { workerSaves: 2, connection: connection(3) });
+    const other = await commit(b, 'same-request-id', 5);
+    const old = await commit(a, 'same-request-id', 3);
+    // Model 4095 subsequent no-op acknowledgements at the same revision.
+    const db = new DatabaseSync(file);
+    try {
+      db.prepare(
+        `WITH RECURSIVE sequence(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM sequence WHERE i<4095)
+        INSERT INTO worker_receipts SELECT ?, 'noop-receipt-' || i, ?, ?, 'fixture' FROM sequence`
+      ).run(a.code, a.playerId, old.base + 1);
+      const route = '/' + a.code + '/commit';
+      assert.equal((await h.request(route, old, a)).replay, true);
+      assert.equal((await h.request(route, { ...old, patches: [] }, a)).status, 409);
+      const next = await commit(a, 'newest-command', 2);
+      const count = (code) =>
+        db.prepare('SELECT count(*) AS n FROM worker_receipts WHERE room=?').get(code).n;
+      assert.equal(count(a.code), 4096);
+      assert.equal(count(b.code), 1);
+      assert.equal(db.prepare('SELECT count(*) AS n FROM receipts WHERE room=?').get(a.code).n, 1);
+      assert.equal(
+        db
+          .prepare('SELECT 1 FROM worker_receipts WHERE room=? AND request_id=?')
+          .get(a.code, old.requestId),
+        undefined
+      );
+      await h.close();
+      h = await host(file);
+      const resume = (who, n) =>
+        h.request('/' + who.code + '/join', {
+          workerSaves: 2,
+          token: who.token,
+          connection: connection(n),
+        });
+      const resumed = await resume(a, 4);
+      const current = await h.request('/' + a.code + '/begin', { region: 'home' }, resumed);
+      assert(current.fence > old.fence);
+      assert.equal((await h.request(route, old, resumed)).status, 409);
+      assert.equal((await h.request(route, next, resumed)).replay, true);
+      assert.equal((await h.request(route, { ...next, patches: [] }, resumed)).status, 409);
+      const state = await h.request('/' + a.code + '/state?after=0', undefined, resumed);
+      assert.equal(state.revision, next.base + 1);
+      assert.equal(state.patches.find((p) => p.key === a.playerId).value[0].quantity, 2);
+      assert.equal(
+        (await h.request('/' + b.code + '/commit', other, await resume(b, 5))).replay,
+        true
+      );
+      assert.equal(count(a.code), 4096);
+    } finally {
+      db.close();
+    }
+  } finally {
+    await h.close();
+    await rm(dir, { recursive: true, force: true });
   }
 });
