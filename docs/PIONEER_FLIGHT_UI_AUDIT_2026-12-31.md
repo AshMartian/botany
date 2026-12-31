@@ -77,9 +77,6 @@ Return-04's first Autoland attempt at about 4 km did not engage; its second at 2
 
 Keyboard focus through every picker state, physical-device ergonomics, gamepad input and a complete fresh-save orbital economy remain unverified. Construction Move/undo/redo and settings confirmations were not changed and are inapplicable. The first view remains fitted path/key, immediate values/shortage, command, then optional assumptions. Manual flight retains the ship, left stick, right propulsion/roll and direct takeover.
 
-## Final independent confirmation
-
-Astra confirmed Pass after the bounded follow-ups. Native click-03 passed 8/8: one trusted click during a periodic save made one service call and entered braking about 44 ms later. Camera-02 passed 16/16: the full hull stays above the HUD in all three views and both mobile orientations; signed pitch crossing causes no camera flip, and the stick returns to neutral. Cancellation and ownership checks remain intact. No demonstrated release blocker remains.
 
 ## Final independent confirmation
 

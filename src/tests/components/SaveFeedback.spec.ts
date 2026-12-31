@@ -1,7 +1,7 @@
 import '@/stores/terrainStore';
 import { beforeEach, expect, it, vi } from 'vitest';
 import { createPinia, setActivePinia } from 'pinia';
-import { fireEvent, render } from '@testing-library/vue';
+import { fireEvent, render, within } from '@testing-library/vue';
 import { failRecord, freshStorage } from '../persistence/gameStorage';
 import { gameSaves, inventorySchema } from '@/services/GameSaves';
 import { useColonyStore } from '@/stores/colonyStore';
@@ -13,6 +13,14 @@ freshStorage();
 beforeEach(() => {
   setActivePinia(createPinia());
 });
+
+// Workshop body-part groups use v-show, so their large hidden option tree is
+// still mounted. Keep role/name checks in the region this save test exercises.
+function workshopRegion(view: { container: Element }, selector: string) {
+  const region = view.container.querySelector<HTMLElement>(selector);
+  if (!region) throw Error('Missing workshop region: ' + selector);
+  return within(region);
+}
 
 it.each(['resume', 'settings'])('invalidates an obsolete menu exit across %s', async (path) => {
   const app = useAppStore();
@@ -50,8 +58,12 @@ it('keeps confirmed history across an overlapping rejected preview and a rejecte
   const colony = useColonyStore();
   const view = render(RobotWorkshop);
   const read = () => gameSaves().database(inventorySchema).readJSON('terraform-colony-v1');
-  const slide = view.getByRole('slider', { name: 'Edge rounding' }) as HTMLInputElement;
-  const undo = view.getByRole('button', { name: 'Undo' });
+  const slide = workshopRegion(view, '.edges').getByRole('slider', {
+    name: 'Edge rounding',
+  }) as HTMLInputElement;
+  const undo = workshopRegion(view, '[aria-label="Workshop tools"]').getByRole('button', {
+    name: 'Undo',
+  });
   const revise = async (value: number) => {
     await fireEvent.update(slide, String(value));
     await fireEvent.change(slide);
@@ -119,7 +131,14 @@ it.each([
   });
   const client = gameSaves();
   let view = render(RobotWorkshop);
-  const slider = () => view.getByRole('slider', { name: 'Edge rounding' }) as HTMLInputElement;
+  const slider = () =>
+    workshopRegion(view, '.edges').getByRole('slider', {
+      name: 'Edge rounding',
+    }) as HTMLInputElement;
+  const favorite = () =>
+    workshopRegion(view, '[aria-label="Workshop tools"]').getByRole('button', {
+      name: 'Favorite',
+    });
   const revise = async (value: number) => {
     await fireEvent.update(slider(), String(value));
     await fireEvent.change(slider());
@@ -135,7 +154,7 @@ it.each([
     view.unmount();
     view = render(RobotWorkshop);
     expect(slider().value).toBe('101');
-    expect(view.getByRole('button', { name: 'Favorite' }).hasAttribute('disabled')).toBe(true);
+    expect(favorite().hasAttribute('disabled')).toBe(true);
     if (newer) await revise(102);
     release();
     await blocker;
@@ -146,7 +165,7 @@ it.each([
     expect(colony.data.bevel).toBe(expected);
     const db = client.database(inventorySchema);
     expect((await db.readJSON('terraform-colony-v1')).bevel).toBe(expected);
-    await fireEvent.click(view.getByRole('button', { name: 'Favorite' }));
+    await fireEvent.click(favorite());
     await vi.waitFor(() => expect(feedback.textContent).toMatch(/Saved/));
     expect((await db.readJSON('terraform-terr-a-favorites-v1'))[0].frame.bevel).toBe(expected);
   } finally {
@@ -172,7 +191,14 @@ it.each(
   if (op !== 'create') await saveRecord(favoriteKey, [old]);
   const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true);
   let view = render(RobotWorkshop);
-  const name = () => view.getByLabelText('Design name') as HTMLInputElement;
+  // The remounted workshop has a large unrelated control tree. Keep this
+  // persistence test scoped to its explicitly labelled input rather than
+  // repeatedly walking every body-part label on each state assertion.
+  const name = () => {
+    const input = view.container.querySelector<HTMLInputElement>('input[aria-label="Design name"]');
+    if (!input) throw Error('Missing Design name input.');
+    return input;
+  };
   const button = () =>
     view.container.querySelector<HTMLButtonElement>(
       op === 'remove' ? '[aria-label="Remove Mars"]' : '.favorites form button'
@@ -198,6 +224,11 @@ it.each(
     if (!reject) await fireEvent.update(name(), 'Newer');
     release();
     await block;
+    // The block's receipt precedes the queued favorite transaction. Drain its
+    // actual worker action before inspecting the remount's save feedback.
+    await client.flush().catch((error) => {
+      if (!reject) throw error;
+    });
     await vi.waitFor(() => expect(feedback.textContent).not.toContain('Saving'));
     if (reject) {
       expect(await db.readJSON(favoriteKey)).toEqual(op === 'create' ? undefined : [old]);

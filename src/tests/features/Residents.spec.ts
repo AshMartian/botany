@@ -2,7 +2,7 @@ import { hydrateRecords } from '@/services/GameRecords';
 import { seedColony, freshStorage } from '../persistence/gameStorage';
 import { beforeEach, test, expect } from 'vitest';
 import { setActivePinia, createPinia } from 'pinia';
-import { useColonyStore } from '@/stores/colonyStore';
+import { useColonyStore, useMemoryColony } from '@/stores/colonyStore';
 import { FARM, TANK, LANDER, type Site, type Circuit } from '@/models/machines/Irrigation';
 import { allocateBeds, duty, schedule, swapRole, SOL } from '@/services/Residents';
 import { crewRoute } from '@/services/CrewRoute';
@@ -16,8 +16,9 @@ const sites: Site[] = ['habitat_dome_01', TANK, FARM, LANDER].map((blueprintId) 
 const flow = new Map<string, Circuit>([
   [FARM, { clients: 1, litresPerMinute: 1, links: [], status: 'online', storedDelta: 0, drawn: 0 }],
 ]);
-async function base() {
+async function base(memory = false) {
   const c = useColonyStore();
+  if (memory) useMemoryColony(c);
   const d = c.data;
   d.settlers = 4;
   d.food = 4;
@@ -113,7 +114,10 @@ test('shortages retain personal reserves through grace and clear evacuated frien
 });
 
 test('a supplied sol improves a friendship and credits one worker per farm with a capped pantry', async () => {
-  const c = await base(),
+  // Exercise every simulation tick without hundreds of unrelated asynchronous
+  // IndexedDB commits. A timed-out durable loop otherwise outlives the test and
+  // can publish into the next test's freshly hydrated colony.
+  const c = await base(true),
     d = c.data;
   d.food = 24;
   d.flights[LANDER].elapsed = 59.9;
@@ -130,6 +134,19 @@ test('a supplied sol improves a friendship and credits one worker per farm with 
   expect(a.bonds[b.id]).toBeGreaterThanOrEqual(35);
   expect(a.bonds[b.id]).toBe(b.bonds[a.id]);
   expect(d.stored[TANK]).toBeCloseTo(8 - ((2 * SOL + 1) * 4) / 300);
+  // Keep a real durable checkpoint and reload of the simulated result. The
+  // preceding worker/output and bed-restoration cases still use durable ticks.
+  const checkpoint = JSON.parse(JSON.stringify(d));
+  setActivePinia(createPinia());
+  Object.assign(useColonyStore().data, checkpoint);
+  await seedColony();
+  setActivePinia(createPinia());
+  const restored = useColonyStore().data;
+  expect(restored.residents).toEqual(checkpoint.residents);
+  expect(restored.clock).toBe(checkpoint.clock);
+  expect(restored.food).toBe(checkpoint.food);
+  expect(restored.stored[TANK]).toBe(checkpoint.stored[TANK]);
+  expect(restored.flights[LANDER]).toEqual(checkpoint.flights[LANDER]);
 });
 
 test('invalid resident save fields are repaired without allocating beds twice', async () => {
