@@ -6,6 +6,7 @@ import { openDB } from 'idb';
 import { Quaternion, Vector3 } from '@babylonjs/core';
 import { fireEvent, render, waitFor } from '@testing-library/vue';
 import WorldManager from '@/models/terrain/WorldManager';
+import { POWERPACK } from '@/models/machines/Powerpack';
 import { emptyBays } from '@/models/machines/FactoryBays';
 import { payConstructionMaterials } from '@/models/machines/MaterialAccess';
 import { productionItem, restoreProduction, unitFor } from '@/models/machines/Production';
@@ -264,6 +265,36 @@ it.each([0, 0.37])(
     expect(useRecoveryStore().quote(pylon.id)).toBe('1 Iron · 2 Wire');
   }
 );
+
+it('preserves a charged Powerpack through a move, packing and reload and credits each module once', async () => {
+  await save({ ...site(POWERPACK.host), paidMaterials: { ...POWERPACK.cost } });
+  const stack = { powerpackModules: 3, reserveKwh: 251.75 };
+  expect(await useProductionStore().transact(({ production }) => {
+    Object.assign(unitFor(production, id), stack);
+    return '';
+  })).toBe(true);
+  const buildings = useBuildingStore();
+  await useInventoryStore().addItem(owner, productionItem('regolith'));
+  buildings.worldBuild = { focusId: id, moving: { id, planned: false } };
+  buildings.selectBlueprintToBuild(POWERPACK.host);
+  buildings.setPlacementStatus(true);
+  const flat = { regolithNeeded: 0, regolithYield: 0 };
+  expect(await buildings.confirmPlacement(new Vector3(4, 0, 0), Quaternion.Identity(), flat), buildings.placementError ?? '').toBe(true);
+  await reload();
+  expect(useProductionStore().data.units[id]).toMatchObject(stack);
+  await carry();
+  await reload();
+  expect(useProductionStore().data.recovery?.[key].kit).toMatchObject(stack);
+  start();
+  expect(await place()).toBe(true);
+  await reload();
+  const [moved] = useBuildingStore().placedBuildings;
+  expect(useProductionStore().data.units[moved.id]).toMatchObject(stack);
+  expect(await useRecoveryStore().dismantle(moved.id)).toBe(true);
+  expect(useProductionStore().data.recovery?.['building:' + moved.id].stock).toEqual({
+    battery: 18, aluminium: 12, iron: 9,
+  });
+});
 
 it('keeps paid expansion and battery, without counting expansion twice on salvage', async () => {
   await save({ ...site('industrial_factory_01'), factoryLayout: 1, paidMaterials: { Iron: 10 } });

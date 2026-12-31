@@ -25,10 +25,11 @@
   </div>
 </template>
 <script setup lang="ts">
-import { computed, ref, shallowRef, watch } from 'vue';
+import { computed, ref, shallowRef, toRaw, watch } from 'vue';
 import { Color3, Matrix, MeshBuilder, Vector3, type LinesMesh, type Scene } from '@babylonjs/core';
 import {
   activeOreFrame,
+  engineToOre,
   orePointInFrame,
   orePointToEngine,
   oreToEngine,
@@ -42,33 +43,31 @@ import {
   type SurveyReading,
 } from '@/models/terrain/SurveyReadings';
 import { getItemDisplayName } from '@/models/inventory/ItemIconRegistry';
-import { surveyLayer } from '@/services/SurveyOverlay';
+import { surveyLayer, surveySurfaceKey } from '@/services/SurveyOverlay';
 import { useBuildingStore } from '@/stores/buildingStore';
 import { useBuildingInspectorStore } from '@/stores/buildingInspectorStore';
 import { useMachineStore } from '@/stores/machineStore';
 import { useColonyStore } from '@/stores/colonyStore';
 import { useProductionStore } from '@/stores/productionStore';
-import { useInventoryStore } from '@/stores/inventoryStore';
+import { useSurveyVisibility } from '@/services/SurveyVisibility';
 import ResourceItemIcon from './ResourceItemIcon.vue';
 
 const buildings = useBuildingStore(),
   inspector = useBuildingInspectorStore(),
   machines = useMachineStore(),
   colony = useColonyStore(),
-  production = useProductionStore(),
-  inventory = useInventoryStore();
+  production = useProductionStore();
 const best = ref<number | null>(null);
 const waterBuilding = (id: string | null | undefined) =>
   id === 'water_tank_01' || id === 'water_extractor_01';
 const placingExtractor = computed(
   () => buildings.isPlacing && buildings.selectedBlueprintId === 'water_extractor_01'
 );
-const scanner = computed(() => inventory.loadout.hand?.id === 'scanner');
-const building = computed(() => !!buildings.worldBuild);
+const { scanner, building, deposits } = useSurveyVisibility();
 const inspectingWater = computed(
   () =>
     (machines.isOpen && waterBuilding(machines.activeBlueprintId)) ||
-    waterBuilding(buildings.placedBuildings.find((s) => s.id === inspector.activeId)?.blueprintId)
+    (building.value && waterBuilding(buildings.placedBuildings.find((s) => s.id === inspector.activeId)?.blueprintId))
 );
 const legend = computed(
   () =>
@@ -83,11 +82,13 @@ let scene: Scene | undefined,
   water: ReturnType<typeof surveyLayer> | undefined,
   ore: ReturnType<typeof surveyLayer> | undefined,
   outline: LinesMesh | undefined;
+let intakeKey = '';
 
 function clear() {
   water?.dispose();
   ore?.dispose();
   outline?.dispose();
+  intakeKey = '';
   water = ore = outline = undefined;
   readings.value = [];
   best.value = null;
@@ -105,12 +106,20 @@ function update() {
     scene = live;
   }
   const eye = live.activeCamera.globalPosition;
-  outline?.dispose();
-  outline = undefined;
+  const surface = surveySurfaceKey();
   const aim = colony.aim ?? buildings.worldAim;
-  if (placingExtractor.value && aim && !colony.data.waterFrameBroken) {
-    const center = colony.surveyWater(aim),
-      context = colony.waterContext();
+  const center =
+    placingExtractor.value && aim && !colony.data.waterFrameBroken
+      ? colony.surveyWater(aim)
+      : undefined;
+  const context = center && colony.waterContext();
+  const key = center && context ? [surface, center.key, JSON.stringify(context)].join('|') : '';
+  if (key !== intakeKey) {
+    outline?.dispose();
+    outline = undefined;
+    intakeKey = key;
+  }
+  if (center && context && !outline) {
     const half = CELL * (INTAKE_CELLS + 0.5),
       segments: Vector3[][] = [];
     const corners = [
@@ -146,19 +155,24 @@ function update() {
 
   const cells: SurveyReading[] = [],
     veins: SurveyReading[] = [];
-  const spending = colony.data.spent;
+  // This is a polling pass. Avoid materializing Vue proxies for the entire save
+  // and calculate the chart origin only once for all nearby water cells.
+  const spending = toRaw(colony.data.spent);
+  const signals = toRaw(production.data.surveyEquipment?.waterSignals);
+  const chart = activeOreFrame();
+  const origin = engineToOre({ x: 0, y: 0, z: 0 });
   if (!colony.data.waterFrameBroken)
-    for (const signal of Object.values(production.data.surveyEquipment?.waterSignals ?? {})) {
-      if (signal.frame !== activeOreFrame()) continue;
+    for (const signal of Object.values(signals ?? {})) {
+      if (signal.frame !== chart) continue;
       const center = orePointToEngine(
-        orePointInFrame({ x: signal.x, y: 0, z: signal.z }, signal.frame)
+        orePointInFrame({ x: signal.x, y: 0, z: signal.z }, signal.frame, origin)
       );
       if (Math.hypot(center.x - eye.x, center.z - eye.z) > 180) continue;
       const cell = waterReading(signal, center, spending);
       if (cell) cells.push(cell);
     }
-  const state = production.data.ore;
-  if (state && (building.value || scanner.value))
+  const state = toRaw(production.data.ore);
+  if (state && deposits.value)
     for (const deposit of Object.values(state.deposits)) {
       const center = oreToEngine(deposit);
       if (!center || Math.hypot(center.x - eye.x, center.z - eye.z) > 180) continue;
@@ -171,14 +185,14 @@ function update() {
   readings.value = [...veins, ...cells];
   if (cells.length) {
     water ??= surveyLayer(live, true);
-    water.update(cells, scanner.value || inspectingWater.value || placingExtractor.value);
+    water.update(cells, scanner.value || inspectingWater.value || placingExtractor.value, surface);
   } else {
     water?.dispose();
     water = undefined;
   }
   if (veins.length) {
     ore ??= surveyLayer(live, false);
-    ore.update(veins, scanner.value);
+    ore.update(veins, scanner.value, surface);
   } else {
     ore?.dispose();
     ore = undefined;

@@ -2,6 +2,7 @@
 import { computed } from 'vue';
 import WorldBuildIcon from './WorldBuildIcon.vue';
 
+import { POWERPACK, powerpackModules } from '@/models/machines/Powerpack';
 import { BATTERY_KWH, GRID_BATTERY, isModular } from '@/models/machines/FactoryEnergy';
 import { useBuildingStore } from '@/stores/buildingStore';
 import { useMachineStore } from '@/stores/machineStore';
@@ -18,11 +19,12 @@ const reserve = computed(() => {
     stored = 0,
     kw = 0;
   for (const site of buildings.placedBuildings) {
-    if (site.blueprintId !== GRID_BATTERY.host) continue;
-    const charge = production.data.units[site.id]?.reserveKwh;
-    if (charge === undefined) continue;
-    max += GRID_BATTERY.capacityKwh;
-    stored += charge;
+    const stack = site.blueprintId === POWERPACK.host;
+    if (!stack && site.blueprintId !== GRID_BATTERY.host) continue;
+    const unit = production.data.units[site.id];
+    if (!stack && unit?.reserveKwh === undefined) continue;
+    max += stack ? POWERPACK.capacityKwh * powerpackModules(unit) : GRID_BATTERY.capacityKwh;
+    stored += unit?.reserveKwh ?? 0;
     kw += machines.powerDispatch?.batteryKw?.get(site.id) ?? 0;
   }
   return { max, stored, kw };

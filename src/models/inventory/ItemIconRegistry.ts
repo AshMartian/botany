@@ -51,6 +51,7 @@ export interface ItemIconSpec {
 }
 
 export const ITEM_ICON_SPECS: readonly ItemIconSpec[] = [
+  { fileStem: 'battery', fileExtension: 'svg', displayName: 'Battery', itemIds: ['battery'], aliases: ['Battery'], source: { kind: 'handcrafted' } },
   { fileStem: 'lithium', fileExtension: 'svg', displayName: 'Lithium', itemIds: ['lithium'], aliases: ['Lithium'], source: { kind: 'handcrafted' } },
   { fileStem: 'aluminium', fileExtension: 'svg', displayName: 'Aluminium', itemIds: ['aluminium'], aliases: ['Aluminium', 'Aluminum'], source: { kind: 'handcrafted' } },
   { fileStem: 'alternator', fileExtension: 'svg', displayName: 'Alternator', itemIds: ['alternator'], aliases: ['Alternator'], source: { kind: 'handcrafted' } },
@@ -418,6 +419,14 @@ export const ITEM_ICON_SPECS: readonly ItemIconSpec[] = [
       pitchDeg: 18,
       padding: 1.08,
     },
+  },
+  {
+    fileStem: 'powerpack_kit',
+    displayName: 'Powerpack',
+    itemIds: ['powerpack_kit'],
+    aliases: ['Powerpack', 'Powerpack Kit'],
+    blueprintIds: ['powerpack_01'],
+    source: { kind: 'procedural-building', preset: 'powerpack', yawDeg: 36, pitchDeg: 22 },
   },
   {
     fileStem: 'power_pylon',
