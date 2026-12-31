@@ -25,6 +25,7 @@ import BuildingManagePanel from './BuildingManagePanel.vue';
 import WorldBuildIcon from './WorldBuildIcon.vue';
 import IconSelect from './IconSelect.vue';
 import TerrCStatus from './TerrCStatus.vue';
+import TerrCOreOverlay from './TerrCOreOverlay.vue';
 import TerrCDriveToggle from './TerrCDriveToggle.vue';
 import { useTerrCControlStore } from '@/stores/terrCControlStore';
 const props = defineProps<{
@@ -156,6 +157,7 @@ const operationKeys = computed(() => {
 });
 function shortcut(event: KeyboardEvent) {
   if (
+    !!useTerrCControlStore().activeId ||
     event.repeat ||
     event.shiftKey ||
     !acceptsShortcut(event) ||
@@ -252,6 +254,7 @@ watch(
 </script>
 <template>
   <div class="inspector-wrapper" :data-testid="site.blueprintId === SEEDER ? 'irrigation' : undefined">
+    <TerrCOreOverlay v-if="site.blueprintId === 'excavator_01' && !useTerrCControlStore().activeId" :site-id="site.id" />
   <section
     ref="root"
     class="building-inspector"

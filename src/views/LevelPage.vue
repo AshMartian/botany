@@ -13,7 +13,7 @@
         </div>
         <BorerCab v-if="boring && !terrCDriving" />
         <TerrCControl v-if="terrCDriving" />
-        <TerrCOreOverlay v-if="!isLoading" />
+        <TerrCOreOverlay v-if="terrCDriving && !isLoading" />
         <QuarryEditor v-if="quarryEditing && !isLoading" />
         <WorldBuild v-else-if="worldBuilding && !isLoading" />
         <TopBar v-show="!inspecting && !journalOpen" />

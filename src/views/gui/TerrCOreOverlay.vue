@@ -12,6 +12,7 @@ import { drillOrigin } from '@/models/machines/OreTargets';
 import { drillPose, oreApproachIssue } from '@/models/machines/OreDrill';
 import { terrCWorkSite } from '@/models/machines/TerrCLocal';
 import { sceneGroundNavigation } from '@/services/RoverService';
+const props = defineProps<{ siteId?: string }>();
 const machines = useMachineStore(),
   buildings = useBuildingStore(),
   production = useProductionStore(),
@@ -32,7 +33,7 @@ function line(name: string, points: Vector3[], color: string) {
 }
 function refresh() {
   clear();
-  const id = controls.activeId || (machines.isOpen ? machines.activeBuildingId : '');
+  const id = props.siteId || controls.activeId || (machines.isOpen ? machines.activeBuildingId : '');
   const home = buildings.placedBuildings.find(
     (s) => s.id === id && s.blueprintId === 'excavator_01'
   );

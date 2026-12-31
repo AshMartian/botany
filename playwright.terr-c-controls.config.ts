@@ -1,7 +1,7 @@
 import { defineConfig } from '@playwright/test';
 export default defineConfig({
   testDir: './tests/e2e',
-  testMatch: 'terr-c-controls.spec.ts',
+  testMatch: ['terr-c-controls.spec.ts', 'excavator-drive.spec.ts'],
   timeout: 240000,
   workers: 1,
   reporter: 'list',
@@ -20,6 +20,10 @@ export default defineConfig({
         '--ignore-gpu-blocklist',
       ],
     },
+  },
+  webServer: process.env.TERR_C_URL ? undefined : {
+    command: 'VUE_APP_RESOURCES_PATH=/resources/ EXCAVATOR_QA_PORT=4893 node scripts/qa/excavator-server.mjs',
+    url: 'http://127.0.0.1:4893', reuseExistingServer: false, timeout: 60000,
   },
   projects: [
     { name: 'desktop', use: { viewport: { width: 1280, height: 800 } } },

@@ -1,3 +1,6 @@
+import { commissionQuarries } from '@/models/machines/QuarryOrders';
+import { quarryReserve } from '@/models/machines/QuarrySurvey';
+import { groundDeposit } from '@/models/machines/Production';
 import { describe, expect, it } from 'vitest';
 import {
   advanceTerrCLocal,
@@ -105,4 +108,19 @@ describe('Terr-C mobile work keeps its home and resource custody', () => {
     expect(f.unit.oreDepositId).toBe('retained-vein');
     expect(home.globalPosition).toEqual({ x: 100, y: 0, z: 100 });
   });
+});
+
+it('quotes the working reserve and defers quarry retirement until the mobile rig is home',()=>{
+ const f=fixture();f.unit.terrC!.work.x+=24;
+ const working={...home,globalPosition:f.unit.terrC!.work};
+ expect(quarryReserve(home,f.state)?.key).toBe(groundDeposit(working,{}).key);
+ const candidate={position:{x:150,y:0,z:100},key:'next-cell',itemId:'regolith' as const,left:10,capacity:10,distance:50};
+ f.state.quarries={orders:[{sourceId:'C',key:'old',itemId:'regolith',budget:1,wait:0,routes:[],candidate}]};
+ const next={...home,id:'replacement',globalPosition:candidate.position,replacesQuarryId:'C'};
+ expect(commissionQuarries(f.state,[home,next])).toEqual([]);
+ expect(f.state.quarries.orders[0].sourceId).toBe('C');
+ expect(f.state.quarries.orders[0].hold).toContain('Return Terr-C home');
+ delete f.unit.terrC;
+ expect(commissionQuarries(f.state,[home])).toEqual([]);
+ expect(f.state.quarries.orders[0].hold).toBeUndefined();
 });
