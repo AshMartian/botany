@@ -1276,12 +1276,19 @@ export default class PlanetRenderer {
       Math.min(0.01, (this.camera.radius - GLOBE_RADIUS) * 0.1)
     );
   }
-  cancelOrbitGesture(): void {
+  private cancelPointerSelection(): void {
     this.consumedPointer = true;
+    // Drain Babylon's active first finger through its public blur handler.
+    // A guard alone prevents the stale tap but can swallow the next real tap.
+    this.engine.getRenderingCanvas()?.blur();
+  }
+  cancelOrbitGesture(): void {
+    this.cancelPointerSelection();
     freezeCamera(this.camera);
     if (this.interactive) this.camera.attachControl(this.engine.getRenderingCanvas(), true);
   }
   freezeView(): void {
+    this.cancelPointerSelection();
     this.altitudeZoom.reset();
     this.interactive = false;
     freezeCamera(this.camera);
