@@ -405,6 +405,8 @@ export async function runColonyScenario(scenario, options = {}) {
       await activate(ui.getByRole('button', { name: turns > 0 ? 'Rotate right' : 'Rotate left', exact: true }));
     const button = ui.getByTestId('world-place');
     await button.waitFor({ state: 'visible' });
+    // The terrain/clearance quote may finish after the ground tap returns.
+    await page.waitForFunction(() => document.querySelector('[data-testid="world-place"]')?.matches(':enabled'), null, { timeout: 10000 }).catch(() => {});
     if (!(await button.isEnabled()))
       throw Error('Placement rejected; inspect preview costs, terrain and clearance');
     await activate(button);
