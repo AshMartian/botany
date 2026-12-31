@@ -4,7 +4,7 @@ import { automationCapability } from './MachineAutomation';
 import { goalRoutes } from './GoalRoutes';
 import { goalIncoming, settleGoalDelivery } from './GoalFreight';
 import { beltLimits } from './BeltRoutePolicy';
-import { networkSpan } from './ConveyorNetwork';
+import { recordTurn } from './ConveyorForks';
 import { advanceParcels, planConveyors, pickupConveyors, incomingParcels } from './ConveyorRouting';
 import { DOME, MAT } from '../biology/Biosphere';
 import { BELT_TRAVEL, beltSpeed, beltAccepts, port, type SiteLine } from '../building/SitePlan';
@@ -111,6 +111,7 @@ export function transferFlow(
   atTarget?: (blueprintId: string) => boolean
 ) {
   const goals = goalRoutes(state);
+  const dispatch = planConveyors(state, live, power, grid, energy, atTarget);
   const meters = new Map<string, Meter>(),
     moves: Move[] = [];
   const forks = new Map<string, SiteLine[]>(),
@@ -121,7 +122,7 @@ export function transferFlow(
   const unavailable = (s: ProductionSite) =>
     state.recovery?.['building:' + s.id]?.phase === 'reserved';
   for (const l of state.lines ?? []) {
-    if (l.paused || networkSpan(state, l) || (l.kind !== 'belt' && !gasPipe(l))) continue;
+    if (l.paused || dispatch.meters.has(l.id) || (l.kind !== 'belt' && !gasPipe(l))) continue;
     const a = live.get(l.from),
       b = live.get(l.to);
     const m = { drive: 0, status: 'Port unavailable' };
@@ -305,8 +306,17 @@ export function transferFlow(
       routeShares(1, sinks, true, (l) => 1 - (meters.get(l.id)?.drive ?? 0));
     }
   }
-  const dispatch = planConveyors(state, live, power, grid, energy, atTarget);
   for (const [id, meter] of dispatch.meters) meters.set(id, meter);
+  for (const { path: [line], item } of dispatch.direct)
+    moves.push({
+      from: line.from,
+      to: line.to,
+      line,
+      drive: meters.get(line.id)?.drive ?? 0,
+      item,
+      pathReserve: line.reserve,
+      reverse: false,
+    });
   return { meters, moves, dispatch };
 }
 
@@ -390,7 +400,11 @@ export function advanceTransfers(...args: Parameters<typeof transferFlow>) {
       line.gasAutoTarget = to;
       line.gasAutoSeen = receiver.stock[item];
     }
-    if (line.kind === 'belt') settleGoalDelivery(state, from, b.id, item, 1, goals);
+    if (line.kind === 'belt') {
+      const turn = dispatch.direct.find((choice) => choice.path[0].id === line.id);
+      if (turn) recordTurn((state.conveyorShares ??= {}), turn);
+      settleGoalDelivery(state, from, b.id, item, 1, goals);
+    }
     incoming.set(key(b.id), (incoming.get(key(b.id)) ?? 0) + 1);
   }
   advanceParcels(state, live, atTarget);

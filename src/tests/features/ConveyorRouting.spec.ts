@@ -354,3 +354,204 @@ it('honors a weighted split over repeated pickups and spills past a paused outle
   n.tick(24);
   expect(n.unit('y').stock.iron).toBe(5);
 });
+
+function tree() {
+  const n = network();
+  for (const id of ['x', 'y', 'z']) n.site(id).blueprintId = 'storage_depot_01';
+  n.unit('b').stock = {};
+  n.unit('a').stock = { iron: 0 };
+  n.state.lines = [edge('a', 'j'), edge('j', 'x'), edge('j', 'k'), edge('k', 'y'), edge('k', 'z')];
+  for (const id of ['jx', 'jk', 'ky', 'kz']) n.line(id).split = { priority: 1, weight: 50 };
+  return n;
+}
+
+it('counts service at each physical fork regardless of how many sinks its child feeds', () => {
+  const n = tree();
+  delete n.line('ky').split;
+  delete n.line('kz').split;
+  for (let i = 0; i < 12; i++) {
+    n.unit('a').stock.iron++;
+    n.tick(12);
+    n.reload();
+  }
+  expect(['x', 'y', 'z'].map((id) => n.unit(id).stock.iron)).toEqual([6, 3, 3]);
+  n.line('jx').split = { priority: 1, weight: 25 };
+  n.line('jk').split = { priority: 1, weight: 75 };
+  for (let i = 0; i < 8; i++) {
+    n.unit('a').stock.iron++;
+    n.tick(12);
+    n.reload();
+  }
+  expect(['x', 'y', 'z'].map((id) => n.unit(id).stock.iron)).toEqual([8, 6, 6]);
+});
+
+it('honors the upstream winner before resolving conflicting downstream priorities', () => {
+  const n = tree();
+  n.line('jk').split = { priority: 2, weight: 50 };
+  n.line('ky').split = { priority: 0, weight: 50 };
+  n.line('kz').split = { priority: 0, weight: 50 };
+  n.unit('a').stock.iron = 1;
+  n.tick();
+  expect(n.state.conveyorParcels?.[0].path).toEqual(['aj', 'jk', 'ky']);
+});
+
+function diamond(reverse: boolean) {
+  const n = network();
+  for (const id of ['p', 'q'])
+    n.state.conveyorJunctions?.push({
+      id,
+      globalPosition: { x: 8, y: 0.29, z: id === 'p' ? 4 : -4 },
+    });
+  n.state.lines = [
+    edge('a', 'j'),
+    edge('j', 'p'),
+    edge('j', 'q'),
+    edge('p', 'k'),
+    edge('q', 'k'),
+    edge('k', 'x'),
+    edge('k', 'j'),
+  ];
+  if (reverse) n.state.lines.reverse();
+  n.line('jp').split = { priority: 1, weight: 50 };
+  n.line('jq').split = { priority: 2, weight: 50 };
+  n.unit('a').stock = { iron: 1 };
+  return n;
+}
+
+it.each([false, true])(
+  'preserves both paths through a reconvergence, priority, Keep and picker demand in reverse=%s',
+  (reverse) => {
+    const n = diamond(reverse);
+    for (const id of ['jp', 'jq', 'pk', 'qk'])
+      expect(spanDemand(n.state, n.sites, n.line(id), 'iron')).toBe(2);
+    const paths = conveyorPaths(n.state, 'a', 'iron');
+    expect(paths).toHaveLength(2);
+    expect(paths.every((path) => path.length === 4)).toBe(true);
+    n.line('qk').reserve = 1;
+    expect(planConveyors(n.state, n.live, () => 1, 1).loads[0].path).toEqual([
+      'aj',
+      'jp',
+      'pk',
+      'kx',
+    ]);
+    n.line('qk').reserve = 0;
+    n.tick();
+    expect(n.state.conveyorParcels?.[0].path).toEqual(['aj', 'jq', 'qk', 'kx']);
+  }
+);
+
+it.each([false, true])(
+  'retains an eligible fully manual alternative to an ineligible Auto path in reverse=%s',
+  (reverse) => {
+    const n = diamond(reverse);
+    n.site('a').blueprintId = 'replicator_01';
+    n.site('x').blueprintId = 'storage_depot_01';
+    for (const line of n.state.lines ?? []) {
+      line.auto = line.id === 'pk';
+      delete line.split;
+    }
+    n.line('jq').reserve = 1;
+    n.tick();
+    expect(n.state.conveyorParcels ?? []).toHaveLength(0);
+    n.line('jq').reserve = 0;
+    n.tick();
+    expect(n.state.conveyorParcels?.[0]).toMatchObject({
+      path: ['aj', 'jq', 'qk', 'kx'],
+      auto: false,
+    });
+    n.tick(16);
+    expect(n.unit('x').stock.iron).toBe(1);
+    expect(n.unit('a').stock.iron).toBe(0);
+  }
+);
+
+it('releases a configured fork when external delivery fills an in-flight standing target', () => {
+  const n = network();
+  n.site('a').blueprintId = 'replicator_01';
+  n.site('x').blueprintId = 'storage_depot_01';
+  const storage = { id: 'x', target: 1 };
+  const route = { from: 'a', to: 'x', item: 'wire', amount: 1 };
+  Object.assign(n.unit('a'), {
+    recipeId: 'craft_wire',
+    stock: { wire: 1 },
+    goal: { recipeId: 'craft_wire', batches: 1, remaining: 1, storage, routes: [route] },
+  });
+  n.line('kx').split = { priority: 1, weight: 50 };
+  n.line('ky').split = { priority: 2, weight: 50 };
+  n.unit('b').stock = {};
+  n.tick();
+  n.unit('x').stock.wire = 1;
+  n.tick(12);
+  n.reload();
+  expect(conveyorCargo(n.state, 'kx')).toMatchObject({ item: 'wire', progress: 1 });
+  n.unit('b').stock = { silicon: 1 };
+  const projection = planConveyors(n.state, n.live, () => 1, 1);
+  expect(projection.meters.get('kx')).toMatchObject({ status: 'Input supplied', drive: 0 });
+  expect(projection.loads[0]?.path).toEqual(['bj', 'jk', 'ky']);
+  n.tick(12);
+  expect(n.unit('y').stock.silicon).toBe(1);
+  expect(n.unit('x').stock.wire).toBe(1);
+  expect(n.state.conveyorParcels).toHaveLength(1);
+  n.unit('x').stock.wire = 0;
+  n.tick();
+  expect(n.unit('x').stock.wire).toBe(1);
+  expect(n.state.conveyorParcels).toHaveLength(0);
+});
+
+it('pays mixed direct and shared turns only at settlement or pickup across reload', () => {
+  const n = tree();
+  n.state.lines = [edge('a', 'x'), edge('a', 'j'), edge('j', 'y')];
+  n.line('ax').split = { priority: 1, weight: 25 };
+  n.line('aj').split = { priority: 1, weight: 75 };
+  for (let i = 0; i < 12; i++) {
+    n.unit('a').stock.iron++;
+    n.tick();
+    n.reload();
+    n.tick(7);
+    expect(n.unit('a').stock.iron).toBe(0);
+    expect(n.state.conveyorParcels ?? []).toHaveLength(0);
+  }
+  expect(n.unit('x').stock.iron).toBe(3);
+  expect(n.unit('y').stock.iron).toBe(9);
+});
+
+it('retains choices in a long chain of diamonds without walking exponentially many routes', () => {
+  const n = tree();
+  n.state.lines = [edge('a', 'j')];
+  let at = 'j';
+  const preferred = ['aj'];
+  for (let i = 0; i < 16; i++) {
+    const nodes = ['l' + i, 'r' + i, 'm' + i];
+    const [left, right, merge] = nodes;
+    for (const id of nodes)
+      n.state.conveyorJunctions?.push({ id, globalPosition: { x: i, y: 1, z: 0 } });
+    const fast = edge(at, right);
+    fast.split = { priority: 2, weight: 50 };
+    const slow = edge(at, left);
+    slow.split = { priority: 1, weight: 50 };
+    n.state.lines.push(slow, fast, edge(left, merge), edge(right, merge));
+    preferred.push(fast.id, right + merge);
+    at = merge;
+  }
+  n.state.lines.push(edge(at, 'x'));
+  preferred.push(at + 'x');
+  const paths = conveyorPaths(n.state, 'a', 'iron');
+  expect(paths.length).toBeLessThanOrEqual(n.state.lines.length);
+  expect(new Set(paths.flat().map((line) => line.id)).size).toBe(n.state.lines.length);
+  n.unit('a').stock.iron = 1;
+  n.tick();
+  expect(n.state.conveyorParcels?.[0].path).toEqual(preferred);
+});
+
+it('alternates separate manual and Auto forks competing for scarce upstream cargo', () => {
+  const n = tree();
+  n.state.lines = [edge('a', 'j'), edge('j', 'x'), edge('j', 'y')];
+  n.line('jx').auto = false;
+  for (let i = 0; i < 6; i++) {
+    n.unit('a').stock.iron++;
+    n.tick(8);
+    n.reload();
+  }
+  expect(n.unit('x').stock.iron).toBe(3);
+  expect(n.unit('y').stock.iron).toBe(3);
+});

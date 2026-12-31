@@ -449,7 +449,8 @@ export function conveyorPaths(
   from: string,
   item: string,
   includeClosed = false,
-  usable?: (line: SiteLine) => boolean
+  usable?: (line: SiteLine) => boolean,
+  order?: (a: SiteLine, b: SiteLine) => number
 ) {
   const nodes = new Set(state.conveyorJunctions?.map((node) => node.id));
   const outgoing = new Map<string, SiteLine[]>();
@@ -464,13 +465,30 @@ export function conveyorPaths(
     group.push(line);
     outgoing.set(line.from, group);
   }
-  const paths = new Map<string, SiteLine[]>([[from, []]]);
+  // Prefer the local policy winner when many diamonds reconverge. Keep
+  // a witness for each distinct upstream edge at every junction and for
+  // each eligibility mode. This bounds expansion to 2 * E per junction
+  // without enumerating every combination of branches across a graph.
+  const compare = order ?? ((a: SiteLine, b: SiteLine) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+  for (const group of outgoing.values()) group.sort(compare).reverse();
+  const witnesses = new Map<string, Set<string>>();
+  const pending: SiteLine[][] = [[]];
   const ends: SiteLine[][] = [];
-  for (const [id, path] of paths) {
-    for (const edge of outgoing.get(id) ?? []) {
-      if (paths.has(edge.to) || (usable && !usable(edge))) continue;
+  while (pending.length) {
+    const path = pending.pop() ?? [];
+    const at = path.length ? path[path.length - 1].to : from;
+    if (path.length) {
+      const key = JSON.stringify([at, path.some((l) => l.auto)]);
+      const seen = witnesses.get(key) ?? new Set<string>();
+      if (path.every((l) => seen.has(l.id))) continue;
+      for (const line of path) seen.add(line.id);
+      witnesses.set(key, seen);
+    }
+    for (const edge of outgoing.get(at) ?? []) {
+      if (edge.to === at || path.some((l) => l.from === edge.to) || (usable && !usable(edge)))
+        continue;
       const next = [...path, edge];
-      if (nodes.has(edge.to)) paths.set(edge.to, next);
+      if (nodes.has(edge.to)) pending.push(next);
       else ends.push(next);
     }
   }

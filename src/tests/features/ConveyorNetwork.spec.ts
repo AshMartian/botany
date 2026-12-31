@@ -355,3 +355,52 @@ it('quotes both taps in one atomic operation and preserves the two original bill
   expect(state.lines).toEqual([first, second]);
   expect(state.conveyorJunctions).toBeUndefined();
 });
+
+it.each([false, true])(
+  'shares one configured source budget before and after a real cut, direct first=%s',
+  (directFirst) => {
+    const built = [site('a', 0), site('b', 16), site('c', 5, -8), site('side', 0, 8)];
+    const state = newProduction();
+    const first = quoteConveyor(state, built, direct, flat, () => 'original');
+    expect(first.issue).toBe('');
+    state.lines = first.lines;
+    const second = quoteConveyor(
+      state,
+      built,
+      { ...direct, to: { site: 'side' } },
+      flat,
+      () => 'sibling'
+    );
+    expect(second.issue).toBe('');
+    state.lines = second.lines;
+    const [original, sibling] = state.lines;
+    original.split = { weight: 50, priority: directFirst ? 1 : 2 };
+    sibling.split = { weight: 50, priority: directFirst ? 2 : 1 };
+    original.progress = sibling.progress = 3;
+    unitFor(state, 'a').stock = { iron: 1 };
+    const before = restoreProduction(JSON.parse(JSON.stringify(state)));
+    advanceProduction(before, built, () => 1, {});
+    expect(before.units[directFirst ? 'side' : 'b'].stock.iron).toBe(1);
+    expect(before.units.a.stock.iron).toBe(0);
+
+    const q = quoteConveyor(
+      state,
+      built,
+      { ...direct, from: { point: { x: 5, y: 0.29, z: 0 }, tap: original }, to: { site: 'c' } },
+      flat
+    );
+    expect(q.issue).toBe('');
+    state.lines = q.lines;
+    state.conveyorJunctions = q.junctions;
+    advanceProduction(state, built, () => 1, {});
+    expect(state.units.a.stock.iron).toBe(0);
+    expect(state.units.side?.stock.iron ?? 0).toBe(directFirst ? 1 : 0);
+    expect(state.conveyorParcels ?? []).toHaveLength(directFirst ? 0 : 1);
+    for (let i = 0; i < 12; i++) advanceProduction(state, built, () => 1, {});
+    const total = ['b', 'side', 'c'].reduce(
+      (sum, id) => sum + (state.units[id]?.stock.iron ?? 0),
+      0
+    );
+    expect(total).toBe(1);
+  }
+);
