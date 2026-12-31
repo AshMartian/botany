@@ -18,7 +18,7 @@ import { useMachineStore } from '@/stores/machineStore';
 import { useProductionStore } from '@/stores/productionStore';
 import { useColonyStore } from '@/stores/colonyStore';
 import BuildingOperatePanel from './BuildingOperatePanel.vue';
-import { SEEDER } from '@/models/machines/Irrigation';
+import { FARM, SEEDER } from '@/models/machines/Irrigation';
 import BuildingInventoryPanel from './BuildingInventoryPanel.vue';
 import BuildingConnectionsPanel from './BuildingConnectionsPanel.vue';
 import BuildingManagePanel from './BuildingManagePanel.vue';
@@ -64,6 +64,9 @@ const machineStatus = computed(() =>
     ? 'Loading saved building…'
     : !enabled.value
       ? 'Paused'
+      : props.site.blueprintId === FARM && production.data.soy?.[props.site.id]?.planted &&
+          !machines.isMachinePowered(props.site.id, FARM)
+        ? 'No grid power'
       : (['water_tank_01', 'pipe_joint_01'].includes(props.site.blueprintId)
           ? waterHubStatus(
               props.site.id,

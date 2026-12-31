@@ -55,7 +55,8 @@ import {
 } from '@/models/machines/FactoryJunctions';
 import type { Split as FactoryShare } from '@/models/machines/BranchFlow';
 import { refineryWater } from '@/models/machines/RefineryWater';
-import type { Circuit } from '@/models/machines/Irrigation';
+import type { Circuit, Site } from '@/models/machines/Irrigation';
+import { prepareSoy } from './soySetup';
 import { productionPower } from '@/models/machines/TransferFlow';
 import { starterLine, type FactoryStarter } from '@/models/machines/FactoryStarters';
 import { operator } from '@/models/machines/ToolControl';
@@ -70,6 +71,7 @@ import { useQuarryStore, retireQuarries } from './quarryStore';
 import { atClimateTarget } from '@/models/scene/Climate';
 import { bufferMismatch } from '@/models/machines/PlanetIndustry';
 import * as flowers from './flowerActions';
+import * as soy from './soyActions';
 import type { Dials, Pioneer } from '@/models/biology/FlowerGenes';
 import { manageGarden, type GardenAction } from '@/models/biology/Garden';
 import { DOME, LAB, pickSpore, researchers } from '@/models/biology/Biosphere';
@@ -257,8 +259,11 @@ export const useProductionStore = defineStore('production', {
         this.pending--;
       }
     },
-    async load(): Promise<boolean> {
+    async load(savedSites?: readonly Site[]): Promise<boolean> {
       this.ready = await this.transact((draft) => {
+        const player = usePlayerStore().selfPlayerId;
+        if (savedSites && player)
+          prepareSoy(draft, savedSites, player, useInventoryStore().maxInventorySize);
         for (const site of useBuildingStore().placedBuildings) {
           const unit = draft.production.units[site.id];
           if (site.blueprintId === 'replicator_01' && unit) migrateReplicatorRepeat(unit);
@@ -1252,7 +1257,23 @@ export const useProductionStore = defineStore('production', {
       });
     },
     managePlants(id: string, action: flowers.PlantAction) {
-      return this.transact((draft) => flowers.managePlants(draft, id, action));
+      return this.transact((draft) => {
+        const message = flowers.managePlants(draft, id, action);
+        if (action.kind === 'pot') soy.reserveSpecialtyCups(draft, id);
+        return message;
+      });
+    },
+    sowSoy(id: string) {
+      return this.transact((draft) => soy.sowSoy(draft, id));
+    },
+    setSoyAuto(id: string, on: boolean) {
+      return this.transact(({ production }) => {
+        soy.garden(production, id).auto = on;
+        return on ? 'Auto-sow on.' : 'Auto-sow off.';
+      });
+    },
+    collectSoy(id: string) {
+      return this.transact((draft) => soy.collectSoy(draft, id));
     },
     issuePioneer(id: string, kind: Pioneer) {
       return this.transact((draft) => flowers.issuePioneer(draft, id, kind));
@@ -1434,6 +1455,7 @@ export const useProductionStore = defineStore('production', {
         !this.data.biology?.forest &&
         !Object.values(this.data.biology?.wild ?? {}).some((c) => c.mat || c.plant) &&
         !Object.keys(this.data.biology?.planters ?? {}).length &&
+        !Object.values(this.data.soy ?? {}).some((tray) => tray.planted) &&
         !Object.keys(this.data.lineSites ?? {}).length &&
         !Object.keys(this.data.trades ?? {}).length &&
         !hasGridBattery(this.data) &&
@@ -1519,6 +1541,7 @@ export const useProductionStore = defineStore('production', {
           ),
           (id) => atClimateTarget(colony.data.atmosphere, id)
         );
+        if (state.soy) soy.growSoy(draft, sites, irrigation ?? machines.irrigation);
         if (ground && state.quarries)
           dispatchId = advanceQuarryOrders(state, {
             sites: toRaw(sites),

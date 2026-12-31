@@ -1,3 +1,4 @@
+import { FARM } from '@/models/machines/Irrigation';
 import {
   book,
   progress,
@@ -227,7 +228,7 @@ export type PlantAction =
   | { kind: 'collect' | 'thin'; plantId: number }
   | { kind: 'spread'; enabled: boolean }
   | { kind: 'pot'; slot: string; stackId: string }
-  | { kind: 'pickPot' | 'fruitPot'; slot: string }
+  | { kind: 'pickPot' | 'fruitPot' | 'liftPot'; slot: string }
   | { kind: 'fruitBed'; index: number }
   | { kind: 'fruit'; plantId: number };
 
@@ -254,13 +255,20 @@ export function managePlants(draft: ProductionDraft, id: string, action: PlantAc
   const bio = station(draft, id, site.blueprintId);
   if (action.kind === 'fruitBed')
     return harvestFruit(bio, id, specimen(draft, id, action.index).plot);
-  if (action.kind === 'pot' || action.kind === 'pickPot' || action.kind === 'fruitPot') {
+  if (action.kind === 'pot' || action.kind === 'liftPot' || action.kind === 'pickPot' || action.kind === 'fruitPot') {
     const fixture = homePlanters(site).find((slot) => slot.id === action.slot);
     if (!fixture) throw Error('Choose an available planter.');
     const planters = (bio.planters ??= {});
     const pots = (planters[id] ??= {});
     if (action.kind !== 'pot') {
       if (!pots[action.slot]) throw Error('Plant a seed here first.');
+      if (action.kind === 'liftPot') {
+        if (site.blueprintId !== FARM) throw Error('Choose a garden cup.');
+        draft.items = addSeeds(draft.items, pots[action.slot].genes, 1);
+        delete pots[action.slot];
+        if (!Object.keys(pots).length) delete planters[id];
+        return 'Seed returned.';
+      }
       return action.kind === 'fruitPot'
         ? harvestFruit(bio, id, pots[action.slot])
         : collectPlant(draft, pots[action.slot]);

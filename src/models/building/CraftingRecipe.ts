@@ -6,6 +6,8 @@ import { gases } from '../machines/PipeMedia';
 import { IInventoryItem } from '@/models/inventory/InventoryItem';
 import {
   Soil,
+  SoySeed,
+  Biomass,
   MyceliumCulture,
   DomeSpore,
   Concrete,
@@ -58,6 +60,8 @@ export type CraftableItemId =
   | 'water'
   | 'regolith'
   | 'soil'
+  | 'soy_seed'
+  | 'biomass'
   | 'mycelium_culture'
   | 'dome_spore'
   | EquipmentId
@@ -188,6 +192,10 @@ export function createCraftedItem(outputItemId: CraftableItemId, quantity = 1): 
       };
     case 'water':
       return new Water(safeQuantity).serialize();
+    case 'soy_seed':
+      return new SoySeed(safeQuantity).serialize();
+    case 'biomass':
+      return new Biomass(safeQuantity).serialize();
     case 'soil':
       return new Soil(safeQuantity).serialize();
     case 'mycelium_culture':
@@ -576,6 +584,29 @@ const STARTER_RECIPES: ICraftingRecipe[] = [
     outputItemId: 'methane',
     outputQuantity: 1,
     tags: ['Gas', 'Fuel'],
+  },
+  {
+    id: 'sort_soy_seeds',
+    name: 'Recover soy seeds',
+    description: 'Sort seeds from harvested biomass for another tray.',
+    category: 'terraforming',
+    tier: 1,
+    inputs: { Biomass: 1 },
+    outputItemId: 'soy_seed',
+    outputQuantity: 14,
+    tags: ['Seeds', 'Recycling'],
+  },
+  {
+    id: 'digest_biomass',
+    name: 'Biomass to methane',
+    description: 'Convert surplus crop residue into fuel.',
+    category: 'terraforming',
+    tier: 2,
+    level: 3,
+    inputs: { Biomass: 2 },
+    outputItemId: 'methane',
+    outputQuantity: 1,
+    tags: ['Gas', 'Fuel', 'Recycling'],
   },
   {
     id: 'mix_slag_concrete', name: 'Mix Slag Concrete',
