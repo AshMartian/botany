@@ -65,6 +65,29 @@ it('does not put a square berm on a sector boundary or decorate a buried cave ro
   expect(buildRimGeometry(source, () => 0).rocks).toBe(0);
 });
 
+it('bounds spoil and every support probe even when a Boolean mouth edge is fourteen metres long', () => {
+  const source: DetailSurface = {
+    positions: [1, 0, 8, 15, 0, 8, 8, 0, 9, 8, -1, 7],
+    indices: [0, 1, 2, 1, 0, 3],
+    depths: [0, 0, 0, 1],
+    normals: Array(12).fill(0),
+    origin: { x: 0, y: 0, z: 0 },
+    width: 16,
+    depth: 16,
+  };
+  let probes = 0,
+    reach = 0;
+  const rim = buildRimGeometry(source, (x, z) => {
+    probes++;
+    reach = Math.max(reach, Math.hypot(x - 8, z - 8));
+    return 0;
+  });
+  expect(probes).toBeGreaterThan(0);
+  expect(reach).toBeLessThan(2);
+  for (let i = 0; i < rim.positions.length; i += 3)
+    expect(Math.hypot(rim.positions[i] - 8, rim.positions[i + 2] - 8)).toBeLessThan(2);
+});
+
 it('keeps mounds, stones and ambient visibility identical after an engine-origin rebase', () => {
   const first = cavity();
   first.seedOrigin = { x: 32, z: 64 };
