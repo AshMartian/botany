@@ -1,3 +1,4 @@
+import { METHANE_GENERATOR, generatorRoom, methaneStatus } from '@/models/machines/MethaneGenerator';
 import { validSoyTray, type SoyTray } from '../biology/Soy';
 import { quarryPlanIssue, type QuarryPlan } from '@/models/terrain/QuarryPlan';
 import { recoverSoil, validResidue, type Residue } from './RegolithRecovery';
@@ -261,6 +262,8 @@ export interface ProductionUnit extends ServiceVehicle, FreightOrder {
   maintenanceProgress?: number;
   /** Unspent powered seconds paid for by the last delivery. */
   planetSeconds?: number;
+  /** Remaining runtime of the generator's already-paid charge. */
+  burnSeconds?: number;
 }
 import { validSurveyEquipment, type SurveyEquipmentState } from '../terrain/SurveyEquipment';
 
@@ -319,6 +322,7 @@ export const PRODUCTION_BLUEPRINTS = [
   'rover_pad_01',
   'moxie_01',
   'sabatier_01',
+  METHANE_GENERATOR.host,
 ] as const;
 export function productionItemIds(): string[] {
   return [
@@ -642,6 +646,10 @@ export function advanceProduction(
     if (state.recovery?.['building:' + site.id]?.phase === 'reserved') continue;
     const unit = unitFor(state, site.id);
     if (site.blueprintId === 'replicator_01') migrateReplicatorRepeat(unit);
+    if (site.blueprintId === METHANE_GENERATOR.host) {
+      unit.status = power(site) ? methaneStatus(unit) : 'Paused';
+      continue;
+    }
     if (site.blueprintId === 'storage_depot_01') {
       unit.status = 'Storage ready';
       continue;
@@ -930,10 +938,13 @@ export function advanceProduction(
         unit.status = mismatch;
         continue;
       }
+      const receiver = port(destination);
+      if (receiver && destination?.blueprintId === METHANE_GENERATOR.host && itemId)
+        receiver.capacity = stockSize(receiver.stock) + generatorRoom(receiver.stock, itemId);
       const context = {
         ...drive,
         source: port(live.get(unit.sourceId ?? '')),
-        destination: port(destination),
+        destination: receiver,
         itemId,
         // Preserve climate gating and cap manual storage-target pickups.
         pickupLimit:
@@ -1455,6 +1466,9 @@ export function restoreProduction(value: unknown): ProductionState {
       (!amount(unit.maintenanceProgress) || unit.maintenanceProgress > 20)
     )
       throw new Error('Invalid maintenance progress.');
+    if (unit.burnSeconds !== undefined &&
+      (!amount(unit.burnSeconds) || unit.burnSeconds >= METHANE_GENERATOR.seconds))
+      throw new Error('Invalid generator fuel reserve.');
     if (
       unit.planetSeconds !== undefined &&
       (!amount(unit.planetSeconds) ||

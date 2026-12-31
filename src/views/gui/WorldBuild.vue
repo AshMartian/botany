@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { localPosition } from '@/models/machines/Spatial';
+import { climateAt } from '@/models/MarsClimate';
+import { localPosition, worldPosition } from '@/models/machines/Spatial';
 import FlowGlyph from './FlowGlyph.vue';
 import { rememberHandledPointer } from './HandledTouchClick';
 import LineEndpoints from './LineEndpoints.vue';
@@ -1805,6 +1806,19 @@ const highlightedBoundary = computed(() => {
   return ring && { id: site.id, path: ring.path };
 });
 // Use the snapped ground position and yaw from the placement service, even on a raised pad.
+const renewable = computed(() => {
+  const wind = blueprint.value === 'wind_turbine_01';
+  if (mode.value !== 'structure' || (!wind && blueprint.value !== 'solar_array_01') || !colony.aim)
+    return;
+  const sample = climateAt(
+    worldPosition({ position: { ...colony.aim, y: 0 } }, WorldManager.getSpatialOrigin())
+  );
+  const kw = (design.value?.powerOutputKw ?? 0) * (wind ? sample.windFactor : sample.solarFactor);
+  const condition = wind
+    ? (sample.valleyWind ? 'Valley wind · ' : '') + sample.windMps.toFixed(1) + ' m/s'
+    : sample.daylight ? Math.round(100 * sample.dust) + '% dust' : 'Night';
+  return condition + ' · ' + kw.toFixed(1) + ' kW';
+});
 const footprint = computed(() => {
   revision.value;
   const p = colony.aim;
@@ -1850,7 +1864,7 @@ const footprint = computed(() => {
     ? reading.left > 0
       ? reading.left.toFixed(1) + ' L'
       : '0 L'
-    : distance(home, p).toFixed(1) + ' m';
+    : renewable.value ?? distance(home, p).toFixed(1) + ' m';
   // A clearance warning has its own distance. Don't pair it with the unrelated
   // distance from the player, or shift the caption across the whole viewport.
   const caption = !reading && placementHint.value ? title : title + ' · ' + suffix;
@@ -4276,7 +4290,7 @@ onBeforeUnmount(() => {
       </template>
       <PlacementSurvey v-if="mode === 'structure' && !drawing" />
       <template v-if="routing">
-        <div v-if="saved && gasPipe(saved)" class="row" data-testid="gas-direction-control">
+        <div v-if="saved && gasPipe(saved) && !sites.some(s => s.id === saved?.to && s.blueprintId === 'methane_generator_01')" class="row" data-testid="gas-direction-control">
           <IconSelect
             :model-value="saved.gasDirection ?? 'auto'"
             :disabled="locked || plan.pending"

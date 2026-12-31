@@ -1,3 +1,4 @@
+import { METHANE_GENERATOR } from '@/models/machines/MethaneGenerator';
 import { acceptsLoad, allocateLoads, beltKey } from './FactoryJunctions';
 import type { FactoryAllocation } from './FactoryEnergy';
 import { CraftingRegistry } from '@/models/building/CraftingRecipe';
@@ -21,6 +22,7 @@ export function usedCapacity(unit?: ProductionUnit): number {
   return unit ? stockSize(unit.stock) + internalStock(unit) : 0;
 }
 export function bufferCapacity(blueprintId: string): number {
+  if (blueprintId === METHANE_GENERATOR.host) return METHANE_GENERATOR.reserveCycles * 3;
   if (blueprintId === 'industrial_factory_01') return 192;
   if (blueprintId === 'rover_pad_01') return 16;
   return blueprintId === 'storage_depot_01'

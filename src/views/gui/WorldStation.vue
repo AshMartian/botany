@@ -18,6 +18,8 @@ import { district } from '@/services/DistrictRoutes';
 import SoyPanel from './SoyPanel.vue';
 import BiologyPanel from './BiologyPanel.vue';
 import AtmosphericPanel from './AtmosphericPanel.vue';
+import GeneratorFuel from './GeneratorFuel.vue';
+import { METHANE_GENERATOR, generatorRoom } from '@/models/machines/MethaneGenerator';
 import { atmosphericProcess } from '@/models/machines/AtmosphericProcessing';
 import StockView from './StockView.vue';
 import { transferStock, useStockTransferLimits, type StockMove } from './stockTransfer';
@@ -96,13 +98,18 @@ const legacyRooms = computed(
 const atmosphere = computed(() => atmosphericProcess(props.site.blueprintId));
 const canMove = computed(() => !!atmosphere.value || port('belt', props.site.blueprintId, false));
 const industry = computed(() => planetIndustry(props.site.blueprintId));
-const options = computed(() => { const fixed = requiredBufferItem(props.site.blueprintId); return fixed ? [fixed] : items; });
+const generator = computed(() => props.site.blueprintId === METHANE_GENERATOR.host);
+const options = computed(() => {
+  if (generator.value) return Object.keys(METHANE_GENERATOR.fuel);
+  const fixed = requiredBufferItem(props.site.blueprintId);
+  return fixed ? [fixed] : items;
+});
 const free = computed(() =>
   Math.max(0, bufferCapacity(props.site.blueprintId) - usedCapacity(unit.value))
 );
 const { carried, loadLimit, collectLimit, planDrop } = useStockTransferLimits(
   () => unit.value?.stock,
-  () => free.value
+  (item) => generator.value ? generatorRoom(unit.value?.stock, item) : free.value
 );
 const source = ref<'pack' | 'here'>();
 function selectStock(item: string, shelf?: 'pack' | 'here') {
@@ -388,6 +395,13 @@ const pauseLabel = computed(
         <AtmospherePanel :site-id="site.id" />
       </template>
       <BiologyPanel v-else-if="!feature && !moving" :key="site.id" :id="site.id" />
+      <GeneratorFuel
+        v-if="generator && !feature && !moving"
+        :unit="unit"
+        :enabled="enabled"
+        connectable
+        @pipe="emit('connect', 'pipe', false, $event)"
+      />
       <AtmosphericPanel
         v-if="atmosphere && !feature && !moving"
         :key="site.id"

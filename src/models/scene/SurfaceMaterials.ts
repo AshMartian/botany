@@ -153,6 +153,25 @@ class SurfaceLighting extends MaterialPluginBase {
     defines.TT_SOLAR_MIRROR = this.reflector;
   }
 
+  getUniforms() {
+    if (!this.reflector) return {};
+    return {
+      ubo: [{ name: 'mirrorSun', size: 4, type: 'vec4' }],
+      fragment: 'uniform vec4 mirrorSun;',
+    };
+  }
+  bindForSubMesh(buffer: UniformBuffer, scene: Scene) {
+    if (!this.reflector) return;
+    const sun = scene.metadata?.toSun;
+    buffer.updateFloat4(
+      'mirrorSun',
+      sun?.x ?? -sunDirection.x,
+      sun?.y ?? -sunDirection.y,
+      sun?.z ?? -sunDirection.z,
+      scene.metadata?.climate?.dust ?? 0
+    );
+  }
+
   getCustomCode(stage: string) {
     if (stage !== 'fragment') return null;
     return {
@@ -170,10 +189,11 @@ class SurfaceLighting extends MaterialPluginBase {
           // darker ground below it. No screen-space feedback or animated UVs.
           vec3 reflectedRay = reflect(-viewDirectionW, normalize(normalW));
           float skyLight = smoothstep(-0.06, 0.22, reflectedRay.y);
-          float glow = max(0.0, dot(reflectedRay, -vec3(${sunDirection.asArray().join(',')})));
+          float glow = max(0.0, dot(reflectedRay, mirrorSun.xyz));
           float haze = exp(-max(0.0, reflectedRay.y) * 3.4);
-          finalEmissive += vec3(0.67,0.46,0.2) * skyLight * (0.1 + haze * 0.55)
-                       + vec3(1.0,0.85,0.56) * (0.38 * pow(glow, 9.) + 2.6 * pow(glow, 190.));
+          float brightness = smoothstep(0.,.2,mirrorSun.y) * (1. - .72 * mirrorSun.w);
+          finalEmissive += brightness * (vec3(0.67,0.46,0.2) * skyLight * (0.1 + haze * 0.55)
+                       + vec3(1.0,0.85,0.56) * (0.38 * pow(glow, 9.) + 2.6 * pow(glow, 190.)));
         #endif
         #ifdef TT_SURFACE_RIM
           float ttGrazing = 1.0 - clamp(abs(dot(normalW, viewDirectionW)), 0.0, 1.0);

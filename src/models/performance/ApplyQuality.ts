@@ -43,8 +43,6 @@ export function bindQuality(scene: Scene, surface = false): void {
       for (const layer of scene.effectLayers ?? [])
         if (layer instanceof GlowLayer) layer.isEnabled = preset.glow;
       if (surface) {
-        // On Low the clear color already matches the dusty horizon.
-        scene.getMeshByName('Mars sky')?.setEnabled(quality !== 'low');
         // Contact-hardening penumbrae on High. Share the existing sun map
         // with the terrain and use fixed-kernel PCF on smaller devices.
         const sun = scene.getLightById('MainDirectionLight')?.getShadowGenerator();

@@ -10,6 +10,7 @@
         {{ site.blueprintId === 'industrial_factory_01' ? 'Factory control · ' : ''
         }}{{ role?.code ? `Terr-${role.code} · ` : ''
         }}{{
+          (generator && METHANE_GENERATOR.name) ||
           atmosphere?.name ||
           industry?.name ||
           role?.name ||
@@ -26,6 +27,7 @@
       </button>
     </p>
     <template v-else>
+      <GeneratorFuel v-if="generator" :unit="unit" :enabled="machines.isMachineEnabled(site.id)" />
       <AtmosphericPanel
         v-if="atmosphere"
         :key="site.id"
@@ -424,6 +426,8 @@ import { engineToOre, oreToEngine } from '@/models/terrain/OreCoordinates';
 import StorageTransfer from './StorageTransfer.vue';
 import StockView from './StockView.vue';
 import AtmosphericPanel from './AtmosphericPanel.vue';
+import GeneratorFuel from './GeneratorFuel.vue';
+import { METHANE_GENERATOR, generatorRoom } from '@/models/machines/MethaneGenerator';
 import { atmosphericProcess } from '@/models/machines/AtmosphericProcessing';
 import { MAX_UPCOMING_ORDERS } from '@/models/machines/FactoryBays';
 import { useProductionStore } from '@/stores/productionStore';
@@ -511,6 +515,7 @@ const role = computed(() => terrRole(site.value?.blueprintId || ''));
 const capacity = computed(() => bufferCapacity(site.value?.blueprintId || 'hauler_01'));
 const replicator = computed(() => site.value?.blueprintId === 'replicator_01');
 const industry = computed(() => planetIndustry(site.value?.blueprintId ?? ''));
+const generator = computed(() => site.value?.blueprintId === METHANE_GENERATOR.host);
 const isStorage = computed(() => site.value?.blueprintId === 'storage_depot_01');
 const recipes = computed(() =>
   CraftingRegistry.getAllRecipes().filter(
@@ -553,7 +558,7 @@ const carriedQuantity = computed(() => stockLimits.carried.value[resource.value]
 const validQuantity = computed(() => Number.isInteger(quantity.value) && quantity.value > 0);
 const stockLimits = useStockTransferLimits(
   () => unit.value?.stock,
-  () => capacity.value - usedCapacity(unit.value)
+  (item) => generator.value ? generatorRoom(unit.value?.stock, item) : capacity.value - usedCapacity(unit.value)
 );
 const loadLimit = computed(() => stockLimits.loadLimit(resource.value));
 const collectLimit = computed(() => stockLimits.collectLimit(resource.value));
@@ -616,6 +621,7 @@ const acceptedItem = computed(() =>
   )
 );
 const options = computed(() =>
+  generator.value ? items.value.filter(({id}) => Object.hasOwn(METHANE_GENERATOR.fuel,id)) :
   acceptedItem.value ? items.value.filter((item) => item.id === acceptedItem.value) : items.value
 );
 watch(acceptedItem, (id) => {
@@ -727,7 +733,8 @@ watch(
         ? production.data.ore?.deposits[saved.oreDepositId]?.itemId
         : undefined) ||
       acceptedItem.value ||
-      'regolith';
+      (generator.value ? options.value.find((o) => stockLimits.loadLimit(o.id))?.id ?? 'methane' : 'regolith');
+    if (generator.value) quantity.value = 1;
     if (industry.value) quantity.value = industry.value.quantity;
     if (site.value?.blueprintId === 'excavator_01' && saved?.oreDepositId) quantity.value = 1;
   },

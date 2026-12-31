@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { METHANE_GENERATOR, generatorRoom } from '@/models/machines/MethaneGenerator';
 import { useDepotLayout } from './depotLayout';
 import { useInventoryStore, type InventoryItemWithPosition } from '@/stores/inventoryStore';
 import { computed, ref, watch } from 'vue';
@@ -32,7 +33,9 @@ const stock = computed(() => ({
   ...production.data.units[props.site.id]?.stock,
   ...(cargo.value ? { [cargo.value.itemId]: cargo.value.quantity } : {}),
 }));
+const generator = computed(() => props.site.blueprintId === METHANE_GENERATOR.host);
 const items = computed(() =>
+  generator.value ? Object.keys(METHANE_GENERATOR.fuel) :
   props.site.blueprintId === 'rover_pad_01'
     ? ['maintenance_kit']
     : [...new Set(productionItemIds())]
@@ -40,7 +43,7 @@ const items = computed(() =>
 const warehouse = computed(() => props.site.blueprintId === 'storage_depot_01');
 const { carried, protectedSpores, loadLimit, collectLimit, planDrop } = useStockTransferLimits(
   () => stock.value,
-  () => storage.value.free
+  (id) => generator.value ? generatorRoom(stock.value, id) : storage.value.free
 );
 const inventory = useInventoryStore();
 const { layout, filter, arranging, picked, temporary, move, choose, toggle } = useDepotLayout(
@@ -137,7 +140,7 @@ function select(id: string, shelf?: 'pack' | 'here') {
 watch(
   [() => props.site.id, () => production.ready],
   () => {
-    if (!production.ready || props.draft) return;
+    if (!production.ready || (props.draft && (!generator.value || items.value.includes(item.value)))) return;
     quantity.value = props.compact ? 1 : 3;
     select(
       items.value.find((id) => loadLimit(id)) ??

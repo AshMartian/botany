@@ -1,3 +1,4 @@
+import { METHANE_GENERATOR, generatorFuel } from '@/models/machines/MethaneGenerator';
 import { POWERPACK } from '../machines/Powerpack';
 import { AutomationRegistry } from '@/models/machines/AutomationSDK';
 import { structureUpgrade } from '@/models/building/StructureUpgrades';
@@ -24,7 +25,7 @@ export const lineTools = {
     range: 24,
     step: 8,
     guide:
-      'Connect a solar array or wind turbine to a power consumer. Use pylons or Powerpacks to extend the run. Factories require a wired supply to charge. Other grid loads save 10%.',
+      'Connect a generator, solar array or wind turbine to a consumer. Use pylons or Powerpacks to extend the run. Factories require a wired supply to charge. Other grid loads save 10%.',
   },
   pipe: {
     name: 'Pipe',
@@ -101,6 +102,7 @@ export function port(kind: LineKind, id: string, source: boolean, item = 'water'
       (p.direction === 'bidirectional' || p.direction === (source ? 'out' : 'in'))
     );
   }
+  if (kind === 'pipe' && id === METHANE_GENERATOR.host) return !source && generatorFuel(item);
   if (kind === 'pipe' && isGas(item)) return gasPorts.includes(id);
   if (kind === 'pipe')
     return (
@@ -260,6 +262,8 @@ export function quoteLine(
         return 'Use a separate junction for each fluid.';
       if (line.kind === 'pipe' && l.to === b.id && [SEEDER, FARM].includes(b.blueprintId))
         return 'Edit the existing inlet for this building.';
+      // A Sabatier co-produces both gases: allow one dedicated run per inlet.
+      if (b.blueprintId === METHANE_GENERATOR.host && gasPipe(l) && l.item !== line.item) continue;
       if (
         (l.from === a.id &&
           l.to === b.id &&

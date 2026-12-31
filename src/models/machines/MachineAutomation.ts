@@ -1,3 +1,4 @@
+import { METHANE_GENERATOR, generatorRoom } from '@/models/machines/MethaneGenerator';
 import { CraftingRegistry, isRefineryRecipe, recipeFitsProcessor, recipeOutputs, possibleOutputs } from '@/models/building/CraftingRecipe';
 import { AutomationCapability, AutomationRegistry } from './AutomationSDK';
 import { atmosphericProcess } from './AtmosphericProcessing';
@@ -135,6 +136,12 @@ class RestrictedSinkAutomation extends FixedAutomation {
   manualAccepts(item: string) { return this.accepts(item); }
   canConnect(source: boolean) { return !source; }
 }
+class GeneratorAutomation extends RestrictedSinkAutomation {
+  constructor() { super([], METHANE_GENERATOR.fuel); }
+  manualAllows(_site: ProductionSite, unit: ProductionUnit | undefined, item: string) {
+    return generatorRoom(unit?.stock, item) > 0;
+  }
+}
 class TargetAutomation extends RestrictedSinkAutomation {
   constructor(private id: string, private item: string, quantity: number) { super([], { [item]: quantity }); }
   manualAccepts(item: string) { return this.accepts(item); }
@@ -154,6 +161,7 @@ export function automationCapability(blueprintId?: string): AutomationCapability
 export function autoRequested(site: ProductionSite, unit: ProductionUnit | undefined, item: string, atTarget?: (id: string) => boolean) {
   return automationCapability(site.blueprintId).requested(site, unit, item, atTarget);
 }
+AutomationRegistry.register(METHANE_GENERATOR.host, new GeneratorAutomation());
 AutomationRegistry.register('storage_depot_01', storage);
 for (const id of ['replicator_01', 'industrial_factory_01']) AutomationRegistry.register(id, new ProcessorAutomation(id));
 AutomationRegistry.register('refinery_01', new RefineryAutomation());

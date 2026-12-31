@@ -221,7 +221,7 @@ export const useQuestStore = defineStore('quests', {
           id: 'power',
           title: 'Build your first wind generator',
           detail:
-            'Collect loose Iron and pale Aluminium, or recover Aluminium from 8 Regolith per unit at the Refinery. Craft Rotor Blades, Wire and an Alternator for a Wind Turbine. Its 18 kW powers Terr-C without silicon or water. Photovoltaic panels are a later silicon-based option.',
+            'Collect loose Iron and pale Aluminium, or recover Aluminium from 8 Regolith per unit at the Refinery. Craft Rotor Blades, Wire and an Alternator for a Wind Turbine. Look for a windy pass. Aim for 6 kW or more to run Terr-C. Output varies up to 18 kW.',
           blueprintId: 'wind_turbine_01',
           fundingMode: 'field-bootstrap',
           complete: generation > 0,
@@ -302,7 +302,7 @@ export const useQuestStore = defineStore('quests', {
           id: 'grid-reserve',
           title: 'Make room for the excavator',
           detail:
-            'Add a second Solar Array for 24 kW total. Or pause unused equipment to leave 6 kW free for Terr-C.',
+            'Add solar by day, wind for the night, or pause equipment to leave 6 kW free for Terr-C.',
           blueprintId: 'solar_array_01',
           progress: [Math.min(6, Math.max(0, Math.floor(spare * 10) / 10)), 6, 'kW free'],
           complete:

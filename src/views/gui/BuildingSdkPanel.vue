@@ -1,5 +1,8 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
+import { climateAt } from '@/models/MarsClimate';
+import { worldPosition } from '@/models/machines/Spatial';
+import WorldManager from '@/models/terrain/WorldManager';
 import { tankCapacity } from '@/models/building/StructureUpgrades';
 import type { PlacedBuildingData } from '@/stores/buildingStore';
 import { definitionForSite } from '@/models/machines/BuildingCapabilities';
@@ -21,6 +24,9 @@ const props = withDefaults(
 const machines = useMachineStore(),
   production = useProductionStore(),
   colony = useColonyStore();
+const sky = computed(() => climateAt(
+  props.site.globalPosition ?? worldPosition(props.site, WorldManager.getSpatialOrigin())
+));
 const def = computed(() => definitionForSite(props.site));
 const visibleStatus = computed(() => {
   const status = production.data.units[props.site.id]?.status;
@@ -65,7 +71,15 @@ async function act(id: string) {
       <dl aria-label="Station power">
         <div v-if="getMachineGenerationKw(def)">
           <dt>Generation</dt>
-          <dd>{{ getMachineGenerationKw(def) }} kW</dd>
+          <dd>{{ +(machines.powerDispatch.generationKw.get(site.id) ?? 0).toFixed(2) }} / {{ getMachineGenerationKw(def) }} kW</dd>
+        </div>
+        <div v-if="site.blueprintId === 'solar_array_01'">
+          <dt>{{ sky.daylight ? 'Daylight' : 'Night' }}</dt>
+          <dd>Dust {{ Math.round(100 * sky.dust) }}%</dd>
+        </div>
+        <div v-if="site.blueprintId === 'wind_turbine_01'">
+          <dt>{{ sky.valleyWind ? 'Valley wind' : 'Wind' }}</dt>
+          <dd>{{ sky.windMps.toFixed(1) }} m/s</dd>
         </div>
         <div v-if="getMachineDemandKw(def)">
           <dt>Demand</dt>

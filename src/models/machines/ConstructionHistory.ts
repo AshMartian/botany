@@ -120,6 +120,7 @@ export function buildUndoIssue(state: ProductionState, id: string) {
     return 'Unload the building first or choose Move.';
   if (
     unit.batches ||
+    unit.burnSeconds ||
     unit.progress ||
     unit.upcoming?.length ||
     unit.repeatRecipe ||

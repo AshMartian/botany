@@ -44,6 +44,7 @@ const stages = [
     'industrial_factory_01',
     'moxie_01',
     'sabatier_01',
+    'methane_generator_01',
     'moss_seeder_01',
     'soil_reclaimer_01',
     'biology_lab_01',
@@ -79,6 +80,8 @@ const hints: Record<string, string> = {
     'Empty shell: install bays, connect wired power and load ingredients. Each motor and belt has its own demand; oxide electrolysis needs a 24 kW bay.',
   moxie_01:
     'Powered atmospheric CO₂ processing. No water feed; route or collect Oxygen from the real output buffer.',
+  methane_generator_01:
+    'Connect two pipes from a Sabatier plant, one for Methane and one for Oxygen. Store extra canisters for the night.',
   sabatier_01:
     'Needs real Water canisters and external power. Internal recycling is not free water output.',
 };
@@ -107,6 +110,7 @@ export function blueprintPower(bp: IBuildObject): string {
   const draw = bp.powerDrawKw ?? (machine ? getMachineDemandKw(machine) : 0);
   const internal = machine ? getMachineInternalPowerKw(machine) : 0;
   if (bp.id === 'industrial_factory_01') return 'Variable bay and conveyor demand';
+  if (['solar_array_01', 'wind_turbine_01'].includes(bp.id)) return `${generation} kW peak`;
   if (generation) return `${generation} kW generation`;
   if (internal) return `${draw} kW demand · ${internal} kW internal RTG`;
   return `${draw} kW demand`;

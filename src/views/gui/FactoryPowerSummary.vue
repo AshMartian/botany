@@ -2,8 +2,8 @@
 import { computed } from 'vue';
 import WorldBuildIcon from './WorldBuildIcon.vue';
 
-import { POWERPACK, powerpackModules } from '@/models/machines/Powerpack';
-import { BATTERY_KWH, GRID_BATTERY, isModular } from '@/models/machines/FactoryEnergy';
+import GridOutlook from './GridOutlook.vue';
+import { BATTERY_KWH, isModular } from '@/models/machines/FactoryEnergy';
 import { useBuildingStore } from '@/stores/buildingStore';
 import { useMachineStore } from '@/stores/machineStore';
 import { useProductionStore } from '@/stores/productionStore';
@@ -14,21 +14,9 @@ const buildings = useBuildingStore(),
   machines = useMachineStore(),
   production = useProductionStore();
 const grid = computed(() => machines.powerGridStats);
-const reserve = computed(() => {
-  let max = 0,
-    stored = 0,
-    kw = 0;
-  for (const site of buildings.placedBuildings) {
-    const stack = site.blueprintId === POWERPACK.host;
-    if (!stack && site.blueprintId !== GRID_BATTERY.host) continue;
-    const unit = production.data.units[site.id];
-    if (!stack && unit?.reserveKwh === undefined) continue;
-    max += stack ? POWERPACK.capacityKwh * powerpackModules(unit) : GRID_BATTERY.capacityKwh;
-    stored += unit?.reserveKwh ?? 0;
-    kw += machines.powerDispatch?.batteryKw?.get(site.id) ?? 0;
-  }
-  return { max, stored, kw };
-});
+const dispatch = computed(() => machines.powerDispatch);
+const reserve = computed(() => machines.gridReserve);
+const limited = computed(() => dispatch.value.unmetKw > 1e-7);
 const batteries = computed(() => {
   const factories = buildings.placedBuildings.filter(isModular);
   let charge = 0,
@@ -60,25 +48,22 @@ const batteries = computed(() => {
     </header>
     <span class="power-metric generation">
       <WorldBuildIcon v-if="dashboard" name="power" />
-      <b>{{ grid.totalGenerationKw.toFixed(1) }} kW</b>
+      <b>{{ dispatch.generatedKw.toFixed(1) }} kW</b>
       <small>Generation</small>
     </span>
     <span class="power-metric" :class="{ short: grid.netPowerKw < 0 }">
       <WorldBuildIcon v-if="dashboard" name="performance" />
-      <b>{{ grid.totalDemandKw.toFixed(1) }} kW</b>
-      <small>Demand</small>
+      <b>{{ dispatch.consumedKw.toFixed(1) }} kW</b>
+      <small>Consumed</small>
     </span>
-    <div v-if="dashboard" class="power-balance" :class="{ short: grid.netPowerKw < 0 }">
-      <WorldBuildIcon :name="grid.netPowerKw < 0 ? 'warning' : 'power'" />
+    <div v-if="limited || (dashboard && (grid.netPowerKw > 0.05 || Math.abs(reserve.kw) < 0.05))" class="power-balance" :class="{ short: limited }">
+      <WorldBuildIcon :name="limited ? 'warning' : 'power'" />
       <span>{{
-        grid.netPowerKw < 0
-          ? 'Power shortfall'
-          : grid.netPowerKw > 0
-            ? 'Power surplus'
-            : 'Power balanced'
+        limited ? 'Unmet demand' : grid.netPowerKw > 0 ? 'Power surplus' : 'Power balanced'
       }}</span>
-      <b>{{ Math.abs(grid.netPowerKw).toFixed(1) }} kW</b>
+      <b>{{ (limited ? dispatch.unmetKw : Math.max(0, grid.netPowerKw)).toFixed(1) }} kW</b>
     </div>
+    <span v-if="!dashboard">{{ dispatch.demandKw.toFixed(1) }} kW demand</span>
     <span v-if="reserve.max" class="battery-charge">
       <progress aria-label="Grid reserve" :max="reserve.max" :value="reserve.stored" />
       Grid reserve <b>{{ reserve.stored.toFixed(2) }} / {{ reserve.max }} kWh</b>
@@ -87,6 +72,7 @@ const batteries = computed(() => {
         {{ Math.abs(reserve.kw).toFixed(1) }} kW</small
       >
     </span>
+    <GridOutlook v-if="dashboard || reserve.max" />
     <template v-if="batteries.max">
       <strong v-if="batteries.limited" class="short">{{ batteries.limited }} short of power</strong>
       <strong v-else-if="batteries.disconnected" class="short"
@@ -103,7 +89,7 @@ const batteries = computed(() => {
       >
       <span>Factory draw last second · {{ batteries.draw.toFixed(1) }} kW</span>
     </template>
-    <p v-if="dashboard && hint !== ''" class="selection-hint">
+    <p v-if="dashboard && !reserve.max && hint !== ''" class="selection-hint">
       <WorldBuildIcon name="manage" />
       {{ hint || 'Select a building or line to manage it.' }}
     </p>
@@ -147,10 +133,10 @@ progress {
 .dashboard {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 10px;
-  padding: 14px;
+  gap: 7px;
+  padding: 10px;
 }
-.dashboard .battery-charge {
+.battery-charge {
   grid-column: 1 / -1;
   flex-wrap: wrap;
 }

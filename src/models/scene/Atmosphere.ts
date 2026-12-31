@@ -1,5 +1,5 @@
 import { useColonyStore } from '@/stores/colonyStore';
-import { AIR, airAt } from './Climate';
+import { AIR, airAt } from './AirSample';
 import { useProductionStore } from '@/stores/productionStore';
 import { localCover } from '@/models/biology/ForestGrid';
 import { DOME, MAT } from '@/models/biology/Biosphere';
@@ -7,6 +7,7 @@ import { marsSky } from './MarsSky';
 import {
   Color3,
   Color4,
+  DirectionalLight,
   ImageProcessingConfiguration,
   Material,
   MaterialPluginBase,
@@ -19,37 +20,21 @@ import {
   Vector3,
   Vector4,
 } from '@babylonjs/core';
-import { createNoise2D } from 'simplex-noise';
-import alea from 'alea';
+import { climateAt } from '../MarsClimate';
 import { watch, toRaw } from 'vue';
 import { fieldCover } from '@/models/biology/Outdoor';
 import { SEEDER } from '@/models/machines/Irrigation';
 import WorldManager from '@/models/terrain/WorldManager';
-import { sunDirection } from './SunShadows';
+import { localSun, daylightLevels } from './SunShadows';
 import { bankIntegral, updateFogBanks } from './FogBanks';
 import { usePerformanceStore } from '@/stores/performanceStore';
 import { useBuildingStore } from '@/stores/buildingStore';
 
-const front = createNoise2D(alea('mars-weather-1'));
 const saturate = (v: number) => Math.min(1, Math.max(0, v));
 
-/** Shared moving pressure fronts. Absolute Mars coordinates survive rebasing and reloading. */
-export function localClimate(
-  x: number,
-  z: number,
-  seconds: number,
-  basin: number,
-  green: number,
-  dustFactor = 1
-) {
-  const phase = (seconds % 86400) * ((Math.PI * 2) / 86400);
-  // Integral periods per day prevent a discontinuity at midnight UTC.
-  const frontDust = saturate(
-    0.45 +
-      0.56 * front(x / 520 + Math.sin(phase * 23) * 3, z / 520 + Math.cos(phase * 23) * 3) +
-      0.19 * front(x / 130 + Math.cos(phase * 87), z / 130 + Math.sin(phase * 87))
-  );
-  const dust = saturate(frontDust * dustFactor);
+// Shared weather already includes terraforming. Basin depth and vegetation
+// modify visibility locally without changing energy production.
+export function localClimate(dust: number, basin: number, green: number) {
   const shelter = saturate(basin / 9);
   const moss = saturate(green);
   return {
@@ -166,18 +151,20 @@ function skyDome(scene: Scene) {
       fragmentSource: `
       varying vec3 ray;
       uniform vec3 horizon, zenith, toSun;
-      uniform float dust;
+      uniform float dust, simpleSky;
       ${marsSky}
       void main() {
-        gl_FragColor = vec4(marsSky(normalize(ray), horizon, zenith, toSun, dust),1.);
+        vec3 dir = normalize(ray);
+        vec3 color = simpleSky > .5 ? marsLight(dir, horizon, zenith, toSun, dust) :
+          marsSky(dir, horizon, zenith, toSun, dust);
+        gl_FragColor = vec4(color,1.);
       }`,
     },
     {
       attributes: ['position'],
-      uniforms: ['worldViewProjection', 'horizon', 'zenith', 'dust', 'toSun'],
+      uniforms: ['worldViewProjection', 'horizon', 'zenith', 'dust', 'toSun', 'simpleSky'],
     }
   );
-  material.setVector3('toSun', sunDirection.negate());
   material.backFaceCulling = false;
   material.disableDepthWrite = true;
   sky.material = material;
@@ -186,7 +173,13 @@ function skyDome(scene: Scene) {
 
 export function installAtmosphere(
   scene: Scene,
-  clockSeconds: () => number = () => Date.now() / 1000
+  sample: (point: {
+    x: number;
+    z: number;
+  }) => Pick<
+    ReturnType<typeof climateAt>,
+    'east' | 'north' | 'up' | 'dust' | 'windFactor'
+  > = climateAt
 ) {
   scene = toRaw(scene);
   const processing = scene.imageProcessingConfiguration;
@@ -202,6 +195,11 @@ export function installAtmosphere(
   const layer = new Vector3(0, 0, 0);
   const zenith = new Color3();
   (scene.metadata ??= {}).zenith = zenith;
+  const toSun = Vector3.Zero();
+  const target = Vector3.Zero();
+  let lastFrame = 0;
+  let light: DirectionalLight | undefined;
+  scene.metadata.toSun = toSun;
   const climate = { dust: 0, moss: 0, basin: 0 };
   scene.metadata.climate = climate;
   const performanceStore = usePerformanceStore();
@@ -225,10 +223,12 @@ export function installAtmosphere(
   const production = useProductionStore();
   const colony = useColonyStore();
   let next = 0;
+  let drift = 0;
+  let previous = 0;
   const stop = watch(
-    () => performanceStore.quality === 'high',
-    (high) => {
-      weather.high = high;
+    () => performanceStore.quality,
+    (quality) => {
+      weather.high = quality === 'high';
       next = 0;
       for (const material of scene.materials)
         material.pluginManager?.getPlugin('MarsHeightFog')?.markAllDefinesAsDirty();
@@ -242,12 +242,43 @@ export function installAtmosphere(
   scene.onBeforeRenderObservable.add(() => {
     const now = performance.now();
     const camera = scene.activeCamera;
-    if (!camera || now < next) return;
+    if (!camera) return;
+    // Production advances in one-second steps. Smooth the apparent motion of
+    // the disc and shadows in between without repeating any terrain samples.
+    if (!toSun.equals(target)) {
+      const weight = 1 - Math.exp(-(now - lastFrame) / 400);
+      Vector3.LerpToRef(toSun, target, weight, toSun);
+      if (Vector3.DistanceSquared(toSun, target) < 1e-12) toSun.copyFrom(target);
+      else toSun.normalize();
+      if (light) toSun.scaleToRef(-1, light.direction);
+    }
+    lastFrame = now;
+    if (now < next) return;
     next = now + (weather.high ? 160 : 350);
-    const seconds = clockSeconds();
+
     const eye = camera.parent ? camera.globalPosition : camera.position;
     const { x, y, z } = eye;
     const global = WorldManager.toGlobal(eye);
+    const reading = sample(global);
+    localSun(reading, global, WorldManager.terrainChart, target);
+    // First frame, atlas travel and crossing the horizon should take effect immediately.
+    if (Vector3.DistanceSquared(toSun, target) > 0.0003 || toSun.y * target.y <= 0)
+      toSun.copyFrom(target);
+    const daylight = saturate((reading.up + 0.15) / 0.34);
+    const twilight = 4 * daylight * (1 - daylight);
+    const main = scene.getLightById('MainDirectionLight');
+    if (main instanceof DirectionalLight) {
+      light = main;
+      toSun.scaleToRef(-1, light.direction);
+      light.intensity =
+        daylightLevels.direct * Math.sqrt(saturate(reading.up / 0.56)) * (1 - 0.75 * reading.dust);
+      light.diffuse.set(1, 0.782 - twilight * 0.13, 0.604 - twilight * 0.11);
+      light.specular.copyFrom(light.diffuse);
+    }
+    // Leave enough diffuse sky bounce to see an unpowered outpost at night.
+    scene.environmentIntensity = 0.37 + daylight * (daylightLevels.bounce - 0.37);
+    drift += Math.min(1, (now - previous) / 1000) * (0.12 + 1.6 * reading.windFactor);
+    previous = now;
     const originX = global.x - x,
       originZ = global.z - z;
     const terrain = window.terrainManager;
@@ -295,12 +326,12 @@ export function installAtmosphere(
       density,
       layer: strength,
       basin: shelter,
-    } = localClimate(global.x, global.z, seconds, basin, vegetation(x, z), air.dustFactor);
+    } = localClimate(reading.dust, basin, vegetation(x, z));
     climate.dust = dust;
     climate.moss = moss;
     climate.basin = shelter;
     if (weather.high)
-      updateFogBanks(weather.banks, x, z, originX, originZ, seconds, dust, height, vegetation);
+      updateFogBanks(weather.banks, x, z, originX, originZ, drift, dust, height, vegetation);
     layer.set(ground + 12, 1 / 14, strength);
     weather.sample++;
     // Short streaming horizons need a denser distant veil.
@@ -334,7 +365,21 @@ export function installAtmosphere(
     tint(scene.fogColor, 0.68, 0.789, 0.845);
     tint(horizon, 0.82, 0.887, 0.924);
     tint(zenith, 0.177, 0.456, 0.697);
+    const shade = (color: Color3, nightR: number, nightG: number, nightB: number) =>
+      color.set(
+        nightR + daylight * (color.r - nightR),
+        nightG + daylight * (color.g - nightG) - 0.09 * twilight,
+        nightB + daylight * (color.b - nightB) - 0.07 * twilight
+      );
+    shade(scene.fogColor, 0.095, 0.112, 0.17);
+    shade(horizon, 0.15 + 0.045 * dust, 0.16, 0.23);
+    shade(zenith, 0.02, 0.035, 0.085);
     scene.clearColor.set(horizon.r, horizon.g, horizon.b, 1);
-    sky.setColor3('horizon', horizon).setColor3('zenith', zenith).setFloat('dust', dust);
+    sky
+      .setVector3('toSun', toSun)
+      .setFloat('simpleSky', performanceStore.quality === 'low' ? 1 : 0)
+      .setColor3('horizon', horizon)
+      .setColor3('zenith', zenith)
+      .setFloat('dust', dust);
   });
 }
