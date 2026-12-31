@@ -296,4 +296,13 @@ watch(
   :global(body:has(.game-notices article:nth-child(2)) .quest-journal-dialog) {--reserve:112px}
   :global(body:has(.game-notices article:nth-child(3)) .quest-journal-dialog) {--reserve:168px}
 }
+@media (orientation: landscape) and (max-height:460px) and (pointer:coarse) {
+  .quest-journal-dialog,
+  .quest-journal-dialog:not(.expanded) {
+    height: 100dvh;
+    max-height: 100dvh;
+    border-radius: 0;
+  }
+  .expand-journal { display: none !important; }
+}
 </style>
