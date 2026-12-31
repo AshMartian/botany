@@ -96,3 +96,9 @@ The independent `game_ui_auditor` reviewed rendered desktop/phone states, paired
 | Visual noise / reuse | One shared globe/surface label treatment, bounded decluttering and no per-name cards or glyphs. |
 
 Recommended reading order remains map/names → destination coordinates → Set waypoint → optional planning controls. Existing atlas copy/duplicate controls were not expanded in this feature. The zoom counters are traversal **subtotals**: the adaptive size-admission loop can add up to four gestures and is not included in those counters. Physical-device, Safari, full-GPU and funded-gameplay certification remain outside this bounded review.
+
+### Integration-gate repair
+
+The first normal publisher run rejected the combined tree: 3,679 tests passed, four failed and two existing opt-in cases skipped, with two additional unhandled cleanup errors. The failures were in resident/save-feedback test lifetimes, not the map suites. The prior live game was retained.
+
+The long resident simulation now uses its existing memory adapter while retaining every simulation assertion and adding a real durable final checkpoint/reload. Other resident cases keep durable ticks. Workshop persistence tests scope the same accessible role/name queries to their actual control regions and await the real save-client flush after releasing their held transaction. Shared-feedback download tests await the actual URL-revoke callback and assert its URL and single invocation before restoring mocks. No production behavior, assertions or 5,000 ms case budgets are relaxed. Focused Residents/ResidentDaylight 12/12 and SaveFeedback/RoomGameplay 48/48 pass; save-feedback test time falls from 15.98 s to 7.05 s. The integration repairs change tests only. Original failure and repaired-run logs remain in the external evidence folder.
