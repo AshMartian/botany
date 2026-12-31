@@ -1,4 +1,5 @@
 import { shovelModes, type ShovelMode } from '@/models/terrain/ShovelBrush';
+import performanceService from '@/services/PerformanceService';
 import {
   CONSTRUCTION_PAYMENTS_KEY,
   restoreConstructionPayments,
@@ -388,19 +389,33 @@ export const useInventoryStore = defineStore('inventory', {
           polarSpent[record.key] = record.spent;
         }
         const draft: ProductionDraft = {
-          production: restoreProduction(savedProduction),
+          production: performanceService.measure('save.production.restore', () =>
+            restoreProduction(savedProduction)
+          ),
           items: toPlainInventoryItems(saved ?? this.items),
           polarSpent: { ...polarSpent },
           ...(includeConstruction
             ? { constructionPayments: restoreConstructionPayments(constructionPayments) }
             : {}),
         };
-        const message = operation(draft);
-        restoreProduction(draft.production);
-        await inventories.put(
-          JSON.parse(JSON.stringify(draft.production)),
-          'terraform-production-v1'
+        const message = performanceService.measure('simulation.production', () => operation(draft));
+        performanceService.measure('save.production.validate', () =>
+          restoreProduction(draft.production)
         );
+        // IndexedDB already snapshots plain drafts with the native structured clone.
+        // Most drafts came from IDB and need no JSON string, parse or extra copy.
+        // An action may attach a nested Vue proxy; preserve the existing JSON
+        // conversion for that case, inside this SAME atomic transaction.
+        try {
+          await performanceService.measure('save.production.clone', () =>
+            inventories.put(draft.production, 'terraform-production-v1')
+          );
+        } catch (error) {
+          if (!(error instanceof Error) || error.name !== 'DataCloneError') throw error;
+          await performanceService.measure('save.production.proxyClone', () =>
+            inventories.put(JSON.parse(JSON.stringify(draft.production)), 'terraform-production-v1')
+          );
+        }
         await inventories.put(toPlainInventoryItems(draft.items), resolved.playerId);
         if (includeConstruction)
           await inventories.put(

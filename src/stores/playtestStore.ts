@@ -1,4 +1,5 @@
 import { defineStore } from 'pinia';
+import performanceService from '@/services/PerformanceService';
 import { v4 as generateUUID } from 'uuid';
 import {
   newPlaytest,
@@ -37,7 +38,9 @@ export const usePlaytestStore = defineStore('playtest', {
     },
     persist() {
       try {
-        localStorage.setItem(KEY, JSON.stringify(this.record));
+        performanceService.measure('save.playtest', () =>
+          localStorage.setItem(KEY, JSON.stringify(this.record))
+        );
         this.storageMessage = '';
       } catch {
         this.storageMessage =

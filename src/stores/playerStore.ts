@@ -1,4 +1,5 @@
 // src/stores/playerStore.ts
+import performanceService from '@/services/PerformanceService';
 import type { DeliveryRow } from '@/models/machines/WorksiteDelivery';
 import { defineStore } from 'pinia';
 import { Color3 } from '@babylonjs/core';
@@ -440,7 +441,9 @@ export const usePlayerStore = defineStore('player', {
         };
 
         try {
-          localStorage.setItem('playerGlobalPosition', JSON.stringify(saveData));
+          performanceService.measure('save.position', () =>
+            localStorage.setItem('playerGlobalPosition', JSON.stringify(saveData))
+          );
         } catch (e) {
           console.warn('Failed to save player position to localStorage:', e);
         }

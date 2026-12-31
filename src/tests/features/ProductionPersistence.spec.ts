@@ -1,6 +1,7 @@
 import 'fake-indexeddb/auto';
 import '@/stores/terrainStore';
-import { beforeEach, expect, it } from 'vitest';
+import { beforeEach, expect, it, vi } from 'vitest';
+import { reactive } from 'vue';
 import { createPinia, setActivePinia } from 'pinia';
 import { openDB } from 'idb';
 import { useInventoryStore } from '@/stores/inventoryStore';
@@ -38,6 +39,64 @@ it('commits inventory, machine buffers and depletion together and restores a new
   expect(load.production?.groundSpent['regolith-v1:0:0']).toBe(1);
   expect(restored.items).toEqual([]);
   expect(restored.polarSpent['polar-v1:water_ice:0:0']).toBe(1);
+});
+it('snapshots plain production without a JSON round trip and detaches the persisted draft', async () => {
+  const inventory = useInventoryStore();
+  let draftState: unknown;
+  const stringify = vi.spyOn(JSON, 'stringify');
+  let result;
+  try {
+    result = await inventory.productionTransaction(player, (draft) => {
+      draftState = draft.production;
+      unitFor(draft.production, 'b').stock.regolith = 3;
+      return '';
+    });
+    expect(stringify.mock.calls.some(([value]) => value === draftState)).toBe(false);
+  } finally {
+    stringify.mockRestore();
+  }
+  expect(result.success).toBe(true);
+  result.production!.units.b.stock.regolith = 99;
+  const db = await openDB('game-inventory');
+  expect(
+    (await db.get('player-inventories', 'terraform-production-v1')).units.b.stock.regolith
+  ).toBe(3);
+  db.close();
+});
+it('retains nested reactive action data through the compatibility conversion', async () => {
+  const inventory = useInventoryStore();
+  const stock = reactive({ regolith: 3 });
+  const result = await inventory.productionTransaction(player, (draft) => {
+    unitFor(draft.production, 'b').stock = stock;
+    return '';
+  });
+  expect(result.success).toBe(true);
+  stock.regolith = 99;
+  const reloaded = await inventory.productionTransaction(player, () => '');
+  expect(reloaded.success).toBe(true);
+  expect(reloaded.production!.units.b.stock.regolith).toBe(3);
+});
+it('does not publish a draft or retry a failed storage write as a proxy conversion', async () => {
+  const inventory = useInventoryStore();
+  await inventory.addItem(player, new Regolith(3));
+  const put = vi.spyOn(IDBObjectStore.prototype, 'put');
+  put.mockImplementationOnce(() => {
+    throw new DOMException('Full', 'QuotaExceededError');
+  });
+  try {
+    const result = await inventory.productionTransaction(player, (draft) => {
+      draft.items = [];
+      unitFor(draft.production, 'b').stock.regolith = 3;
+      return '';
+    });
+    expect(result.success).toBe(false);
+    expect(put).toHaveBeenCalledOnce();
+    expect(inventory.items[0].quantity).toBe(3);
+  } finally {
+    put.mockRestore();
+  }
+  const reloaded = await inventory.productionTransaction(player, () => '');
+  expect(reloaded.production?.units.b).toBeUndefined();
 });
 it('a failed transaction leaves all three durable stores unchanged', async () => {
   const inventory = useInventoryStore();

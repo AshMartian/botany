@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createPinia, setActivePinia } from 'pinia';
 import { useColonyStore } from '@/stores/colonyStore';
 const KEY = 'terraform-colony-v1';
@@ -16,6 +16,30 @@ function restore(data: unknown) {
 }
 
 describe('colony save compatibility and recovery', () => {
+  it('saves nested reactive records with identical JSON values', () => {
+    const colony = useColonyStore();
+    colony.data.spent['0,0'] = 12;
+    colony.data.names.pad = 'Terr-B';
+    const expected = JSON.stringify(colony.data);
+    colony.writeSnapshot({ ...colony.data });
+    expect(localStorage.getItem(KEY)).toBe(expected);
+  });
+  it('does not acknowledge a patch or lose the last durable snapshot on quota failure', () => {
+    const colony = useColonyStore();
+    colony.save();
+    const previous = localStorage.getItem(KEY);
+    const write = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new DOMException('Full', 'QuotaExceededError');
+    });
+    try {
+      expect(colony.savePatch({ xp: 99 })).toBe(false);
+      expect(colony.data.xp).toBe(0);
+      expect(localStorage.getItem(KEY)).toBe(previous);
+      expect(colony.message).toContain('save failed');
+    } finally {
+      write.mockRestore();
+    }
+  });
   it('ignores retired skills and duplicate entries while retaining earned progression', () => {
     const colony = restore({
       xp: 5,
