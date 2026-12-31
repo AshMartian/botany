@@ -68,6 +68,8 @@ export function publishColony(live: ColonyData, saved: ColonyData) {
   const residents = saved.residents.map((next) => {
     const previous = people.get(next.id);
     if (!previous) return next;
+    if (!next.meal) delete previous.meal;
+    if (!next.mealSeconds) delete previous.mealSeconds;
     if (!next.dome) delete previous.dome;
     if (!next.resumeDome) delete previous.resumeDome;
     return Object.assign(previous, next);

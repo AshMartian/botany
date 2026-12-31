@@ -58,6 +58,10 @@ const sources: Record<string, ResourceSource[]> = {
   dome_spore: [
     { title: 'Grow a culture', station: 'mycelium_bed_01', text: gatheringAdvice('Dome Spore') },
   ],
+  food: [{ title: 'Soy harvest', station: 'hydroponics_01', text: gatheringAdvice('Food') }],
+  nutrients: [
+    { title: 'Digestion', station: 'digester_01', text: gatheringAdvice('Nutrients') },
+  ],
   biomass: [
     { title: 'Soy harvest', station: 'hydroponics_01', text: gatheringAdvice('Biomass') },
   ],

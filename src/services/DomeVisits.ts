@@ -13,27 +13,29 @@ import {
   type Resident,
 } from './Residents';
 
-function approach(site: ProductionSite, x: number, z: number) {
+export function approach(site: ProductionSite, x: number, z: number) {
   const a = rotationYaw(site.rotation);
   return {
     x: site.position.x + x * Math.cos(a) + z * Math.sin(a),
     z: site.position.z + z * Math.cos(a) - x * Math.sin(a),
   };
 }
-function doorstep(home: ProductionSite, person: Resident) {
+export function doorstep(home: ProductionSite, person: Pick<Resident, 'bed'>) {
   return approach(home, person.bed - 1.5, home.blueprintId === 'residential_tower_01' ? 7 : 5.5);
 }
 
 // Look for a short, clear walk between the two exterior doors. Fall back to
 // the usual habitat schedule if the approach runs through another building.
-function walkLength(
+export function walkLength(
   home: ProductionSite,
   dome: ProductionSite,
-  r: Resident,
-  sites: readonly ProductionSite[]
+  r: Pick<Resident, 'bed'>,
+  sites: readonly ProductionSite[],
+  door = 10.5,
+  radius = 9
 ) {
   const start = doorstep(home, r),
-    end = approach(dome, 0, 10.5);
+    end = approach(dome, 0, door);
   const dx = end.x - start.x,
     dz = end.z - start.z;
   const length = Math.hypot(dx, dz);
@@ -44,12 +46,12 @@ function walkLength(
       z = s.position.z - start.z;
     const t = Math.max(0, Math.min(1, (x * dx + z * dz) / (length * length || 1)));
     const clearance =
-      s === home
+      s.id === home.id
         ? home.blueprintId === 'residential_tower_01'
           ? 6
           : 4.4
-        : s === dome
-          ? 9
+        : s.id === dome.id
+          ? radius
           : (BuildRegistry.getById(s.blueprintId)?.footprintRadius ?? 2) + 0.35;
     if (Math.hypot(x - dx * t, z - dz * t) < clearance) return Infinity;
   }
@@ -87,6 +89,7 @@ export function assignVisits(
     const available =
       outdoors &&
       person.home &&
+      !person.meal &&
       (task === 'tend' || task === 'gather') &&
       !studying.has(person.id) &&
       Math.min(person.energy, person.hydration, person.nutrition) >= 10;
