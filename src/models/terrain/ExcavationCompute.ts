@@ -1,3 +1,4 @@
+import { prepareView } from './ExcavationView';
 import { applyExcavation, stabilizeExcavation } from './ExcavationOperations';
 import { buildVolumePatch, measureCutColumns } from './VolumeKernel';
 import { terrainWork } from './TerrainWork';
@@ -5,7 +6,8 @@ import type { ExcavationJob, ExcavationJobValue } from './ExcavationJob';
 /** Pure worker entry. No scene, Pinia, storage, player input or resource grants. */
 export function computeExcavation<J extends ExcavationJob>(job: J): ExcavationJobValue<J> {
   let value: unknown;
-  if (job.kind === 'cut') {
+  if (job.kind === 'view') value = prepareView(job, buildVolumePatch);
+  else if (job.kind === 'cut') {
     const result = terrainWork('cut', () =>
       applyExcavation(
         job.state,
