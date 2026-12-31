@@ -845,7 +845,7 @@ useDialogFocus(
 watch([isOpen, activeBuildingId], ([open, id]) => {
   if (open && id && activeBlueprintId.value !== 'terr_a') inspector.activate(id);
 });
-function connectBuilding(kind: LineKind, source: boolean, item = 'regolith') {
+function connectBuilding(kind: LineKind, source: boolean, item?: string) {
   const site = inspectedSite.value;
   if (
     !site ||
@@ -860,7 +860,8 @@ function connectBuilding(kind: LineKind, source: boolean, item = 'regolith') {
     kind,
     from: source ? site.id : '',
     to: source ? '' : site.id,
-    item,
+    item: item ?? 'regolith',
+    auto: kind === 'belt' ? !item : undefined,
     bends: [],
     reserve: 0,
     fast: false,

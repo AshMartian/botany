@@ -1,0 +1,568 @@
+import { chooseOption } from './helpers/selection';
+import { test, expect, type Page, type Locator, type TestInfo } from '@playwright/test';
+import { captureUi, countUiClicks } from './helpers/uiAudit';
+import { chooseWorldTool } from './helpers/construction';
+import { writeFile } from 'node:fs/promises';
+
+async function launch(page: Page) {
+  await page.goto('/?quality=low');
+  await page.locator('.play .button').first().click({ timeout: 60000 });
+  await page.waitForFunction(
+    () => (window as any).__GAME_DEBUG__?.getState().isPlayerSpawned,
+    null,
+    { timeout: 120000 }
+  );
+  await expect(page.locator('#loading_overlay')).toBeHidden({ timeout: 60000 });
+}
+
+async function seed(page: Page, mode: 'repeat' | 'network' | 'silicon') {
+  await page.route('**/mars/patch_*.raw', (r) =>
+    r.fulfill({
+      body: Buffer.alloc(128 * 128 * 2, 136),
+      contentType: 'application/octet-stream',
+      headers: { 'access-control-allow-origin': '*' },
+    })
+  );
+  await launch(page);
+  return page.evaluate(async (mode) => {
+    const debug = (window as any).__GAME_DEBUG__;
+    const stores = (document.querySelector('#app') as any).__vue_app__.config.globalProperties
+      .$pinia._s;
+    const b = stores.get('building'),
+      p = stores.get('production');
+    const add = (x: number, z: number, type = 'storage_depot_01'): string =>
+      debug.placeBuildingNearPlayer(type, x, z);
+    const processor = 'replicator_01';
+    const silicon = mode === 'silicon';
+    const source = add(-6, 6, silicon ? 'refinery_01' : undefined),
+      dest = add(6, 6, processor);
+    const second = mode === 'network' ? add(0, -6) : add(-6, -6);
+    const target = mode === 'network' ? add(0, 18, processor) : add(6, -6, processor);
+    const wind = add(-14, -4, 'wind_turbine_01');
+    await b.saveIrrigation([source, dest, second, target, wind]);
+    await p.load();
+    if (
+      !(await p.transact(({ production: s, items }: any) => {
+        items.splice(0);
+        const unit = (stock: Record<string, number>, recipeId?: string, batches = 0) => ({
+          stock,
+          recipeId,
+          batches,
+          progress: 0,
+        });
+        s.units[source] = silicon
+          ? {
+              ...unit({ regolith: 45, water: 3 }, 'refine_silicon', 2),
+              refinery: { goal: 'silicon', auto: false, allowRegolith: true },
+            }
+          : unit({ iron: 24, wire: 18, regolith: 6 });
+        s.units[second] = unit({ iron: 18, wire: 12 });
+        s.units[dest] = unit({}, silicon ? 'craft_silicon_wafer' : 'craft_wire', 1);
+        s.units[target] = mode === 'network' ? unit({}, 'craft_wire', 1) : unit({});
+        return '';
+      }))
+    )
+      throw Error(p.message);
+    debug.openMachineMenu(source, silicon ? 'refinery_01' : 'storage_depot_01');
+    return { source, dest, second, target };
+  }, mode);
+}
+
+async function point(page: Page, id: string, dx: number, dz: number, deck = false) {
+  return page.evaluate(
+    ({ id, dx, dz, deck }) => {
+      const w = window as any;
+      const stores = (document.querySelector('#app') as any).__vue_app__.config.globalProperties
+        .$pinia._s;
+      const p = stores.get('building').placedBuildings.find((s: any) => s.id === id).position;
+      const x = p.x + dx,
+        z = p.z + dz;
+      const camera = w.scene.activeCamera;
+      const V = camera.position.constructor,
+        M = camera.getWorldMatrix().constructor;
+      const q = V.Project(
+        new V(x, w.terrainManager.sampleHeightAtEngine(x, z).y + (deck ? 0.29 : 0), z),
+        M.Identity(),
+        camera.getTransformationMatrix(),
+        camera.viewport.toGlobal(innerWidth, innerHeight)
+      );
+      return { x: q.x, y: q.y };
+    },
+    { id, dx, dz, deck }
+  );
+}
+async function state(page: Page) {
+  return page.evaluate(() => {
+    const stores = (document.querySelector('#app') as any).__vue_app__.config.globalProperties
+      .$pinia._s;
+    const s = stores.get('production').data;
+    return { lines: s.lines ?? [], nodes: s.conveyorJunctions ?? [], units: s.units };
+  });
+}
+async function runProduction(page: Page, id: string, item: string) {
+  const result = await page.evaluate(
+    async ({ id, item }) => {
+      const p = (
+        document.querySelector('#app') as any
+      ).__vue_app__.config.globalProperties.$pinia._s.get('production');
+      for (let i = 0; i < 100 && !p.data.units[id].stock[item]; i++) {
+        while (p.busy) await new Promise((resolve) => setTimeout(resolve, 10));
+        await p.tick();
+      }
+      return { stock: p.data.units[id].stock, lines: p.data.lines, units: p.data.units };
+    },
+    { id, item }
+  );
+  expect(result.stock[item], JSON.stringify(result)).toBeGreaterThan(0);
+}
+async function bounds(el: Locator) {
+  const box = await el.boundingBox();
+  if (!box) throw new Error('Missing interaction target: ' + el);
+  return box;
+}
+function controls(page: Page, info: TestInfo, touch: boolean) {
+  const world = page.getByTestId('world-build-view');
+  const pin = (id: string) => world.locator('[data-pin="' + id + '"]');
+  const button = (name: string) => world.getByRole('button', { name, exact: true });
+  const activate = (el: Locator) => (touch ? el.tap() : el.click());
+  const tap = ({ x, y }: { x: number; y: number }) =>
+    touch ? page.touchscreen.tap(x, y) : page.mouse.click(x, y);
+  const drag = async (a: Locator, b: Locator) => {
+    if (!touch) return a.dragTo(b);
+    const session = await page.context().newCDPSession(page);
+    const start = await bounds(a),
+      end = await bounds(b);
+    for (let i = 0; i <= 5; i++) {
+      const t = i / 5;
+      const x = (1 - t) * (start.x + start.width / 2) + t * (end.x + end.width / 2);
+      const y = (1 - t) * (start.y + start.height / 2) + t * (end.y + end.height / 2);
+      await session.send('Input.dispatchTouchEvent', {
+        type: i ? 'touchMove' : 'touchStart',
+        touchPoints: [{ x, y }],
+      });
+    }
+    await session.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    await session.detach();
+  };
+  const capture = async (name: string) => captureUi(page, info, name + '.jpg', 85);
+  const start = async () => {
+    await activate(page.getByRole('button', { name: 'Configure in 3D' }));
+    await chooseWorldTool(page, 'Conveyor', touch);
+    await expect(world).toHaveAttribute('data-camera', 'drone');
+  };
+  return {
+    world,
+    pin,
+    button,
+    activate,
+    tap,
+    drag,
+    capture,
+    start,
+    source: world.getByLabel('Line source'),
+    dest: world.getByLabel('Line destination'),
+    cargo: world.getByRole('combobox', { name: 'Cargo', exact: true }),
+    connect: world.getByTestId('world-connect'),
+    edit: world.getByTestId('edit-route'),
+  };
+}
+async function reachable(el: Locator) {
+  await expect(el).toBeInViewport();
+  expect(
+    await el.evaluate((el) => {
+      const r = el.getBoundingClientRect();
+      return (
+        r.width >= 44 &&
+        r.height >= 44 &&
+        [r.top + 2, r.bottom - 2].every((y) =>
+          el.contains(document.elementFromPoint(r.left + r.width / 2, y))
+        )
+      );
+    }),
+    await el.innerText()
+  ).toBe(true);
+}
+for (const touch of [false, true])
+  test.describe(touch ? 'phone' : 'desktop', () => {
+    test.use({
+      hasTouch: touch,
+      isMobile: touch,
+      reducedMotion: 'reduce',
+      viewport: touch ? { width: 390, height: 844 } : { width: 1280, height: 800 },
+    });
+    test('wrong manual cargo explains the remedy and remains correctable', async ({
+      page,
+    }, info) => {
+      const ids = await seed(page, 'silicon');
+      const ui = controls(page, info, touch);
+      await ui.start();
+      await ui.activate(ui.pin(ids.second));
+      await chooseOption(ui.cargo, 'iron');
+      await ui.activate(ui.pin(ids.source));
+      await expect(ui.connect).toBeDisabled();
+      await expect(ui.world).toContainText('Feed Iron Ore');
+      await ui.capture('wrong-cargo');
+      for (const el of [
+        ui.source,
+        ui.dest,
+        ui.cargo,
+        ui.button('Belt settings'),
+        ui.connect,
+        ui.button('Cancel'),
+      ])
+        await reachable(el);
+      await chooseOption(ui.cargo, 'iron_ore');
+      await expect(ui.connect).toBeEnabled();
+      await ui.activate(ui.connect);
+      await expect(ui.dest).toHaveAttribute('data-value', '');
+      expect((await state(page)).lines[0]).toMatchObject({ auto: false, item: 'iron_ore' });
+    });
+    test('paid repeat, duplicate, shape and restoration', async ({ page }, info) => {
+      test.setTimeout(240000);
+      const errors: string[] = [];
+      page.on('pageerror', (e) => errors.push(e.message));
+      const ids = await seed(page, 'repeat');
+      const ui = controls(page, info, touch);
+      const count = await countUiClicks(page, 'pointerup');
+      await ui.start();
+      await ui.capture('entry');
+      await ui.drag(ui.pin(ids.source), ui.pin(ids.dest));
+      await ui.capture('quote');
+      await expect(ui.cargo).toHaveAttribute('data-value', '__auto__');
+      for (const el of [
+        ui.cargo,
+        ui.button('Belt settings'),
+        ui.button('How automatic cargo works'),
+        ui.button('Cancel'),
+        ui.connect,
+        ui.world.getByTestId('plan-run'),
+        ui.source,
+        ui.dest,
+      ])
+        await reachable(el);
+      await expect(ui.world.getByTestId('line-length')).toContainText('12.0 / 48');
+      await ui.activate(ui.connect);
+      await expect(ui.dest).toHaveAttribute('data-value', '');
+      await expect(ui.source).toHaveAttribute('data-value', ids.source);
+      const first = await count.count();
+      await ui.capture('repeat');
+      await ui.drag(ui.pin(ids.second), ui.pin(ids.target));
+      await expect(ui.source).toHaveAttribute('data-value', ids.second);
+      await ui.activate(ui.connect);
+      await expect(ui.dest).toHaveAttribute('data-value', '');
+      const repeat = (await count.count()) - first;
+      const paid = await state(page);
+      expect(paid.lines).toHaveLength(2);
+      expect(paid.lines[0]).toMatchObject({
+        fromPort: 'buffer',
+        toPort: 'buffer',
+        auto: true,
+        sections: 2,
+      });
+      expect(paid.units[ids.source].stock.wire + paid.units[ids.second].stock.wire).toBe(26);
+      await ui.activate(ui.pin(ids.target));
+      await expect(ui.connect).toBeDisabled();
+      await ui.capture('duplicate');
+      await reachable(ui.cargo);
+      await expect(ui.world).toContainText('Already linked');
+      await ui.activate(ui.pin(ids.dest));
+      await expect(ui.connect).toBeEnabled();
+      const correction = (await count.count()) - repeat - first;
+      await ui.activate(ui.button('Cancel'));
+      await ui.capture('cancel');
+      await count.stop();
+      await writeFile(
+        info.outputPath('counts.json'),
+        JSON.stringify({ first, repeat, correction, paid })
+      );
+      expect({ first, repeat, correction }).toEqual({ first: 5, repeat: 2, correction: 2 });
+
+      await ui.tap(await point(page, ids.second, 6, 0, true));
+      await ui.capture('installed');
+      await ui.activate(ui.edit);
+      await ui.tap(await point(page, ids.second, 6, 0));
+      await ui.capture('bend');
+      const up = ui.button('Raise bend by 0.5 m');
+      await reachable(up);
+      await reachable(ui.button('Ground'));
+      await reachable(ui.button('Remove bend'));
+      await ui.activate(up);
+      await expect(ui.world.getByTestId('line-length')).toContainText('12.0 / 48');
+      await expect(ui.world.getByTestId('line-materials')).toContainText('No extra');
+      const halfStep = Number(
+        (await ui.world.locator('.bend-height output').innerText()).split('\n')[1].split(' ')[0]
+      );
+      await ui.capture('raised');
+      for (let i = 1; i < 9; ++i) await ui.activate(up);
+      await expect(ui.connect).toBeDisabled();
+      for (const el of [up, ui.button('Ground'), ui.connect, ui.button('Cancel')])
+        await reachable(el);
+      await ui.capture('too-steep');
+      await ui.activate(ui.button('Cancel'));
+      expect((await state(page)).lines[1].bends).toEqual([]);
+      await ui.tap(await point(page, ids.second, 6, 0, true));
+      await ui.activate(ui.edit);
+      await ui.tap(await point(page, ids.second, 6, 0));
+      await ui.activate(up);
+      await ui.activate(ui.button('Ground'));
+      await ui.activate(ui.button('Remove bend'));
+      await expect(ui.world.locator('[data-bend]')).toHaveCount(0);
+      await ui.tap(await point(page, ids.second, 6, 0));
+      if (touch) {
+        await ui.activate(up);
+        await ui.activate(ui.connect);
+      } else {
+        await page.keyboard.press('PageUp');
+        const handle = await bounds(ui.world.locator('[data-bend]'));
+        const x = handle.x + handle.width / 2,
+          y = handle.y + handle.height / 2;
+        await page.keyboard.down('Alt');
+        await page.mouse.move(x, y);
+        await page.mouse.down();
+        await page.mouse.move(x, y - 16, { steps: 2 });
+        await page.mouse.up();
+        await page.keyboard.up('Alt');
+        await ui.connect.press('Enter');
+      }
+      await expect(ui.edit).toHaveCount(0);
+      const savedHeight = (await state(page)).lines[1].bends[0].y;
+      expect(savedHeight).toBeCloseTo(touch ? halfStep : halfStep + 0.5, 2);
+      await runProduction(page, ids.dest, 'wire');
+      await launch(page);
+      await expect.poll(async () => (await state(page)).lines.length).toBe(2);
+      const result = await state(page);
+      expect(result.lines[1]).toMatchObject({
+        id: paid.lines[1].id,
+        bends: [{ y: savedHeight }],
+        sections: 2,
+      });
+      expect(errors).toEqual([]);
+    });
+    test('intentional join into a working trunk delivers to the new consumer', async ({
+      page,
+    }, info) => {
+      test.setTimeout(240000);
+      const ids = await seed(page, 'network');
+      const ui = controls(page, info, touch);
+      await ui.start();
+      await ui.drag(ui.pin(ids.source), ui.pin(ids.dest));
+      await ui.activate(ui.connect);
+      await expect(ui.dest).toHaveAttribute('data-value', '');
+      await ui.activate(ui.button('Clear source'));
+      await ui.tap(await point(page, ids.source, 6, 0, true));
+      await ui.capture('tap');
+      await expect(ui.source).toContainText('Join belt');
+      await ui.activate(ui.pin(ids.target));
+      await ui.capture('join');
+      await expect(ui.world.getByTestId('line-materials')).toContainText('3/3');
+      await expect(ui.world.getByTestId('plan-run')).toHaveCount(0);
+      expect((await state(page)).nodes).toHaveLength(0);
+      await ui.activate(ui.connect);
+      await expect(ui.dest).toHaveAttribute('data-value', '');
+      const installed = await state(page);
+      expect(installed.nodes).toHaveLength(1);
+      expect(installed.lines).toHaveLength(3);
+      await expect(ui.source).toHaveAttribute('data-value', installed.nodes[0].id);
+      expect(installed.units[ids.source].stock.wire + installed.units[ids.second].stock.wire).toBe(
+        25
+      );
+      await ui.activate(ui.button('Cancel'));
+      const count = await countUiClicks(page, 'pointerup');
+      await page.waitForFunction(() =>
+        (window as any).scene.meshes.some((m: any) => m.metadata?.conveyorJunctionId)
+      );
+      await ui.tap(await point(page, ids.source, 6, 0, true));
+      await ui.capture('junction');
+      await ui.activate(ui.world.getByText('Connections · 3'));
+      await ui.capture('junction-open');
+      expect(await count.count()).toBe(2);
+      await count.stop();
+      await expect(ui.world.getByRole('button', { name: 'Move', exact: true })).toHaveCount(0);
+      await runProduction(page, ids.target, 'wire');
+      const result = await state(page);
+      expect(result.units[ids.target].stock.regolith ?? 0).toBe(0);
+      await writeFile(info.outputPath('delivery.json'), JSON.stringify(result));
+    });
+    test('parallel and stacked independent drops never split a crossing', async ({
+      page,
+    }, info) => {
+      test.setTimeout(240000);
+      const ids = await seed(page, 'network');
+      const ui = controls(page, info, touch);
+      await ui.start();
+      await ui.drag(ui.pin(ids.source), ui.pin(ids.dest));
+      await ui.activate(ui.connect);
+      await expect(ui.dest).toHaveAttribute('data-value', '');
+      await ui.activate(ui.button('Clear source'));
+      for (const dx of [4, 8]) await ui.tap(await point(page, ids.source, dx, -1.45));
+      await ui.capture('parallel');
+      await expect(ui.source).toContainText('Parallel');
+      await expect(ui.dest).toContainText('Parallel');
+      await expect(ui.connect).toBeEnabled();
+      await ui.activate(ui.button('Cancel'));
+      expect((await state(page)).nodes).toHaveLength(0);
+      await chooseWorldTool(page, 'Conveyor', touch);
+      await ui.drag(ui.pin(ids.second), ui.pin(ids.target));
+      await ui.capture('crossing');
+      await reachable(ui.cargo);
+      await reachable(ui.button('Belt settings'));
+      await reachable(ui.connect);
+      await expect(ui.connect).toBeDisabled();
+      await expect(ui.world).toContainText('1.4 m');
+      await ui.activate(ui.edit);
+      for (const dz of [8, 16]) {
+        await ui.tap(await point(page, ids.second, 0, dz));
+        await ui.capture('adding-' + dz);
+        for (let i = 0; i < 5; i++) await ui.activate(ui.button('Raise bend by 0.5 m'));
+      }
+      await ui.capture('stack');
+      await expect(ui.connect).toBeEnabled();
+      await ui.activate(ui.connect);
+      await expect(ui.dest).toHaveAttribute('data-value', '');
+      const result = await state(page);
+      expect(result.nodes).toHaveLength(0);
+      expect(result.lines).toHaveLength(2);
+      expect(result.lines[1].bends).toHaveLength(2);
+      await writeFile(info.outputPath('stack.json'), JSON.stringify(result));
+    });
+  });
+
+test('generic inspector shortcut offers silicon and supplies wafers without moving refinery feed', async ({
+  page,
+}, info) => {
+  test.setTimeout(240000);
+  const ids = await seed(page, 'silicon');
+  const ui = controls(page, info, false);
+  await page.getByRole('tab', { name: 'Connections', exact: true }).click();
+  await page.getByRole('button', { name: 'Conveyor out', exact: true }).click();
+  await reachable(ui.world.getByTestId('connection-back'));
+  await expect(ui.cargo).toHaveAttribute('data-value', '__auto__');
+  await ui.pin(ids.dest).click();
+  await ui.cargo.click();
+  const silicon = page.locator('[role=option][data-value=silicon]');
+  await expect(silicon).toContainText('requested');
+  await ui.capture('silicon');
+  await page.keyboard.press('Escape');
+  await expect(ui.cargo).toBeFocused();
+  await expect(ui.cargo).toHaveAttribute('data-value', '__auto__');
+  await ui.connect.click();
+  await expect(ui.dest).toHaveAttribute('data-value', '');
+  await runProduction(page, ids.dest, 'silicon_wafer');
+  const s = await state(page);
+  expect(s.units[ids.source].stock).toMatchObject({ regolith: 15, water: 1 });
+  expect(s.units[ids.dest].stock.silicon_wafer).toBe(2);
+  expect(s.units[ids.dest].stock.water ?? 0).toBe(0);
+  expect(s.units[ids.dest].stock.regolith ?? 0).toBe(0);
+  await writeFile(info.outputPath('silicon-delivery.json'), JSON.stringify(s));
+});
+
+test('shortage, plan and retained source give optional tracking', async ({ page }, info) => {
+  test.setTimeout(240000);
+  const ids = await seed(page, 'repeat');
+  const ui = controls(page, info, false);
+  await ui.start();
+  await ui.drag(ui.pin(ids.source), ui.pin(ids.dest));
+  await ui.world.getByRole('checkbox', { name: /Nearby storage/ }).uncheck();
+  await ui.capture('shortage');
+  await expect(ui.connect).toBeDisabled();
+  await expect(ui.world.getByTestId('line-materials')).toContainText('Missing 2');
+  await ui.world.getByTestId('plan-run').click();
+  await expect(ui.dest).toHaveAttribute('data-value', '');
+  await expect(ui.source).toHaveAttribute('data-value', ids.source);
+  await ui.capture('planned');
+  await ui.button('Track').click();
+  await expect(ui.world.getByTestId('supply-tracker')).toBeVisible();
+});
+
+test.describe('checkout safety', () => {
+  test.use({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 844 } });
+  test('releases, cancelled and multi-touch gestures cannot pay, a pending tap charges once', async ({
+    page,
+  }, info) => {
+    test.setTimeout(240000);
+    const ids = await seed(page, 'repeat');
+    const ui = controls(page, info, true);
+    await ui.start();
+    await ui.drag(ui.pin(ids.source), ui.pin(ids.dest));
+    await expect(ui.connect).toBeEnabled();
+    const r = await bounds(ui.connect);
+    const tap = { x: r.x + r.width / 2, y: r.y + r.height / 2, id: 1 };
+    const second = { ...tap, id: 2, x: tap.x - 42 };
+    const session = await page.context().newCDPSession(page);
+    const dispatch = (
+      type: 'touchStart' | 'touchMove' | 'touchCancel' | 'touchEnd',
+      ...touchPoints: (typeof tap)[]
+    ) => session.send('Input.dispatchTouchEvent', { type, touchPoints });
+    await dispatch('touchStart', tap);
+    await dispatch('touchCancel');
+    await dispatch('touchStart', tap);
+    await dispatch('touchMove', { ...tap, x: tap.x + 22 });
+    await dispatch('touchMove', tap);
+    await dispatch('touchEnd');
+    await dispatch('touchStart', tap);
+    await dispatch('touchStart', tap, second);
+    await dispatch('touchEnd');
+    await session.detach();
+    await ui.drag(ui.pin(ids.source), ui.connect);
+    await expect(ui.connect).toBeEnabled();
+    expect((await state(page)).lines).toHaveLength(0);
+    // Hold only the first checkout, then let it run against the actual save.
+    await page.evaluate(() => {
+      const stores = (document.querySelector('#app') as any).__vue_app__.config.globalProperties
+        .$pinia._s;
+      const p = stores.get('production'),
+        plan = stores.get('sitePlan'),
+        transact = p.transact,
+        w = window as any;
+      w.calls = 0;
+      plan.$onAction(({ name }: any) => {
+        if (name === 'commitConveyor') ++w.calls;
+      });
+      p.transact = async (...args: any[]) => {
+        if (plan.pending && !w.releasePayment)
+          await new Promise((resolve) => (w.releasePayment = resolve));
+        return transact(...args);
+      };
+    });
+    await ui.connect.tap();
+    await expect(ui.connect).toBeDisabled();
+    await ui.tap(tap);
+    await page.evaluate(() => (window as any).releasePayment());
+    await expect(ui.dest).toHaveAttribute('data-value', '');
+    expect(await page.evaluate(() => (window as any).calls)).toBe(1);
+    const paid = await state(page);
+    expect(paid.lines).toHaveLength(1);
+    expect(paid.units[ids.source].stock.wire + paid.units[ids.second].stock.wire).toBe(28);
+  });
+});
+test('a raised world draft survives Site Plan and paid editing reopens locked', async ({
+  page,
+}, info) => {
+  const ids = await seed(page, 'repeat');
+  const ui = controls(page, info, false);
+  await ui.start();
+  await ui.drag(ui.pin(ids.source), ui.pin(ids.dest));
+  await ui.edit.click();
+  await ui.tap(await point(page, ids.source, 6, 0));
+  await ui.button('Raise bend by 0.5 m').click();
+  await chooseWorldTool(page, 'Site Plan');
+  const plan = page.getByTestId('site-planner');
+  await expect(plan.getByLabel('A · From')).toHaveAttribute('data-value', ids.source);
+  await ui.capture('planner');
+  await plan.getByRole('button', { name: 'Connect ports' }).click();
+  await expect.poll(async () => (await state(page)).lines.length).toBe(1);
+  const line = (await state(page)).lines[0];
+  expect(line).toMatchObject({
+    auto: true,
+    fromPort: 'buffer',
+    toPort: 'buffer',
+    bends: [{ y: expect.any(Number) }],
+  });
+  await plan.getByRole('button', { name: 'Edit', exact: true }).click();
+  await expect(ui.edit).toHaveAttribute('aria-pressed', 'false');
+  await expect(ui.source).toBeDisabled();
+  await page.keyboard.press('Escape');
+  await expect(ui.edit).toHaveCount(0);
+  await expect(ui.world).toBeVisible();
+  expect((await state(page)).lines[0].bends).toEqual(line.bends);
+});

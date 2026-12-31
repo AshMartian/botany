@@ -1,6 +1,11 @@
 <script setup lang="ts">
 import { localPosition } from '@/models/machines/Spatial';
+import ConveyorHeight from './ConveyorHeight.vue';
+import { snapshot, useConveyorEditor } from './useConveyorEditor';
+import { conveyorPath, conveyorPorts, resolveConveyorPort } from '@/models/building/ConveyorGeometry';
+import { stationName } from '@/models/machines/ConnectionReadout';
 import FlowGlyph from './FlowGlyph.vue';
+import { TouchActionGesture } from './TouchActionGesture';
 import { rememberHandledPointer } from './HandledTouchClick';
 import LineEndpoints from './LineEndpoints.vue';
 import LineMaterials from './LineMaterials.vue';
@@ -19,7 +24,6 @@ import { useMachineGlanceStore } from '@/stores/machineGlanceStore';
 import IconSelect from './IconSelect.vue';
 import QuantityControl from './QuantityControl.vue';
 import { planetIndustry, requiredBufferItem } from '@/models/machines/PlanetIndustry';
-import ResourceItemIcon from './ResourceItemIcon.vue';
 import RoadTools from './RoadTools.vue';
 import FloorDesigner from './FloorDesigner.vue';
 import { copyPlan, planRadius, type FloorPlan } from '@/models/building/FloorPlan';
@@ -371,7 +375,18 @@ if (draft.value.kind === 'belt' && draft.value.auto === undefined) draft.value.a
 function copy<T extends LineDraft>(l: T) {
   return { ...l, bends: l.bends.map((p) => ({ ...p })) };
 }
+const conveyor = useConveyorEditor(draft, editId, find, origin);
+const { selected: selectedBend, bendHeight, planned: plannedBelt, repeating, expected } = conveyor;
+if (draft.value.kind === 'belt' && saved.value) conveyor.reset(saved.value);
 const routeEditing = ref(false);
+const shapeLocked = computed(() => mode.value === 'belt' && !!editId.value && !routeEditing.value);
+function toggleRouteShape() {
+  if (locked.value) return;
+  routeEditing.value = !routeEditing.value;
+  selectedBend.value = undefined;
+  beltSettings.value = false;
+  commandPanel.value?.scrollTo(0, 0);
+}
 const shapeEditable = computed(() => draft.value.kind !== 'belt' || routeEditing.value);
 const beltSettings = ref(!!draft.value.fast || !!draft.value.reserve);
 const reserveBeforeEdit = ref(draft.value.reserve);
@@ -385,6 +400,8 @@ const routeDirty = computed(
     !!saved.value &&
     (draft.value.from !== saved.value.from ||
       draft.value.to !== saved.value.to ||
+      draft.value.fromPort !== saved.value.fromPort ||
+      draft.value.toPort !== saved.value.toPort ||
       JSON.stringify(draft.value.bends) !== JSON.stringify(saved.value.bends))
 );
 const lineDirty = computed(() => !!saved.value && (routeDirty.value ||
@@ -393,16 +410,21 @@ const lineDirty = computed(() => !!saved.value && (routeDirty.value ||
 const routing = computed(() => mode.value === draft.value.kind);
 const pickingPorts = computed(() => routing.value || mode.value === 'haul');
 const tool = computed(() => lineTools[draft.value.kind]);
-const a = computed(() => find(draft.value.from)),
-  b = computed(() => find(draft.value.to));
+const { source: a, destination: b } = conveyor;
+const canPlanLine = computed(() => !editId.value && !conveyor.directOnly.value);
 const layoutLines = computed(() => allLines(production.data));
 const ghostEnds = computed(
   () =>
     !!(production.data.worksites?.[draft.value.from] || production.data.worksites?.[draft.value.to])
 );
-const quote = computed(() =>
-  quoteLine(draft.value, routeSites.value, layoutLines.value, editId.value)
-);
+const quote = computed(() => {
+  const q = conveyor.quote.value;
+  if (!q) return quoteLine(draft.value, routeSites.value, layoutLines.value, editId.value);
+  // A plan uses the very same surveyed geometry. Only commissioning waits for both sites.
+  const issue = ghostEnds.value && canPlanLine.value && q.issue === 'Plan the run until both ports are built.'
+    ? '' : q.issue;
+  return { ...q, issue, points: conveyor.anchors.value };
+});
 const endsChosen = computed(() => !!a.value && !!b.value);
 const funded = computed(() => materials.canFund(quote.value.cost));
 const planningRun = ref(false);
@@ -431,9 +453,9 @@ const cargoOptions = computed(() => {
     a.value?.blueprintId,
     destination?.blueprintId,
     draft.value.auto ? undefined : draft.value.item,
-    a.value && destination
+    conveyor.demand.value ?? (a.value && destination
       ? (item) => autoRequested(destination, production.data.units[destination.id], item)
-      : undefined,
+      : undefined),
     cargoAvailability.value
   );
   if (incompatibleAutoBelt.value) options[0] = { ...options[0], label: 'Auto · no compatible output' };
@@ -446,6 +468,7 @@ const canRouteNow = computed(
     endsChosen.value &&
     !locked.value &&
     !planningRun.value &&
+    (!editId.value || !!saved.value) &&
     production.ready &&
     !quote.value.issue &&
     !blockedAutoBelt.value
@@ -492,6 +515,7 @@ interface ConnectionScreen {
   mode: Mode;
   selected: string;
   draft: LineDraft;
+  original?: SiteLine;
   editId: string;
   spatial?: 'factory' | 'resident' | 'features';
   bay?: number;
@@ -513,6 +537,12 @@ const connectionHistory = ref<ConnectionScreen[]>(
     : []
 );
 
+// Preserve the inspector's header Back while choosing the first endpoint.
+// Once a draft has both ends its checkout supplies Cancel in the same slot as Save.
+const beltEntryBack = computed(() =>
+  mode.value === 'belt' && !!connectionHistory.value.length &&
+  !endsChosen.value && !routeEditing.value && !repeating.value && !editId.value
+);
 const pipeCuts = computed(() => {
   const point = buildings.worldAim;
   return mode.value === 'structure' && blueprint.value === 'pipe_joint_01' && point && !moving.value
@@ -719,6 +749,12 @@ const preview = computed(() => {
     if (start && end) return linePath(l, start.position, end.position);
   }
   if (!routing.value) return [];
+  if (mode.value === 'belt') {
+    const q = conveyor.quote.value;
+    if (q) return q.path;
+    const points = conveyor.anchors.value;
+    return hover.value ? [...points, hover.value] : points;
+  }
   const start = a.value?.position,
     end = b.value?.position;
   if (!start) return hover.value && end ? [hover.value, end] : [];
@@ -756,7 +792,8 @@ function draw() {
       ? '#ff5e55'
       : sizing.value || drawing.value
         ? '#68eeff'
-        : tool.value.color
+        : tool.value.color,
+    mode.value === 'belt'
   );
 }
 watch([preview, invalid, tool], draw);
@@ -770,7 +807,7 @@ function project(p: Point2, h = 0, y?: number) {
 }
 function name(id: string) {
   const site = find(id);
-  return site ? colony.data.names[id] || BuildRegistry.getById(site.blueprintId)?.name : '';
+  return site ? stationName(site, colony.data.names) : '';
 }
 // Mobile buildings retain a fixed home for pathfinding. Anchor the pin to the rendered rover.
 const roverTick = ref(0);
@@ -974,8 +1011,9 @@ function returnSupply() {
 function lineOptions(first: boolean) {
   const d = draft.value;
   const other = first ? d.to : d.from;
-  return (saved.value ? sites.value : visibleSites.value)
-    .filter((s) => s.id !== other && branchPort(s.id) && port(d.kind, s.blueprintId, first, d.item))
+  const options = visibleSites.value
+    .filter((s) => s.id !== other && (!saved.value || !production.data.worksites?.[s.id]) &&
+      branchPort(s.id) && (d.kind === 'belt' ? conveyorPorts(s, first).length > 0 : port(d.kind, s.blueprintId, first, d.item)))
     .map((s) => ({
       value: s.id,
       label: production.data.worksites?.[s.id]
@@ -984,6 +1022,8 @@ function lineOptions(first: boolean) {
       image: getBlueprintIcon(s.blueprintId),
       description: Math.round(distance(home, s.position)) + ' m away',
     }));
+  const label = conveyor.label(first ? 'from' : 'to');
+  return label ? [{ value: first ? d.from : d.to, label, icon: 'belt' as const }, ...options] : options;
 }
 const sources = computed(() => lineOptions(true));
 const destinations = computed(() => lineOptions(false));
@@ -993,7 +1033,7 @@ const nextPorts = computed(
 const pins = computed(() =>
   floorOpen.value
     ? []
-    : (mode.value === 'inspect' || (routing.value && !saved.value)
+    : (mode.value === 'inspect' || mode.value === 'belt' || (routing.value && !saved.value)
         ? visibleSites.value
         : sites.value
       )
@@ -1002,9 +1042,10 @@ const pins = computed(() =>
             (mode.value === 'inspect' &&
               closeHub.value !== s.id &&
               (!tracked.value || tracked.value.labels.has(s.id))) ||
-            (mode.value === 'haul' && port('belt', s.blueprintId, false)) ||
+            (mode.value === 'haul' && !automationCapability(s.blueprintId).conveyorTransit && port('belt', s.blueprintId, false)) ||
             (routing.value &&
-              (draft.value.from === s.id || draft.value.to === s.id || nextPorts.value.has(s.id)))
+              (draft.value.from === s.id || draft.value.to === s.id || (!shapeLocked.value && (nextPorts.value.has(s.id) ||
+                (repeating.value && sources.value.some((option) => option.value === s.id))))))
         )
         .map((s) => ({
           id: s.id,
@@ -1014,6 +1055,7 @@ const pins = computed(() =>
             (production.data.worksites?.[s.id]
               ? siteLabel(production.data.worksites[s.id])
               : name(s.id)),
+          icon: mode.value === 'belt' ? getBlueprintIcon(s.blueprintId) : undefined,
           mobile: s.blueprintId === 'hauler_01',
           stop: haulOrder.value?.from === s.id ? 'A' : haulOrder.value?.to === s.id ? 'B' : '',
           style: pinStyle(
@@ -1042,15 +1084,34 @@ const suggestion = computed(() => {
       : suggestions[draft.value.kind])[a.value ? 1 : 0]
   );
 });
-let pendingRun: { draft: LineDraft; editId: string } | undefined;
+let pendingRun: {
+  draft: LineDraft;
+  editId: string;
+  points: typeof conveyor.points.value;
+  expected?: SiteLine;
+} | undefined;
 function placeEndpoint(id: string) {
   if (locked.value) return;
-  const run = { draft: copy(draft.value), editId: editId.value };
+  const run = {
+    draft: copy(draft.value), editId: editId.value,
+    points: conveyor.points.value, expected: expected.value,
+  };
   chooseBlueprint(id);
   pendingRun = run;
   frame();
 }
+const beltMarkers = computed(() => {
+  const points = conveyor.points.value;
+  const markers = [];
+  if (points.from) markers.push({ point: localPosition(points.from.point, origin), label: points.from.tap ? 'A · Join' : 'A' });
+  if (points.to) markers.push({ point: localPosition(points.to.point, origin), label: points.to.tap ? 'B · Join' : 'B' });
+  const snap = conveyor.snap.value;
+  if (snap) markers.push({ point: snap.point, label: snap.kind === 'join' ? 'Join' : 'Parallel' });
+  return markers;
+});
 const handles = computed(() => {
+  if (mode.value === 'belt') return conveyor.anchors.value.slice(1, 1 + draft.value.bends.length)
+    .map((p) => project(p, 0, p.y));
   const start = a.value?.position;
   if (!start) return [];
   return draft.value.bends.map((p) => project({ x: start.x + p.x, z: start.z + p.z }, 0.4));
@@ -1088,6 +1149,7 @@ const splitSource = computed(() => {
 function addBelt(line: SiteLine) {
   continueBranch('belt', line.from, false);
   draft.value.item = line.item;
+  draft.value.fromPort = line.fromPort;
   draft.value.auto = !!line.auto;
   draft.value.fast = line.fast;
   fitConnections();
@@ -1103,7 +1165,15 @@ function flowAngle(start: Point2, end: Point2) {
 const routeArrow = computed(() => {
   revision.value;
   if (!routing.value || !endsChosen.value || !view) return;
+  const deck = conveyor.quote.value?.path;
   const path = preview.value;
+  if (deck?.length) {
+    const i = Math.floor(deck.length / 2), start = deck[i-1], end = deck[i];
+    const p = view.screenPoint(start, 0, start.y), q = view.screenPoint(end, 0, end.y);
+    if (!p || !q) return;
+    return { left: (p.x + q.x)/2 + 'px', top: (p.y + q.y)/2 + 'px',
+      transform: 'translate(-50%, -50%) rotate(' + Math.atan2(q.y-p.y, q.x-p.x) + 'rad)' };
+  }
   let longest = 60;
   let arrow;
   let previous = path[0] && view.screenPoint(path[0], 0.55);
@@ -1133,7 +1203,9 @@ const linePins = computed(() =>
         const first = find(l.from),
           last = find(l.to);
         if (!first || !last || closeHub.value === l.from || closeHub.value === l.to) return [];
-        const path = linePath(l, first.position, last.position);
+        const deck = l.kind === 'belt' ? conveyorPath(l, first, last, conveyor.context.value) : undefined;
+        const path = deck ?? linePath(l, first.position, last.position);
+        if (path.length < 2) return [];
         const i = Math.floor(path.length / 2);
         const p = path[i - 1],
           q = path[i];
@@ -1142,7 +1214,8 @@ const linePins = computed(() =>
             id: l.id,
             planned: production.data.lineSites?.[l.id],
             angle: tracked.value?.routes.get(l.id)?.active ? flowAngle(p, q) : undefined,
-            style: project({ x: (p.x + q.x) / 2, z: (p.z + q.z) / 2 }, 0.55),
+            style: project({ x: (p.x + q.x) / 2, z: (p.z + q.z) / 2 }, deck ? 0 : 0.55,
+              deck && (deck[i-1].y + deck[i].y)/2),
             line: l,
           },
         ];
@@ -1229,12 +1302,19 @@ const callouts = computed(() => {
   // Flow would send the pointer through that button on its way to the model.
   const portraitFlow = small && flow?.width && flow.top > toolbarBottom ? flow : undefined;
   const upper = portraitFlow?.top ?? toolbarBottom;
+  // Keep phone pin labels outside the work area, especially above the belt
+  // midpoint where a player needs to select a bend or tap a running deck.
+  const xs = markers.map((m) => m.x), ys = markers.map((m) => m.y);
+  const lane = small && mode.value === 'belt' && markers.length > 1
+    ? { x: (Math.min(...xs)+Math.max(...xs))/2, y: (Math.min(...ys)+Math.max(...ys))/2,
+        rx: (Math.max(...xs)-Math.min(...xs))/2, ry: (Math.max(...ys)-Math.min(...ys))/2 }
+    : undefined;
   return layoutLabels(
     markers,
     width,
     upper,
     Math.max(upper + 44, lower),
-    touch || small ? 44 : 30,
+    touch || small || mode.value === 'belt' ? 44 : 30,
     card
       ? {
           x: card.x + card.width / 2,
@@ -1242,7 +1322,7 @@ const callouts = computed(() => {
           rx: card.width / 2,
           ry: card.height / 2,
         }
-      : undefined,
+      : lane,
     flow?.width
       ? {
           x: flow.x + flow.width / 2,
@@ -1324,6 +1404,7 @@ function change(next: Mode, focus = '') {
   beltSettings.value = false;
   beltSettingError.value = '';
   routeEditing.value = false;
+  conveyor.reset();
 }
 function openConnection(kind: LineKind) {
   if (locked.value) return false;
@@ -1331,6 +1412,7 @@ function openConnection(kind: LineKind) {
     mode: mode.value,
     selected: selected.value,
     draft: copy(draft.value),
+    original: expected.value,
     editId: editId.value,
     spatial: spatialMode.value,
     bay: initialBay.value,
@@ -1357,6 +1439,7 @@ function backFromConnection() {
   connectionHistory.value = history;
   draft.value = copy(previous.draft);
   editId.value = previous.editId;
+  conveyor.reset(previous.original);
   branch.value = previous.branch;
   initialBay.value = previous.bay;
   beltSettings.value = !!draft.value.fast || !!draft.value.reserve;
@@ -1438,11 +1521,25 @@ watch(
   },
   { flush: 'post' }
 );
+function selectSocket(first: boolean, id: string) {
+  if (locked.value || shapeLocked.value) return;
+  const site = first ? a.value : b.value;
+  if (site && resolveConveyorPort(site, first, id, origin)) {
+    draft.value[first ? 'fromPort' : 'toPort'] = id;
+    message.value = '';
+  }
+}
 function selectPort(first: boolean, id: string, reframe = true) {
-  if (locked.value || planningRun.value) return;
+  if (locked.value || planningRun.value || shapeLocked.value) return;
   if (id && !(first ? sources.value : destinations.value).some((option) => option.value === id))
     return;
   const d = draft.value;
+  if (d.kind === 'belt') {
+    if (id === (first ? d.from : d.to)) return;
+    conveyor.clearPoint(first);
+    if (first) repeating.value = false;
+    plannedBelt.value = '';
+  }
   if (first) {
     if (d.from !== id) d.bends = [];
     d.from = id;
@@ -1561,7 +1658,10 @@ function edit(l: SiteLine) {
   if (!openConnection(l.kind)) return;
   editId.value = l.id;
   draft.value = copy(l);
-  if (l.kind === 'belt') draft.value.auto = !!l.auto;
+  if (l.kind === 'belt') {
+    draft.value.auto = !!l.auto;
+    conveyor.reset(l);
+  }
   beltSettings.value = !!l.reserve || !!l.fast;
 }
 async function beltSetting(
@@ -1582,7 +1682,7 @@ async function beltSetting(
     apply(draft.value, value);
     return;
   }
-  const expected = copy(line);
+  const shown = expected.value ?? snapshot(line);
   const unchanged =
     field === 'cargo'
       ? value === '__auto__'
@@ -1591,10 +1691,11 @@ async function beltSetting(
       : (field === 'auto' ? !!line.auto : line[field]) === value;
   if (unchanged) return;
   apply(draft.value, value);
-  const ok = await plan.setBeltSetting(expected, field, value);
-  if (editId.value !== expected.id) return;
+  const ok = await plan.setBeltSetting(shown, field, value);
+  if (editId.value !== shown.id) return;
+  if (ok && saved.value) expected.value = snapshot(saved.value);
   if (!ok) {
-    const current = saved.value ?? expected;
+    const current = saved.value ?? shown;
     if (field === 'cargo') {
       draft.value.auto = !!current.auto;
       draft.value.item = current.item;
@@ -2006,14 +2107,17 @@ function chooseSite(id: string) {
     else setStop(targetPickup.value, id);
     return;
   }
-  if (!routing.value) return;
+  if (!routing.value || shapeLocked.value) return;
   const d = draft.value;
   if (id === d.from || id === d.to) return;
   if (!branchPort(id)) {
     message.value = 'Already connected. Pick another port.';
     return;
   }
-  if (nextPorts.value.has(id)) selectPort(!a.value, id, false);
+  if (nextPorts.value.has(id)) {
+    selectPort(!a.value, id, false);
+    if (a.value && b.value) repeating.value = false;
+  }
   else
     message.value = a.value ? 'Choose a highlighted destination.' : 'Choose a highlighted supply.';
 }
@@ -2027,12 +2131,45 @@ watch(
   },
   { deep: true }
 );
+// Touch browsers can omit the compatibility click immediately after a
+// conveyor drag. Accept a primary tap that starts and ends on this button,
+// then consume only that pointer's compatibility click.
+const beltTap = new TouchActionGesture();
+function beltAction(token: string, run: () => void) {
+  if (mode.value !== 'belt') return { click: run };
+  return {
+    pointerdown(e: PointerEvent) {
+      if (e.isPrimary && !(e.currentTarget as HTMLButtonElement).disabled) beltTap.start(e, token);
+    },
+    pointermove: (e: PointerEvent) => beltTap.move(e),
+    pointercancel: (e: PointerEvent) => beltTap.cancel(e),
+    pointerup(e: PointerEvent) {
+      const button = e.currentTarget as HTMLButtonElement;
+      if (button.disabled || !e.isPrimary || !button.contains(document.elementFromPoint(e.clientX, e.clientY)))
+        beltTap.cancel(e);
+      else beltTap.end(e, token, run);
+    },
+    click: (e: MouseEvent) => beltTap.click(e, run),
+  };
+}
+function clearSecondTouch(event: PointerEvent) {
+  if (event.pointerType === 'touch' && !event.isPrimary) beltTap.clear();
+}
+function repeatBelt(id?: string) {
+  conveyor.repeat(id);
+  branch.value = undefined;
+  routeEditing.value = beltSettings.value = false;
+  message.value = id ? 'Planned' : 'Connected';
+  commandPanel.value?.scrollTo(0, 0);
+}
 async function queueRun() {
-  if (!canRouteNow.value || saved.value) return;
+  if (!canRouteNow.value || !canPlanLine.value) return;
   planningRun.value = true;
   try {
-    const id = await production.planRun(draft.value);
-    if (id) trackSupply(id);
+    const belt = mode.value === 'belt';
+    const id = await production.planRun(belt ? conveyor.line.value : draft.value);
+    if (id && belt) repeatBelt(id);
+    else if (id) trackSupply(id);
     else message.value = production.message;
   } finally {
     planningRun.value = false;
@@ -2040,6 +2177,14 @@ async function queueRun() {
 }
 async function save() {
   if (!canRouteNow.value || ghostEnds.value || !funded.value) return;
+  if (mode.value === 'belt') {
+    if (!await plan.commitConveyor(conveyor.input.value)) message.value = plan.message;
+    else if (editId.value) {
+      backFromConnection();
+      message.value = plan.message;
+    } else repeatBelt();
+    return;
+  }
   if (await plan.commitLine(draft.value, editId.value)) {
     inspect(
       branch.value?.hub ??
@@ -2052,7 +2197,10 @@ async function save() {
   } else message.value = plan.message;
 }
 async function updateLine(remove = false) {
-  if ((await plan.changeLine(editId.value, remove)) && remove) inspect();
+  if (await plan.changeLine(editId.value, remove, expected.value)) {
+    if (remove) inspect();
+    else if (expected.value && saved.value) expected.value.paused = saved.value.paused;
+  }
   message.value = plan.message;
 }
 function finish() {
@@ -2091,6 +2239,10 @@ function shoulder() {
   if (buildings.placeOnFoot(blueprint.value)) document.getElementById('canvas')?.focus();
 }
 function overview() {
+  if (mode.value === 'belt' && (editId.value || conveyor.points.value.from || conveyor.points.value.to)) {
+    message.value = 'Finish or cancel this 3D route first.';
+    return;
+  }
   const id = routing.value ? a.value?.id || b.value?.id : selected.value;
   finish();
   plan.open(id, null, routing.value ? { draft: copy(draft.value), editId: editId.value } : null);
@@ -2316,6 +2468,8 @@ watch(
             change(run.draft.kind);
             draft.value = run.draft;
             editId.value = run.editId;
+            conveyor.points.value = run.points;
+            expected.value = run.expected;
             chooseSite(site.id);
           } else {
             inspect(site.id);
@@ -2450,7 +2604,9 @@ const guidance = computed(() => {
   if (branch.value && (!a.value || !b.value) && !suggestion.value)
     return branch.value.merge
       ? 'Choose another supply to feed this junction.'
-      : 'Choose a new destination. Tap the ground to add bends.';
+      : mode.value === 'belt'
+        ? 'Choose a new destination.'
+        : 'Choose a new destination. Tap the ground to add bends.';
   if (suggestion.value)
     return a.value ? 'Add a compatible destination.' : 'Add a compatible supply.';
   if (!a.value)
@@ -2482,6 +2638,12 @@ interface Gesture {
   doubleLine?: string;
   ambiguousPipe?: boolean;
   bend?: number;
+  height?: number;
+  vertical?: boolean;
+  points?: typeof conveyor.points.value;
+  selectedBend?: number;
+  repeating?: boolean;
+  planned?: string;
   roadHandle?: string;
   roadHeight?: number;
   corner?: number;
@@ -2525,7 +2687,18 @@ function clearHover() {
 }
 function pickTarget(e: PointerEvent, hit = target(e)) {
   if (hit?.pin || hit?.route) return { site: hit.pin, line: hit.route };
-  return view?.pick(e.clientX, e.clientY);
+  const picked = view?.pick(e.clientX, e.clientY);
+  // A rail and its fitting overlap. Prefer a socket at the actual deck hit,
+  // including on a high span, while leaving any lower crossing independent.
+  if (picked?.line && picked.point && (mode.value === 'inspect' || mode.value === 'belt')) {
+    const p = picked.point;
+    const hub = production.data.conveyorJunctions?.find((j) => {
+      const q = localPosition(j.globalPosition, origin);
+      return Math.hypot(p.x - q.x, p.y - q.y, p.z - q.z) < 0.5;
+    });
+    if (hub) return { ...picked, site: hub.id, line: undefined };
+  }
+  return picked;
 }
 function hoverAt(e: PointerEvent) {
   hoverFrame = 0;
@@ -2572,9 +2745,9 @@ function nearbyRoute(x: number, y: number, kinds: readonly LineKind[]) {
     const a = find(line.from),
       b = find(line.to);
     if (!a || !b) continue;
-    const points = linePath(line, a.position, b.position).map((point) =>
-      view!.screenPoint(point, 0.25)
-    );
+    const points = line.kind === 'belt'
+      ? conveyorPath(line, a, b, conveyor.context.value).map((p) => view?.screenPoint(p, 0, p.y))
+      : linePath(line, a.position, b.position).map((p) => view?.screenPoint(p, 0.55));
     let best = Infinity;
     for (let i = 1; i < points.length; i++) {
       const start = points[i - 1],
@@ -2663,9 +2836,7 @@ function down(e: PointerEvent) {
         ? (picked?.line ?? nearInspect?.id)
         : mode.value === 'pipe'
           ? (directPipe ?? nearPipe?.id)
-          : mode.value === 'belt'
-            ? nearBelt?.id
-            : undefined,
+          : nearBelt?.id,
     ambiguousPipe: nearPipe?.ambiguous,
     corner: hit?.corner !== undefined ? Number(hit.corner) : undefined,
     originalCorner: hit?.corner !== undefined ? corners.value[Number(hit.corner)] : undefined,
@@ -2675,6 +2846,10 @@ function down(e: PointerEvent) {
     roadHandle:
       hit?.roadPin !== undefined ? roads.value?.pins[Number(hit.roadPin)]?.label : undefined,
     before: copy(draft.value),
+    points: { ...conveyor.points.value },
+    selectedBend: selectedBend.value,
+    repeating: repeating.value,
+    planned: plannedBelt.value,
     aim: buildings.worldAim,
     moved: false,
   };
@@ -2694,7 +2869,27 @@ function down(e: PointerEvent) {
         lightSite(id);
       }, 380);
   }
-  if (camera === 'pick' && routing.value && pin && !hit?.bend) chooseSite(pin);
+  if (camera !== 'pick' || !routing.value) return;
+  if (mode.value === 'belt') {
+    conveyor.snap.value = undefined;
+    if (gesture.bend !== undefined) {
+      selectedBend.value = gesture.bend;
+      gesture.height = bendHeight.value;
+      gesture.vertical = e.altKey;
+      return;
+    }
+    // A repeat drag starts a fresh pair. A single tap still continues from A.
+    if (repeating.value || shapeLocked.value) return;
+    if (!pin && !a.value && !b.value && start && !routeEditing.value) {
+      const point = conveyor.deckPoint(start, true, e.altKey, picked);
+      if (point) {
+        conveyor.setPoint(true, point);
+        conveyor.snap.value = undefined;
+      }
+      return;
+    }
+  }
+  if (pin && hit?.bend === undefined) chooseSite(pin);
 }
 function relative(p: Point2, origin: Point2) {
   return { x: Math.round((p.x - origin.x) * 2) / 2, z: Math.round((p.z - origin.z) * 2) / 2 };
@@ -2711,7 +2906,15 @@ function move(e: PointerEvent) {
   const dx = e.clientX - g.x,
     dy = e.clientY - g.y;
   if (!g.moved && Math.hypot(dx, dy) < 5) return;
-  if (!g.moved) clearHover();
+  if (!g.moved) {
+    clearHover();
+    if (g.camera === 'pick' && mode.value === 'belt' && repeating.value && g.pin &&
+        sources.value.some((s) => s.value === g.pin)) {
+      selectPort(false, '', false);
+      selectPort(true, g.pin, false);
+      repeating.value = false;
+    }
+  }
   g.moved = true;
   if (g.camera !== 'pick' || (mode.value === 'inspect' && !g.pin && !g.line)) {
     if (g.camera === 'orbit') view.orbit(dx, dy);
@@ -2719,6 +2922,24 @@ function move(e: PointerEvent) {
     g.x = e.clientX;
     g.y = e.clientY;
     refresh();
+    return;
+  }
+  if (mode.value === 'belt') {
+    if (shapeLocked.value) return;
+    if (g.bend !== undefined && g.vertical && g.height !== undefined) {
+      conveyor.height(g.height - Math.round(dy / 16) * 0.5);
+      return;
+    }
+    const from = conveyor.anchors.value[0];
+    const bend = g.bend === undefined ? undefined : draft.value.bends[g.bend];
+    const height = from && bend?.y !== undefined ? from.y + bend.y : undefined;
+    const p = height === undefined ? ground(e) : view.plane(e.clientX, e.clientY, height);
+    if (!p) return;
+    const point = conveyor.deckPoint(p, !routeEditing.value, e.altKey,
+      routeEditing.value ? undefined : pickTarget(e), height);
+    if (!point) return;
+    if (bend && from) Object.assign(bend, bendOffset(point, from));
+    else hover.value = point;
     return;
   }
   const p = mode.value === 'road' ? roadTarget(e, g) : ground(e);
@@ -2749,6 +2970,11 @@ function move(e: PointerEvent) {
     else hover.value = p;
   }
 }
+function bendOffset(p: Point2, from: Point2) {
+  return conveyor.snap.value?.kind === 'parallel'
+    ? { x: p.x - from.x, z: p.z - from.z }
+    : relative(p, from);
+}
 function addBend(p: Point2) {
   if (!a.value) {
     message.value = 'Start at a supply port.';
@@ -2760,7 +2986,7 @@ function addBend(p: Point2) {
     return;
   }
   // Insert on the closest leg, so a finished route can be reshaped in either direction.
-  const points = quote.value.points;
+  const points = mode.value === 'belt' ? conveyor.anchors.value : quote.value.points;
   let best = Infinity,
     index = d.bends.length;
   for (let i = 1; i < points.length; i++) {
@@ -2771,7 +2997,11 @@ function addBend(p: Point2) {
       index = i - 1;
     }
   }
-  d.bends.splice(index, 0, relative(p, a.value.position));
+  if (mode.value === 'belt') {
+    if (!points[0]) return;
+    d.bends.splice(index, 0, bendOffset(p, points[0]));
+    selectedBend.value = index;
+  } else d.bends.splice(index, 0, relative(p, a.value.position));
 }
 function cancelGesture() {
   const g = gesture;
@@ -2793,6 +3023,11 @@ function cancelGesture() {
     } else cancelPlacement();
   }
   draft.value = g.before;
+  conveyor.points.value = g.points ?? {};
+  selectedBend.value = g.selectedBend;
+  repeating.value = !!g.repeating;
+  plannedBelt.value = g.planned ?? '';
+  conveyor.snap.value = undefined;
 }
 function resetControls() {
   clearHover();
@@ -2808,12 +3043,19 @@ function up(e: PointerEvent, cancel = false) {
   if (touch) return;
   const g = gesture;
   if (!g || g.pointer !== e.pointerId) return;
-  if (cancel) return cancelGesture();
+  if (cancel || (mode.value === 'belt' && !surfaceElement.value?.contains(document.elementFromPoint(e.clientX, e.clientY))))
+    return cancelGesture();
   if (g.doubleLine && !g.moved) {
     const line = plan.lines.find((run) => run.id === g.doubleLine);
     lastRunTap = undefined;
     if (line && (line.kind === 'pipe' || line.kind === 'belt')) {
       cancelGesture();
+      // A first click on a belt can arm a provisional source. Double-click
+      // opens inspection and must not restore that unpaid endpoint on Back.
+      if (conveyor.points.value.from && !b.value) {
+        conveyor.clearPoint(true);
+        draft.value.from = '';
+      }
       edit(line);
       return;
     }
@@ -2864,6 +3106,10 @@ function up(e: PointerEvent, cancel = false) {
     return;
   }
   if (g.bend !== undefined) {
+    if (mode.value === 'belt') {
+      conveyor.snap.value = undefined;
+      return;
+    }
     if (shapeEditable.value && !g.moved) draft.value.bends.splice(g.bend, 1);
     return;
   }
@@ -2882,7 +3128,31 @@ function up(e: PointerEvent, cancel = false) {
     else inspect(id);
     return;
   }
-  const id = pickTarget(e, hit)?.site;
+  const picked = pickTarget(e, hit);
+  const id = picked?.site;
+  if (mode.value === 'belt') {
+    try {
+      if (shapeLocked.value) return;
+      if (!g.moved && g.pin) {
+        if (g.repeating && !nextPorts.value.has(g.pin) && sources.value.some((s) => s.value === g.pin))
+          selectPort(true, g.pin, false);
+        else if (g.repeating) chooseSite(g.pin);
+        return;
+      }
+      if (id) return chooseSite(id);
+      if (!p || (!g.moved && !g.before.from && !g.before.to && a.value)) return;
+      const point = conveyor.deckPoint(p, !routeEditing.value, e.altKey, picked);
+      if (!point) return;
+      if (routeEditing.value) return addBend(point);
+      if (g.pin && !a.value && !b.value) return;
+      conveyor.setPoint(!a.value, point);
+      repeating.value = false;
+      plannedBelt.value = '';
+    } finally {
+      conveyor.snap.value = undefined;
+    }
+    return;
+  }
   if (mode.value === 'haul') {
     const start = stops.value.find((s) => s.id === g.pin);
     if (g.moved && start && id && id !== start.id && stops.value.some((s) => s.id === id)) {
@@ -2927,10 +3197,12 @@ function up(e: PointerEvent, cancel = false) {
     return;
   }
 }
+const transit = computed(() => !!station.value && automationCapability(station.value.blueprintId).conveyorTransit);
 const sharedInspector = computed(
   () =>
     mode.value === 'inspect' &&
     !receipt.value &&
+    !transit.value &&
     !!station.value &&
     !tracked.value &&
     !spatialMode.value
@@ -3090,7 +3362,23 @@ function key(e: KeyboardEvent) {
   if (e.metaKey || e.ctrlKey || e.altKey) return;
   const input = (e.target as HTMLElement)?.closest?.('input,select,textarea,[contenteditable]');
   e.stopImmediatePropagation();
-  if ((input && e.key !== 'Escape') || locked.value || controls?.keyDown(e) || e.repeat) return;
+  if ((input && e.key !== 'Escape') || locked.value) return;
+  if (mode.value === 'belt' && e.key === 'Escape') {
+    e.preventDefault();
+    if (gesture) cancelGesture();
+    else if (beltSettings.value) beltSettings.value = false;
+    else backFromConnection();
+    return;
+  }
+  if (selectedBend.value !== undefined && bendHeight.value !== undefined &&
+      ['PageUp','PageDown','Delete','Backspace'].includes(e.key)) {
+    e.preventDefault();
+    if (e.key === 'PageUp' || e.key === 'PageDown')
+      conveyor.height(bendHeight.value + (e.key === 'PageUp' ? 0.5 : -0.5));
+    else if (!e.repeat) conveyor.remove();
+    return;
+  }
+  if (controls?.keyDown(e) || e.repeat) return;
   if (mode.value === 'road' && e.code === 'Backspace') {
     e.preventDefault();
     roads.value?.undo();
@@ -3178,6 +3466,7 @@ onMounted(() => {
   window.addEventListener('keydown', key, true);
 });
 onBeforeUnmount(() => {
+  beltTap.dispose();
   stopHover();
   illuminate();
   window.clearInterval(roverTimer);
@@ -3204,9 +3493,11 @@ onBeforeUnmount(() => {
       marketplace: marketOpen,
       crafting: buildings.isBuildModeActive,
       freight: mode === 'road',
+      conveying: mode === 'belt',
       constructing: mode === 'structure',
     }"
     data-testid="world-build-view"
+    @pointerdown.capture="clearSecondTouch"
     :data-ground-width="trailWidth"
     :data-camera="flying ? 'launching' : 'drone'"
     :style="{ '--accent': routing ? tool.color : '#79e4fb' }"
@@ -3470,6 +3761,8 @@ onBeforeUnmount(() => {
         <FlowGlyph v-else-if="tracked?.working.has(pin.id)" kind="work" />
         <b v-else-if="pin.stop">{{ pin.stop }}</b>
         <WorldBuildIcon v-else-if="!pickingPorts" :name="pin.mobile ? 'robot' : 'pin'" />
+        <img v-else-if="pin.icon && pin.id !== draft.from && pin.id !== draft.to"
+          :src="pin.icon" width="28" height="28" alt="" draggable="false" />
         <b v-else>{{ draft.from === pin.id ? 'A' : draft.to === pin.id ? 'B' : '+' }}</b
         ><span>{{ pin.label }}</span>
       </button>
@@ -3525,6 +3818,10 @@ onBeforeUnmount(() => {
           }}</template
         >
       </button>
+      <template v-if="mode === 'belt'">
+        <span v-for="mark in beltMarkers" :key="mark.label" class="belt-marker"
+          :style="project(mark.point, 0, mark.point.y)" data-testid="belt-snap">{{ mark.label }}</span>
+      </template>
       <template v-if="routing && shapeEditable">
         <button
           v-for="(style, i) in handles"
@@ -3532,8 +3829,10 @@ onBeforeUnmount(() => {
           class="pin handle"
           :style="style"
           :data-bend="i"
-          :aria-label="'Remove bend ' + (i + 1)"
-          @click="!$event.detail && draft.bends.splice(i, 1)"
+          :aria-label="(mode === 'belt' ? 'Select bend ' : 'Remove bend ') + (i + 1)"
+          :class="{ chosen: selectedBend === i }"
+          :title="mode === 'belt' ? 'Alt-drag vertically or use Page Up / Page Down' : undefined"
+          @click="!$event.detail && (mode === 'belt' ? selectedBend = i : draft.bends.splice(i, 1))"
         >
           {{ i + 1 }}
         </button>
@@ -3787,7 +4086,7 @@ onBeforeUnmount(() => {
         role="status"
       >
         <button
-          v-if="routing && mode !== 'belt'"
+          v-if="routing && (mode !== 'belt' || beltEntryBack)"
           type="button"
           class="connection-back"
           data-testid="connection-back"
@@ -3798,7 +4097,12 @@ onBeforeUnmount(() => {
         >
           <WorldBuildIcon name="back" />
         </button>
-        <strong v-if="!designHeader">{{
+        <strong v-if="mode === 'belt' && repeating && !endsChosen && message">{{ message }}</strong>
+        <strong v-else-if="mode === 'belt'" data-testid="line-length"
+          :class="{ exceeds: quote.length > tool.range }">{{
+            endsChosen ? quote.length.toFixed(1) + ' / ' : 'Up to '
+          }}{{ tool.range }} m<template v-if="selectedBend !== undefined || blockedAutoBelt"> · {{ draft.fast ? 30 : 15 }}/min</template></strong>
+        <strong v-else-if="!designHeader">{{
           mode === 'road'
             ? 'Freight roads'
             : mode === 'structure'
@@ -3818,12 +4122,15 @@ onBeforeUnmount(() => {
           :aria-label="routeEditing ? 'Finish editing route' : 'Edit route shape'"
           :title="routeEditing ? 'Finish editing route' : 'Edit route shape'"
           :aria-pressed="routeEditing"
-          @click="routeEditing = !routeEditing"
+          :disabled="locked"
+          v-on="beltAction('shape', toggleRouteShape)"
         >
           <WorldBuildIcon name="route" />{{ routeEditing ? 'Lock route' : 'Edit route' }}
         </button>
+        <button v-if="mode === 'belt' && plannedBelt && production.data.lineSites?.[plannedBelt]"
+          @click="trackSupply(plannedBelt)">Track</button>
         <span v-if="plan.pending && mode === 'belt'" class="command-message">Saving…</span>
-        <span v-else-if="message" class="command-message">{{ message }}</span>
+        <span v-else-if="message && !(mode === 'belt' && repeating && !endsChosen)" class="command-message">{{ message }}</span>
         <span
           v-else-if="
             (routing && mode !== 'belt') ||
@@ -3841,8 +4148,9 @@ onBeforeUnmount(() => {
             cameraMode !== 'pick'
               ? 'Drag the scene. Select the camera tool again to finish.'
               : routing
-                ? guidance +
-                  ' ' +
+                ? guidance + (mode === 'belt'
+                  ? ' Drop an end on a belt to join, beside it to align, or on clear ground for a junction. Edit route adds bends. Alt bypasses snap. Alt-drag a bend vertically or use Page Up / Down. Height is relative to A. '
+                  : ' ') +
                   (gasPipe(draft)
                     ? 'One gas per junction. Make gas in an ore mill or Replicator. Connect storage or a factory.'
                     : tool.guide)
@@ -3958,6 +4266,16 @@ onBeforeUnmount(() => {
             @move="relocate(station.id)"
             @repeat="repeatSite"
           />
+        </section>
+        <section v-else-if="station && transit" class="conveyor-fitting" aria-label="Conveyor junction">
+          <div class="row">
+            <strong>{{ name(station.id) }}</strong>
+            <button @click="inspect()">Back</button>
+          </div>
+          <JunctionPorts :hub="station.id" kind="belt" :key="station.id"
+            @edit="edit" @branch="continueBranch('belt', station.id, $event)" />
+          <BranchControls v-for="group in forks" :lines="group"
+            :key="group.map((l) => l.id).join()" @rates="showRates" />
         </section>
         <BuildingInspector
           v-else-if="station"
@@ -4216,7 +4534,7 @@ onBeforeUnmount(() => {
             @update:model-value="setGasDirection"
           />
         </div>
-        <div class="row" v-if="saved && (splitSource || saved.kind === 'belt')">
+        <div class="row" v-if="saved && !routeEditing && !routeDirty && (splitSource || saved.kind === 'belt')">
           <button v-if="splitSource" data-testid="edit-split" @click="inspect(splitSource)">
             Adjust split
           </button>
@@ -4257,28 +4575,48 @@ onBeforeUnmount(() => {
             :sources="sources"
             :destinations="destinations"
             :fixed="branch?.hub"
-            :locked="locked || planningRun"
+            :locked="locked || planningRun || shapeLocked"
+            :from-site="a" :to-site="b"
+            @socket="selectSocket"
             @pick="selectPort"
             @highlight="lightSite"
           />
-          <p v-if="endsChosen && quote.issue" class="outline-error" role="status">
+          <p v-if="endsChosen && quote.issue && !blockedAutoBelt" class="outline-error" role="status">
             {{ quote.issue }}
-          </p>
-          <p v-else-if="routeEditing" class="route-hint">
-            Tap the ground to add a bend. Tap a bend to remove it.
           </p>
           <button v-if="suggestion" @click="placeEndpoint(suggestion.id)">
             <WorldBuildIcon name="place" />Place {{ suggestion.name }}
           </button>
           <PipeFluid v-if="draft.kind === 'pipe' && !branch" :draft="draft" />
-          <IconSelect
-            v-if="mode === 'belt' && !blockedAutoBelt"
-            :model-value="draft.auto ? '__auto__' : draft.item"
-            :disabled="locked || plan.pending"
-            @update:model-value="beltSetting('cargo', $event)"
-            label="Cargo"
-            :options="cargoOptions"
+          <ConveyorHeight
+            v-if="selectedBend !== undefined && bendHeight !== undefined"
+            :index="selectedBend"
+            :height="bendHeight"
+            :ground="draft.bends[selectedBend]?.y === undefined"
+            :disabled="locked"
+            @height="conveyor.height" @remove="conveyor.remove"
           />
+          <div v-else-if="mode === 'belt' && !blockedAutoBelt" class="belt-tools">
+            <IconSelect
+              :model-value="draft.auto ? '__auto__' : draft.item"
+              :disabled="locked || plan.pending"
+              @update:model-value="beltSetting('cargo', $event)"
+              label="Cargo"
+              :options="cargoOptions"
+            />
+            <button
+              class="settings-toggle"
+              aria-label="Belt settings"
+              :aria-expanded="beltSettings"
+              @click="beltSettings = !beltSettings"
+            >
+              <WorldBuildIcon name="settings" />{{ draft.fast ? 30 : 15 }}/min
+            </button>
+            <InfoTooltip
+              label="How automatic cargo works"
+              :text="'Auto moves source outputs needed by connected destinations. Storage supplies requested stock. Choose an item for manual cargo.' + (cargoAvailability ? ' ' + cargoAvailability : '')"
+            />
+          </div>
           <p
             v-if="beltSettingError && beltSettingField === 'cargo'"
             class="outline-error"
@@ -4287,21 +4625,7 @@ onBeforeUnmount(() => {
           >
             {{ beltSettingError }}
           </p>
-          <div class="line-tools">
-            <InfoTooltip
-              v-if="mode === 'belt'"
-              label="How automatic cargo works"
-              :text="'Auto moves source outputs needed by the destination. Storage supplies requested stock. Choose an item for manual cargo.' + (cargoAvailability ? ' ' + cargoAvailability : '')"
-            />
-            <button
-              v-if="mode === 'belt'"
-              class="settings-toggle"
-              aria-label="Belt settings"
-              :aria-expanded="beltSettings"
-              @click="beltSettings = !beltSettings"
-            >
-              <WorldBuildIcon name="settings" />{{ draft.fast ? 30 : 15 }}/min
-            </button>
+          <div v-if="mode !== 'belt'" class="line-tools">
             <span data-testid="line-length" :class="{ exceeds: quote.length > tool.range }">
               <WorldBuildIcon name="route" />{{
                 endsChosen ? quote.length.toFixed(1) + ' / ' : 'Up to '
@@ -4324,7 +4648,7 @@ onBeforeUnmount(() => {
               <WorldBuildIcon :name="saved ? 'cancel' : 'reset'" />
             </button>
           </div>
-          <div v-if="mode === 'belt' && beltSettings" class="belt-tuning">
+          <div v-if="mode === 'belt' && beltSettings && selectedBend === undefined" class="belt-tuning">
             <QuantityControl
               v-model="draft.reserve"
               data-belt-reserve
@@ -4376,14 +4700,16 @@ onBeforeUnmount(() => {
             @make="craft"
             @survey="consoleFor('')"
           />
-          <div class="line-checkout" data-testid="line-checkout">
+          <div v-if="!beltEntryBack" class="line-checkout" data-testid="line-checkout">
           <LineEndpoints
             v-if="blockedAutoBelt && editingBlockedEndpoints"
             :draft="draft"
             :sources="sources"
             :destinations="destinations"
             :fixed="branch?.hub"
-            :locked="locked || planningRun"
+            :locked="locked || planningRun || shapeLocked"
+            :from-site="a" :to-site="b"
+            @socket="selectSocket"
             @pick="selectPort"
             @highlight="lightSite"
           />
@@ -4409,7 +4735,7 @@ onBeforeUnmount(() => {
           <LineMaterials
             v-if="endsChosen && (!saved || saved.kind !== 'belt' || routeDirty) && !(blockedAutoBelt && editingBlockedEndpoints)"
             :cost="cost"
-            :interactive="!saved && canRouteNow"
+            :interactive="canPlanLine && canRouteNow"
             :selected="dispatchItem"
             @preview="previewDispatch"
             v-slot="{ missing }"
@@ -4441,16 +4767,18 @@ onBeforeUnmount(() => {
               v-if="draft.kind === 'belt' || saved || draft.from || draft.to"
               type="button"
               :disabled="locked || plan.pending"
-              @click="backFromConnection"
+              v-on="beltAction('back', backFromConnection)"
             >
               {{
-                saved ? ((draft.kind === 'belt' ? routeDirty : lineDirty) ? 'Discard route' : 'Done') : 'Cancel'
+                saved && draft.kind === 'belt'
+                  ? (routeEditing || routeDirty ? 'Cancel' : 'Back')
+                  : saved ? (lineDirty ? 'Discard route' : 'Done') : 'Cancel'
               }}
             </button>
             <button
-              v-if="endsChosen && (!dispatchItem || funded || saved) && !saved"
+              v-if="endsChosen && (!dispatchItem || funded || saved) && canPlanLine"
               data-testid="plan-run"
-              @click="queueRun"
+              v-on="beltAction('queueRun', queueRun)"
               :class="{ primary: ghostEnds || !funded }"
               :disabled="!canRouteNow"
               :title="'Queue a ' + tool.name + ' blueprint'"
@@ -4466,7 +4794,7 @@ onBeforeUnmount(() => {
               "
               :class="{ primary: funded }"
               data-testid="world-connect"
-              @click="save"
+              v-on="beltAction('save', save)"
               :disabled="!canRouteNow || !funded"
             >
               <WorldBuildIcon :name="saved ? 'save' : 'connect'" />{{
@@ -4476,7 +4804,7 @@ onBeforeUnmount(() => {
           </div>
           </div>
         </div>
-        <div class="row" v-if="saved">
+        <div class="row line-state" v-if="saved && !routeEditing && !routeDirty">
           <span v-if="lineState" data-testid="route-reading">{{ lineState.label }}</span>
           <InfoTooltip v-if="lineState" label="Connection details" :text="lineState.detail" />
           <button
@@ -5370,6 +5698,7 @@ footer :deep(.row + .row),
   flex-wrap: wrap;
 }
 .line-actions button {
+  touch-action: manipulation;
   flex: 1 1 auto;
 }
 .line-actions button:only-child {
@@ -5380,13 +5709,73 @@ footer :deep(.row + .row),
   font-size: 12px;
   padding: 0 6px;
 }
-.line-tools button.settings-toggle {
-  order: 1;
-  width: auto;
-  padding-inline: 9px;
-  font-size: 13px;
+.belt-marker {
+  position: absolute;
+  pointer-events: none;
+  transform: translate(-50%, -50%);
+  background: #102331;
+  color: #a5ea92;
+  border: 2px solid currentColor;
+  padding: 4px 7px;
+  border-radius: 12px;
 }
-.line-tools button[aria-expanded='true'] {
+.world.conveying .surface .pin[data-pin] > * {
+  pointer-events: none;
+}
+.world.conveying .surface .pin[data-pin] {
+  min-height: 44px;
+  min-width: 44px;
+}
+@media(max-width: 580px) {
+  .world.conveying .surface .pin[data-pin] {
+    max-width: 44px;
+    width: 44px;
+    justify-content: center;
+  }
+  .world.conveying .surface .pin[data-pin] span {
+    display: none;
+  }
+}
+.world.conveying .command-panel :is([data-testid='line-length'],.line-editor .outline-error) {
+  font-size: 14px;
+}
+.world.conveying .pin.handle {
+  justify-content: center;
+  font-size: 14px;
+  font-weight: 700;
+}
+.world .pin.handle.chosen {
+  background: #a5ea92;
+  border-color: white;
+  color: #102331;
+  z-index: 4;
+}
+.conveyor-fitting {
+  display: grid;
+  gap: 8px;
+  padding: 12px;
+}
+.line-state button {
+  min-width: 44px;
+}
+.line-editor .belt-tools {
+  display: grid;
+  align-items: center;
+  grid-template-columns: minmax(0,1fr) auto 44px;
+  gap: 4px;
+}
+.belt-tools :deep(.select-label) {
+  display: none;
+}
+.belt-tools :deep(.select-trigger) {
+  gap: 5px;
+}
+.belt-tools button.settings-toggle {
+  width: auto;
+  padding-inline: 6px;
+  font-size: 14px;
+}
+.belt-tools button[aria-expanded='true'] {
   border-color: var(--accent);
   color: var(--accent);
 }
@@ -5661,6 +6050,19 @@ footer :deep(.row + .row),
   }
   .world > footer.command-panel:not(.expanded):has(.line-checkout) {
     max-height: calc(52dvh - 54px);
+  }
+  .world > .command-panel:has(.belt-tools, .belt-tuning, .bend-height) > .prompt {
+    padding: 2px 12px;
+  }
+  .world.conveying .line-editor:has(.outline-error) {
+    margin-top: 2px;
+  }
+  .world.conveying .line-editor:has(.outline-error) .line-checkout {
+    gap: 2px;
+    padding-block: 2px max(4px, env(safe-area-inset-bottom));
+  }
+  .world.conveying .line-editor:has(.outline-error) :deep(.requirements > div) {
+    padding-block: 2px;
   }
   .world .line-editor {
     margin-top: 6px;

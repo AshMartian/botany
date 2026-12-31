@@ -2,14 +2,22 @@
 import IconSelect, { type IconSelectOption } from './IconSelect.vue';
 import WorldBuildIcon from './WorldBuildIcon.vue';
 import type { LineDraft } from '@/models/building/SitePlan';
+import ConveyorPort from './ConveyorPort.vue';
+import type { ProductionSite } from '@/models/machines/Production';
 defineProps<{
+  fromSite?: ProductionSite;
+  toSite?: ProductionSite;
   draft: LineDraft;
   sources: IconSelectOption[];
   destinations: IconSelectOption[];
   fixed?: string;
   locked: boolean;
 }>();
-defineEmits<{ pick: [first: boolean, id: string]; highlight: [id?: string] }>();
+defineEmits<{
+  socket: [first: boolean, id: string];
+  pick: [first: boolean, id: string];
+  highlight: [id?: string];
+}>();
 </script>
 <template>
   <section class="ports" aria-label="Connection endpoints">
@@ -35,6 +43,14 @@ defineEmits<{ pick: [first: boolean, id: string]; highlight: [id?: string] }>();
           !(first ? sources : destinations).length
         "
         @change="(value) => $emit('pick', first, String(value))"
+      />
+      <ConveyorPort
+        v-if="draft.kind === 'belt'"
+        :source="first"
+        :site="first ? fromSite : toSite"
+        :port="first ? draft.fromPort : draft.toPort"
+        :disabled="locked"
+        @change="(value) => $emit('socket', first, value)"
       />
       <button
         v-if="(first ? draft.from : draft.to) && fixed !== (first ? draft.from : draft.to)"

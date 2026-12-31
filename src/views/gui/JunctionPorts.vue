@@ -1,6 +1,9 @@
 <script setup lang="ts">
+import { planningSites } from '@/models/machines/Worksite';
+import WorldManager from '@/models/terrain/WorldManager';
 import { gasPipe, gases } from '@/models/machines/PipeMedia';
 import { computed, ref } from 'vue';
+import { useProductionStore } from '@/stores/productionStore';
 import { useSitePlanStore } from '@/stores/sitePlanStore';
 import { useMachineGlanceStore } from '@/stores/machineGlanceStore';
 import { useBuildingStore } from '@/stores/buildingStore';
@@ -10,7 +13,7 @@ import { stationName } from '@/models/machines/ConnectionReadout';
 import InfoTooltip from './InfoTooltip.vue';
 import WorldBuildIcon from './WorldBuildIcon.vue';
 
-const props = defineProps<{ hub: string; kind: 'wire' | 'pipe' }>();
+const props = defineProps<{ hub: string; kind: 'wire' | 'pipe' | 'belt' }>();
 defineEmits<{ (e: 'branch', merge: boolean): void; (e: 'edit', line: SiteLine): void }>();
 const plan = useSitePlanStore(),
   buildings = useBuildingStore(),
@@ -21,11 +24,20 @@ const gas = computed(() => {
   const l = plan.lines.find((l) => gasPipe(l) && (l.from === props.hub || l.to === props.hub));
   return l && gasPipe(l) ? gases[l.item] : undefined;
 });
+const sites = computed(() =>
+  props.kind === 'belt'
+    ? planningSites(
+        useProductionStore().data,
+        buildings.placedBuildings,
+        WorldManager.getSpatialOrigin()
+      )
+    : buildings.placedBuildings
+);
 const branches = computed(() =>
   plan.lines
     .filter((l) => l.kind === props.kind && (l.from === props.hub || l.to === props.hub))
     .map((line) => {
-      const other = buildings.placedBuildings.find(
+      const other = sites.value.find(
         (s) => s.id === (line.from === props.hub ? line.to : line.from)
       );
       const signal = glance.network.lines.get(line.id);
@@ -125,6 +137,9 @@ async function toggle(line: SiteLine) {
   white-space: normal;
   overflow-wrap: anywhere;
   min-width: 0;
+}
+.branches .arm button {
+  min-width: 44px;
 }
 .branches .open {
   display: grid;

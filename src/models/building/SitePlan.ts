@@ -321,7 +321,9 @@ export function quoteLine(
           (line.kind !== 'belt' || line.auto || l.auto || line.item === l.item)) ||
         (l.to === a.id && l.from === b.id && line.kind !== 'belt')
       )
-        return 'This connection already exists. Edit it below.';
+        return line.kind === 'belt'
+          ? 'Already linked. Pick another destination.'
+          : 'This connection already exists. Edit it below.';
       if (nodes) {
         const from = nodes.get(l.from),
           to = nodes.get(l.to);

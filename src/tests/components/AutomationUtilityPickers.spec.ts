@@ -130,7 +130,8 @@ it('keeps endpoint/cargo/rate choices as a draft, bounds reserve and commits the
   vi.spyOn(materials, 'center').mockReturnValue({ x: 0, y: 0, z: 0 });
   vi.spyOn(materials, 'canFund').mockReturnValue(true);
   vi.spyOn(materials, 'count').mockReturnValue(100);
-  const commit = vi.spyOn(plan, 'commitLine').mockResolvedValue(false),
+  vi.stubGlobal('terrainManager', { sampleHeightAtEngine: () => ({ y: 0 }) });
+  const commit = vi.spyOn(plan, 'commitConveyor').mockResolvedValue(false),
     before = JSON.stringify(production.data),
     view = render(SitePlanner);
   for (const label of ['A · From', 'B · To', 'Cargo', 'Rate']) {
@@ -155,14 +156,14 @@ it('keeps endpoint/cargo/rate choices as a draft, bounds reserve and commits the
   await fireEvent.click(view.getByRole('button', { name: 'Connect ports' }));
   expect(commit).toHaveBeenCalledExactlyOnceWith(
     expect.objectContaining({
-      kind: 'belt',
-      from: 'source',
-      to: 'target',
+      from: { site: 'source', port: 'buffer' },
+      to: { site: 'target', port: 'buffer' },
+      expected: undefined,
       item: 'iron',
+      auto: false,
       fast: true,
       reserve: 240,
-    }),
-    ''
+    })
   );
 });
 
@@ -191,7 +192,8 @@ it('changing the source clears old bends and the matching destination without sa
   vi.spyOn(materials, 'center').mockReturnValue({ x: 0, y: 0, z: 0 });
   vi.spyOn(materials, 'canFund').mockReturnValue(true);
   vi.spyOn(materials, 'count').mockReturnValue(100);
-  const commit = vi.spyOn(plan, 'commitLine').mockResolvedValue(false),
+  vi.stubGlobal('terrainManager', { sampleHeightAtEngine: () => ({ y: 0 }) });
+  const commit = vi.spyOn(plan, 'commitConveyor').mockResolvedValue(false),
     view = render(SitePlanner);
   await choose(view, 'A · From', 'target');
   expect(view.getByRole('combobox', { name: 'B · To' }).getAttribute('data-value')).toBe('');
@@ -202,7 +204,12 @@ it('changing the source clears old bends and the matching destination without sa
   await choose(view, 'B · To', 'source');
   await fireEvent.click(view.getByRole('button', { name: 'Connect ports' }));
   expect(commit).toHaveBeenCalledExactlyOnceWith(
-    expect.objectContaining({ from: 'target', to: 'source', item: 'iron', bends: [] }),
-    ''
+    expect.objectContaining({
+      from: { site: 'target', port: 'buffer' },
+      to: { site: 'source', port: 'buffer' },
+      expected: undefined,
+      item: 'iron',
+      bends: [],
+    })
   );
 });

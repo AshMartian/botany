@@ -1,4 +1,14 @@
 <script setup lang="ts">
+import {
+  conveyorPath,
+  conveyorPorts,
+  resolveConveyorPort,
+} from '@/models/building/ConveyorGeometry';
+import ConveyorPort from './ConveyorPort.vue';
+import { conveyorSites } from '@/models/machines/ConveyorNetwork';
+import { useConveyorEditor } from './useConveyorEditor';
+import { beltCargoOptions } from './BeltCargo';
+import { stationName } from '@/models/machines/ConnectionReadout';
 import LineMaterials from './LineMaterials.vue';
 import PipeFluid from './PipeFluid.vue';
 import IconSelect, { type IconSelectOption } from './IconSelect.vue';
@@ -20,7 +30,6 @@ import {
   type LineDraft,
   type SiteLine,
 } from '@/models/building/SitePlan';
-import { productionItemIds } from '@/models/machines/Production';
 import { getItemDisplayName } from '@/models/inventory/ItemIconRegistry';
 import { useColonyStore } from '@/stores/colonyStore';
 import { useBuildingStore } from '@/stores/buildingStore';
@@ -37,18 +46,20 @@ const colony = useColonyStore(),
   machines = useMachineStore(),
   materials = useMaterialStore(),
   production = useProductionStore();
-const sites = computed(() => buildings.placedBuildings);
+const origin = WorldManager.getSpatialOrigin();
+const sites = computed(() => [
+  ...buildings.placedBuildings,
+  ...conveyorSites(production.data, origin),
+]);
 const find = (id: string) => sites.value.find((s) => s.id === id);
 const focus = find(plan.focusId);
-const origin = WorldManager.getSpatialOrigin(),
-  foot = materials.center();
+const foot = materials.center();
 const player = localPosition(foot, origin);
 const center = ref<Point2>(focus?.position ?? player);
 const zoom = ref(10);
 const svg = ref<SVGSVGElement>();
 const editId = ref(''),
   removing = ref('');
-const items = productionItemIds();
 const local = computed(() =>
   sites.value
     .filter((s) => distance(s.position, player) <= 80)
@@ -57,10 +68,18 @@ const local = computed(() =>
 function label(id: string) {
   const s = find(id);
   return s
-    ? (colony.data.names[s.id] || BuildRegistry.getById(s.blueprintId)?.name || s.blueprintId) +
-        ' · ' +
-        (local.value.indexOf(s) + 1)
+    ? stationName(s, colony.data.names) + ' · ' + (local.value.indexOf(s) + 1)
     : 'Missing port';
+}
+function eligible(
+  kind: LineKind,
+  site: (typeof sites.value)[number],
+  first: boolean,
+  item?: string
+) {
+  return kind === 'belt'
+    ? conveyorPorts(site, first).length > 0
+    : port(kind, site.blueprintId, first, item);
 }
 function fresh(kind: LineKind): LineDraft {
   if (kind === 'belt' && focus && plan.belt) {
@@ -74,12 +93,13 @@ function fresh(kind: LineKind): LineDraft {
       reserve: 0,
     };
   }
-  const from = focus && port(kind, focus.blueprintId, true) ? focus.id : '';
-  const to = !from && focus && port(kind, focus.blueprintId, false) ? focus.id : '';
+  const from = focus && eligible(kind, focus, true) ? focus.id : '';
+  const to = !from && focus && eligible(kind, focus, false) ? focus.id : '';
   return {
     kind,
     from,
     to,
+    auto: kind === 'belt' ? true : undefined,
     bends: [],
     item:
       kind === 'pipe'
@@ -91,20 +111,25 @@ function fresh(kind: LineKind): LineDraft {
 }
 const initial =
   (plan.belt && 'belt') ||
-  (focus && kinds.find((k) => port(k, focus.blueprintId, true))) ||
-  (focus && kinds.find((k) => port(k, focus.blueprintId, false))) ||
+  (focus && kinds.find((k) => eligible(k, focus, true))) ||
+  (focus && kinds.find((k) => eligible(k, focus, false))) ||
   'wire';
 const draft = ref(fresh(initial));
+const conveyor = useConveyorEditor(draft, editId, find, origin);
+const sourcePoint = computed(() =>
+  source.value && draft.value.kind === 'belt'
+    ? resolveConveyorPort(source.value, true, draft.value.fromPort, origin)?.position
+    : source.value?.position
+);
 const tool = computed(() => lineTools[draft.value.kind]);
 const source = computed(() => find(draft.value.from));
 const target = computed(() => find(draft.value.to));
 const sources = computed(() =>
-  local.value.filter((s) => port(draft.value.kind, s.blueprintId, true, draft.value.item))
+  local.value.filter((s) => eligible(draft.value.kind, s, true, draft.value.item))
 );
 const targets = computed(() =>
   local.value.filter(
-    (s) =>
-      port(draft.value.kind, s.blueprintId, false, draft.value.item) && s.id !== draft.value.from
+    (s) => eligible(draft.value.kind, s, false, draft.value.item) && s.id !== draft.value.from
   )
 );
 const sourceOptions = computed<IconSelectOption[]>(() => [
@@ -115,16 +140,21 @@ const targetOptions = computed<IconSelectOption[]>(() => [
   { value: '', label: 'Choose end', icon: 'collect' },
   ...targets.value.map((s) => ({ value: s.id, label: label(s.id), icon: 'manage' as const })),
 ]);
-const cargoOptions: IconSelectOption[] = items.map((item) => ({
-  value: item,
-  label: getItemDisplayName(item),
-  item,
-}));
+const cargoOptions = computed(() =>
+  beltCargoOptions(
+    source.value?.blueprintId,
+    target.value?.blueprintId,
+    draft.value.auto ? undefined : draft.value.item,
+    conveyor.demand.value
+  )
+);
 const rateOptions: IconSelectOption[] = [
   { value: false, label: '15/min · 1 kW', icon: 'belt' },
   { value: true, label: '30/min · 2 kW', icon: 'belt' },
 ];
-const quote = computed(() => quoteLine(draft.value, sites.value, plan.lines, editId.value));
+const quote = computed(
+  () => conveyor.quote.value ?? quoteLine(draft.value, sites.value, plan.lines, editId.value)
+);
 const saved = computed(() => plan.lines.find((line) => line.id === editId.value));
 async function setGasDirection(value: string | number | boolean) {
   if (!saved.value || !['auto', 'forward', 'reverse'].includes(String(value))) return;
@@ -154,7 +184,9 @@ function aim() {
   const a = source.value?.position,
     b = target.value?.position;
   if (a && b) {
-    const points = linePath(draft.value, a, b);
+    const points = conveyor.quote.value?.path.length
+      ? conveyor.quote.value.path
+      : linePath(draft.value, a, b);
     const xs = points.map((p) => p.x),
       zs = points.map((p) => p.z);
     const width = Math.max(...xs) - Math.min(...xs),
@@ -173,6 +205,9 @@ if (plan.incoming) {
   aim();
 }
 function edit(l: SiteLine) {
+  // Open paid conveyors in the locked world editor, keeping its stale snapshot
+  // and immediate settings contract instead of flattening a 3D route on the map.
+  if (l.kind === 'belt') return buildings.enterWorldBuild(l.from, l, l.id);
   select(l.kind);
   editId.value = l.id;
   draft.value = { ...l, bends: l.bends.map((p) => ({ ...p })) };
@@ -180,7 +215,9 @@ function edit(l: SiteLine) {
   svg.value?.scrollIntoView({ block: 'nearest' });
 }
 async function save() {
-  if (await plan.commitLine(draft.value, editId.value)) reset();
+  if (draft.value.kind === 'belt') {
+    if (await plan.commitConveyor(conveyor.input.value)) conveyor.repeat();
+  } else if (await plan.commitLine(draft.value, editId.value)) reset();
 }
 function openAuger() {
   buildings.exitBuildMode();
@@ -200,9 +237,14 @@ function polyline(l: LineDraft) {
   const a = find(l.from),
     b = find(l.to);
   if (!a) return '';
-  const end = pending.value ?? b?.position;
-  const points = linePath(l, a.position, end ?? undefined);
-  return points.map(project).join(' ');
+  if (l.kind === 'belt' && b && !(l === draft.value && pending.value)) {
+    return conveyorPath(l === draft.value ? conveyor.line.value : l, a, b, conveyor.context.value)
+      .map(project)
+      .join(' ');
+  }
+  const end = (l === draft.value && pending.value) || b?.position;
+  const start = l.kind === 'belt' ? sourcePoint.value : a.position;
+  return start ? linePath(l, start, end).map(project).join(' ') : '';
 }
 function relative(p: Point2, a: Point2) {
   return { x: Math.round((p.x - a.x) * 2) / 2, z: Math.round((p.z - a.z) * 2) / 2 };
@@ -213,12 +255,12 @@ const nodes = computed(() =>
     .map((s) => ({
       id: s.id,
       type: s.blueprintId,
+      site: s,
       position: s.position,
       number: local.value.indexOf(s) + 1,
       radius: (BuildRegistry.getById(s.blueprintId)?.footprintRadius ?? 2) * zoom.value,
       eligible:
-        s.id !== draft.value.from &&
-        port(draft.value.kind, s.blueprintId, !source.value, draft.value.item),
+        s.id !== draft.value.from && eligible(draft.value.kind, s, !source.value, draft.value.item),
     }))
 );
 function point(e: PointerEvent) {
@@ -239,14 +281,16 @@ function choose(p: Point2) {
   const n = nearest(p);
   const d = draft.value;
   if (n) {
-    if (!source.value && port(d.kind, n.type, true, d.item)) {
+    if (!source.value && eligible(d.kind, n.site, true, d.item)) {
       d.from = n.id;
+      d.fromPort = undefined;
       if (d.to === d.from) d.to = '';
-    } else if (d.from !== n.id && port(d.kind, n.type, false, d.item)) {
+    } else if (d.from !== n.id && eligible(d.kind, n.site, false, d.item)) {
       d.to = n.id;
+      d.toPort = undefined;
       d.item = requiredBufferItem(n.type) ?? d.item;
     } else if (n.id !== d.from) hint.value = 'Incompatible port. Choose a highlighted station.';
-  } else if (source.value && d.bends.length < 8) d.bends.push(relative(p, source.value.position));
+  } else if (sourcePoint.value && d.bends.length < 8) d.bends.push(relative(p, sourcePoint.value));
   else
     hint.value = source.value
       ? 'Eight bends maximum. Undo one to continue.'
@@ -260,7 +304,7 @@ function down(e: PointerEvent) {
   const start = point(e),
     d = draft.value;
   if (!start || !svg.value) return;
-  const origin = source.value?.position;
+  const origin = sourcePoint.value;
   const index = origin
     ? d.bends.findIndex((b) => distance(b, relative(start, origin)) * zoom.value < 14)
     : -1;
@@ -272,7 +316,11 @@ function move(e: PointerEvent) {
   if (!drag || drag.id !== e.pointerId || !source.value) return;
   const p = point(e);
   if (!p) return;
-  if (drag.index >= 0) draft.value.bends[drag.index] = relative(p, source.value.position);
+  if (drag.index >= 0 && sourcePoint.value)
+    draft.value.bends[drag.index] = {
+      ...draft.value.bends[drag.index],
+      ...relative(p, sourcePoint.value),
+    };
   else if (distance(drag.start, p) * zoom.value > 6) pending.value = p;
 }
 function finish(e: PointerEvent, cancel = false) {
@@ -282,7 +330,8 @@ function finish(e: PointerEvent, cancel = false) {
     const p = point(e);
     if (!p || !source.value) draft.value = drag.old;
     else if (nearest(p) || draft.value.bends.length === drag.old.bends.length) choose(p);
-    else draft.value.bends[draft.value.bends.length - 1] = relative(p, source.value.position);
+    else if (sourcePoint.value)
+      draft.value.bends[draft.value.bends.length - 1] = relative(p, sourcePoint.value);
   }
   drag = undefined;
   pending.value = undefined;
@@ -392,9 +441,9 @@ const starter = computed(
             <text y="25">You</text>
           </g>
           <circle
-            v-if="source"
-            :cx="screen(source.position).x"
-            :cy="screen(source.position).z"
+            v-if="sourcePoint"
+            :cx="screen(sourcePoint).x"
+            :cy="screen(sourcePoint).z"
             :r="tool.range * zoom"
             fill="none"
             :stroke="tool.color"
@@ -404,9 +453,7 @@ const starter = computed(
           <template v-for="l in lines" :key="l.id">
             <polyline
               v-if="l.id !== editId && find(l.from) && find(l.to)"
-              :points="
-                linePath(l, find(l.from)!.position, find(l.to)!.position).map(project).join(' ')
-              "
+              :points="polyline(l)"
               fill="none"
               :stroke="lineTools[l.kind].color"
               :opacity="l.paused ? 0.25 : 0.7"
@@ -443,15 +490,15 @@ const starter = computed(
               :y="Math.max(13, n.radius) + 18"
               class="tag"
             >
-              {{ BuildRegistry.getById(n.type)?.name }}
+              {{ BuildRegistry.getById(n.type)?.name ?? stationName(n.site, colony.data.names) }}
             </text>
           </g>
-          <template v-if="source">
+          <template v-if="sourcePoint">
             <circle
               v-for="(p, i) in draft.bends"
               :key="i"
-              :cx="screen(source.position).x + p.x * zoom"
-              :cy="screen(source.position).z + p.z * zoom"
+              :cx="screen(sourcePoint).x + p.x * zoom"
+              :cy="screen(sourcePoint).z + p.z * zoom"
               r="8"
               :stroke="tool.color"
               stroke-width="3"
@@ -459,10 +506,7 @@ const starter = computed(
             />
           </template>
         </svg>
-        <p>
-          Drag between ports or tap A then B. Tap open ground to add bends, then drag them to
-          reshape the line.
-        </p>
+        <p>Drag between ports or tap A then B. Tap ground to add bends and drag to reshape.</p>
         <div class="bar">
           <button :disabled="!draft.bends.length" @click="draft.bends.pop()">
             <WorldBuildIcon name="undo" />
@@ -485,6 +529,7 @@ const starter = computed(
           :options="sourceOptions"
           @change="
             draft.bends = [];
+            draft.fromPort = undefined;
             if (draft.to === draft.from) draft.to = '';
             aim();
           "
@@ -494,6 +539,7 @@ const starter = computed(
           v-model="draft.to"
           :options="targetOptions"
           @change="
+            draft.toPort = undefined;
             aim();
             draft.item = requiredBufferItem(target?.blueprintId) ?? draft.item;
           "
@@ -501,10 +547,23 @@ const starter = computed(
         <PipeFluid v-if="draft.kind === 'pipe'" :draft="draft" /><template
           v-if="draft.kind === 'belt'"
         >
+          <template v-for="first in [true, false]" :key="String(first)">
+            <ConveyorPort
+              :source="first"
+              :site="first ? source : target"
+              :port="first ? draft.fromPort : draft.toPort"
+              @change="(id) => (draft[first ? 'fromPort' : 'toPort'] = id)"
+            />
+          </template>
           <IconSelect
             label="Cargo"
-            v-model="draft.item"
-            :disabled="!!requiredBufferItem(target?.blueprintId)"
+            :model-value="draft.auto ? '__auto__' : draft.item"
+            @change="
+              (item) => {
+                draft.auto = item === '__auto__';
+                if (!draft.auto) draft.item = String(item);
+              }
+            "
             :options="cargoOptions"
           />
           <div class="pair">
@@ -578,8 +637,12 @@ const starter = computed(
       <div>
         <strong
           >{{ lineTools[l.kind].name }}
-          {{ l.kind === 'belt' || gasPipe(l) ? '· ' + getItemDisplayName(l.item) : '' }} ·
-          {{ status(l) }}</strong
+          {{
+            l.kind === 'belt' || gasPipe(l)
+              ? '· ' + (l.auto ? 'Auto' : getItemDisplayName(l.item))
+              : ''
+          }}
+          · {{ status(l) }}</strong
         >
         <p>{{ label(l.from) }} → {{ label(l.to) }}</p>
       </div>
