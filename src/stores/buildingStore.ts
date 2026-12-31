@@ -209,6 +209,7 @@ export interface BuildingState {
     junctionLine?: string;
     drawPad?: boolean;
     quarryId?: string;
+    quarryReturn?: boolean;
     outline?: PolygonPad;
     floorPlan?: FloorPlan;
     fabPricing?: FabPricing;

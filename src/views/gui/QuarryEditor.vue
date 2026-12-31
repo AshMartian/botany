@@ -1,5 +1,7 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, toRaw, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, toRaw, watch } from 'vue';
+import { minePathPoint, mineRouteLength, mineEntrance } from '@/models/terrain/MinePath';
+import { mineQuote } from '@/models/terrain/MineQuote';
 import { useBuildingStore } from '@/stores/buildingStore';
 import { useProductionStore } from '@/stores/productionStore';
 import { useMachineStore } from '@/stores/machineStore';
@@ -48,8 +50,8 @@ const initial =
   [
     [-7, 3],
     [7, 3],
-    [7, 23],
-    [-7, 23],
+    [7, 36],
+    [-7, 36],
   ].map(([x, z]) => ({
     x: base.x + Math.cos(heading) * x + Math.sin(heading) * z,
     z: base.z - Math.sin(heading) * x + Math.cos(heading) * z,
@@ -64,6 +66,8 @@ const depth = ref(existing?.stageDepth ?? 6),
   busy = ref(false),
   error = ref(''),
   revision = ref(0);
+const pattern = ref<'manual' | 'ramp' | 'spiral'>(existing?.mine?.pattern ?? 'manual');
+const goalDepth = ref(existing?.mine?.depth ?? 12);
 watch(
   () => points.value.length,
   (length) => {
@@ -104,8 +108,10 @@ function frameDraft() {
     ? (dialog.value?.querySelector('aside')?.getBoundingClientRect().top ?? innerHeight - 230) - 28
     : innerHeight - 28;
   const bounds = () => {
-    const projected = points.value
-      .map((p) => view!.screenPoint(p, 0.45))
+    const projected = [...points.value, ...minePreview.value]
+      .map((p) =>
+        view!.screenPoint(p, 0.45, topView.value ? surfaceY : ((p as { y?: number }).y ?? surfaceY))
+      )
       .filter((p): p is NonNullable<typeof p> => !!p);
     return {
       left: Math.min(...projected.map((p) => p.x)),
@@ -143,7 +149,7 @@ const plan = computed<QuarryPlan>(() => {
   const center = opening.length ? quarryCenter(opening) : base;
   const yaw =
     ((((Math.atan2(center.x - base.x, center.z - base.z) * 180) / Math.PI) % 360) + 360) % 360;
-  return {
+  const result: QuarryPlan = {
     version: 1,
     id,
     frame: activeOreFrame(),
@@ -154,15 +160,36 @@ const plan = computed<QuarryPlan>(() => {
     surfaceY,
     yaw,
     stageDepth: depth.value,
+    ...(pattern.value === 'manual'
+      ? {}
+      : { mine: { version: 1 as const, pattern: pattern.value, depth: goalDepth.value } }),
   };
+  if (result.mine) {
+    const portal = orePointToEngine(minePathPoint(result, mineEntrance(result)));
+    const native = window.terrainManager?.sampleHeightAtEngine(portal.x, portal.z)?.y;
+    result.mine.portalRise = native === undefined ? NaN : native - surfaceY;
+  }
+  return result;
 });
-const planError = computed(() => issue.value || quarryPlanIssue(plan.value));
-const quote = computed(() => {
+const planError = computed(() => {
+  const unit = production.data.units[site.id];
+  return (
+    (unit?.mine?.lift
+      ? 'Return home and remove the lift before replacing this plan.'
+      : unit?.terrC
+        ? 'Return Terr-C home before replacing this plan.'
+        : '') ||
+    issue.value ||
+    (plan.value.mine && !Number.isFinite(plan.value.mine.portalRise)
+      ? 'Load the mine entrance to plan its ramp.'
+      : quarryPlanIssue(plan.value))
+  );
+});
+const quoteContext = computed(() => {
   revision.value;
-  if (planError.value) return undefined;
   const state = toRaw(production.data);
-  return quarryQuote(plan.value, source, {
-    surface: (p) => {
+  return {
+    surface: (p: Point2) => {
       const e = orePointToEngine({ x: p.x, y: surfaceY, z: p.z });
       return window.terrainManager?.sampleHeightAtEngine(e.x, e.z)?.y;
     },
@@ -170,7 +197,7 @@ const quote = computed(() => {
     spent: state.groundSpent,
     capacities: state.groundCapacity,
     aliases: state.groundAliases,
-    resourcePoint: (p) =>
+    resourcePoint: (p: Point2) =>
       oreGeographicPoint({
         center: { ...p, y: surfaceY },
         frame: plan.value.frame,
@@ -181,7 +208,34 @@ const quote = computed(() => {
       radius: d.radius,
     })),
     supports: excavationService(window.scene)?.supports(undefined, source),
-  });
+  };
+});
+const quote = computed(() =>
+  planError.value ? undefined : quarryQuote(plan.value, source, quoteContext.value)
+);
+const mineEstimate = computed(() =>
+  planError.value || !plan.value.mine ? undefined : mineQuote(plan.value, quoteContext.value)
+);
+const minePreview = computed(() => {
+  if (!plan.value.mine || planError.value) return [];
+  const points = [];
+  for (let s = 0; s < mineRouteLength(plan.value); s += 2)
+    points.push(orePointToEngine(minePathPoint(plan.value, s)));
+  points.push(orePointToEngine(minePathPoint(plan.value, mineRouteLength(plan.value))));
+  return points;
+});
+const mineOutline = computed(() => {
+  revision.value;
+  return minePreview.value
+    .map((p) => view?.screenPoint(p, 0, topView.value ? surfaceY : p.y))
+    .filter(Boolean)
+    .map((p) => `${p!.x},${p!.y}`)
+    .join(' ');
+});
+watch(pattern, async (value, old) => {
+  if (old === 'manual' && !existing?.mine) goalDepth.value = value === 'spiral' ? 60 : 12;
+  await nextTick();
+  frameDraft();
 });
 let view: ConstructionView | undefined, controls: DroneControls | undefined;
 let timer: number | undefined;
@@ -246,12 +300,25 @@ function remove() {
 }
 function finish() {
   if (busy.value) return;
+  if (buildings.worldBuild?.quarryReturn) {
+    delete buildings.worldBuild.quarryId;
+    void nextTick(() => requestMachineSection(site.id, 'quarry-management'));
+    return;
+  }
   buildings.exitWorldBuild();
   machines.openMachine(site.id, site.blueprintId);
   requestMachineSection(site.id, 'quarry-management');
 }
 async function start() {
-  if (busy.value || planError.value || !quote.value || quote.value.unloaded) return;
+  if (
+    busy.value ||
+    planError.value ||
+    !quote.value ||
+    quote.value.unloaded ||
+    mineEstimate.value?.blocked ||
+    mineEstimate.value?.unloaded
+  )
+    return;
   busy.value = true;
   error.value = '';
   try {
@@ -361,6 +428,7 @@ function key(e: KeyboardEvent) {
     return;
   }
   if ((e.ctrlKey || e.metaKey) && ['KeyZ', 'KeyY'].includes(e.code)) {
+    if ((e.target as HTMLElement)?.closest('input, textarea, [contenteditable="true"]')) return;
     e.preventDefault();
     e.stopImmediatePropagation();
     if (e.code === 'KeyY' || e.shiftKey) draft.redo();
@@ -411,7 +479,9 @@ onBeforeUnmount(() => {
   window.removeEventListener('resize', frameDraft);
   if (controls) window.removeEventListener('keyup', controls.keyUp, true);
   controls?.reset();
-  view?.dispose(true, () => window.miniMap?.show());
+  view?.dispose(!buildings.worldBuild, () => {
+    if (!buildings.worldBuild) window.miniMap?.show();
+  });
 });
 </script>
 <template>
@@ -451,6 +521,7 @@ onBeforeUnmount(() => {
         <polygon v-if="points.length >= 3" :points="outline" class="opening" />
         <polyline v-else :points="outline" class="opening" />
         <path :d="gridPath" class="floor" />
+        <polyline v-if="mineOutline" :points="mineOutline" class="mine-route" />
         <polyline :points="direction" class="direction" marker-end="url(#quarry-direction)" />
       </svg>
       <template v-for="(p, i) in handles" :key="i"
@@ -488,7 +559,33 @@ onBeforeUnmount(() => {
       </button>
     </header>
     <aside data-quarry-panel class="panel settings" @pointerdown.stop @wheel.stop>
-      <p v-if="quote" class="estimate" data-testid="quarry-estimate">
+      <label class="mine-setting"
+        >Work pattern
+        <select v-model="pattern" data-testid="mine-pattern" :disabled="busy">
+          <option value="manual">Manual benches</option>
+          <option value="ramp">Ramp &amp; cavern</option>
+          <option value="spiral">Spiral mine</option>
+        </select>
+      </label>
+      <label v-if="pattern !== 'manual'" class="mine-setting"
+        >Stop depth
+        <input
+          type="number"
+          min="12"
+          max="120"
+          step="1"
+          v-model.number="goalDepth"
+          data-testid="mine-depth"
+          :disabled="busy"
+        />
+        m
+      </label>
+      <p v-if="mineEstimate" class="estimate" data-testid="mine-estimate">
+        <b>{{ mineEstimate.depth }} m</b> planned ·
+        <b>~{{ mineEstimate.regolith }} Regolith</b> estimated
+      </p>
+      <p v-if="pattern === 'spiral'">20 m radius · 6 m roadway · 10% grade</p>
+      <p v-else-if="quote" class="estimate" data-testid="quarry-estimate">
         <b>{{ quote.depth.toFixed(1) }} m</b> below opening ·
         <b>~{{ quote.regolith }} Regolith</b> in reach
       </p>
@@ -519,6 +616,12 @@ onBeforeUnmount(() => {
         </p>
       </details>
       <p v-if="planError" role="status" class="warning">{{ planError }}</p>
+      <p v-else-if="mineEstimate?.blocked" role="status" class="warning">
+        Extend the opening along the ramp until it reaches cover depth.
+      </p>
+      <p v-else-if="mineEstimate?.unloaded" role="status" class="warning">
+        Load the planned mine footprint to estimate its yield.
+      </p>
       <p v-else-if="quote?.unloaded" role="status" class="warning">
         Load the full workface to estimate its yield.
       </p>
@@ -528,15 +631,51 @@ onBeforeUnmount(() => {
         class="start"
         data-testid="start-quarry"
         type="button"
-        :disabled="busy || !!planError || !quote || quote.unloaded"
+        :disabled="
+          busy ||
+          !!planError ||
+          !quote ||
+          quote.unloaded ||
+          mineEstimate?.blocked ||
+          mineEstimate?.unloaded
+        "
         v-bind="buttonInput('start', start)"
       >
-        <WorldBuildIcon name="terrain" />{{ busy ? 'Starting…' : 'Start quarry' }}
+        <WorldBuildIcon name="terrain" />{{
+          busy ? 'Starting…' : pattern === 'manual' ? 'Start quarry' : 'Start mine'
+        }}
       </button>
     </aside>
   </section>
 </template>
 <style scoped>
+.mine-setting {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  color: #e3f0f7;
+}
+.mine-setting select,
+.mine-setting input {
+  min-height: 44px;
+  background: #18394c;
+  color: #e3f0f7;
+  border: 1px solid #688e9f;
+  border-radius: 5px;
+  padding: 6px 8px;
+  font: inherit;
+  max-width: 100%;
+}
+.mine-setting input {
+  width: 78px;
+}
+.mine-route {
+  fill: none;
+  stroke: #82f4db;
+  stroke-width: 3;
+  stroke-dasharray: 7 3;
+}
 .quarry-editor {
   text-transform: none;
   letter-spacing: normal;

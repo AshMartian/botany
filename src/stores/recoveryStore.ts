@@ -185,8 +185,12 @@ export const useRecoveryStore = defineStore('recovery', {
       if (existing && (existing.phase !== 'reserved' || !!existing.kit !== (mode === 'pack')))
         return 'Complete or cancel the original recovery first.';
       if (pilotedExcavator.value === id) return 'Park the excavator first.';
+      if (state.units[id]?.mine?.lift)
+        return 'Return home, empty and remove the material lift before packing or dismantling.';
+      if (state.units[id]?.mine?.enabled) return 'Pause the mine before packing or dismantling.';
       if (state.units[id]?.terrC)
         return 'Return Terr-C home and unload before packing or dismantling.';
+      if (state.units[id]?.mine) return 'Retire the mine plan before packing or dismantling.';
       if (b.isPlacementPending) return 'Finish the current construction first.';
       if (b.placedBuildings.some((s) => s.foundationId === id))
         return 'Remove all modules from this foundation first.';

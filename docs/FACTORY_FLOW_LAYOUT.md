@@ -39,3 +39,5 @@ The largest supported floor has unit coverage for nonoverlapping mounts, valid s
 Validation included TypeScript, 121 tests on the combined main revision, the focused 11-test rendering/stream/reach suite, the colony-runner option checks and the independent UI review. The release publisher performs its full candidate validation before local-main integration and serving.
 
 After merging the newer colony-lighting and active-hours release, TypeScript and 106 tests across eight focused suites passed. `factory-post-lighting-02` resumed the exact saved six-assembler colony, verified desktop/landscape/portrait statuses, six visible bodies, immediate connections and reload. `factory-post-lighting-01` records a loopback-host setup failure before gameplay; it did not change the colony.
+
+The subsequent autonomous-mine integration retained both versions of the shared inspection helper: bottom-panel targeting and uncovered-world pan gestures. TypeScript, the same 106 focused tests and all nine runner checks passed. `factory-post-mine-touch-01` resumed the exact 16-bay touch save, passed its 12 checks at 390/320 px and preserved it after reload.

@@ -5,6 +5,11 @@ import { useFloodlightStore } from '@/stores/floodlightStore';
 import { floodlightPose } from '@/models/building/FloodlightModel';
 import { FLOODLIGHT } from '@/models/building/FloodlightSpec';
 import { climateAt } from '@/models/MarsClimate';
+import { useMineStore } from '@/stores/mineStore';
+import { mineLiftSurvey } from '@/services/MineNavigation';
+import { mineFeederPath } from '@/models/terrain/MinePath';
+import { quarryAtWorkface } from '@/services/QuarryView';
+import { engineToOre, orePointToEngine } from '@/models/terrain/OreCoordinates';
 import { localPosition, worldPosition } from '@/models/machines/Spatial';
 import ConveyorHeight from './ConveyorHeight.vue';
 import { snapshot, useConveyorEditor } from './useConveyorEditor';
@@ -228,9 +233,11 @@ const message = ref(''),
 const fromBuild = Boolean(entry.blueprintId || entry.marketplace);
 let widePreview = false;
 const market = ref<InstanceType<typeof StructureMarket>>();
-const marketOpen = ref(!!entry.marketplace);
+const marketOpen = ref(!!entry.marketplace && !entry.quarryReturn);
+const returnedFromQuarry = !!entry.quarryReturn;
+delete entry.quarryReturn;
 const mode = ref<Mode>(
-  entry.blueprintId || entry.marketplace ? 'structure' : (entry.draft?.kind ?? 'inspect')
+  returnedFromQuarry ? 'inspect' : entry.blueprintId || entry.marketplace ? 'structure' : (entry.draft?.kind ?? 'inspect')
 );
 // Keep frequent mode changes direct; reveal occasional tools without spending or editing.
 const toolsOpen = ref(false);
@@ -3607,6 +3614,26 @@ function key(e: KeyboardEvent) {
   else if (e.code === 'KeyF' && readyToBuild.value) activePlacement()?.confirmPlacementAttempt();
 }
 let roverTimer: number;
+watch(() => useMineStore().previewId, async (id) => {
+  const plan = production.data.units[id]?.quarryPlan;
+  if (!id || !plan?.mine || !view) return;
+  const survey = mineLiftSurvey(plan);
+  if (survey.issue) return;
+  await nextTick();
+  if (!view || useMineStore().previewId !== id) return;
+  const active = quarryAtWorkface(plan, engineToOre({ x: 0, y: 0, z: 0 }));
+  const points = mineFeederPath(active, { ...survey, built: 0, assembly: 0, parcels: [] }).map(orePointToEngine);
+  const a = points[0], b = points[points.length - 1];
+  const middle = { x: (a.x+b.x)/2, y: (a.y+b.y)/2, z: (a.z+b.z)/2 };
+  const stacked = !inspectorLayout?.matches;
+  view.finishFlight();
+  view.frameHaul([a,b,...points.slice(1,-1)], stacked);
+  const top = (toolbar.value?.getBoundingClientRect().bottom ?? 70)+12;
+  const bottom = stacked ? (commandPanel.value?.getBoundingClientRect().top ?? innerHeight*.25)-12 : innerHeight-24;
+  const projected = view.screenPoint(middle,0,middle.y);
+  if (projected) view.pan(view.viewportWidth/2-projected.x,(top+bottom)/2-projected.y);
+  refresh();
+});
 onMounted(() => {
   roverTimer = window.setInterval(() => {
     const position = localPosition(materials.center(), origin);
@@ -3675,9 +3702,11 @@ onBeforeUnmount(() => {
   controls?.reset();
   droneMenuOrbit.value = undefined;
   resetMenuLens?.();
-  view?.dispose(true, () => window.miniMap?.show());
+  view?.dispose(!buildings.worldBuild?.quarryId, () => {
+    if (!buildings.worldBuild?.quarryId) window.miniMap?.show();
+  });
   view = undefined;
-  if (buildings.worldBuild) buildings.exitWorldBuild();
+  if (buildings.worldBuild && !buildings.worldBuild.quarryId) buildings.exitWorldBuild();
 });
 </script>
 <template>

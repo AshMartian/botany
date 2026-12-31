@@ -57,6 +57,7 @@ export async function runColonyScenario(scenario, options = {}) {
         ? 'Prepared colony feature test; no progression claim'
         : 'Fresh-save input playtest',
     setup: {
+      terrain: scenario.terrain ?? 'natural',
       location: scenario.location ?? null,
       layout: scenario.layout ?? [],
       inventory: scenario.inventory ?? {},
@@ -92,6 +93,15 @@ export async function runColonyScenario(scenario, options = {}) {
     if (!options['prior-report']) throw Error('Resume requires --prior-report');
     const previous = JSON.parse(await fs.readFile(continuation.report, 'utf8'));
     retainedStorage = JSON.parse(await fs.readFile(continuation.save, 'utf8'));
+    // Isolated QA ports are interchangeable; browser storage is origin-scoped.
+    // Preserve every saved record while restoring the one local QA origin.
+    const targetOrigin = new URL(publicUrl ?? devUrl ?? `http://127.0.0.1:${options.port ?? 4192}`).origin;
+    const localOrigins = retainedStorage.origins.filter((o) =>
+      ['127.0.0.1', 'localhost'].includes(new URL(o.origin).hostname)
+    );
+    const originMapping =
+      localOrigins.length === 1 ? { from: localOrigins[0].origin, to: targetOrigin } : undefined;
+    if (originMapping) localOrigins[0].origin = targetOrigin;
     Object.assign(aliases, previous.aliases);
     report.setup.continuation = {
       ...continuation,
@@ -99,6 +109,7 @@ export async function runColonyScenario(scenario, options = {}) {
       reportSha256: hash(await fs.readFile(continuation.report)),
       newGrants: 0,
       newStructures: 0,
+      originMapping,
     };
   }
   const abort = (reason) => {
@@ -297,9 +308,13 @@ export async function runColonyScenario(scenario, options = {}) {
         );
         const width =
           typeof c.workingWidth === 'number' ? c.workingWidth * innerWidth : viewport.width;
-        const inspector = document.querySelector('[data-testid="building-inspector"]')?.getBoundingClientRect();
-        const bottom = inspector && inspector.left < width * 0.3 ? Math.min(innerHeight, inspector.top) : innerHeight;
-        const targetX = viewport.x + width / 2, targetY = bottom * 0.55;
+        const panel = document
+          .querySelector('[data-testid="building-inspector"]')
+          ?.getBoundingClientRect();
+        const bottomPanel = panel && panel.width > innerWidth * 0.7;
+        const bottom = bottomPanel ? Math.min(innerHeight, panel.top) : innerHeight;
+        const targetX = viewport.x + width / 2;
+        const targetY = bottomPanel ? (72 + bottom) / 2 : innerHeight * 0.55;
         const dx = Math.max(-150, Math.min(150, targetX - point.x));
         const dy = Math.max(-150, Math.min(150, targetY - point.y));
         let gesture;
@@ -554,6 +569,17 @@ export async function runColonyScenario(scenario, options = {}) {
     });
     await context.tracing.start({ screenshots: true, snapshots: true });
     page = await context.newPage();
+    if (scenario.terrain === 'flat') {
+      const raw = Buffer.alloc(128 * 128 * 2);
+      for (let i = 0; i < 128 * 128; i++) raw.writeUInt16LE(32768, i * 2);
+      await page.route('https://ashmartian.com/mars/patch_*.raw', (route) =>
+        route.fulfill({ body: raw, contentType: 'application/octet-stream' })
+      );
+      log('seed-flat-terrain', {
+        rawHeight: 32768,
+        scope: 'Declared fixture; not planetary terrain acceptance',
+      });
+    }
     page.setDefaultTimeout(30_000);
     // Cold isolated Vite optimizers can take over two minutes on a busy host.
     // This only affects loading the game, never the scenario's real-time play budget.
@@ -581,11 +607,14 @@ export async function runColonyScenario(scenario, options = {}) {
         throw Error('Public game must identify a clean release');
     }
     if (scenario.location && !continuation) {
-      await page.addInitScript(({latitude,longitude})=>{
-        if(!localStorage.getItem('playerGlobalPosition'))
-          localStorage.setItem('playerGlobalPosition', JSON.stringify({
-            position:{x:(longitude+180)/360,z:(90-latitude)/180}
-          }));
+      await page.addInitScript(({ latitude, longitude }) => {
+        if (!localStorage.getItem('playerGlobalPosition'))
+          localStorage.setItem(
+            'playerGlobalPosition',
+            JSON.stringify({
+              position: { x: (longitude + 180) / 360, z: (90 - latitude) / 180 },
+            })
+          );
       }, scenario.location);
       log('seed-location', scenario.location);
     }
