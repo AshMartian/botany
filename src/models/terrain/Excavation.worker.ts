@@ -18,6 +18,14 @@ scope.onmessage = ({ data: { id, job } }) => {
           value as Record<string, ReturnType<typeof buildVolumePatch>>
         ))
           transfer.push(mesh.positions.buffer, mesh.indices.buffer);
+      if (job.kind === 'view') {
+        // Visit containers only. Never enumerate individual typed-array elements.
+        const collect = (item: unknown): void => {
+          if (ArrayBuffer.isView(item)) transfer.push(item.buffer as ArrayBuffer);
+          else if (item && typeof item === 'object') Object.values(item).forEach(collect);
+        };
+        collect(value);
+      }
       scope.postMessage({ id, value, timings, elapsedMs: performance.now() - start }, transfer);
     })
     .catch((error: unknown) =>
