@@ -133,7 +133,7 @@ it('groups surveyed stock by resource, excludes unusable veins and keeps the con
   await fireEvent.click(picker);
   expect(view.getAllByRole('option')).toHaveLength(3);
   expect(view.getByRole('option', { name: /Iron Ore/ }).textContent).toContain(
-    '11 left · 2 reachable veins'
+    '11 left · 2 veins in range'
   );
   expect(view.getByRole('option', { name: /Silica Ore/ }).textContent).toContain('Restarts cycle');
   expect(view.getByRole('option', { name: /Iron Ore/ }).textContent).not.toContain(
@@ -160,7 +160,7 @@ it('groups surveyed stock by resource, excludes unusable veins and keeps the con
   expect(u.stock).toEqual({ regolith: 2 });
   await fireEvent.click(picker);
   expect(view.getByRole('option', { name: /Iron Ore/ }).textContent).toContain(
-    '9 left · 1 reachable vein'
+    '9 left · 1 vein in range'
   );
   await fireEvent.click(view.getByRole('option', { name: /Iron Ore/ }));
   expect(assign).toHaveBeenCalledTimes(1);
@@ -198,7 +198,7 @@ it('repairs a stranded order once even when the reachable vein supplies the same
   const view = render(ExcavatorWorkPanel);
   const picker = view.getByRole('combobox', { name: 'Collection target' });
   expect(picker.textContent).toContain('Saved vein unavailable');
-  expect(view.getByTestId('excavator-target-hint').textContent).toContain('reachable Iron Ore');
+  expect(view.getByTestId('excavator-target-hint').textContent).toContain('Iron Ore vein in range');
   expect(view.queryByText('Mark vein surface')).toBeNull();
   const chooseIron = async () => {
     await fireEvent.click(picker);

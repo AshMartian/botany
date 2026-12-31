@@ -105,10 +105,10 @@ vi.mock('@/models/machines/Production', () => ({
 vi.mock('@/models/building/BuildRegistry', () => ({
   BuildRegistry: {
     getById: (id: string) =>
-      id === 'solar_array_01'
+      id === 'solar_array_01' || id === 'industrial_factory_01'
         ? {
             id,
-            name: 'Solar Array',
+            name: id === 'industrial_factory_01' ? 'Industrial Factory' : 'Solar Array',
             description: 'Generate colony power.',
             resourceCost: { Iron: 2 },
           }
@@ -573,4 +573,16 @@ it('converts an unsaved local machine with current-main raster origin offsets', 
   const view = open('processing');
   await fireEvent.click(view.getByTestId('quest-destination'));
   expect(mocks.setWaypoint).toHaveBeenCalledWith({ x: 104, y: 3, z: 206 }, 'Run an automatic batch', 'processing');
+});
+
+it('opens the existing tunnel workshop Connections without suggesting another factory or its construction bill', async () => {
+  const objective: QuestObjective = { id: 'borer-workshop', title: 'Power a tunnel-borer workshop', detail: 'Wire the Industrial Factory to begin making a tunnel borer.', complete: false, blueprintId: 'industrial_factory_01', inspectId: 'factory', section: 'automation-ports' };
+  mocks.quests.objectives.push(objective);
+  mocks.buildings.placedBuildings.push({ id: 'factory', blueprintId: 'industrial_factory_01', position: { x: 4, y: 0, z: 0 } });
+  const view = open(objective.id);
+  expect(view.queryByRole('button', { name: 'Open build menu' })).toBeNull();
+  expect(view.queryByRole('region', { name: 'Blueprint resource requirements' })).toBeNull();
+  expect(view.queryByTestId('quest-ingredient')).toBeNull();
+  await fireEvent.click(view.getByRole('button', { name: 'Open factory Connections' }));
+  expect(mocks.quests.openTarget).toHaveBeenCalledWith(expect.objectContaining({ inspectId: 'factory', section: 'automation-ports' }));
 });

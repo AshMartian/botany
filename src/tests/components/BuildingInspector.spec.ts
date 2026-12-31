@@ -179,26 +179,33 @@ it('opens a replacement quarry from both the on-foot host and the shared 3D insp
   const machines = useMachineStore();
   machines.openMachine(original.id, original.blueprintId);
   const onFoot = render(MachineMenu);
+  await fireEvent.click(onFoot.getByRole('tab', { name: 'Manage' }));
   await fireEvent.click(onFoot.getByTestId('quarry-next'));
   await nextTick();
   expect(machines.activeBuildingId).toBe(replacement.id);
   expect(machines.activeBlueprintId).toBe(replacement.blueprintId);
+  await fireEvent.click(onFoot.getByRole('tab', { name: 'Manage' }));
   expect(onFoot.getByTestId('quarry-panel')).toBeVisible();
   onFoot.unmount();
 
   const world = render(BuildingInspector, { props: { site: original, spatial: true } });
+  await fireEvent.click(world.getByRole('tab', { name: 'Manage' }));
   await fireEvent.click(world.getByTestId('quarry-next'));
   expect(world.emitted('console')).toEqual([[replacement.id]]);
 });
 
-it('places a quarry proposal before drive and arm controls in the excavator inspector', () => {
+it('keeps one Drive entry and pinned status above the scrolling quarry proposal', async () => {
   const original = { ...site, id: 'priority-old', blueprintId: 'excavator_01' };
   const replacement = { ...original, id: 'priority-new', replacesQuarryId: original.id };
   useBuildingStore().placedBuildings = [original, replacement];
   const view = render(BuildingInspector, { props: { site: original } });
+  expect(view.getByTestId('quarry-panel')).not.toBeVisible();
+  await fireEvent.click(view.getByRole('tab', { name: 'Manage' }));
   const quarry = view.getByTestId('quarry-panel');
-  const drive = view.getByTestId('excavator-drive');
-  expect(quarry.compareDocumentPosition(drive) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  const drive = view.getByTestId('drive-terr-c');
+  expect(drive.compareDocumentPosition(quarry) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(view.queryByTestId('arm-enter')).toBeNull();
+  expect(view.getByTestId('terr-c-status').closest('.inspector-content')).toBeNull();
   expect(view.getByTestId('quarry-next')).toBeVisible();
 });
 

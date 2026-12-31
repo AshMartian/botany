@@ -15,7 +15,9 @@
         <div v-if="!isMobile && !isLoading && !worldBuilding && !boring" class="drag-hint">
           Drag any mouse button to look · Left click to use the crosshair
         </div>
-        <BorerCab v-if="boring" />
+        <BorerCab v-if="boring && !terrCDriving" />
+        <TerrCControl v-if="terrCDriving" />
+        <TerrCOreOverlay v-if="terrCDriving && !isLoading" />
         <QuarryEditor v-if="quarryEditing && !isLoading" />
         <WorldBuild v-else-if="worldBuilding && !isLoading" />
         <TopBar v-show="!inspecting && !journalOpen" />
@@ -24,7 +26,7 @@
         <FieldSurvey v-if="!isLoading && !worldBuilding && !boring" />
         <WaterSurveyOverlay v-if="!isLoading && !boring" />
         <QuestJournal />
-        <GameNotifications v-if="!isLoading" :defer="boring || placing" />
+        <GameNotifications v-if="!isLoading" :defer="boring || placing || terrCDriving" />
         <MenuLevel />
         <PerformancePanel />
         <OrbitalMap v-if="mapOpen && !selectingLanding && !piloting" />
@@ -165,6 +167,9 @@ import GameNotifications from '@/views/gui/GameNotifications.vue';
 import QuestJournal from '@/views/gui/QuestJournal.vue';
 import { useGuidanceStore } from '@/stores/guidanceStore';
 import BorerCab from '@/views/gui/BorerCab.vue';
+import TerrCControl from '@/views/gui/TerrCControl.vue';
+import TerrCOreOverlay from '@/views/gui/TerrCOreOverlay.vue';
+import { useTerrCControlStore } from '@/stores/terrCControlStore';
 import { useBorerStore } from '@/stores/borerStore';
 import WorldBuild from '@/views/gui/WorldBuild.vue';
 import QuarryEditor from '@/views/gui/QuarryEditor.vue';
@@ -258,6 +263,7 @@ export default defineComponent({
     placementActive() {
       return useBuildingStore().isPlacing;
     },
+    terrCDriving() { return !!useTerrCControlStore().activeId; },
     boring() {
       return !!useBorerStore().activeId;
     },
@@ -289,6 +295,8 @@ export default defineComponent({
     ArrivalOverlay,
     ReleaseNotice,
     BorerCab,
+    TerrCControl,
+    TerrCOreOverlay,
     WorldBuild,
     QuarryEditor,
     MobileJoystick,

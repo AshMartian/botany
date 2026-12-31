@@ -1,3 +1,4 @@
+import { sceneGroundNavigation } from './RoverService';
 import { useBorerStore } from '@/stores/borerStore';
 import { postRenderTask } from './PostRenderTask';
 import { sharedSimulationOwner, withSharedMutation } from './shared/SharedClient';
@@ -68,6 +69,7 @@ export function startIrrigation(scene: Scene) {
         bore: (id, ledger, rig, power) => useBorerStore().tick(excavation, id, ledger, rig, power),
         excavate: (site, ledger) => excavation.automateWork(site, ledger, true),
         mobileDrill: true,
+        localRigGround: (height) => sceneGroundNavigation(scene, true, () => height).ground,
         mineOre: (site, ledger) => excavation.mineOre(site, ledger, true),
       }),
       routes
