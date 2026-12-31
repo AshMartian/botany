@@ -15,12 +15,29 @@ after(async () => {
   await browser?.close();
 });
 
-async function fixture(options) {
+async function fixture(options, withShip = false) {
   const page = await browser.newPage();
+  await page.route('http://telemetry.test/**', (route) => {
+    const path = new URL(route.request().url()).pathname;
+    if (path === '/src/services/PersonalStarship.ts')
+      return route.fulfill({
+        contentType: 'application/javascript',
+        body: 'export function getPersonalStarship() { return window.personalShip; }',
+      });
+    if (path === '/src/models/terrain/WorldManager.ts')
+      return route.fulfill({
+        contentType: 'application/javascript',
+        body: 'export default { toGlobal(point) { return { ...point }; } };',
+      });
+    if (path === '/src/stores/playerStore.ts')
+      return route.fulfill({ contentType: 'application/javascript', body: 'export function usePlayerStore() { return { selfPlayerId: "test" }; }' });
+    return route.fulfill({ contentType: 'text/html', body: '<!doctype html>' });
+  });
+  await page.goto('http://telemetry.test/');
   await page.setContent(
     '<div class="orbital-map"><button class="transfer-action"><span>Transfer</span></button></div><button id="other">Other</button>'
   );
-  await page.evaluate(() => {
+  await page.evaluate((withShip) => {
     window.calls = [];
     window.caught = [];
     window.mode = 'normal';
@@ -34,6 +51,7 @@ async function fixture(options) {
     window.scene = {
       activeCamera: { position: { constructor: Object } },
       transformNodes: [],
+      getMeshByName: (name) => name === 'playerFoot_test' ? { position: { x: 1, y: 2, z: 3 } } : null,
       getEngine: () => engine,
       onAfterRenderObservable: { add() {} },
       onDisposeObservable: { addOnce() {} },
@@ -57,13 +75,39 @@ async function fixture(options) {
         window.caught.push(error.message);
       }
     };
+    if (withShip)
+      window.personalShip = {
+        async travel(point) {
+          await new Promise((resolve) => setTimeout(resolve, 20));
+          const destination =
+            window.flightMode === 'wrong'
+              ? { x: 99, y: 0, z: 88 }
+              : { x: point.x, y: 0, z: point.z };
+          await window.game.teleportToVirtualPosition(destination);
+          if (window.flightMode === 'return')
+            await window.game.teleportToVirtualPosition({ x: 1, y: 2, z: 3 });
+          if (window.flightMode === 'double')
+            await window.game.teleportToVirtualPosition(destination);
+          return true;
+        },
+      };
     document.querySelector('.transfer-action').addEventListener('click', () => {
       if (window.mode === 'none') return;
+      if (window.mode === 'flight') {
+        try {
+          window.personalShip
+            .travel({ x: 12, z: 34 })
+            .catch((error) => window.caught.push(error.message));
+        } catch (error) {
+          window.caught.push(error.message);
+        }
+        return;
+      }
       window.invoke();
       if (window.mode === 'double') window.invoke();
     });
     document.querySelector('#other').addEventListener('click', () => window.invoke());
-  });
+  }, withShip);
   await installTelemetry(page, options);
   return page;
 }
@@ -212,6 +256,94 @@ test('even a trusted Atlas click cannot produce a receipt for a non-finite desti
     assert.equal((await page.evaluate(() => window.calls)).length, 0);
     assert.deepEqual(data.forbiddenCalls, ['teleport']);
     assert.deepEqual(data.trustedAtlasTransfers, []);
+  } finally {
+    await page.close();
+  }
+});
+
+test('a trusted shuttle command leases only its exact asynchronous destination', async () => {
+  const page = await fixture({ allowAtlasTravel: true }, true);
+  try {
+    await page.evaluate(() => {
+      window.mode = 'flight';
+    });
+    await page.locator('.transfer-action').click();
+    await page.waitForFunction(() => window.calls.length === 1);
+    const data = await readTelemetry(page);
+    assert.deepEqual(data.forbiddenCalls, []);
+    assert.equal(data.trustedAtlasTransfers.length, 1);
+    assert.equal(data.trustedAtlasTransfers[0].flightLeg, 'outbound');
+    assert.equal(data.trustedAtlasTransfers[0].outcome, 'succeeded');
+    await page.evaluate(() => window.invoke());
+    assert.deepEqual((await readTelemetry(page)).forbiddenCalls, ['teleport']);
+  } finally {
+    await page.close();
+  }
+});
+
+test('direct and synthetic shuttle commands never acquire an asynchronous lease', async () => {
+  const page = await fixture({ allowAtlasTravel: true }, true);
+  try {
+    await page.evaluate(() => {
+      window.mode = 'flight';
+      try {
+        window.personalShip.travel({ x: 12, z: 34 });
+      } catch (error) {
+        window.caught.push(error.message);
+      }
+      document.querySelector('.transfer-action').click();
+    });
+    assert.equal((await page.evaluate(() => window.calls)).length, 0);
+    assert.deepEqual((await readTelemetry(page)).forbiddenCalls, [
+      'starship.travel',
+      'starship.travel',
+    ]);
+  } finally {
+    await page.close();
+  }
+});
+
+test('a shuttle lease rejects mismatched coordinates and duplicate outbound calls', async () => {
+  for (const mode of ['wrong', 'double']) {
+    const page = await fixture({ allowAtlasTravel: true }, true);
+    try {
+      await page.evaluate((mode) => {
+        window.mode = 'flight';
+        window.flightMode = mode;
+      }, mode);
+      await page.locator('.transfer-action').click();
+      await page.waitForFunction(() => window.caught.length === 1);
+      const data = await readTelemetry(page);
+      assert.deepEqual(data.forbiddenCalls, ['teleport']);
+      assert.equal((await page.evaluate(() => window.calls)).length, mode === 'wrong' ? 0 : 1);
+      assert.equal(data.trustedAtlasTransfers.length, mode === 'wrong' ? 0 : 1);
+    } finally {
+      await page.close();
+    }
+  }
+});
+
+test('a shuttle may recover once to the captured original pose after outbound completion', async () => {
+  const page = await fixture({ allowAtlasTravel: true }, true);
+  try {
+    await page.evaluate(() => {
+      window.mode = 'flight';
+      window.flightMode = 'return';
+    });
+    await page.locator('.transfer-action').click();
+    await page.waitForFunction(() => window.calls.length === 2);
+    const data = await readTelemetry(page);
+    assert.deepEqual(data.forbiddenCalls, []);
+    assert.deepEqual(
+      data.trustedAtlasTransfers.map((r) => r.flightLeg),
+      ['outbound', 'return']
+    );
+    assert.deepEqual(data.trustedAtlasTransfers[1].destination, { x: 1, y: 2, z: 3 });
+    await page.evaluate(() => {
+      window.destination = { x: 1, y: 2, z: 3 };
+      window.invoke();
+    });
+    assert.deepEqual((await readTelemetry(page)).forbiddenCalls, ['teleport']);
   } finally {
     await page.close();
   }

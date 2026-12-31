@@ -28,7 +28,21 @@ try {
   if (!(await page.evaluate(() => !!navigator.serviceWorker.controller))) await page.reload();
   await page.waitForFunction(() => !!navigator.serviceWorker.controller, null, { timeout: 10000 });
   await play.tap();
-  await page.getByTestId('field-survey').waitFor({ timeout: 60000 });
+  // A new mission opens with the skippable Pioneer launch. Exercise its touch escape
+  // before checking the ordinary HUD; older builds can enter the HUD directly.
+  const skip = page.getByRole('button', { name: /Choose landing site|Skip to landing/i });
+  const hud = page.getByTestId('field-survey');
+  await Promise.race([skip.waitFor({ timeout: 60000 }), hud.waitFor({ timeout: 60000 })]);
+  if (await skip.isVisible()) await skip.tap();
+  const landing = page.locator('.orbital-map[data-arrival="true"]');
+  await Promise.race([landing.waitFor({ timeout: 60000 }), hud.waitFor({ timeout: 60000 })]);
+  if (await landing.isVisible()) {
+    const land = landing.getByRole('button', { name: 'Land here', exact: true });
+    const risk = landing.locator('.atlas-sidebar section').first().getByRole('checkbox');
+    if (await risk.isVisible()) await risk.check();
+    await land.tap();
+  }
+  await hud.waitFor({ timeout: 60000 });
   const navigation = page.getByRole('button', { name: 'Open navigation', exact: true });
   if (await navigation.isVisible()) await navigation.tap();
   await page.getByRole('button', { name: 'Open performance panel' }).tap();

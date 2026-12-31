@@ -89,7 +89,24 @@ for (const screen of [
       });
     const completionBefore = await seedBurst();
     const notices = page.getByTestId('notifications');
+    const noticeQueue = () =>
+      page.evaluate(async () => {
+        const url = '/src/stores/notificationStore.ts';
+        return (await import(/* @vite-ignore */ url)).useNotificationStore().queue;
+      });
+    const queuedWhileManaging = await noticeQueue();
+    expect(queuedWhileManaging).toHaveLength(3);
+    await expect(notices.locator('article')).toHaveCount(0);
+    expect(await noticeQueue()).toEqual(queuedWhileManaging);
+    await captureUi(page, info, '01-overview-notices-deferred.png');
+    const exitManage = await countUiClicks(page);
+    await world.getByRole('button', { name: 'Done', exact: true }).tap();
+    await expect(world).toBeHidden();
+    const manageExitTaps = await exitManage.count();
+    expect(manageExitTaps).toBe(1);
+    await exitManage.stop();
     await expect(notices.locator('article')).toHaveCount(1);
+    expect(await noticeQueue()).toEqual(queuedWhileManaging);
     await expect(notices.getByText('3 objectives complete')).toBeVisible();
     await expect(notices.getByRole('button', { name: 'Show queued notices' })).toHaveCount(0);
     await captureUi(page, info, '01-overview-and-one-notice.png');
@@ -128,6 +145,19 @@ for (const screen of [
       await notices.getByRole('button', { name: 'Dismiss Delivery', exact: true }).tap();
       await expect(notices.locator('article')).toHaveCount(0);
     }
+    const returnManage = await countUiClicks(page);
+    await page.getByRole('button', { name: 'Open navigation', exact: true }).tap();
+    await page.getByRole('button', { name: 'Open construction', exact: true }).tap();
+    await world.getByRole('button', { name: 'Manage', exact: true }).tap();
+    const manageReturnTaps = await returnManage.count();
+    expect(manageReturnTaps).toBe(3);
+    await returnManage.stop();
+    expect(
+      await page.evaluate(async () => {
+        const url = '/src/stores/questStore.ts';
+        return (await import(/* @vite-ignore */ url)).useQuestStore().completed;
+      })
+    ).toEqual(completionBefore);
     await expect(world.getByTestId('building-inspector')).toHaveCount(0);
     const tools = world.getByRole('button', { name: /^Site tools/ });
     await tools.tap();
@@ -254,6 +284,9 @@ for (const screen of [
           screen,
           toolbar,
           entryTaps: 3,
+          manageExitTaps,
+          manageReturnTaps,
+          deferredNoticesPreserved: true,
           taskSelectionTaps: 2,
           noticeOpenAndCloseTaps: 2,
           noticeDismissTaps: 1,

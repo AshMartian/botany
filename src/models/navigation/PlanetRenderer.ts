@@ -1,3 +1,5 @@
+import { liveMapSurfacePalette } from './LiveMapRaster';
+import { globeReliefPositions } from './GlobeRelief';
 import { QUALITY_PRESETS } from '@/models/performance/QualityProfiles';
 import { atlasWidth, atlasHeight, forestAtlas } from './ForestAtlas';
 import type { Biosphere } from '../biology/Biosphere';
@@ -21,6 +23,7 @@ import {
   HemisphericLight,
   DirectionalLight,
   VertexData,
+  VertexBuffer,
   PointerEventTypes,
   DynamicTexture,
   type AbstractEngine,
@@ -318,6 +321,12 @@ export default class PlanetRenderer {
   private paintVisible = true;
   private planningWater = false;
   private planningLevel = 256;
+  private relief = false;
+  private reliefSource: { width: number; height: number; heights: Float32Array } | null = null;
+  private reliefBase: Float32Array | null = null;
+  private reliefRequest: AbortController | null = null;
+  private orbitLine: Mesh | null = null;
+  private orbitShip: Mesh | null = null;
   private disposed = false;
   private refinementStage: MapRefinementStage = 'coarse';
   private refinementPixels: 64 | 128 | 256 = 64;
@@ -426,7 +435,11 @@ export default class PlanetRenderer {
     sun.intensity = 1.3;
     sun.diffuse = Color3.FromHexString('#ffe4d0');
     this.globe = this.startup.measure('globe-mesh', () =>
-      MeshBuilder.CreateSphere('atlasMars', { diameter: 5, segments: 96 }, this.scene)
+      MeshBuilder.CreateSphere(
+        'atlasMars',
+        { diameter: 5, segments: 96, updatable: true },
+        this.scene
+      )
     );
     this.terrainTexture = this.startup.measure(
       'overview-texture',
@@ -498,6 +511,93 @@ export default class PlanetRenderer {
     if (this.visible) this.engine.runRenderLoop(this.render);
   }
 
+  /** Exaggerated surface height for site planning; detail tiles retain their exact sphere. */
+  async setRelief(enabled: boolean): Promise<void> {
+    this.relief = enabled;
+    if (!this.globe || this.disposed) return;
+    if (!this.reliefBase)
+      this.reliefBase = Float32Array.from(
+        this.globe.getVerticesData(VertexBuffer.PositionKind) ?? []
+      );
+    if (enabled && !this.reliefSource) {
+      this.reliefRequest?.abort();
+      const request = (this.reliefRequest = new AbortController());
+      try {
+        const tile = await this.tileAdapter.overview(
+          { width: 288, height: 144, paint: false },
+          request.signal
+        );
+        if (this.disposed || request.signal.aborted) return;
+        this.reliefSource = {
+          width: tile.width,
+          height: tile.height,
+          heights: tile.heights.slice(),
+        };
+      } catch {
+        return;
+      }
+    }
+    if (this.disposed || !this.reliefBase) return;
+    const grid = this.reliefSource;
+    const positions =
+      this.relief && grid
+        ? globeReliefPositions(this.reliefBase, grid.heights, grid.width, grid.height, GLOBE_RADIUS)
+        : this.reliefBase;
+    this.globe.updateVerticesData(VertexBuffer.PositionKind, positions, true);
+    const normals: number[] = [];
+    VertexData.ComputeNormals(positions, this.globe.getIndices() ?? [], normals);
+    this.globe.updateVerticesData(VertexBuffer.NormalKind, normals);
+    this.camera.lowerRadiusLimit = GLOBE_RADIUS + (this.relief ? 0.18 : 0.00001);
+    const material = this.globe.material as StandardMaterial;
+    material.disableLighting = !this.relief;
+    material.diffuseColor = this.relief ? Color3.White() : Color3.Black();
+    material.emissiveColor = this.relief ? new Color3(0.3, 0.3, 0.3) : Color3.White();
+    this.globe.metadata = {
+      ...this.globe.metadata,
+      relief: this.relief,
+      reliefSource: 'live-elevation',
+      reliefExaggerated: this.relief,
+    };
+    for (const entry of this.terrainTiles.values())
+      entry.mesh.setEnabled(!this.relief && entry.ready);
+    this.terrainDirty = true;
+    this.paintOverview();
+  }
+  setLandingOrbit(enabled: boolean): void {
+    this.orbitLine?.dispose();
+    this.orbitLine = null;
+    this.orbitShip?.dispose();
+    this.orbitShip = null;
+    if (!enabled || !this.scene || this.disposed) return;
+    const points = Array.from({ length: 129 }, (_, i) => {
+      const t = (i / 128) * Math.PI * 2;
+      return new Vector3(3.05 * Math.cos(t), 1.15 * Math.sin(t), 2.82 * Math.sin(t));
+    });
+    const orbit = (this.orbitLine = MeshBuilder.CreateLines(
+      'pioneer-arrival-orbit',
+      { points },
+      this.scene
+    ));
+    orbit.color = Color3.FromHexString('#93e9ea');
+    orbit.isPickable = false;
+    const dot = (this.orbitShip = MeshBuilder.CreateSphere(
+      'pioneer-in-orbit',
+      { diameter: 0.08, segments: 8 },
+      this.scene
+    ));
+    const m = new StandardMaterial('pioneer-orbit-marker', this.scene);
+    m.emissiveColor = Color3.FromHexString('#f4cf8e');
+    m.disableLighting = true;
+    dot.material = m;
+    dot.isPickable = false;
+    const observer = this.scene.onBeforeRenderObservable.add(() => {
+      const t = performance.now() / 9000;
+      if (this.orbitShip === dot)
+        dot.position.set(3.05 * Math.cos(t), 1.15 * Math.sin(t), 2.82 * Math.sin(t));
+      else this.scene.onBeforeRenderObservable.remove(observer);
+    });
+  }
+
   private refreshOverview(): void {
     if (this.disposed || !this.overview || !this.terrainTexture || this.overviewFrame) return;
     this.overviewFrame = requestAnimationFrame(() => {
@@ -505,11 +605,50 @@ export default class PlanetRenderer {
       if (!this.disposed) this.startup.measure('overview-upload', () => this.paintOverview());
     });
   }
+  private paintReliefSnapshot(context: CanvasRenderingContext2D): void {
+    const grid = this.reliefSource;
+    if (!this.relief || !grid) return;
+    const canvas = document.createElement('canvas');
+    canvas.width = grid.width;
+    canvas.height = grid.height;
+    const c = canvas.getContext('2d');
+    if (!c) return;
+    const pixels = c.createImageData(grid.width, grid.height);
+    for (let z = 0; z < grid.height; z++)
+      for (let x = 0; x < grid.width; x++) {
+        const i = z * grid.width + x,
+          h = grid.heights[i];
+        if (!Number.isFinite(h)) {
+          pixels.data.set([28, 36, 44, 255], i * 4);
+          continue;
+        }
+        const point = {
+          x: ((x + 0.5) / grid.width) * WorldManager.WORLD_WIDTH,
+          z: ((z + 0.5) / grid.height) * WorldManager.WORLD_HEIGHT,
+        };
+        const color = liveMapSurfacePalette(
+          h,
+          0,
+          point,
+          0,
+          0,
+          {},
+          WorldManager.WORLD_WIDTH / grid.width
+        );
+        const flood = this.planningWater && h <= this.planningLevel;
+        for (let k = 0; k < 3; k++)
+          pixels.data[i * 4 + k] = flood ? color[k] * 0.35 + [35, 148, 207][k] * 0.65 : color[k];
+        pixels.data[i * 4 + 3] = 255;
+      }
+    c.putImageData(pixels, 0, 0);
+    context.drawImage(canvas, 0, 0, 1152, 576);
+  }
   private paintOverview(): void {
     const context = this.terrainTexture.getContext() as CanvasRenderingContext2D;
     // Neutral loading color; overview readiness remains explicit in metadata.
     context.fillStyle = '#5b392b';
     context.fillRect(0, 0, 1152, 576);
+    this.paintReliefSnapshot(context);
     this.overview.draw(context, {
       center: { x: WorldManager.WORLD_WIDTH / 2, z: WorldManager.WORLD_HEIGHT / 2 },
       span: WorldManager.WORLD_WIDTH,
@@ -759,6 +898,7 @@ export default class PlanetRenderer {
       });
   }
   private streamTerrain(): void {
+    if (this.relief) return;
     if (this.disposed || !this.visible) return;
     const now = performance.now();
     for (const entry of this.terrainTiles.values())
@@ -962,7 +1102,7 @@ export default class PlanetRenderer {
         .map((site) => {
           const polygon = site.footprint ?? [];
           return [...polygon, polygon[0]].map((point) => {
-            const p = toGlobe(point, ATLAS_MARKER_RADIUS);
+            const p = toGlobe(point, this.relief ? GLOBE_RADIUS + 0.15 : ATLAS_MARKER_RADIUS);
             return new Vector3(p.x, p.y, p.z);
           });
         });
@@ -988,7 +1128,9 @@ export default class PlanetRenderer {
     ] as const) {
       if (!point) continue;
       const mesh = this.marker(name, size, color);
-      mesh.position.copyFromFloats(...this.xyz(toGlobe(point, ATLAS_MARKER_RADIUS)));
+      mesh.position.copyFromFloats(
+        ...this.xyz(toGlobe(point, this.relief ? GLOBE_RADIUS + 0.15 : ATLAS_MARKER_RADIUS))
+      );
       mesh.isPickable = false;
       mesh.metadata = {
         navigationMarker: name === 'atlasPlayer' ? 'player' : 'waypoint',
@@ -1013,7 +1155,9 @@ export default class PlanetRenderer {
     if (!this.destination || this.disposed) return;
     this.destination.setEnabled(true);
     this.destination.isPickable = false;
-    this.destination.position.copyFromFloats(...this.xyz(toGlobe(point, ATLAS_MARKER_RADIUS)));
+    this.destination.position.copyFromFloats(
+      ...this.xyz(toGlobe(point, this.relief ? GLOBE_RADIUS + 0.15 : ATLAS_MARKER_RADIUS))
+    );
   }
   setForest(bio?: Biosphere) {
     if (this.initializing || this.disposed) return;
@@ -1059,6 +1203,7 @@ export default class PlanetRenderer {
     if (this.planningLevel === level && this.planningWater === visible) return;
     this.planningLevel = level;
     this.planningWater = visible;
+    if (this.relief && this.reliefSource) this.paintOverview();
     this.invalidateTerrain();
     this.refreshOverview();
   }
@@ -1230,6 +1375,9 @@ export default class PlanetRenderer {
     };
   }
   dispose(): void {
+    this.reliefRequest?.abort();
+    this.reliefSource = null;
+    this.reliefBase = null;
     if (this.disposed) return;
     this.paintYield?.cancel();
     this.refinement.cancel();
