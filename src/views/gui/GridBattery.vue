@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
+import { POWERPACK, powerpackModules } from '@/models/machines/Powerpack';
 import { GRID_BATTERY as bank } from '@/models/machines/FactoryEnergy';
 import { useProductionStore } from '@/stores/productionStore';
 import { useMachineStore } from '@/stores/machineStore';
@@ -7,11 +8,21 @@ import { useMaterialQuote } from './useMaterialQuote';
 import ResidentFabCost from './ResidentFabCost.vue';
 import WorldBuildIcon from './WorldBuildIcon.vue';
 
-const props = defineProps<{ id: string }>();
+const props = defineProps<{ id: string; stack?: boolean }>();
 const production = useProductionStore();
 const machines = useMachineStore();
-const { rows } = useMaterialQuote(() => bank.cost);
-const charge = computed(() => production.data.units[props.id]?.reserveKwh);
+const cost = computed(() => (props.stack ? POWERPACK.cost : bank.cost));
+const { rows } = useMaterialQuote(() => cost.value);
+const unit = computed(() => production.data.units[props.id]);
+const count = computed(() => powerpackModules(unit.value));
+const capacity = computed(() =>
+  props.stack ? count.value * POWERPACK.capacityKwh : bank.capacityKwh
+);
+const rate = computed(() => (props.stack ? count.value * POWERPACK.rateKw : bank.rateKw));
+const charge = computed(() =>
+  props.stack ? (unit.value?.reserveKwh ?? 0) : unit.value?.reserveKwh
+);
+const full = computed(() => props.stack && count.value >= POWERPACK.maxModules);
 const pending = ref(false);
 const error = ref('');
 async function install() {
@@ -19,7 +30,10 @@ async function install() {
   pending.value = true;
   error.value = '';
   try {
-    if (!(await production.installBattery(props.id))) error.value = production.message;
+    const ok = props.stack
+      ? await production.addPowerpackModule(props.id)
+      : await production.installBattery(props.id);
+    if (!ok) error.value = production.message;
   } finally {
     pending.value = false;
   }
@@ -30,37 +44,48 @@ const flow = computed(() => {
   if (Math.abs(kw) > 0.0001)
     return (kw > 0 ? 'Supplying ' : 'Charging · ') + +Math.abs(kw).toFixed(2) + ' kW';
   if (!charge.value) return 'Waiting for spare power';
-  return charge.value >= bank.capacityKwh - 1e-8 ? 'Full' : 'Ready';
+  return charge.value >= capacity.value - 1e-8 ? 'Full' : 'Ready';
 });
 </script>
 <template>
   <section class="bank" aria-label="Grid battery" data-testid="grid-battery">
     <header>
-      <strong><WorldBuildIcon name="battery" /> Grid battery</strong>
+      <strong
+        ><WorldBuildIcon name="battery" />
+        {{ stack ? count + ' / ' + POWERPACK.maxModules + ' modules' : 'Grid battery' }}</strong
+      >
       <span v-if="charge === undefined">{{ bank.capacityKwh }} kWh · {{ bank.rateKw }} kW</span>
       <span v-else>{{ flow }}</span>
     </header>
-    <template v-if="charge === undefined">
-      <span>Store spare power to cover grid shortages.</span>
-      <ResidentFabCost named :cost="bank.cost" />
+    <template v-if="charge !== undefined">
+      <progress aria-label="Stored energy" :max="capacity" :value="charge" />
+      <header>
+        <span v-if="stack">{{ charge.toFixed(3) }} / {{ capacity }} kWh</span>
+        <span v-else>{{ Math.round(charge * 1000) }} / {{ capacity * 1000 }} Wh</span>
+        <span>{{ rate }} kW max</span>
+      </header>
+    </template>
+    <template v-if="!full && (stack || charge === undefined)">
+      <span v-if="!stack">Store spare power to cover grid shortages.</span>
+      <ResidentFabCost named :cost="cost" />
       <small v-if="rows.some((r) => r.id === 'lithium' && r.missing)"
         >Refinery → Lithium · collect into your pack or Storage.</small
       >
       <button
         type="button"
+        :data-testid="stack ? 'stack-module' : undefined"
         :disabled="!production.ready || pending || rows.some((r) => r.missing)"
         @click="install"
       >
-        <WorldBuildIcon name="build" />{{ pending ? 'Installing…' : 'Install battery' }}
+        <WorldBuildIcon name="build" />{{
+          pending
+            ? 'Installing…'
+            : stack
+              ? 'Stack module · +' + POWERPACK.capacityKwh + ' kWh'
+              : 'Install battery'
+        }}
       </button>
       <span v-if="error" role="alert">{{ error }}</span>
-    </template>
-    <template v-else>
-      <progress aria-label="Stored energy" :max="bank.capacityKwh" :value="charge" />
-      <header>
-        <span>{{ Math.round(charge * 1000) }} / {{ bank.capacityKwh * 1000 }} Wh</span>
-        <span>{{ bank.rateKw }} kW max</span>
-      </header>
     </template>
   </section>
 </template>

@@ -3,6 +3,7 @@ import buildings from './playwright.buildings.config';
 
 const placement = [
   'drone-overview.spec.ts',
+  'menu-orbit.spec.ts',
   'placement-recovery.spec.ts',
   'placement-rotation.spec.ts',
 ];
@@ -41,6 +42,7 @@ export default defineConfig({
       testMatch: 'terr-c-groups.spec.ts',
       use: { isMobile: true, hasTouch: true, viewport: { width: 390, height: 844 } },
     },
+    { name: 'powerpack', testMatch: 'powerpack.spec.ts' },
     { name: 'catalog', testMatch: 'building-journey.spec.ts' },
     { name: 'placement', testMatch: placement },
     {

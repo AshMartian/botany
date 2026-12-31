@@ -142,6 +142,7 @@ function illuminated(scene: Scene, name: string, color: string, texture?: Dynami
 }
 
 interface Lamp {
+  powerpackModules?: number;
   root: TransformNode;
   state: Signal;
   base: InstancedMesh;
@@ -318,7 +319,8 @@ export function machineSignals(scene: Scene) {
         state = network.machines.get(id)?.state;
       if (!state) continue;
       let lamp = lamps.get(id);
-      if (lamp && lamp.root.isDisposed()) {
+      // A newly stacked module replaces the roof supporting this lamp.
+      if (lamp && (lamp.root.isDisposed() || lamp.powerpackModules !== lamp.root.metadata?.powerpackModules)) {
         remove(lamp);
         lamps.delete(id);
         lamp = undefined;
@@ -353,7 +355,7 @@ export function machineSignals(scene: Scene) {
         const mounting = [base, pole, cap, lens];
         for (const part of mounting) part.computeWorldMatrix(true);
         registerBuildingBounds(root, mounting, 'status_mount');
-        lamp = { root, state, base, pole, cap, lens, glow };
+        lamp = { root, state, base, pole, cap, lens, glow, powerpackModules: root.metadata?.powerpackModules };
         lamps.set(id, lamp);
       }
       if (lamp.state !== state) {

@@ -70,7 +70,10 @@ async function confirm() {
     <p v-if="choice && production.data.units[buildingId]?.residue" class="issue">
       {{ choice === 'pack' ? 'Kit keeps partial metals.' : 'Dismantling loses partial metals.' }}
     </p>
-    <p v-if="choice && production.data.units[buildingId]?.reserveKwh !== undefined" class="issue">
+    <p v-if="choice && production.data.units[buildingId]?.powerpackModules" class="issue">
+      {{ choice === 'pack' ? 'Kit keeps all modules and charge.' : 'Dismantling removes all modules and stored charge.' }}
+    </p>
+    <p v-else-if="choice && production.data.units[buildingId]?.reserveKwh !== undefined" class="issue">
       {{ choice === 'pack' ? 'Kit keeps the battery and its charge.' : 'Dismantling destroys the battery and its charge.' }}
     </p>
     <p v-if="choice && water > 0 && water < 1" class="issue">

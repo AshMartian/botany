@@ -18,6 +18,7 @@ import { materialId } from '@/models/machines/MaterialAccess';
 import { onFreightRoad, stopInUse } from '@/models/machines/FreightOrders';
 import { pilotedExcavator } from '@/models/machines/ExcavatorDrive';
 import { salvageQuote, type RecoveryMode } from '@/models/machines/Recovery';
+import { POWERPACK, powerpackModules } from '@/models/machines/Powerpack';
 import { GRID_BATTERY } from '@/models/machines/FactoryEnergy';
 import { EXPANSION_COST } from '@/models/machines/FactoryBays';
 import { productionItem, usedCapacity, type ProductionState } from '@/models/machines/Production';
@@ -47,6 +48,12 @@ export function recoveryPaidMaterials(site: PlacedBuildingData, production: Prod
       const name = productionItem(id).name;
       paid[name] = (paid[name] ?? 0) + count;
     }
+  }
+  if (site.blueprintId === POWERPACK.host) {
+    // The original bill covers the base. Add only modules paid for after placement.
+    const added = powerpackModules(production.units[site.id]) - 1;
+    for (const [name, q] of Object.entries(POWERPACK.cost))
+      if (added) paid[name] = (paid[name] ?? 0) + added * q;
   }
   return paid;
 }
@@ -290,6 +297,7 @@ export const useRecoveryStore = defineStore('recovery', {
                         energyWh: unit?.energyWh,
                         chargeKwh: unit?.meter?.chargeKwh,
                         reserveKwh: unit?.reserveKwh,
+                        powerpackModules: unit?.powerpackModules,
                         residue: unit?.residue && { ...unit.residue },
                         ...(unit?.expanded ? { expanded: true as const } : {}),
                       }

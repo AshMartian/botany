@@ -1,5 +1,6 @@
 import { expect, it } from 'vitest';
 import { NullEngine, Scene, FreeCamera, Vector3, type Ray } from '@babylonjs/core';
+import { frameMenuCamera } from '@/services/MenuCamera';
 import { ConstructionView } from '@/services/ConstructionView';
 
 it('projects and picks the same world point inside the reserved inspector viewport, restoring the original camera', () => {
@@ -34,6 +35,18 @@ it('projects and picks the same world point inside the reserved inspector viewpo
     const picked = view.surface(parseFloat(ground.left!), parseFloat(ground.top!))!;
     expect(picked.x).toBeCloseTo(2, 3);
     expect(picked.z).toBeCloseTo(1, 3);
+    const restore = frameMenuCamera(scene.activeCamera, 64, 208);
+    scene.activeCamera.getProjectionMatrix(true);
+    const raised = view.screenPoint({ x: 0, z: 0 }, 1, 0);
+    expect(raised?.y).toBeCloseTo(136, 3);
+    expect(raised?.x).toBeCloseTo((innerWidth * 0.65) / 2, 3);
+    const visible = view.screenPoint({ x: 2, z: 1 }, 0, 0);
+    if (!visible) throw Error('Missing projected terrain after opening the drawer.');
+    const pickedVisible = view.surface(visible.x, visible.y);
+    expect(pickedVisible?.x).toBeCloseTo(2, 3);
+    expect(pickedVisible?.z).toBeCloseTo(1, 3);
+    restore();
+    expect(view.screenPoint({ x: 0, z: 0 }, 1, 0)?.y).toBeCloseTo(innerHeight / 2, 3);
     view.setViewport(1);
     expect(parseFloat(view.project({ x: 0, z: 0 }, 1, 0)!.left!)).toBeCloseTo(innerWidth / 2, 3);
     view.dispose();

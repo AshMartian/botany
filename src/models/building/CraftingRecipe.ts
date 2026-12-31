@@ -12,6 +12,7 @@ import {
   Iron,
   Aluminium,
   Lithium,
+  Battery,
   Alternator,
   IronOre,
   SilicaOre,
@@ -47,6 +48,7 @@ export type CraftableItemId =
   | 'iron'
   | 'aluminium'
   | 'lithium'
+  | 'battery'
   | 'alternator'
   | 'iron_ore'
   | 'silica_ore'
@@ -168,6 +170,8 @@ export function createCraftedItem(outputItemId: CraftableItemId, quantity = 1): 
       return new Lithium(safeQuantity).serialize();
     case 'aluminium':
       return new Aluminium(safeQuantity).serialize();
+    case 'battery':
+      return new Battery(safeQuantity).serialize();
     case 'alternator':
       return new Alternator(safeQuantity).serialize();
     case 'iron':
@@ -414,7 +418,7 @@ const STARTER_RECIPES: ICraftingRecipe[] = [
     requiresBuildingId: 'refinery_01',
     requiresFactory: true,
     name: 'Recover Lithium',
-    description: 'Concentrate three wet loads into one battery dose in 60 powered seconds. Other metals accumulate too.',
+    description: 'Concentrate three wet loads into 1 Lithium in 60 powered seconds. Other metals accumulate too.',
     category: 'colony',
     tier: 1,
     level: 1,
@@ -430,6 +434,19 @@ const STARTER_RECIPES: ICraftingRecipe[] = [
     tier: 1,
     level: 1,
     tags: ['Refining', 'Metal', 'Wind', 'Power'],
+  },
+  {
+    id: 'craft_battery',
+    name: 'Craft Battery',
+    description: 'Assemble lithium cells for grid storage. A Powerpack module takes 12 batteries.',
+    category: 'colony',
+    tier: 1,
+    level: 1,
+    inputs: { Lithium: 1, Iron: 1, Wire: 2 },
+    outputItemId: 'battery',
+    outputQuantity: 1,
+    requiresBuildingId: 'replicator_01',
+    tags: ['Battery', 'Component', 'Power', 'Storage'],
   },
   {
     id: 'craft_alternator',
