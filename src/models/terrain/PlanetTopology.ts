@@ -18,6 +18,27 @@ export function normalizeGeographic(point: PlanetPoint): PlanetPoint {
   }
   return { x: z === 0 || z === PLANET_HEIGHT ? 0 : wrap(x, PLANET_WIDTH), z };
 }
+/** Recovered Mars raster starts at the antimeridian (the legacy TIFF/RAW
+ * convention), not Greenwich. Saved raster/chart coordinates stay unchanged. */
+export function fromGeographicDegrees(point: { latitude: number; longitude: number }): PlanetPoint {
+  if (
+    !Number.isFinite(point.latitude) ||
+    Math.abs(point.latitude) > 90 ||
+    !Number.isFinite(point.longitude)
+  )
+    throw new RangeError('Invalid Mars geographic coordinate');
+  return normalizeGeographic({
+    x: (wrap(point.longitude + 180, 360) / 360) * PLANET_WIDTH,
+    z: ((90 - point.latitude) / 180) * PLANET_HEIGHT,
+  });
+}
+export function toGeographicDegrees(point: PlanetPoint): { latitude: number; longitude: number } {
+  const p = normalizeGeographic(point);
+  return {
+    latitude: 90 - (p.z / PLANET_HEIGHT) * 180,
+    longitude: (p.x / PLANET_WIDTH) * 360 - 180,
+  };
+}
 export function chartAt(point: PlanetPoint): TerrainChart {
   const { z } = normalizeGeographic(point);
   return z <= CAP_CHART_EDGE ? 'north' : z >= PLANET_HEIGHT - CAP_CHART_EDGE ? 'south' : 'raster';

@@ -1,4 +1,5 @@
 import { liveMapSurfacePalette } from './LiveMapRaster';
+import type { GlobeAnnotationFrame } from './MarsLandmarkProjection';
 import { GlobeSun, trackGlobeSun } from './GlobeSun';
 import { globeReliefPositions } from './GlobeRelief';
 import { QUALITY_PRESETS } from '@/models/performance/QualityProfiles';
@@ -316,6 +317,7 @@ export default class PlanetRenderer {
   private unsubscribeTerrain: () => void = () => undefined;
   private unsubscribeCapacity: () => void = () => undefined;
   private terrainCapacityVersion = 0;
+  private readonly annotationMatrix = Matrix.Identity();
   private terrainDirty = true;
   private lastTerrainStream = 0;
   private terrainView = '';
@@ -1220,6 +1222,17 @@ export default class PlanetRenderer {
   getViewCenter(): MapPoint {
     this.camera.getViewMatrix(true);
     return fromGlobe(this.camera.position);
+  }
+  /** Read-only camera snapshot for the single canvas annotation layer. */
+  getAnnotationFrame(): GlobeAnnotationFrame | null {
+    if (this.initializing || this.disposed || !this.camera) return null;
+    this.camera.getViewMatrix().multiplyToRef(this.camera.getProjectionMatrix(), this.annotationMatrix);
+    return {
+      matrix: this.annotationMatrix.m,
+      camera: this.camera.position,
+      radius: GLOBE_RADIUS,
+      relief: this.relief ? this.reliefSource : null,
+    };
   }
   getGroundView(): AtlasView {
     const point = this.getViewCenter();
