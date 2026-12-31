@@ -118,7 +118,12 @@ export class SaveSession {
       if (write.op === 'clear') return undefined;
       if (key === write.key) return write.op === 'delete' ? undefined : write.value;
     }
-    return this.db.get(store, key);
+    // get() conflates an absent key with an invalid stored undefined.
+    // A cursor checks both presence and value in the same native read.
+    const tx = this.db.transaction(store);
+    const [row] = await Promise.all([tx.store.openCursor(key), tx.done]);
+    if (row && row.value === undefined) throw Error('Corrupt save record contains undefined.');
+    return row?.value;
   }
 
   private async all(store: string, keysOnly: boolean) {

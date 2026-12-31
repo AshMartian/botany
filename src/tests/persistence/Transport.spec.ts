@@ -195,3 +195,43 @@ it('treats a damaged commit acknowledgment as terminal', async () => {
   await expect(db.saveJSON('damaged', 5)).rejects.toThrow('Reload');
   expect(await createTestSaveClient().database(schema).readJSON('damaged')).toBe(4);
 });
+
+it('fences queued writes if delivering a completed commit throws', async () => {
+  const port = new TestSavePort(),
+    client = new SaveClient(port),
+    db = client.database(schema);
+  const respond = port.respond.bind(port);
+  let threw = false;
+  vi.spyOn(port, 'respond').mockImplementation((reply) => {
+    if (
+      !threw &&
+      reply.kind === 'output' &&
+      reply.chunk.tokens.some((token) => token[0] === 'value' && token[2] === 'committed')
+    ) {
+      threw = true;
+      throw Error('Cannot post completed commit.');
+    }
+    respond(reply);
+  });
+  const initial = db.saveJSON('uncertain', 1),
+    stale = db.saveJSON('uncertain', 2);
+  const results = await Promise.allSettled([initial, stale, client.flush()]);
+  expect(threw).toBe(true);
+  expect(results.map((result) => result.status)).toEqual(['rejected', 'rejected', 'rejected']);
+  expect(port.closed).toBe(true);
+  client.acknowledgeFailure();
+  await expect(client.flush()).rejects.toThrow('Reload');
+  expect(await createTestSaveClient().database(schema).readJSON('uncertain')).toBe(1);
+});
+
+it.each(['plain', 'nested reactive'])(
+  'rejects ambiguous __v_raw on a %s record without replacing the save',
+  async (shape) => {
+    const db = createTestSaveClient().database(schema);
+    const record = { water: 9, __v_raw: { water: 0 } };
+    const value = shape === 'plain' ? record : reactive({ colony: reactive(record) });
+    await db.saveJSON('ambiguous', { water: 7 });
+    await expect(db.saveJSON('ambiguous', value)).rejects.toThrow('__v_raw');
+    expect(await db.readJSON('ambiguous')).toEqual({ water: 7 });
+  }
+);

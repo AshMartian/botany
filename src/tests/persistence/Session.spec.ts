@@ -234,3 +234,22 @@ it('closes the worker database on versionchange and discards the active draft', 
   newer.close();
   await expect(client.flush()).rejects.toThrow('Reload');
 });
+
+it('distinguishes an invalid stored undefined from absence and staged removals', async () => {
+  const db = createTestSaveClient({ checked: (value) => value }).database(schema);
+  expect(await db.get('stock', 'absent', 'checked')).toBeUndefined();
+  expect(await db.readJSON('absent', 'checked')).toBeUndefined();
+  const raw = await openDB(schema.name, schema.version);
+  await raw.put('stock', undefined, 'invalid');
+  await raw.put('kv', undefined, 'invalid');
+  raw.close();
+  await expect(db.get('stock', 'invalid', 'checked')).rejects.toThrow('undefined');
+  await expect(db.readJSON('invalid')).rejects.toThrow('undefined');
+  await db.transaction(async (tx) => {
+    const stock = tx.objectStore('stock');
+    await stock.clear();
+    await tx.deleteJSON('invalid');
+    expect(await stock.get('invalid', 'checked')).toBeUndefined();
+    expect(await tx.readJSON('invalid')).toBeUndefined();
+  });
+});

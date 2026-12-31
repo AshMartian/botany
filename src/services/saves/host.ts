@@ -55,7 +55,6 @@ export class SaveHost {
     if (!this.session) throw Error('Missing save session.');
     if (command.op === 'commit') {
       await this.session.commit();
-      await this.end();
       return 'committed';
     }
     return this.session.execute(command);
@@ -64,6 +63,7 @@ export class SaveHost {
   async receive(frame: RequestFrame) {
     const { id } = frame;
     if (this.closed) return;
+    let committed = false;
     try {
       if (frame.kind === 'abort') {
         this.reader = new SnapshotReader();
@@ -79,13 +79,24 @@ export class SaveHost {
           return;
         }
         this.reader = new SnapshotReader();
-        this.output = chunks(await this.execute(command));
+        const result = await this.execute(command);
+        if (command.op === 'commit') {
+          committed = true;
+          await this.end();
+        }
+        this.output = chunks(result);
       }
       const result = this.output?.next();
       if (!result || result.done) throw Error('Missing save response.');
       if (result.value.last) this.output = undefined;
       this.post({ id, kind: 'output', chunk: result.value });
     } catch (error) {
+      // Cleanup and reply delivery happen after native completion. Treat
+      // failures there as lost acknowledgments and fence queued drafts.
+      if (committed) {
+        this.fail();
+        return;
+      }
       this.reader = new SnapshotReader();
       this.output = undefined;
       await this.end();

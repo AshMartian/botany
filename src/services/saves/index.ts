@@ -12,6 +12,13 @@ export interface SavePort {
   terminate(): void;
 }
 
+function unwrapRecord(value: object) {
+  // Vue follows this property recursively even on plain records. Its own
+  // proxy hook is virtual, so an actual field would silently replace data.
+  if ('__v_raw' in value) throw Error('Ambiguous __v_raw save property.');
+  return toRaw(value);
+}
+
 type Request = <T>(command: Operation) => Promise<T>;
 
 export class SaveObjectStore {
@@ -149,7 +156,7 @@ export class SaveClient {
 
   private async send<T>(command: Command): Promise<T> {
     const reader = new SnapshotReader();
-    for (const chunk of chunks(command, toRaw)) {
+    for (const chunk of chunks(command, unwrapRecord)) {
       let reply = await this.exchange({ id: ++this.sequence, kind: 'input', chunk });
       if (!chunk.last && reply.kind === 'ack') continue;
       while (chunk.last && reply.kind === 'output') {
