@@ -88,7 +88,7 @@
         </button>
       </div>
       <header>
-        Fleet <strong>{{ machine.powerGridStats.netPowerKw }} kW spare</strong>
+        Fleet <strong>{{ +machine.powerGridStats.netPowerKw.toFixed(2) }} kW spare</strong>
       </header>
       <p v-if="!buildings.placedBuildings.length">
         Use V to survey for ice and B to build a generator, extractor and water tank.

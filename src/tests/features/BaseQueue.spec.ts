@@ -104,7 +104,9 @@ it.each(['wire', 'pipe', 'belt'] as const)(
   (kind) => {
     const { state, order, sites, id, from, to } = setup(kind);
     expect(dependsOn(state, from)).toBe(true);
-    expect(quoteLine(order.line, sites, allLines(state)).issue).toMatch(/exists/);
+    const duplicate = quoteLine(order.line, sites, allLines(state)).issue;
+    if (kind === 'belt') expect(duplicate).toBe('Already linked. Pick another destination.');
+    else expect(duplicate).toMatch(/exists/);
     expect(constructionPorts(state, []).map((s) => s.id)).toEqual([from, to]);
     delete state.worksites?.[from];
     expect(constructionPorts(state, sites.slice(0, 1)).map((s) => s.id)).toEqual([to]);

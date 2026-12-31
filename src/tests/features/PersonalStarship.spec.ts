@@ -4,6 +4,7 @@ import { hydrateRecords } from '@/services/GameRecords';
 import { createTestGameClient, TestSavePort } from '../persistence/testTransport';
 import { MAX_THRUST_CREDIT } from '@/services/PersonalStarship';
 import { newShip } from '@/models/starship/ShipState';
+import { useNavigationStore } from '@/stores/navigationStore';
 import { useAppStore } from '@/stores/appStore';
 import 'fake-indexeddb/auto';
 import { NullEngine, Scene, MeshBuilder, TransformNode, Vector3, Color3 } from '@babylonjs/core';
@@ -516,6 +517,24 @@ it('prevents stale pilots from refunding reserve after another owner recovers th
   }
 });
 
+it('faces the visible robot toward its outbound stair path and leaves it clear of the hatch', async () => {
+  const r = await runtimeShip();
+  try {
+    const body = MeshBuilder.CreateBox('characterBody_' + r.player.selfPlayerId, {}, r.scene);
+    body.rotation.y = Math.PI;
+    const arrival = r.handle.arrive();
+    r.handle.skip();
+    await arrival;
+    expect(body.rotation.y).toBeCloseTo(0);
+    const foot = r.scene.getMeshByName('playerFoot_' + r.player.selfPlayerId)!;
+    const ship = r.scene.getTransformNodeByName('test-starship')!;
+    expect(foot.position.z - ship.position.z).toBeCloseTo(9);
+    expect(r.player.selfPlayer!.move.forward.isMoving).toBe(false);
+  } finally {
+    r.dispose();
+  }
+});
+
 it('does not publish a delayed anchor or restore camera controls into a replacement game', async () => {
   const r = await runtimeShip();
   try {
@@ -540,6 +559,50 @@ it('does not publish a delayed anchor or restore camera controls into a replacem
     expect(r.state.anchor).toEqual(anchor);
     expect(app.mapOpen).toBe(true);
     expect(app.isWorldLoading).toBe(true);
+  } finally {
+    r.dispose();
+  }
+});
+
+it('scopes robot control blocking to watching an autonomous ship and restores it on completion', async () => {
+  const r = await runtimeShip();
+  const app = useAppStore();
+  try {
+    const flight = r.handle.summon();
+    await vi.waitFor(() => expect(r.state.landingTarget).not.toBeNull());
+    expect(app.cinematicActive).toBe(false);
+    r.handle.watch(true);
+    expect(app.cinematicActive).toBe(true);
+    expect(r.state.cameraAvailable).toBe(true);
+    r.handle.watch(false);
+    expect(app.cinematicActive).toBe(false);
+    r.handle.watch(true);
+    r.handle.skip();
+    await flight;
+    expect(app.cinematicActive).toBe(false);
+    expect(r.state.cameraAvailable).toBe(false);
+    expect(r.state.watching).toBe(false);
+  } finally {
+    r.dispose();
+  }
+});
+
+it('clears only the missing-waypoint blocker as soon as an atlas waypoint is chosen', async () => {
+  const r = await runtimeShip();
+  const navigation = useNavigationStore();
+  const missing = 'Set a waypoint in the atlas before engaging autopilot.';
+  try {
+    expect(await r.handle.setAutopilot(true)).toBe(false);
+    expect(r.state.error).toBe(missing);
+    await navigation.setWaypoint({ x: 3804, z: 3744 });
+    expect(r.state.error).toBe('');
+    r.state.error = 'Need propellant.';
+    await navigation.setWaypoint({ x: 3805, z: 3744 });
+    expect(r.state.error).toBe('Need propellant.');
+    r.handle.dispose();
+    r.state.error = missing;
+    await navigation.setWaypoint({ x: 3806, z: 3744 });
+    expect(r.state.error).toBe(missing);
   } finally {
     r.dispose();
   }

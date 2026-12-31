@@ -1,3 +1,5 @@
+import { climateActive, climateAt } from '@/models/MarsClimate';
+import WorldManager from '@/models/terrain/WorldManager';
 import type { Lineage } from '@/models/biology/Biosphere';
 import { toRaw } from 'vue';
 import { Mesh, Scene, TransformNode } from '@babylonjs/core';
@@ -23,22 +25,35 @@ const shared = new Set([
   'carbon_vault',
   'solar_mirror',
 ]);
-// Sharing a Vector3 shares Babylon's dirty flag too. Computing the first
-// rotor used to clear the flag before the remaining hubs saw the new angle.
-const rotors = new WeakMap<TransformNode, Set<TransformNode>>();
-function followRotor(clock: TransformNode, hub: TransformNode) {
+// Share the template's frame interval, but each site samples its own wind.
+// Integrating the change in angle avoids a snap when the weather changes.
+type Rotor = { root: TransformNode; speed: number; next: number };
+const rotors = new WeakMap<TransformNode, Map<TransformNode, Rotor>>();
+function followRotor(clock: TransformNode, hub: TransformNode, root: TransformNode) {
   let followers = rotors.get(clock);
   if (!followers) {
-    const hubs = new Set<TransformNode>();
+    const hubs = new Map<TransformNode, Rotor>();
     rotors.set(clock, hubs);
     followers = hubs;
     const tick = clock.getScene().onBeforeRenderObservable;
+    let previous = clock.rotation.z;
     const observer = tick.add(() => {
-      for (const placed of hubs) placed.rotation.z = clock.rotation.z;
+      const delta = clock.rotation.z - previous;
+      previous = clock.rotation.z;
+      const now = performance.now();
+      for (const [placed, site] of hubs) {
+        if (now >= site.next) {
+          site.next = now + 800;
+          site.speed = climateActive()
+            ? 1.65 * Math.cbrt(climateAt(WorldManager.toGlobal(site.root.position)).windFactor)
+            : 1;
+        }
+        placed.rotation.z += delta * site.speed;
+      }
     });
     clock.onDisposeObservable.addOnce(() => tick.remove(observer));
   }
-  followers.add(hub);
+  followers.set(hub, { root, speed: 0, next: 0 });
   hub.onDisposeObservable.addOnce(() => rotors.get(clock)?.delete(hub));
 }
 
@@ -93,7 +108,7 @@ export async function placedStructure(blueprint: IBuildObject, prefix: string, s
       node.rotationQuaternion = child.rotationQuaternion?.clone() ?? null;
       // The unloaded template owns the one scene clock driving all turbine hubs.
       node.rotation.copyFrom(child.rotation);
-      if (child.name.endsWith('_rotorHub')) followRotor(child, node);
+      if (child.name.endsWith('_rotorHub')) followRotor(child, node, root);
       if (child.metadata) node.metadata = { ...child.metadata };
       copy(child, node);
     }

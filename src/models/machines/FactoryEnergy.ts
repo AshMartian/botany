@@ -1,8 +1,10 @@
+import { conveyorSites } from '@/models/machines/ConveyorNetwork';
 import { CraftingRegistry } from '@/models/building/CraftingRecipe';
 import { acceptsLoad, beltKey } from './FactoryJunctions';
 import { routeShares, type Sink } from './BranchFlow';
 import type { ProductionSite, ProductionState, ProductionUnit } from './Production';
 import { getMachineGenerationKw, getMachineDemandKw, MachineRegistry } from './MachineSDK';
+import { METHANE_GENERATOR, methanePowerKw } from './MethaneGenerator';
 import { POWERPACK, powerpackModules } from './Powerpack';
 import { wireRelay, wiredSites, type SiteLine } from '../building/SitePlan';
 import type { BayKind, FactoryBelt } from './FactoryBays';
@@ -34,6 +36,7 @@ export interface FactoryMeter {
   runningLines: string[];
 }
 export interface FactoryAllocation {
+  disabled?: Readonly<Record<string, boolean>>;
   bay: (id: string, index: number) => boolean;
   belt: (id: string, belt: FactoryBelt) => boolean;
   line: (lineId: string) => boolean;
@@ -42,6 +45,18 @@ export interface FactoryAllocation {
   batteryKw?: ReadonlyMap<string, number>;
   siteEfficiency?: ReadonlyMap<string, number>;
   wireKw?: ReadonlyMap<string, number>;
+}
+export interface GridDispatch extends FactoryAllocation {
+  /** One dispatch feeds the simulator, the grid overview and the on-machine readouts. */
+  generationKw: ReadonlyMap<string, number>;
+  generatedKw: number;
+  demandKw: number;
+  consumedKw: number;
+  consumers: number;
+  /** Includes local motor buffers as well as shared batteries. */
+  chargingKw: number;
+  dischargingKw: number;
+  unmetKw: number;
 }
 export function validMeter(value: unknown): boolean {
   if (!value || typeof value !== 'object') return false;
@@ -97,14 +112,25 @@ function fresh(unit: ProductionUnit): FactoryMeter {
 export function dispatchFactoryEnergy(
   state: ProductionState,
   sites: readonly Site[],
-  disabled: Readonly<Record<string, boolean>>
-): FactoryAllocation {
+  disabled: Readonly<Record<string, boolean>>,
+  renewableFactors?: ReadonlyMap<string, number>
+): GridDispatch {
+  const generationKw = new Map<string, number>();
   const meters = new Map<string, FactoryMeter>();
   const running = new Set<string>();
   const wireKw = new Map<string, number>(),
     siteEfficiency = new Map<string, number>();
   const batteryKw = new Map<string, number>();
-  const result: FactoryAllocation = {
+  const result: GridDispatch = {
+    disabled,
+    generationKw,
+    generatedKw: 0,
+    demandKw: 0,
+    consumedKw: 0,
+    consumers: 0,
+    chargingKw: 0,
+    dischargingKw: 0,
+    unmetKw: 0,
     batteryKw,
     siteEfficiency,
     wireKw,
@@ -114,17 +140,12 @@ export function dispatchFactoryEnergy(
     gridEfficiency: 1,
   };
   const factories = sites.filter((s) => isModular(s)).sort(byId);
-  if (
-    !factories.length &&
-    !hasGridBattery(state, sites) &&
-    !state.lines?.some((l) => l.kind === 'wire')
-  )
-    return result;
   const live = new Map(
     sites
       .filter((s) => !disabled[s.id] && state.recovery?.['building:' + s.id]?.phase !== 'reserved')
       .map((s) => [s.id, s])
   );
+  for (const s of conveyorSites(state, { x: 0, z: 0 })) live.set(s.id, s);
   const outgoing = new Map<string, SiteLine[]>();
   const external = new Map<string, SiteLine[]>();
   const lines = state.lines ?? [];
@@ -137,6 +158,7 @@ export function dispatchFactoryEnergy(
       outgoing.set(line.from, targets);
     }
     if (line.kind === 'belt') {
+      result.consumers++;
       const id = isModular(live.get(line.from))
         ? line.from
         : isModular(live.get(line.to))
@@ -156,8 +178,9 @@ export function dispatchFactoryEnergy(
     const meter = (unit.meter = fresh(unit));
     meters.set(s.id, meter);
     if (!live.has(s.id)) continue;
-    meter.demandKw =
-      motorDemand(unit) + (external.get(s.id) ?? []).reduce((n, l) => n + (l.fast ? 2 : 1), 0);
+    const motors = motorDemand(unit);
+    if (motors > 0) result.consumers++;
+    meter.demandKw = motors + (external.get(s.id) ?? []).reduce((n, l) => n + (l.fast ? 2 : 1), 0);
   }
   const wired = wiredSites(sites, disabled, lines);
   type Load = { id: string; demandKw: number; inputKw: number };
@@ -175,7 +198,13 @@ export function dispatchFactoryEnergy(
     if (!def) continue;
     const demandKw = getMachineDemandKw(def) * (wired.has(site.id) ? 0.9 : 1);
     if (demandKw > 0) ordinary.set(site.id, { id: site.id, demandKw, inputKw: 0 });
-    const available = getMachineGenerationKw(def);
+    const rated = getMachineGenerationKw(def);
+    const available =
+      site.blueprintId === METHANE_GENERATOR.host
+        ? methanePowerKw(state.units[site.id], 1, true)
+        : rated * (renewableFactors?.get(site.id) ?? 1);
+    if (rated > 0) generationKw.set(site.id, available);
+    result.generatedKw += available;
     const pack = site.blueprintId === POWERPACK.host;
     if (pack) {
       const unit = (state.units[site.id] ??= { stock: {}, progress: 0, batches: 0 });
@@ -183,7 +212,8 @@ export function dispatchFactoryEnergy(
       unit.reserveKwh ??= 0;
     }
     const charge = wireRelay(site.blueprintId) ? state.units[site.id]?.reserveKwh : undefined;
-    if (available <= 0 && charge === undefined) continue;
+    // Keep intentional split controls in place during lulls, including closed outlets.
+    if (!rated && charge === undefined) continue;
     const paths = new Map<string, SiteLine[]>([[site.id, []]]);
     for (const [id, path] of paths) {
       if (id !== site.id && !wireRelay(live.get(id)?.blueprintId)) continue;
@@ -299,8 +329,18 @@ export function dispatchFactoryEnergy(
         if (remaining <= 1e-9) break;
       }
     }
+    if (kw > 0) result.dischargingKw += kw;
+    else result.chargingKw -= kw;
     batteryKw.set(id, kw);
     unit.reserveKwh = Math.max(0, Math.min(capacityKwh, kwh - kw / 3600));
+  }
+  result.consumers += ordinary.size;
+  result.demandKw = otherDemand;
+  result.consumedKw = otherDemand * result.gridEfficiency;
+  for (const id of controlled) {
+    const load = ordinary.get(id)!;
+    result.demandKw += load.demandKw;
+    result.consumedKw += load.inputKw;
   }
   for (const [id, m] of meters) {
     if (!live.has(id)) continue;
@@ -327,21 +367,32 @@ export function dispatchFactoryEnergy(
     });
     m.chargeKwh = Math.max(0, Math.min(BATTERY_KWH, budget / 3600));
     m.usedKwh += m.drawKw / 3600;
+    result.demandKw += m.demandKw;
+    result.consumedKw += m.drawKw;
+    result.chargingKw += Math.max(0, m.inputKw - m.drawKw);
+    result.dischargingKw += Math.max(0, m.drawKw - m.inputKw);
   }
+  result.unmetKw = Math.max(0, result.demandKw - result.consumedKw);
   return result;
 }
 
-// Dispatch changes only meters and reserve fields, so the inspector can run the same step
-// on disposable unit shells without charging batteries or consuming stock.
+// Clone the mutated units only. Repeated previews must never spend generator fuel,
+// advance the burn timer or change any motor or reserve balance.
 export function previewEnergy(
   state: ProductionState,
   sites: readonly Site[],
-  disabled: Readonly<Record<string, boolean>>
+  disabled: Readonly<Record<string, boolean>>,
+  renewableFactors?: ReadonlyMap<string, number>
 ) {
   const units = { ...state.units };
-  for (const s of sites)
-    if ((isModular(s) || wireRelay(s.blueprintId)) && units[s.id]) units[s.id] = { ...units[s.id] };
-  return dispatchFactoryEnergy({ ...state, units }, sites, disabled);
+  for (const s of sites) {
+    const unit = units[s.id];
+    if (!unit) continue;
+    if (s.blueprintId === METHANE_GENERATOR.host)
+      units[s.id] = { ...unit, stock: { ...unit.stock } };
+    else if (isModular(s) || wireRelay(s.blueprintId)) units[s.id] = { ...unit };
+  }
+  return dispatchFactoryEnergy({ ...state, units }, sites, disabled, renewableFactors);
 }
 export function hasGridBattery(state: ProductionState, sites: readonly Site[] = []) {
   return (

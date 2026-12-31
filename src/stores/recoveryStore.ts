@@ -1,4 +1,5 @@
 import { pendingWater } from '@/models/machines/UtilityTransfers';
+import { pruneJunctions } from '@/models/machines/ConveyorNetwork';
 import { FARM } from '@/models/machines/Irrigation';
 import { goalRemovalBlock } from '@/models/machines/ProductionGoals';
 import { dependsOn } from '@/models/machines/Worksite';
@@ -181,6 +182,7 @@ export const useRecoveryStore = defineStore('recovery', {
       if (existing && (existing.phase !== 'reserved' || !!existing.kit !== (mode === 'pack')))
         return 'Complete or cancel the original recovery first.';
       if (pilotedExcavator.value === id) return 'Park the excavator first.';
+      if (state.units[id]?.terrC) return 'Return Terr-C home and unload before packing or dismantling.';
       if (b.isPlacementPending) return 'Finish the current construction first.';
       if (b.placedBuildings.some((s) => s.foundationId === id))
         return 'Remove all modules from this foundation first.';
@@ -224,6 +226,7 @@ export const useRecoveryStore = defineStore('recovery', {
       if (unit?.belts?.length) return 'Remove the factory conveyors first.';
       if (unit?.batches || unit?.continuous) return 'Stop the current production order first.';
       if (usedCapacity(unit)) return 'Empty the stock buffer first.';
+      if (unit?.burnSeconds) return 'Let the generator finish its current fuel charge first.';
       if ((unit?.planetSeconds ?? 0) > 1e-8) return 'Finish the paid atmosphere cycle first.';
       if (unit?.oreDepositId || unit?.excavationPlan?.mode === 'tunnel')
         return 'Switch the excavator to a local quarry first.';
@@ -363,12 +366,19 @@ export const useRecoveryStore = defineStore('recovery', {
         if (!claim || claim.phase !== 'reserved') throw new Error('No recovery reservation.');
         if (useBuildingStore().placedBuildings.some((s) => s.id === claim.buildingId))
           throw new Error('Structure deletion is not complete.');
+        if (
+          production.conveyorParcels?.some(
+            (p) => p.from === claim.buildingId || p.to === claim.buildingId
+          )
+        )
+          throw Error('Wait for conveyor cargo before completing recovery.');
         claim.phase = claim.kit || Object.keys(claim.stock).length ? 'ready' : 'claimed';
         // Reservations from older saves may already have deleted linked sites.
         if (production.lines)
           production.lines = production.lines.filter(
             (l) => l.from !== claim.buildingId && l.to !== claim.buildingId
           );
+        pruneJunctions(production);
         if (production.transitPlans)
           production.transitPlans = production.transitPlans.filter(
             (l) => l.from !== claim.buildingId && l.to !== claim.buildingId

@@ -5,7 +5,11 @@ import { extension } from './FactoryLayout';
 // A route's paid distance is measured between anchors. Trim only its visible
 // geometry and marker path. Discard bends inside the building before clipping
 // the last inside leg against the rotated shell.
-export function trimFactoryPort(points: Point2[], factory: ProductionSite, expanded = false) {
+export function trimFactoryPort(
+  points: (Point2 & { y?: number })[],
+  factory: ProductionSite,
+  expanded = false
+) {
   const q = factory.rotation;
   const yaw = q ? Math.atan2(2 * (q.w * q.y + q.x * q.z), 1 - 2 * (q.y * q.y + q.z * q.z)) : 0;
   const cos = Math.cos(yaw),
@@ -28,7 +32,13 @@ export function trimFactoryPort(points: Point2[], factory: ProductionSite, expan
     const t = Math.min(exit(a.x, b.x, width), exit(a.z, b.z, depth));
     const start = points[i - 1],
       end = points[i];
-    points.splice(0, i, { x: start.x + t * (end.x - start.x), z: start.z + t * (end.z - start.z) });
+    points.splice(0, i, {
+      x: start.x + t * (end.x - start.x),
+      z: start.z + t * (end.z - start.z),
+      ...(start.y !== undefined && end.y !== undefined
+        ? { y: start.y + t * (end.y - start.y) }
+        : {}),
+    });
     return;
   }
   points.length = 0;

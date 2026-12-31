@@ -75,7 +75,7 @@ function articleBounds(view: ReturnType<typeof render>) {
 function overlaps(a: DOMRect, b: DOMRect) {
   return a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
 }
-it.each(['catalog-popover', 'icon-select-popup', 'xp-flare'])(
+it.each(['catalog-popover', 'icon-select-popup', 'xp-flare', 'ship-panel'])(
   'keeps a phone quest toast outside %s and preserves its journal action',
   async (surface) => {
     const popup = rect(8, 570, 374, 260);
@@ -232,6 +232,18 @@ it('retains ordinary journal positioning and expiry with no catalog popup', asyn
   expect(view.getByRole('button', { name: /Open quest/ })).toBeVisible();
   await vi.advanceTimersByTimeAsync(10000);
   expect(notices.queue).toHaveLength(0);
+});
+
+it('holds a queued quest clear of Site Plan checkout until the player leaves', async () => {
+  const plan = obstacle('planner', rect(8, 100, 374, 728));
+  plan.dataset.testid = 'site-planner';
+  const { view, notices } = await mountNotice();
+  expect(view.queryByRole('button', { name: /Open quest/ })).toBeNull();
+  await vi.advanceTimersByTimeAsync(12000);
+  expect(notices.queue[0].questId).toBe('ore-survey');
+  plan.remove();
+  await vi.advanceTimersByTimeAsync(180);
+  expect(view.getByRole('button', { name: /Open quest/ })).toBeVisible();
 });
 
 it('defers notices behind a full-height building drawer and shows them after it closes', async () => {
@@ -407,9 +419,9 @@ it('coalesces ResizeObserver and window resize bursts into one paint without los
     constructor(callback: () => void) {
       callbacks.push(callback);
     }
-    observe() {}
-    unobserve() {}
-    disconnect() {}
+    observe = vi.fn();
+    unobserve = vi.fn();
+    disconnect = vi.fn();
   }
   vi.stubGlobal('ResizeObserver', FakeResizeObserver);
   const node = obstacle('gameplay-action-dock', rect(36, 660, 318, 100));

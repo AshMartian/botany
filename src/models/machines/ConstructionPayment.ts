@@ -2,6 +2,8 @@ import type { InventoryItemWithPosition } from '@/stores/inventoryStore';
 
 export const CONSTRUCTION_PAYMENTS_KEY = 'terraform-construction-payments-v1';
 export interface ConstructionPaymentReceipt {
+  /** Apply only after the matching move pose is durable, including after a crash. */
+  surveys?: Record<string, { before: string; length: number }>;
   id: string;
   buildingId: string;
   playerId: string;
@@ -25,6 +27,21 @@ export function restoreConstructionPayments(value: unknown): ConstructionPayment
       !Array.isArray(receipt.storage)
     )
       throw new Error('Invalid construction payment receipt.');
+    if (
+      receipt.surveys !== undefined &&
+      (!receipt.surveys ||
+        typeof receipt.surveys !== 'object' ||
+        Array.isArray(receipt.surveys) ||
+        Object.values(receipt.surveys as NonNullable<ConstructionPaymentReceipt['surveys']>).some(
+          (entry) =>
+            !entry ||
+            typeof entry.before !== 'string' ||
+            !Number.isFinite(entry.length) ||
+            entry.length < 0.5 ||
+            entry.length > 48
+        ))
+    )
+      throw Error('Invalid conveyor movement survey.');
     for (const item of receipt.personal)
       if (
         typeof item.stackId !== 'string' ||

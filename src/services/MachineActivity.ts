@@ -67,7 +67,7 @@ export function excavatorWorkEligible(
   if (unit.drill) {
     // Returning cargo has already debited the vein, including its last unit.
     if (
-      /^(Clear the tracks|Load the local terrain|Return to the surveyed|Ore workface|No exposed|Travel back|Ore drilling is preparing|Paused)/.test(
+      /^(Clear the tracks|Shaft approach|Load the local terrain|Return to the surveyed|Ore workface|No exposed|Travel back|Ore drilling is preparing|Paused)/.test(
         status
       )
     )

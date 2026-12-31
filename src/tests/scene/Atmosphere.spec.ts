@@ -1,4 +1,5 @@
-import { sunDirection } from '@/models/scene/SunShadows';
+import { sampleMars, SOL_SECONDS } from '@/models/MarsClimate';
+import { localSun, sunDirection } from '@/models/scene/SunShadows';
 import { expect, it } from 'vitest';
 import { createPinia, setActivePinia } from 'pinia';
 import {
@@ -23,12 +24,82 @@ import { SEEDER, MATURE_LITRES } from '@/models/machines/Irrigation';
 import WorldManager from '@/models/terrain/WorldManager';
 import Environment from '@/models/scene/Environment';
 
-it('keeps weather continuous across UTC midnight, and distinguishes basins and irrigated sites', () => {
-  const climate = localClimate(7700, 3100, 0, 0, 0);
-  expect(localClimate(7700, 3100, 86400, 0, 0)).toEqual(climate);
-  expect(localClimate(7700, 3100, 600, 0, 0).dust).not.toEqual(climate.dust);
-  expect(localClimate(7700, 3100, 0, 12, 0).density).toBeGreaterThan(climate.density);
-  expect(localClimate(7700, 3100, 0, 0, 1).density).toBeLessThan(climate.density);
+it('shares continuous weather across sols, and distinguishes basins and irrigated sites', () => {
+  const weather = (seconds: number) => sampleMars({ x: 7700, z: 3100 }, seconds, 7700).dust;
+  const climate = localClimate(weather(0), 0, 0);
+  expect(weather(SOL_SECONDS - 0.001)).toBeCloseTo(weather(SOL_SECONDS + 0.001), 3);
+  expect(weather(600)).not.toEqual(climate.dust);
+  expect(localClimate(weather(0), 12, 0).density).toBeGreaterThan(climate.density);
+  expect(localClimate(weather(0), 0, 1).density).toBeLessThan(climate.density);
+});
+
+it('uses the rotated east and north bases of both polar charts', () => {
+  const site = { x: WorldManager.WORLD_WIDTH / 4, z: 5 };
+  const out = Vector3.Zero();
+  for (const chart of ['north', 'south'] as const) {
+    localSun({ east: 1, north: 0, up: 0 }, site, chart, out);
+    expect(out.z).toBeCloseTo(chart === 'north' ? -1 : 1);
+    localSun({ east: 0, north: 1, up: 0 }, site, chart, out);
+    expect(out.x).toBeCloseTo(chart === 'north' ? -1 : 1);
+  }
+});
+
+it('tracks the same solar vector for sky, night visibility, haze and dynamic shadows even on Low', () => {
+  setActivePinia(createPinia());
+  const engine = new NullEngine();
+  const old = globalThis.scene;
+  const origin = WorldManager.getGlobalPlayerPosition();
+  const chart = WorldManager.terrainChart;
+  const oldEnvironment = globalThis.environment;
+  const oldShadows = globalThis.shadowGenerator;
+  try {
+    const site = new Vector3(0, 0, WorldManager.WORLD_HEIGHT / 2);
+    WorldManager.setGlobalPlayerPosition(site);
+    const scene = new Scene(engine);
+    globalThis.scene = scene;
+    new FreeCamera('view', new Vector3(0, 2, 0), scene);
+    const quality = usePerformanceStore();
+    quality.mode = 'low';
+    let seconds = 0,
+      haze = 0;
+    installAtmosphere(scene, (p) => ({ ...sampleMars(p, seconds, 0), dust: haze }));
+    new Environment().setupLightAndShadow();
+    const sun = scene.getLightById(
+      'MainDirectionLight'
+    ) as import('@babylonjs/core').DirectionalLight;
+    const frame = () => {
+      scene.onBeforeRenderObservable.notifyObservers(scene);
+      expect(Vector3.Distance(scene.metadata.toSun, sun.direction.negate())).toBeLessThan(1e-5);
+      expect(scene.getMeshByName('Mars sky')?.isEnabled()).toBe(true);
+      expect(Number.isFinite(sun.position.y)).toBe(true);
+    };
+    frame();
+    expect(scene.metadata.toSun.x).toBeGreaterThan(0);
+    const day = scene.clearColor.r,
+      daySun = sun.intensity,
+      clearFog = scene.fogDensity;
+    haze = 1;
+    quality.mode = 'balanced';
+    frame();
+    expect(sun.intensity).toBeLessThan(daySun);
+    expect(scene.fogDensity).toBeGreaterThan(clearFog);
+    seconds = 6 * 60;
+    quality.mode = 'high';
+    frame();
+    expect(scene.metadata.toSun.x).toBeLessThan(0);
+    seconds = 14 * 60;
+    quality.mode = 'low';
+    frame();
+    expect(sun.intensity).toBe(0);
+    expect(scene.clearColor.r).toBeLessThan(day * 0.3);
+    expect(scene.environmentIntensity).toBeGreaterThan(0);
+  } finally {
+    WorldManager.setGlobalPlayerPosition(origin, chart);
+    engine.dispose();
+    globalThis.scene = old;
+    globalThis.environment = oldEnvironment;
+    globalThis.shadowGenerator = oldShadows;
+  }
 });
 
 it('scopes the height integral and in-material ACES to the surface scene', () => {
@@ -171,8 +242,8 @@ it('publishes the climate on the surface clock and limits local volumes to High'
         return { y: x === eye.x && z === eye.z ? 200 : 212 };
       },
     } as unknown as typeof window.terrainManager;
-    let seconds = 1520;
-    installAtmosphere(scene, () => seconds);
+    let dust = 0;
+    installAtmosphere(scene, (p) => ({ ...sampleMars(p, 0, p.x), dust }));
     scene.onBeforeRenderObservable.notifyObservers(scene);
     expect(scene.metadata).toMatchObject({
       preserved: true,
@@ -198,7 +269,7 @@ it('publishes the climate on the surface clock and limits local volumes to High'
     data = new Float32Array(24);
     bind();
     expect(uniforms.length).toBe(10);
-    seconds = 2340;
+    dust = 1;
     samples.length = 0;
     useBuildingStore().placedBuildings.push({
       id: 'moss',

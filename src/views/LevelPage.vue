@@ -7,11 +7,17 @@
         @contextmenu.prevent
         id="canvas"
       ></canvas>
-      <div :inert="cinematic || undefined" v-show="!cinematic" class="game-hud">
+      <div
+        :inert="cinematic || watching || undefined"
+        v-show="!cinematic && !watching"
+        class="game-hud"
+      >
         <div v-if="!isMobile && !isLoading && !worldBuilding && !boring" class="drag-hint">
           Drag any mouse button to look · Left click to use the crosshair
         </div>
-        <BorerCab v-if="boring" />
+        <BorerCab v-if="boring && !terrCDriving" />
+        <TerrCControl v-if="terrCDriving" />
+        <TerrCOreOverlay v-if="terrCDriving && !isLoading" />
         <QuarryEditor v-if="quarryEditing && !isLoading" />
         <WorldBuild v-else-if="worldBuilding && !isLoading" />
         <TopBar v-show="!inspecting && !journalOpen" />
@@ -20,7 +26,7 @@
         <FieldSurvey v-if="!isLoading && !worldBuilding && !boring" />
         <WaterSurveyOverlay v-if="!isLoading && !boring" />
         <QuestJournal />
-        <GameNotifications v-if="!isLoading" :defer="boring || placing" />
+        <GameNotifications v-if="!isLoading" :defer="boring || placing || terrCDriving" />
         <MenuLevel :save-position="savePosition" />
         <PerformancePanel />
         <OrbitalMap v-if="mapOpen && !selectingLanding && !piloting" />
@@ -33,15 +39,14 @@
         <!-- Add our new components -->
         <Hotbar v-show="!inspecting && !inventoryOpen && !journalOpen" :inInventory="false" />
         <Inventory />
-        <GameplayActionDock v-if="!isLoading && !inspecting && !journalOpen" />
         <Crosshair v-show="!inspecting && !journalOpen" />
         <ReleaseNotice v-if="gameInstance" :save-position="savePosition" />
       </div>
+      <GameplayActionDock v-if="!cinematic && !isLoading && !inspecting && !journalOpen" />
       <ArrivalOverlay v-if="cinematic && !selectingLanding && !piloting" />
       <OrbitalMap v-if="selectingLanding" arrival />
       <OrbitalMap v-else-if="piloting && mapOpen" />
       <FlightHud v-if="piloting" />
-      <ShipPanel v-if="!cinematic && !mapOpen" />
     </div>
   </div>
 </template>
@@ -127,7 +132,6 @@ import SaveLoading from './gui/SaveLoading.vue';
 import Game from '@/models/Game';
 import ArrivalOverlay from '@/views/gui/ArrivalOverlay.vue';
 import FlightHud from '@/views/gui/FlightHud.vue';
-import ShipPanel from '@/views/gui/ShipPanel.vue';
 import { useStarshipStore } from '@/stores/starshipStore';
 import FieldSurvey from '@/views/gui/FieldSurvey.vue';
 import WaterSurveyOverlay from '@/views/gui/WaterSurveyOverlay.vue';
@@ -139,6 +143,9 @@ import GameNotifications from '@/views/gui/GameNotifications.vue';
 import QuestJournal from '@/views/gui/QuestJournal.vue';
 import { useGuidanceStore } from '@/stores/guidanceStore';
 import BorerCab from '@/views/gui/BorerCab.vue';
+import TerrCControl from '@/views/gui/TerrCControl.vue';
+import TerrCOreOverlay from '@/views/gui/TerrCOreOverlay.vue';
+import { useTerrCControlStore } from '@/stores/terrCControlStore';
 import { useBorerStore } from '@/stores/borerStore';
 import WorldBuild from '@/views/gui/WorldBuild.vue';
 import QuarryEditor from '@/views/gui/QuarryEditor.vue';
@@ -213,6 +220,9 @@ export default defineComponent({
   },
   // --- End unmounted hook ---
   computed: {
+    watching() {
+      return useStarshipStore().watching;
+    },
     piloting() {
       return useStarshipStore().piloting;
     },
@@ -228,7 +238,9 @@ export default defineComponent({
     inventoryOpen() {
       return useInventoryStore().isOpen;
     },
-    quarryEditing() { return !!useBuildingStore().worldBuild?.quarryId; },
+    quarryEditing() {
+      return !!useBuildingStore().worldBuild?.quarryId;
+    },
     worldBuilding() {
       return !!useBuildingStore().worldBuild;
     },
@@ -238,6 +250,7 @@ export default defineComponent({
     placementActive() {
       return useBuildingStore().isPlacing;
     },
+    terrCDriving() { return !!useTerrCControlStore().activeId; },
     boring() {
       return !!useBorerStore().activeId;
     },
@@ -267,10 +280,11 @@ export default defineComponent({
   components: {
     SaveLoading,
     FlightHud,
-    ShipPanel,
     ArrivalOverlay,
     ReleaseNotice,
     BorerCab,
+    TerrCControl,
+    TerrCOreOverlay,
     WorldBuild,
     QuarryEditor,
     MobileJoystick,

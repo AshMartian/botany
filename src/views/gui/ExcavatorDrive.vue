@@ -1,13 +1,13 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, shallowRef } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref, shallowRef } from 'vue';
 import { useBuildingStore } from '@/stores/buildingStore';
 import { useProductionStore } from '@/stores/productionStore';
 import { driveLock, enterExcavator, type CabReading } from '@/services/ExcavatorCab';
 import { useDialogFocus } from './useDialogFocus';
 import WorldBuildIcon from './WorldBuildIcon.vue';
 
-const props = defineProps<{ id: string }>();
-const emit = defineEmits<{ deployed: [] }>();
+const props = defineProps<{ id: string; embedded?: boolean }>();
+const emit = defineEmits<{ deployed: []; feedback: [value: string]; exit: [] }>();
 const buildings = useBuildingStore(),
   production = useProductionStore();
 const site = computed(() => buildings.placedBuildings.find((s) => s.id === props.id));
@@ -55,6 +55,15 @@ function release(e: PointerEvent) {
   if (touches.delete(e.pointerId)) sync();
 }
 function key(e: KeyboardEvent) {
+  if (
+    e.type === 'keydown' &&
+    e.target instanceof Element &&
+    (e.target.closest('input,select,textarea') ||
+      (e.target.closest('[role=tablist]') &&
+        ['ArrowLeft', 'ArrowRight', 'Home', 'End', 'Space', 'Enter'].includes(e.code)) ||
+      (e.code === 'Space' && e.target.closest('button')))
+  )
+    return;
   if (e.ctrlKey || e.metaKey || e.altKey || e.code === 'Tab') return;
   e.stopImmediatePropagation();
   const control = controls.find((c) => c.code === e.code || c.alias === e.code);
@@ -64,8 +73,8 @@ function key(e: KeyboardEvent) {
     else keys.delete(control?.code ?? e.code);
     sync();
   } else if (!e.repeat && !busy.value && e.type === 'keydown') {
-    if (e.code === 'Escape') leave();
-    if (e.code === 'KeyE') void deploy();
+    if (e.code === 'Escape') props.embedded ? emit('exit') : leave();
+    if (e.code === 'KeyE' && !props.embedded) void deploy();
     if (e.code === 'KeyV') changeView();
   }
 }
@@ -80,6 +89,8 @@ function enter() {
   try {
     cab = enterExcavator(window.scene, site.value, input, (value) => {
       reading.value = value;
+      if (props.embedded)
+        emit('feedback', message.value || value.warning || (value.speed ? '' : value.issue));
     });
     window.miniMap?.hide();
     window.addEventListener('keydown', key, true);
@@ -88,10 +99,11 @@ function enter() {
     document.addEventListener('visibilitychange', stop);
   } catch (error) {
     message.value = error instanceof Error ? error.message : 'Could not start Terr-C.';
+    emit('feedback', message.value);
   }
 }
 function leave() {
-  if (cab && !buildings.worldBuild) window.miniMap?.show();
+  if (cab && !buildings.worldBuild && !props.embedded) window.miniMap?.show();
   window.removeEventListener('keydown', key, true);
   window.removeEventListener('keyup', key, true);
   window.removeEventListener('blur', stop);
@@ -102,9 +114,18 @@ function leave() {
   message.value = '';
 }
 onBeforeUnmount(leave);
+onMounted(() => {
+  if (props.embedded) enter();
+});
 
 async function deploy() {
-  if (!cab || busy.value || !reading.value || reading.value.issue) return;
+  if (!cab || busy.value || !reading.value) return false;
+  stop();
+  await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+  if (reading.value.issue && reading.value.speed === 0) {
+    emit('feedback', reading.value.issue);
+    return false;
+  }
   busy.value = true;
   const travelled = reading.value.distance;
   try {
@@ -112,12 +133,28 @@ async function deploy() {
     leave();
     message.value = 'Deployed · ' + travelled.toFixed(1) + ' m from the previous site.';
     emit('deployed');
+    return true;
   } catch (error) {
     message.value = error instanceof Error ? error.message : 'Could not save. Retry or cancel.';
+    emit('feedback', message.value);
+    return false;
   } finally {
     busy.value = false;
   }
 }
+async function park() {
+  if (!reading.value || !cab?.changed()) {
+    leave();
+    return true;
+  }
+  return deploy();
+}
+defineExpose({
+  park,
+  resume: enter,
+  cancel: leave,
+  moved: () => (reading.value?.distance ?? 0) > 0.01,
+});
 async function releaseOrder() {
   busy.value = true;
   try {
@@ -132,7 +169,7 @@ async function releaseOrder() {
 </script>
 
 <template>
-  <section class="drive-entry" data-testid="excavator-drive">
+  <section v-if="!embedded" class="drive-entry" data-testid="excavator-drive">
     <button type="button" :disabled="!!lock || busy" @click="enter" data-testid="drive-terr-c">
       <WorldBuildIcon name="road" /> Drive Terr-C
     </button>
@@ -146,19 +183,20 @@ async function releaseOrder() {
       Switch to local quarry
     </button>
   </section>
-  <Teleport to="body">
+  <Teleport to="body" :disabled="embedded">
     <section
       v-if="reading"
       ref="cabElement"
-      role="dialog"
-      aria-modal="true"
+      :role="embedded ? undefined : 'dialog'"
+      :aria-modal="embedded ? undefined : true"
       aria-label="Drive Terr-C"
       class="crawler-cab"
+      :class="{ embedded }"
       data-testid="excavator-cab"
-      @keydown="trapFocus"
+      @keydown="!embedded && trapFocus($event)"
       @contextmenu.prevent
     >
-      <header>
+      <header v-if="!embedded">
         <div class="readout">
           <strong>Terr-C</strong>
           <b>{{ reading.speed.toFixed(1) }} m/s</b>
@@ -200,6 +238,7 @@ async function releaseOrder() {
       </div>
       <footer>
         <div
+          v-if="!embedded"
           class="feedback"
           :class="{ warn: message || reading.warning || (!reading.speed && reading.issue) }"
           role="status"
@@ -207,6 +246,13 @@ async function releaseOrder() {
           {{ message || reading.warning || reading.issue || 'Ground clear' }}
         </div>
         <div class="commands">
+          <span v-if="embedded"
+            >{{ reading.speed.toFixed(1) }} m/s · {{ reading.homeDistance.toFixed(1) }} m from
+            home</span
+          >
+          <button v-if="embedded" type="button" @click="changeView">
+            {{ survey ? 'Chase' : 'High view' }}
+          </button>
           <button
             type="button"
             @pointerdown.prevent="press($event, 'Space')"
@@ -218,6 +264,7 @@ async function releaseOrder() {
             <WorldBuildIcon name="pause" /> Brake <kbd>Space</kbd>
           </button>
           <button
+            v-if="!embedded"
             type="button"
             class="deploy"
             :disabled="!!reading.issue || busy"
@@ -233,6 +280,13 @@ async function releaseOrder() {
 </template>
 
 <style scoped>
+.crawler-cab.embedded {
+  position: absolute;
+  z-index: 0;
+  justify-content: flex-end;
+  padding-top: 0;
+}
+
 :global(body:has(.crawler-cab) #app) {
   visibility: hidden;
 }

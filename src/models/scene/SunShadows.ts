@@ -1,15 +1,38 @@
+import { frameHeadingDelta, type TerrainChart, type PlanetPoint } from '../terrain/PlanetTopology';
 import { buildingShadowTest } from '../building/BuildingBounds';
 import { AbstractMesh, DirectionalLight, Ray, ShadowGenerator, Vector3 } from '@babylonjs/core';
 
 // A single 6.25 cm/texel footprint. Light-space rounding keeps stationary edges
 // anchored while the camera moves. A distant ore deposit cannot dilute resolution.
 const groundSpan = 64;
-// Keep light-space snapping, direct light and the atmospheric aureole aligned.
+export const daylightLevels = { direct: 2.62, bounce: 0.6 } as const;
+// Initial light for scene setup and standalone model previews.
 export const sunDirection = new Vector3(-1, -0.76, 0.56).normalize();
-const right = Vector3.Cross(Vector3.Up(), sunDirection).normalize();
-const up = Vector3.Cross(sunDirection, right).normalize();
+// The raster faces +X east and -Z north. On the caps true north turns with
+// longitude. Rotating the local basis keeps the sun continuous over a pole.
+export function localSun(
+  sun: { east: number; north: number; up: number },
+  point: PlanetPoint,
+  chart: TerrainChart,
+  result: Vector3
+) {
+  const angle = frameHeadingDelta('raster', chart, point);
+  const sin = Math.sin(angle);
+  const cos = Math.cos(angle);
+  return result.set(sun.east * cos - sun.north * sin, sun.up, -sun.east * sin - sun.north * cos);
+}
 
-export function positionSun(light: DirectionalLight, focus: Vector3, size: number) {
+function positionSun(
+  light: DirectionalLight,
+  focus: Vector3,
+  size: number,
+  right: Vector3,
+  up: Vector3
+) {
+  Vector3.CrossToRef(Vector3.UpReadOnly, light.direction, right);
+  if (right.lengthSquared() < 1e-12) right.set(1, 0, 0);
+  else right.normalize();
+  Vector3.CrossToRef(light.direction, right, up);
   light.direction.scaleToRef(-70, light.position);
   light.position.addInPlace(focus);
   const texel = (light.shadowFrustumSize || groundSpan) / size;
@@ -30,6 +53,8 @@ export function focusShadows(light: DirectionalLight, generator: ShadowGenerator
   const scene = light.getScene();
   const size = map.getSize().width;
   const focus = Vector3.Zero();
+  const right = Vector3.Zero();
+  const up = Vector3.Zero();
   const ray = Ray.Zero();
   scene.onBeforeRenderObservable.add(() => {
     const cam = scene.activeCamera;
@@ -51,7 +76,7 @@ export function focusShadows(light: DirectionalLight, generator: ShadowGenerator
       span = height > 30 ? 144 : 104;
     }
     if (light.shadowFrustumSize !== span) light.shadowFrustumSize = span;
-    positionSun(light, focus, size);
+    positionSun(light, focus, size, right, up);
   });
 
   // Preserve Babylon's authoritative registration list for unloading and quality switches.

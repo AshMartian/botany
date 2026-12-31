@@ -1,3 +1,13 @@
+import {
+  conveyorAvailability,
+  liveConveyorContext,
+  networkSpan,
+  surveySignature,
+  type ConveyorSurvey,
+} from '@/models/machines/ConveyorNetwork';
+import { explicitConveyor } from '@/models/building/ConveyorGeometry';
+import { terrCWorkSite } from '@/models/machines/TerrCLocal';
+import { METHANE_GENERATOR, generatorRoom } from '@/models/machines/MethaneGenerator';
 import { quarryPlanIssue, type QuarryPlan } from '@/models/terrain/QuarryPlan';
 import { AutomationRegistry } from '@/models/machines/AutomationSDK';
 import { newAutoBeltIssue } from '@/models/machines/BeltRoutePolicy';
@@ -81,7 +91,6 @@ import {
   dispatchFactoryEnergy,
   GRID_BATTERY,
   hasGridBattery,
-  regulatedPower,
 } from '@/models/machines/FactoryEnergy';
 import { POWERPACK, powerpackModules } from '@/models/machines/Powerpack';
 import { releaseBelt } from '@/models/machines/FactoryFlow';
@@ -131,7 +140,7 @@ import { defineStore } from 'pinia';
 import { useInventoryStore, planInventoryAddition, type ProductionDraft } from './inventoryStore';
 import { useBuildingStore } from './buildingStore';
 import { usePlayerStore } from './playerStore';
-import { useMachineStore, computePowerGridStats, routeIrrigation } from './machineStore';
+import { useMachineStore, routeIrrigation } from './machineStore';
 import { CraftingRegistry, recipeFitsProcessor } from '@/models/building/CraftingRecipe';
 import {
   advanceProduction,
@@ -320,7 +329,15 @@ export const useProductionStore = defineStore('production', {
         const site = this.site(id);
         if (site.blueprintId !== 'excavator_01') throw new Error('Choose a Terr-C excavator.');
         const unit = unitFor(production, id);
-        if (unit.drill?.item) throw Error('Wait for Terr-C to unload at the station.');
+        if (
+          unit.drill?.item ||
+          unit.drill?.travel ||
+          unit.terrC?.cargo ||
+          (unit.terrC && unit.terrC.phase !== 'working')
+        )
+          throw Error(
+            'Wait for Terr-C to return and unload before changing its collection target.'
+          );
         if (unit.goalDrill)
           throw Error('Stop the Replicator goal before changing this work order.');
         if (unit.borer) throw new Error('Recover TBM-1 before resuming surface excavation.');
@@ -332,7 +349,12 @@ export const useProductionStore = defineStore('production', {
           unit.status = 'Local regolith work order saved';
           return 'Local regolith work resumed. Ore reserves and previous excavation retained.';
         }
-        const row = oreTargetAt(site, production.ore, depositId, unit.oreDepositId);
+        const row = oreTargetAt(
+          terrCWorkSite(site, unit),
+          production.ore,
+          depositId,
+          unit.oreDepositId
+        );
         if (!row) throw new Error('Survey the underground deposit first.');
         if (row.state === 'exhausted')
           throw new Error('This ore reserve is exhausted. Survey a replacement vein.');
@@ -362,7 +384,7 @@ export const useProductionStore = defineStore('production', {
     canDismantle(id: string): boolean {
       const unit = this.data.units[id];
       if (goalRemovalBlock(this.data, id)) return false;
-      if (unit?.borer || Object.values(this.data.units).some((u) => u.borer?.truckId === id))
+      if (unit?.terrC || unit?.borer || Object.values(this.data.units).some((u) => u.borer?.truckId === id))
         return false;
       const inTransit = stopInUse(this.data, id);
       return (
@@ -387,7 +409,15 @@ export const useProductionStore = defineStore('production', {
         const error = quarryPlanIssue(plan);
         if (error) throw Error(error);
         const unit = unitFor(production, id);
-        if (unit.drill?.item) throw Error('Wait for Terr-C to unload at the station.');
+        if (
+          unit.drill?.item ||
+          unit.drill?.travel ||
+          unit.terrC?.cargo ||
+          (unit.terrC && unit.terrC.phase !== 'working')
+        )
+          throw Error(
+            'Wait for Terr-C to return and unload before changing its collection target.'
+          );
         if (unit.goalDrill)
           throw Error('Stop the Replicator goal before changing this work order.');
         if (unit.borer) throw Error('Recover TBM-1 before resuming surface excavation.');
@@ -424,7 +454,15 @@ export const useProductionStore = defineStore('production', {
         )
           throw new Error('Choose a valid work order.');
         const unit = unitFor(production, id);
-        if (unit.drill?.item) throw Error('Wait for Terr-C to unload at the station.');
+        if (
+          unit.drill?.item ||
+          unit.drill?.travel ||
+          unit.terrC?.cargo ||
+          (unit.terrC && unit.terrC.phase !== 'working')
+        )
+          throw Error(
+            'Wait for Terr-C to return and unload before changing its collection target.'
+          );
         if (unit.goalDrill)
           throw Error('Stop the Replicator goal before changing this work order.');
         if (unit.borer) throw new Error('Recover TBM-1 before resuming surface excavation.');
@@ -844,7 +882,7 @@ export const useProductionStore = defineStore('production', {
         return 'Construction order saved.';
       });
     },
-    async planRun(input: LineDraft) {
+    async planRun(input: LineDraft, displayed?: ConveyorSurvey) {
       const id = 'site_link_' + makeRunId();
       const { kind, from, to, item, auto, fast, reserve } = input;
       const line = {
@@ -855,11 +893,27 @@ export const useProductionStore = defineStore('production', {
         auto,
         fast,
         reserve,
-        bends: input.bends.map(({ x, z }) => ({ x, z })),
+        fromPort: input.fromPort,
+        toPort: input.toPort,
+        bends: input.bends.map(({ x, y, z }) => ({ x, y, z })),
       };
-      return (await this.supplyWorksite(id, line)) ? id : undefined;
+      return (await this.supplyWorksite(id, line, undefined, displayed)) ? id : undefined;
     },
-    async supplyWorksite(id: string, initial?: Worksite | LineDraft, repair?: GroundRepair) {
+    async supplyWorksite(
+      id: string,
+      initial?: Worksite | LineDraft,
+      repair?: GroundRepair,
+      displayed?: ConveyorSurvey
+    ) {
+      const survey = (state: ProductionState, line: LineDraft) => {
+        const origin = WorldManager.getSpatialOrigin();
+        const sites = planningSites(state, useBuildingStore().placedBuildings, origin);
+        const q = quoteLine(line, sites, allLines(state), '', liveConveyorContext(state, origin));
+        return { sites, q, path: q.deck, length: q.length, cost: q.cost };
+      };
+      const accepted = initial && !('building' in initial) && explicitConveyor(initial)
+        ? surveySignature(displayed ?? survey(this.data, initial))
+        : undefined;
       const ok = await this.transact((draft) => {
         const state = draft.production;
         if (initial) {
@@ -868,12 +922,15 @@ export const useProductionStore = defineStore('production', {
             if (initial.building.id !== id) throw Error('Site changed.');
             (state.worksites ??= {})[id] = initial;
           } else {
-            const sites = planningSites(
-              state,
-              useBuildingStore().placedBuildings,
-              WorldManager.getSpatialOrigin()
-            );
-            const q = quoteLine(initial, sites, allLines(state));
+            if (networkSpan(state, initial))
+              throw Error('Build this junction connection directly.');
+            const current = survey(state, initial);
+            const { sites, q } = current;
+            if (accepted && surveySignature(current) !== accepted)
+              throw Error('Survey changed. Check the route again.');
+            const unavailable =
+              initial.kind === 'belt' && conveyorAvailability(state, initial, sites);
+            if (unavailable) throw Error(unavailable);
             if (q.issue) throw Error(q.issue);
             const autoIssue = newAutoBeltIssue(initial, sites);
             if (autoIssue) throw Error(autoIssue);
@@ -883,7 +940,14 @@ export const useProductionStore = defineStore('production', {
               )
             )
               throw Error('Port being dismantled.');
-            const line = { ...initial, id, sections: q.sections, progress: 0, paused: false };
+            const line = {
+              ...initial,
+              id,
+              sections: q.sections,
+              surveyLength: explicitConveyor(initial) ? q.length : undefined,
+              progress: 0,
+              paused: false,
+            };
             if (!validLine(line, productionItemIds())) throw Error('Check the line settings.');
             (state.lineSites ??= {})[id] = {
               line,
@@ -1363,6 +1427,8 @@ export const useProductionStore = defineStore('production', {
         if (direction === 'deposit') {
           const mismatch = bufferMismatch(site.blueprintId, itemId);
           if (mismatch) throw new Error(mismatch);
+          if (site.blueprintId === METHANE_GENERATOR.host && generatorRoom(unit.stock, itemId) < quantity)
+            throw new Error('Not enough room in this gas tank.');
           if (site.blueprintId === DOME && draft.production.biology?.beds[id]?.health === 0)
             throw Error('This dome has died. Withdraw its remaining supplies.');
           if (usedCapacity(unit) + quantity > bufferCapacity(site.blueprintId))
@@ -1450,6 +1516,8 @@ export const useProductionStore = defineStore('production', {
       )
         return [];
       const machines = useMachineStore();
+      // Keep the same weather as this step's irrigation, before the transaction awaits.
+      const factors = machines.renewableFactors;
       let dispatchId: string | undefined;
       let ground: ProductionNavigation | undefined;
       const session = operator.value;
@@ -1485,20 +1553,10 @@ export const useProductionStore = defineStore('production', {
             materials.sources()
           );
         }
-        const energy =
-          sites.some((s) => s.factoryLayout === 1) ||
-          hasGridBattery(draft.production, sites) ||
-          regulatedPower(draft.production.lines)
-            ? dispatchFactoryEnergy(draft.production, sites, colony.data.disabled)
-            : undefined;
-        const grid = computePowerGridStats(
-          sites,
-          colony.data.disabled,
-          undefined,
-          state.lines,
-          state
+        const energy = dispatchFactoryEnergy(
+          draft.production, sites, colony.data.disabled, factors
         );
-        const efficiency = energy?.gridEfficiency ?? grid.efficiency;
+        const efficiency = energy.gridEfficiency;
         settleRefineryDraw(state, sites, colony);
         const routes =
           irrigation === 'colony' ||
@@ -1552,9 +1610,9 @@ export const useProductionStore = defineStore('production', {
         // A live second uses one owned view for power, irrigation, the
         // refinery reservation, colony debits and production receipts.
         if (irrigation === 'colony') {
-          let surplus = grid.netPowerKw;
-          for (const kw of energy?.batteryKw?.values() ?? []) surplus += kw;
-          publishTick = stageTick(owner, colony, sites, routes, efficiency, surplus, state);
+          const net = (energy.generatedKw + energy.dischargingKw) - (energy.demandKw + energy.chargingKw);
+          const surplus = Math.abs(net) < 1e-8 ? 0 : net;
+          publishTick = stageTick(owner, colony, sites, routes, efficiency, surplus, state, energy.generationKw);
         }
         if (colony.data.refineryDraws?.id === state.refineryReceipt && colony.data.refineryDraws)
           colony.stage({ refineryDraws: null });
@@ -1565,7 +1623,7 @@ export const useProductionStore = defineStore('production', {
         const result = ground.control.result;
         if (
           !advanced ||
-          result ||
+          (result && !result.pending) ||
           (unit?.status &&
             /^(Paused|Output buffer full|Deposit exhausted|Ore reserve exhausted)/.test(
               unit.status
@@ -1573,6 +1631,7 @@ export const useProductionStore = defineStore('production', {
         )
           operator.value = {
             id: session.id,
+            tool: session.tool,
             result: advanced
               ? (result ?? { status: unit?.status ?? 'Tool stopped' })
               : { status: 'Stroke not saved · try again' },

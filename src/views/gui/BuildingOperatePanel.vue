@@ -16,6 +16,7 @@ import { useBuildingInspectorStore } from '@/stores/buildingInspectorStore';
 import { inspectorCapabilities } from '@/models/machines/BuildingCapabilities';
 import { describeQueue } from './replicatorQueue';
 import BuildingProductionStatus from './BuildingProductionStatus.vue';
+import { METHANE_GENERATOR } from '@/models/machines/MethaneGenerator';
 import { POWERPACK } from '@/models/machines/Powerpack';
 import GridBattery from './GridBattery.vue';
 import { GRID_BATTERY } from '@/models/machines/FactoryEnergy';
@@ -133,7 +134,7 @@ const queue = computed(() =>
         :site="site"
         :initial-bay="initialBay"
         embedded
-        :hide-recovery="cropPanel"
+        :hide-recovery="cropPanel || site.blueprintId === METHANE_GENERATOR.host"
         @connect="(...args) => $emit('connect', ...args)"
         @rooms="$emit('rooms')"
         @haul="$emit('haul')"
@@ -144,7 +145,7 @@ const queue = computed(() =>
         v-if="caps.trade"
         :site-id="site.id"
       /><ServicePanel v-if="caps.hauler && !serviceFirst" :site-id="site.id" /><BuildingSdkPanel
-        v-if="site.blueprintId !== POWERPACK.host"
+        v-if="site.blueprintId !== POWERPACK.host && site.blueprintId !== METHANE_GENERATOR.host"
         :site="site"
         :mode="cropPanel ? 'actions' : 'overview'"
       />

@@ -1,3 +1,4 @@
+import { finishTerrainLightDefines, terrainLightDefaults } from './TerrainLightDefines';
 import { TERRAIN_BIOME_GLSL } from './TerrainSurfaceStyle';
 import { marsSky } from '../scene/MarsSky';
 import { sunDirection } from '../scene/SunShadows';
@@ -50,6 +51,10 @@ const BIOME_TEXTURE_PATHS = {
 // subpixel stability when the floating origin changes.
 const tracks = Array.from({ length: 6 }, (_, i) => 'tbBay' + i);
 class TerrainBiomeDefines extends MaterialDefines {
+  constructor(maximum: number) {
+    super();
+    Object.assign(this, terrainLightDefaults(maximum));
+  }
   public TERRAIN_BIOME = true;
   public TERRAIN_VOLUME = false;
 }
@@ -93,7 +98,14 @@ export class TerrainBiomePlugin extends MaterialPluginBase {
     splatMap: RawTexture,
     polarMap: RawTexture
   ) {
-    super(material, 'TerrainBiome', 200, new TerrainBiomeDefines(), true, false);
+    super(
+      material,
+      'TerrainBiome',
+      200,
+      new TerrainBiomeDefines(material.maxSimultaneousLights),
+      true,
+      false
+    );
     // Adjacent native/CSG meshes share this material and its cached effect.
     // Register before enabling so Babylon calls the per-draw binding path.
     this.registerForExtraEvents = true;
@@ -116,6 +128,7 @@ export class TerrainBiomePlugin extends MaterialPluginBase {
     defines.TERRAIN_VOLUME = !!(
       mesh.metadata?.volumetricTerrain || mesh.metadata?.excavationDetail
     );
+    finishTerrainLightDefines(defines);
   }
 
   public getAttributes(attributes: string[], _scene: Scene, mesh: AbstractMesh): void {
@@ -200,7 +213,8 @@ export class TerrainBiomePlugin extends MaterialPluginBase {
       const player =
         globalThis.camera?.meshHead?.getAbsolutePosition() ?? _scene.activeCamera?.globalPosition;
       uniformBuffer.updateFloat3('tbHorizon', horizon.r, horizon.g, horizon.b);
-      uniformBuffer.updateFloat3('tbSun', -sunDirection.x, -sunDirection.y, -sunDirection.z);
+      const sun = _scene.metadata?.toSun;
+      uniformBuffer.updateFloat3('tbSun', sun?.x ?? -sunDirection.x, sun?.y ?? -sunDirection.y, sun?.z ?? -sunDirection.z);
       uniformBuffer.updateFloat4(
         'tbZenith',
         zenith.r,
@@ -346,10 +360,9 @@ export class TerrainBiomePlugin extends MaterialPluginBase {
             float tb_far = tbView.z > 500. ? 247. : 123.;
             if (tb_distance > tb_far*.53) {
               vec3 sky = tbHorizon;
-              if (tbView.z > 250.) {
-                vec3 direction = normalize(vPositionW.xyz-vEyePosition.xyz);
-                sky = marsSky(direction, tbHorizon,tbZenith.rgb,tbSun,tbZenith.a);
-              }
+              vec3 direction = normalize(vPositionW.xyz-vEyePosition.xyz);
+              sky = tbView.z > 250. ? marsSky(direction, tbHorizon,tbZenith.rgb,tbSun,tbZenith.a)
+                : marsLight(direction, tbHorizon,tbZenith.rgb,tbSun,tbZenith.a);
               finalColor.rgb = mix(finalColor.rgb, sky, smoothstep(tb_far*.53,tb_far,tb_distance));
             }
           #endif
@@ -358,6 +371,11 @@ export class TerrainBiomePlugin extends MaterialPluginBase {
           metallicRoughness.g = tb_roughness;
         `,
         CUSTOM_FRAGMENT_BEFORE_FINALCOLORCOMPOSITION: `
+          // Low-light adaptation preserves slope, texture and cavity detail
+          // for navigation at night without turning the solar light back on.
+          float tb_night = 1. - smoothstep(-.12, .14, tbSun.y);
+          finalAmbient += tb_night * vec3(.10,.22,.47) * surfaceAlbedo *
+            (.60 + .4 * max(0.,dot(normalW, normalize(vec3(.3,.8,-.5)))));
           finalAmbient *= tb_ao;
           #if defined(REFLECTION) && !defined(UNLIT)
             finalIrradiance *= tb_ao;

@@ -31,6 +31,7 @@ export function operationLabel(blueprint: string) {
       return 'Foundation';
     case 'solar_array_01':
     case 'wind_turbine_01':
+    case 'methane_generator_01':
     case 'powerpack_01':
     case 'power_pylon_01':
       return 'Power grid';

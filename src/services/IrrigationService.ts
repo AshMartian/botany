@@ -1,3 +1,5 @@
+import { sceneGroundNavigation } from './RoverService';
+import { startWeather } from './PlanetWeather';
 import { useBorerStore } from '@/stores/borerStore';
 import { postRenderTask } from './PostRenderTask';
 import { sharedSimulationOwner, withSharedMutation } from './shared/SharedClient';
@@ -43,6 +45,7 @@ export function startIrrigation(scene: Scene) {
   const production = useProductionStore();
   void colony.initializeWaterFrame();
   if (production.ready) void buildings.recoverPipeSplices();
+  startWeather(scene, colony);
   const excavation = startExcavation(scene);
   startOrePresentation(scene);
   startRovers(scene);
@@ -72,6 +75,7 @@ export function startIrrigation(scene: Scene) {
             useBorerStore().tick(excavation, id, ledger, rig, power),
           excavate: (site, ledger) => excavation.automateWork(site, ledger, true),
           mobileDrill: true,
+          localRigGround: (height) => sceneGroundNavigation(scene, true, () => height).ground,
           mineOre: (site, ledger) => excavation.mineOre(site, ledger, true),
         }),
         'colony'

@@ -1,3 +1,4 @@
+import { conveyorPaths } from './ConveyorNetwork';
 import { getItemDisplayName as label } from '../inventory/ItemIconRegistry';
 import { CraftingRegistry } from '../building/CraftingRecipe';
 import { eligibleHauler } from './BuildFreight';
@@ -271,13 +272,8 @@ function planCycle(
     goalBelt(state, a.id, b.id, item, false, sites);
   function missingRoute(a: ProductionSite, b: ProductionSite, item: string) {
     if (goalBelt(state, a.id, b.id, item, true, sites)) {
-      const paused = state.lines?.some(
-        (l) =>
-          l.kind === 'belt' &&
-          l.from === a.id &&
-          l.to === b.id &&
-          (l.auto || l.item === item) &&
-          l.paused
+      const paused = conveyorPaths(state, a.id, item, true).some(
+        (path) => path[path.length - 1].to === b.id && path.some((l) => l.paused)
       );
       return paused
         ? 'Resume the ' + label(item) + ' belt'
@@ -318,20 +314,17 @@ function planCycle(
         (a, b) => rank(a, to, item) - rank(b, to, item) || distance(a, to) - distance(b, to)
       )[0];
   const deliveryStatus = (supply: ProductionSite, to: ProductionSite, item: string) => {
-    const line = state.lines?.find(
-      (l) =>
-        l.kind === 'belt' &&
-        !l.paused &&
-        l.from === supply.id &&
-        l.to === to.id &&
-        (l.auto || l.item === item)
+    const path = conveyorPaths(state, supply.id, item).find(
+      (path) => path[path.length - 1].to === to.id
     );
-    if (line) {
-      if (line.reserve >= state.units[supply.id].stock[item])
+    const line = path?.[0];
+    if (line && path) {
+      if (path.some((l) => l.reserve >= state.units[supply.id].stock[item]))
         return block('Lower the ' + label(item) + ' belt reserve');
       if (
         line.status &&
         !line.drive &&
+        line.status !== 'Cargo en route' &&
         line.status !== 'Input supplied' &&
         line.status !== 'Waiting for stock'
       )

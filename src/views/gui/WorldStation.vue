@@ -18,6 +18,8 @@ import { district } from '@/services/DistrictRoutes';
 import SoyPanel from './SoyPanel.vue';
 import BiologyPanel from './BiologyPanel.vue';
 import AtmosphericPanel from './AtmosphericPanel.vue';
+import GeneratorFuel from './GeneratorFuel.vue';
+import { METHANE_GENERATOR, generatorRoom } from '@/models/machines/MethaneGenerator';
 import { atmosphericProcess } from '@/models/machines/AtmosphericProcessing';
 import StockView from './StockView.vue';
 import { transferStock, useStockTransferLimits, type StockMove } from './stockTransfer';
@@ -25,9 +27,6 @@ import StorageTransfer from './StorageTransfer.vue';
 import InfoTooltip from './InfoTooltip.vue';
 import ResourceItemIcon from './ResourceItemIcon.vue';
 import RecoveryActions from './RecoveryActions.vue';
-import WorkArm from './WorkArm.vue';
-import ExcavatorDrive from './ExcavatorDrive.vue';
-import QuarryPanel from './QuarryPanel.vue';
 import ProductionFlow from './ProductionFlow.vue';
 import FactoryBays from './FactoryBays.vue';
 import WorldBuildIcon from './WorldBuildIcon.vue';
@@ -96,13 +95,18 @@ const legacyRooms = computed(
 const atmosphere = computed(() => atmosphericProcess(props.site.blueprintId));
 const canMove = computed(() => !!atmosphere.value || port('belt', props.site.blueprintId, false));
 const industry = computed(() => planetIndustry(props.site.blueprintId));
-const options = computed(() => { const fixed = requiredBufferItem(props.site.blueprintId); return fixed ? [fixed] : items; });
+const generator = computed(() => props.site.blueprintId === METHANE_GENERATOR.host);
+const options = computed(() => {
+  if (generator.value) return Object.keys(METHANE_GENERATOR.fuel);
+  const fixed = requiredBufferItem(props.site.blueprintId);
+  return fixed ? [fixed] : items;
+});
 const free = computed(() =>
   Math.max(0, bufferCapacity(props.site.blueprintId) - usedCapacity(unit.value))
 );
 const { carried, loadLimit, collectLimit, planDrop } = useStockTransferLimits(
   () => unit.value?.stock,
-  () => free.value
+  (item) => generator.value ? generatorRoom(unit.value?.stock, item) : free.value
 );
 const source = ref<'pack' | 'here'>();
 function selectStock(item: string, shelf?: 'pack' | 'here') {
@@ -382,9 +386,6 @@ const pauseLabel = computed(
       <InfoTooltip label="Station information" :text="info" />
     </header>
     <div class="station-body">
-      <QuarryPanel v-if="!feature && site.blueprintId === 'excavator_01'" :id="site.id" @open="emit('console', $event)" />
-      <ExcavatorDrive v-if="!feature && site.blueprintId === 'excavator_01'" :id="site.id" @deployed="emit('deployed')" />
-      <WorkArm v-if="!feature && site.blueprintId === 'excavator_01'" :id="site.id" />
       <section v-if="!feature && !moving && site.blueprintId === SEEDER" class="station-metrics" :data-testid="embedded ? undefined : 'irrigation'">
         <strong>Bed priming</strong>
         <button v-if="inventory.loadout.hand?.id === 'nutrient_can' && (site.irrigatedLitres ?? 0) < MATURE_LITRES" :disabled="!enabled || !inventory.getItemById('water') || feeding" @click="feedBed">Apply nutrients · 1 water</button>
@@ -401,6 +402,13 @@ const pauseLabel = computed(
         <AtmospherePanel :site-id="site.id" />
       </template>
       <BiologyPanel v-else-if="!feature && !moving" :key="site.id" :id="site.id" />
+      <GeneratorFuel
+        v-if="generator && !feature && !moving"
+        :unit="unit"
+        :enabled="enabled"
+        connectable
+        @pipe="emit('connect', 'pipe', false, $event)"
+      />
       <AtmosphericPanel
         v-if="atmosphere && !feature && !moving"
         :key="site.id"
@@ -632,7 +640,7 @@ const pauseLabel = computed(
           </div>
         </details>
       </template>
-      <RecoveryActions v-if="!hideRecovery && !moving && !feature" :building-id="site.id" />
+      <RecoveryActions v-if="!hideRecovery && !moving && !feature && site.blueprintId !== 'excavator_01'" :building-id="site.id" />
       <div v-if="!moving && message" class="station-feedback" role="status">{{ message }}</div>
     </div>
     <footer

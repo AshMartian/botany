@@ -1,3 +1,6 @@
+import { METHANE_GENERATOR, methaneStatus, methanePowerKw } from './MethaneGenerator';
+import { conveyorCargo, conveyorSites, networkSpan } from './ConveyorNetwork';
+import { conveyorSeconds } from './ConveyorRouting';
 import { recoverSoil } from './RegolithRecovery';
 import { cycleSeconds } from './ProcessorQueue';
 import { automationCapability } from './MachineAutomation';
@@ -89,6 +92,7 @@ export interface FlowContext {
   disabled: Record<string, boolean>;
   efficiency: number;
   wireKw?: ReadonlyMap<string, number>;
+  generationKw?: ReadonlyMap<string, number>;
   batteryKw?: ReadonlyMap<string, number>;
   siteEfficiency?: ReadonlyMap<string, number>;
   level: number;
@@ -253,6 +257,30 @@ export function readRoute(
     if (!data.units[payer]?.meter?.runningLines.includes(l.id))
       return blocked('Belt unpowered', 'Check the factory battery and supply cable.', payer);
   } else if (!efficiency) return power();
+  if (networkSpan(data, l)) {
+    const parcel = conveyorCargo(data, l.id);
+    if (parcel && l.drive && l.status === 'Moving')
+      return reading(
+        'running',
+        item(parcel.item),
+        'Leg ' +
+          (parcel.leg + 1) +
+          ' of ' +
+          parcel.path.length +
+          ' · ' +
+          Math.round(parcel.progress * 100) +
+          '%',
+        parcel.to,
+        parcel.progress
+      );
+    if (parcel)
+      return blocked(l.status || 'Held', item(parcel.item) + ' held for the receiver.', parcel.to);
+    return reading(
+      'ready',
+      l.status === 'Moving' ? 'Ready' : l.status || 'Waiting for demand',
+      'Shared route · queue work at a connected receiver.'
+    );
+  }
   const selectedItem = beltItem(data, l, dest, all.get(l.from));
   const stock = l.auto
     ? Object.entries(data.units[l.from]?.stock ?? {})
@@ -346,15 +374,20 @@ export function automationFlow({
   disabled,
   efficiency,
   wireKw,
+  generationKw,
   batteryKw,
   siteEfficiency,
   level,
 }: FlowContext) {
   const all = new Map(sites.map((s) => [s.id, s])),
     lines = data.lines ?? [],
-    links = wiredSites(sites, disabled, lines, (id) =>
+    noSupply = generationKw
+      ? Object.fromEntries([...generationKw].filter(([, kw]) => !kw).map(([id]) => [id, true]))
+      : {},
+    links = wiredSites(sites, { ...disabled, ...noSupply }, lines, (id) =>
       (data.units[id]?.reserveKwh ?? 0) > 0 && data.recovery?.['building:' + id]?.phase !== 'reserved'
     );
+  for (const s of conveyorSites(data, { x: 0, z: 0 })) if (!all.has(s.id)) all.set(s.id, s);
   const water = waterSpans(circuits);
   const throughput = new Map<string, number>();
   for (const [id, route] of circuits)
@@ -393,7 +426,8 @@ export function automationFlow({
               0.32
             : l.kind === 'wire'
               ? 0.48
-              : (l.drive ?? beltSpeed(l, dedicated ? 1 : efficiency)) / BELT_TRAVEL;
+              : (l.drive ?? beltSpeed(l, dedicated ? 1 : efficiency)) /
+                (networkSpan(data, l) ? conveyorSeconds(l) : BELT_TRAVEL);
     lineReadings.set(l.id, {
       ...signal,
       speed,
@@ -413,14 +447,22 @@ export function automationFlow({
     if (!disabled[id] && type !== TANK && type !== PIPE && siteEfficiency?.get(id) === 0)
       return blocked('No allocation', 'Check upstream power split and priority.');
     const demand = spec ? getMachineDemandKw(spec) : 0,
-      generation = spec ? getMachineGenerationKw(spec) : 0;
+      rated = spec ? getMachineGenerationKw(spec) : 0,
+      generation = generationKw?.get(id) ?? (type === METHANE_GENERATOR.host
+        ? methanePowerKw(unit, 1, false) : rated);
     if (reserved(id))
       return reading('paused', 'Dismantling', 'Finish or cancel dismantling in the console.');
     if (disabled[id]) return reading('paused', 'Standby', 'Enable this station to resume work.');
     if (type === FARM && data.soy && !data.soy[id]?.planted)
       return reading('ready', 'Sow soy', 'Open the garden to plant.');
     if (generation)
-      return reading('running', '+' + generation + ' kW', 'Supplying the shared power grid.');
+      return reading('running', '+' + Number(generation.toFixed(2)) + ' kW', 'Supplying the shared power grid.');
+    if (type === METHANE_GENERATOR.host)
+      return blocked(methaneStatus(unit), 'Load Methane and Oxygen or connect both gas pipes.');
+    if (type === 'solar_array_01')
+      return reading('ready', 'No sunlight', 'Use stored power, wind or methane until sunrise.');
+    if (type === 'wind_turbine_01')
+      return reading('ready', 'Calm wind', 'Output resumes above 3 m/s.');
     if (type === POWERPACK.host) {
       const kw = batteryKw?.get(id) ?? 0;
       const fraction = (unit?.reserveKwh ?? 0) / (POWERPACK.capacityKwh * powerpackModules(unit));
@@ -672,7 +714,10 @@ export function automationFlow({
               (l) =>
                 l.kind === 'belt' &&
                 l.to === id &&
-                (l.auto ? beltItem(data, l, s, all.get(l.from)) === resource : l.item === resource) &&
+                (l.auto
+                  ? (conveyorCargo(data, l.id)?.item ?? beltItem(data, l, s, all.get(l.from))) ===
+                    resource
+                  : l.item === resource) &&
                 lineReadings.get(l.id)?.state === 'running'
             ) ??
             lines.find((l) => l.kind === 'belt' && l.to === id && (l.auto || l.item === resource));
@@ -686,7 +731,12 @@ export function automationFlow({
             all.get(route.follow)?.blueprintId === 'hauler_01'
           )
             return { ...route, detail: recipe.name + ' · ' + route.detail, follow: feed?.id };
-          if (route?.state === 'running' && (!feed?.auto || beltItem(data, feed, s, all.get(feed.from)) === resource))
+          if (
+            route?.state === 'running' &&
+            (!feed?.auto ||
+              (conveyorCargo(data, feed.id)?.item ??
+                beltItem(data, feed, s, all.get(feed.from))) === resource)
+          )
             return reading(
               'ready',
               'Incoming ' + item(resource),

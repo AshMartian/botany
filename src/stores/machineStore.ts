@@ -1,5 +1,10 @@
 import { ColonyDraft } from '@/services/ColonySession';
 import {pendingWater} from '@/models/machines/UtilityTransfers';
+import { gridReserve } from '@/models/machines/GridReserve';
+import { climateActive, climateAt } from '@/models/MarsClimate';
+import { worldPosition } from '@/models/machines/Spatial';
+import { METHANE_GENERATOR, methanePowerKw } from '@/models/machines/MethaneGenerator';
+import WorldManager from '@/models/terrain/WorldManager';
 import { soyDemand } from '@/models/biology/Soy';
 import { wiredSites, type SiteLine } from '@/models/building/SitePlan';
 import { planResourceConsumption } from '@/models/inventory/ResourceCost';
@@ -11,10 +16,8 @@ import { useProductionStore } from './productionStore';
 import {
   isModular,
   motorDemand,
-  regulatedPower,
-  hasGridBattery,
   previewEnergy,
-  type FactoryAllocation,
+  type GridDispatch,
 } from '@/models/machines/FactoryEnergy';
 import type { ProductionState } from '@/models/machines/Production';
 import { planPantry, useColonyStore } from './colonyStore';
@@ -50,8 +53,8 @@ export interface MachineState {
 }
 
 /**
- * Pure helper computing colony-wide electrical generation, demand, net surplus/deficit,
- * and efficiency (0..1), automatically skipping disabled machine instances.
+ * Static design capacity for plans and headless scenarios without a planet clock.
+ * Live meters are computed from dispatch below, including local weather and storage.
  */
 export function computePowerGridStats(
   placedBuildings: ReadonlyArray<Pick<PlacedBuildingData, 'id' | 'blueprintId' | 'factoryLayout'>>,
@@ -89,7 +92,9 @@ export function computePowerGridStats(
       if (demand > 0) consumerCount++;
       continue;
     }
-    const generationKw = getMachineGenerationKw(def);
+    const generationKw = building.blueprintId === METHANE_GENERATOR.host
+      ? methanePowerKw(production?.units[building.id], 1, false)
+      : getMachineGenerationKw(def);
     const demandKw = getMachineDemandKw(def) * (wired.has(building.id) ? 0.9 : 1);
 
     if (generationKw > 0) {
@@ -103,6 +108,8 @@ export function computePowerGridStats(
     }
   }
 
+  const ports = new Set(placedBuildings.map((s) => s.id));
+  for (const node of production?.conveyorJunctions ?? []) ports.add(node.id);
   for (const line of lines) {
     if (
       line.kind !== 'belt' ||
@@ -111,11 +118,7 @@ export function computePowerGridStats(
       disabledBuildingIds[line.to]
     )
       continue;
-    if (
-      !placedBuildings.some((s) => s.id === line.from) ||
-      !placedBuildings.some((s) => s.id === line.to)
-    )
-      continue;
+    if (!ports.has(line.from) || !ports.has(line.to)) continue;
     if (factories.has(line.from) || factories.has(line.to)) plantLoad += line.fast ? 2 : 1;
     totalDemandKw += line.fast ? 2 : 1;
     consumerCount++;
@@ -182,31 +185,48 @@ export const useMachineStore = defineStore('machine', {
         this.powerDispatch?.siteEfficiency
       );
     },
-    powerDispatch(): FactoryAllocation | undefined {
-      const data = useProductionStore().data;
-      const sites = useBuildingStore().placedBuildings;
-      return regulatedPower(data.lines) || hasGridBattery(data, sites)
-        ? previewEnergy(data, sites, this.disabledBuildingIds)
-        : undefined;
-    },
-    powerGridStats(state): PowerGridStats {
-      const buildingStore = useBuildingStore();
-      const stats = computePowerGridStats(
-        buildingStore.placedBuildings,
-        this.disabledBuildingIds,
-        MachineRegistry,
-        useProductionStore().data.lines,
-        useProductionStore().data
-      );
-      if (this.powerDispatch) {
-        stats.efficiency = this.powerDispatch.gridEfficiency;
-        for (const kw of this.powerDispatch.batteryKw?.values() ?? []) {
-          if (kw > 0) stats.totalGenerationKw += kw;
-          else stats.totalDemandKw -= kw;
-        }
-        stats.netPowerKw = stats.totalGenerationKw - stats.totalDemandKw;
+    // Climate updates once per simulated second. Sampling each fixed site here keeps
+    // distant settlements independent of the operator's location and the active camera.
+    renewableFactors(): ReadonlyMap<string, number> {
+      const factors = new Map<string, number>();
+      if (!climateActive()) return factors;
+      for (const site of useBuildingStore().placedBuildings) {
+        const solar = site.blueprintId === 'solar_array_01';
+        if (!solar && site.blueprintId !== 'wind_turbine_01') continue;
+        const weather = climateAt(site.globalPosition ?? worldPosition(site, WorldManager.getSpatialOrigin()));
+        factors.set(site.id, solar ? weather.solarFactor : weather.windFactor);
       }
-      return stats;
+      return factors;
+    },
+    powerDispatch(): GridDispatch {
+      return previewEnergy(
+        useProductionStore().data, useBuildingStore().placedBuildings,
+        this.disabledBuildingIds, this.renewableFactors
+      );
+    },
+    gridReserve(): ReturnType<typeof gridReserve> {
+      return gridReserve(
+        useProductionStore().data,
+        useBuildingStore().placedBuildings,
+        this.powerDispatch.batteryKw,
+        this.powerDispatch.demandKw
+      );
+    },
+    powerGridStats(): PowerGridStats {
+      // Existing power gates count battery supply as available and exclude power
+      // committed to charging. Player-facing meters separate these flows.
+      const d = this.powerDispatch;
+      const totalGenerationKw = d.generatedKw + d.dischargingKw;
+      const totalDemandKw = d.demandKw + d.chargingKw;
+      const net = totalGenerationKw - totalDemandKw;
+      return {
+        totalGenerationKw,
+        totalDemandKw,
+        netPowerKw: Math.abs(net) < 1e-8 ? 0 : net,
+        efficiency: d.gridEfficiency,
+        generatorCount: [...d.generationKw.values()].filter(kw => kw > 0).length,
+        consumerCount: d.consumers,
+      };
     },
 
     isMachineEnabled(state): (buildingId: string) => boolean {
@@ -326,9 +346,9 @@ export const useMachineStore = defineStore('machine', {
         Pick<PlacedBuildingData, 'id' | 'blueprintId' | 'factoryLayout'>
       >
     ): PowerGridStats {
-      const buildingStore = useBuildingStore();
+      if (!placedBuildings) return this.powerGridStats;
       return computePowerGridStats(
-        placedBuildings ?? buildingStore.placedBuildings,
+        placedBuildings,
         this.disabledBuildingIds,
         MachineRegistry,
         useProductionStore().data.lines,

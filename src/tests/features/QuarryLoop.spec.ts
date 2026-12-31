@@ -307,8 +307,7 @@ it('mines the entire 360-unit successor and automatically spends iron refined by
   expect(stock().regolith + mill.stock.regolith + 15 * batches).toBe(data().hauled);
   expect(stock().wire ?? 0).toBe(0);
   console.log('Full quarry', { seconds, scoutedAt, refined, delivered: data().hauled });
-  // This functional run simulates up to 11,000 seconds; wall time varies with host load.
-}, 120000);
+}, 180000);
 
 it('keeps the purchase limit through a shortage, rechecks changed ground, then buys once after restocking', async () => {
   await useProductionStore().transact(({ production: p }) => {

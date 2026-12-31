@@ -1,4 +1,5 @@
 import { liveMapSurfacePalette } from './LiveMapRaster';
+import { GlobeSun, trackGlobeSun } from './GlobeSun';
 import { globeReliefPositions } from './GlobeRelief';
 import { QUALITY_PRESETS } from '@/models/performance/QualityProfiles';
 import { atlasWidth, atlasHeight, forestAtlas } from './ForestAtlas';
@@ -21,7 +22,6 @@ import {
   Texture,
   RawTexture,
   HemisphericLight,
-  DirectionalLight,
   VertexData,
   VertexBuffer,
   PointerEventTypes,
@@ -145,6 +145,7 @@ export function createAtlasMapMaterial(
   material.diffuseColor = Color3.Black();
   material.specularColor = Color3.Black();
   material.disableLighting = true;
+  new GlobeSun(material);
   return material;
 }
 
@@ -431,9 +432,7 @@ export default class PlanetRenderer {
   ): void {
     const light = new HemisphericLight('atlasFill', Vector3.Up(), this.scene);
     light.intensity = 0.65;
-    const sun = new DirectionalLight('atlasSun', new Vector3(-1, -0.2, 0.4), this.scene);
-    sun.intensity = 1.3;
-    sun.diffuse = Color3.FromHexString('#ffe4d0');
+    trackGlobeSun(this.scene);
     this.globe = this.startup.measure('globe-mesh', () =>
       MeshBuilder.CreateSphere(
         'atlasMars',
@@ -1194,6 +1193,7 @@ export default class PlanetRenderer {
     material.emissiveColor = new Color3(0.13, 0.16, 0.12);
     material.useAlphaFromDiffuseTexture = true;
     material.specularColor = Color3.Black();
+    new GlobeSun(material);
     material.zOffset = -0.5;
     mesh.alphaIndex = -1;
     mesh.material = material;
@@ -1203,7 +1203,6 @@ export default class PlanetRenderer {
     if (this.planningLevel === level && this.planningWater === visible) return;
     this.planningLevel = level;
     this.planningWater = visible;
-    if (this.relief && this.reliefSource) this.paintOverview();
     this.invalidateTerrain();
     this.refreshOverview();
   }

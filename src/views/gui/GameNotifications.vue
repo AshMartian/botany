@@ -139,7 +139,7 @@ watch(
 
 // The toolbar uses display: contents, so measure the header that holds its controls.
 const obstacles =
-  '.hotbar-container:not(.inventory-mode), .world .navigation, .world .command-panel, .world .world-toolbar > header, .world .market-frame, .world .footprint > g, .flow-dock, .release-notice, .world .pin:not(.muted), .touch-navigation, .touch-hud-handle, .guidance-hud, .field .readout, .water-legend.field, .crosshair, #controller_box_move, .touch-actions, .gameplay-action-dock, .tool-overlay, .floating-reading, .xp-flare, .catalog-popover, .icon-select-popup, .building-drawer';
+  '.hotbar-container:not(.inventory-mode), .world .navigation, .world .command-panel, .world .world-toolbar > header, .world .market-frame, .world .footprint > g, .flow-dock, .release-notice, .world .pin:not(.muted), .touch-navigation, .touch-hud-handle, .guidance-hud, .field .readout, .water-legend.field, .crosshair, #controller_box_move, .touch-actions, .gameplay-action-dock, .tool-overlay, .floating-reading, .xp-flare, .catalog-popover, .icon-select-popup, .building-drawer, .ship-panel';
 function position() {
   const el = stack.value;
   if (!el) return;
@@ -147,7 +147,7 @@ function position() {
   // handles. A free patch of ground can become a drag target at any time.
   if (
     document.querySelector(
-      '.world.spatial, .world .tools-menu, .world > .surface:not([data-drone-focus])'
+      '.world.spatial, .world .tools-menu, .world > .surface:not([data-drone-focus]), [data-testid=site-planner]'
     )
   ) {
     slots.value = 0;

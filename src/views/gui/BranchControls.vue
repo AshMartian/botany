@@ -1,4 +1,7 @@
 <script setup lang="ts">
+import { conveyorSites,networkSpan } from '@/models/machines/ConveyorNetwork';
+import { conveyorRate } from './ConveyorRates';
+import WorldManager from '@/models/terrain/WorldManager';
 import { computed, ref, watch } from 'vue';
 import { useSitePlanStore } from '@/stores/sitePlanStore';
 import { useBuildingStore } from '@/stores/buildingStore';
@@ -11,7 +14,7 @@ import { percentages, type Split } from '@/models/machines/BranchFlow';
 import { waterSpans } from '@/models/machines/WaterSpans';
 import { transferFlow, productionPower } from '@/models/machines/TransferFlow';
 import { gasPipe, gases } from '@/models/machines/PipeMedia';
-import { BELT_TRAVEL, type SiteLine } from '@/models/building/SitePlan';
+import type { SiteLine } from '@/models/building/SitePlan';
 import { getItemDisplayName } from '@/models/inventory/ItemIconRegistry';
 import InfoTooltip from './InfoTooltip.vue';
 import WorldBuildIcon from './WorldBuildIcon.vue';
@@ -28,7 +31,7 @@ const title = computed(() => {
   return gasPipe(l)
     ? gases[l.item].name
     : l.kind === 'belt'
-      ? getItemDisplayName(l.item)
+      ? (l.auto ? 'Auto' : getItemDisplayName(l.item))
       : l.kind === 'pipe'
         ? 'Water'
         : 'Power';
@@ -59,6 +62,7 @@ function priority(i: number, e: Event) {
 const rows = computed(() => {
   const sites = buildings.placedBuildings,
     all = new Map(sites.map((s) => [s.id, s]));
+  for (const s of conveyorSites(production.data,WorldManager.getSpatialOrigin())) all.set(s.id,s);
   const draft = new Map(props.lines.map((l, i) => [l.id, policy.value[i]]));
   const lines = pending.value
     ? plan.lines.map((l) => (draft.has(l.id) ? { ...l, split: draft.get(l.id) } : l))
@@ -67,14 +71,10 @@ const rows = computed(() => {
     off = machines.disabledBuildingIds;
   const kind = first.value.kind,
     water = kind === 'pipe' && !gasPipe(first.value);
-  const energy =
-    kind === 'wire' && pending.value
-      ? previewEnergy(data, sites, off)
-      : (machines.powerDispatch ??
-        (kind === 'wire' || (!water && sites.some((s) => s.factoryLayout === 1))
-          ? previewEnergy(data, sites, off)
-          : undefined));
-  const grid = energy?.gridEfficiency ?? machines.powerGridStats.efficiency;
+  const energy = kind === 'wire' && pending.value
+    ? previewEnergy(data, sites, off, machines.renewableFactors)
+    : machines.powerDispatch;
+  const grid = energy.gridEfficiency;
   const flow = water
     ? waterSpans(
         pending.value ? routeIrrigation(lines, grid, energy?.siteEfficiency) : machines.irrigation
@@ -93,7 +93,7 @@ const rows = computed(() => {
         ? flow(l.from, l.to)
         : kind === 'wire'
           ? (energy?.wireKw?.get(l.id) ?? 0)
-          : ((meter?.drive ?? 0) * 60) / BELT_TRAVEL;
+          : conveyorRate(meter?.drive ?? 0, networkSpan(data, l) ? l : undefined);
     const unit = water
       ? ' L/min'
       : kind === 'wire'
@@ -101,7 +101,9 @@ const rows = computed(() => {
         : kind === 'belt'
           ? ' items/min'
           : ' units/min';
-    const rate = (amount < 0 ? '← ' : '') + Number(Math.abs(amount).toFixed(2)) + unit;
+    const rate = networkSpan(data, l)
+      ? 'Max ' + Math.floor(amount * 100) / 100 + unit
+      : (amount < 0 ? '← ' : '') + Number(Math.abs(amount).toFixed(2)) + unit;
     const status = l.paused
       ? 'Paused'
       : off[l.to] || off[l.from]
@@ -143,7 +145,7 @@ watch(
         :text="
           'Drag a slider to set its share. First is served before Normal, then Last. Equal priorities share by percentage. Unused capacity goes to open branches. Set 0% to close an outlet.' +
           (first.kind === 'belt'
-            ? ' Custom splits share one feed at the fastest available belt speed.'
+            ? ' Custom splits share one feed at the fastest available belt speed. Max is the span limit. Other belts and demand can slow delivery.'
             : '')
         "
       />

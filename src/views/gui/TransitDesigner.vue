@@ -1,4 +1,7 @@
 <script setup lang="ts">
+import { conveyorSites } from '@/models/machines/ConveyorNetwork';
+import WorldManager from '@/models/terrain/WorldManager';
+
 import { computed, onBeforeUnmount, ref, toRaw, watch } from 'vue';
 import { BuildRegistry } from '@/models/building/BuildRegistry';
 import { connects } from '@/models/building/TransitPlan';
@@ -36,6 +39,7 @@ const target = ref(''),
   roadLift = ref(0);
 const mode = ref<RoutePlan['kind'] | 'basement'>('tube');
 const reversed = ref(false);
+const expanded = (id: string) => !!production.data.units[id]?.expanded;
 const ground = (x: number, z: number) => window.terrainManager?.sampleHeightAtEngine(x, z)?.y;
 const distance = (s: PlacedBuildingData) =>
   Math.hypot(s.position.x - props.site.position.x, s.position.z - props.site.position.z);
@@ -69,11 +73,12 @@ function load() {
     activeFor(target.value) ??
     (!plan && other.value
       ? districtRoutes(
-          sites.value,
+          [...sites.value,...conveyorSites(production.data,WorldManager.getSpatialOrigin())],
           ground,
           plans.value,
           production.data.lines,
-          roadBarriers(localRoads(production.data.roads))
+          roadBarriers(localRoads(production.data.roads)),
+          expanded
         ).find((l) => connects({ from: l.a.id, to: l.b.id }, props.site.id, target.value))
       : undefined);
   reversed.value = (plan?.from ?? active?.a.id ?? props.site.id) !== props.site.id;
@@ -114,12 +119,13 @@ let retry: ReturnType<typeof setTimeout>;
 const preview = computed(() => {
   void refresh.value;
   return planRoute(
-    sites.value,
+    [...sites.value,...conveyorSites(production.data,WorldManager.getSpatialOrigin())],
     ground,
     draft.value,
     plans.value,
     production.data.lines,
-    roadBarriers(localRoads(production.data.roads))
+    roadBarriers(localRoads(production.data.roads)),
+    expanded
   );
 });
 watch(
@@ -193,12 +199,13 @@ async function apply(reset = false) {
         return 'Automatic routing restored.';
       }
       const { link, error } = planRoute(
-        sites.value,
+        [...sites.value,...conveyorSites(state,WorldManager.getSpatialOrigin())],
         ground,
         plan,
         rest,
         state.lines,
-        roadBarriers(localRoads(state.roads))
+        roadBarriers(localRoads(state.roads)),
+        (id) => !!state.units[id]?.expanded
       );
       if (!link) throw Error(error ?? 'Route unavailable.');
       if (plan.levelA === -1) boreTransit(state, link);

@@ -1,3 +1,4 @@
+import { chooseWorldTool } from './helpers/construction';
 import { test, expect } from '@playwright/test';
 test('plan a base, change priority and follow Terr-D from two ghosts to a live conveyor', async ({
   page,
@@ -58,12 +59,12 @@ test('plan a base, change priority and follow Terr-D from two ghosts to a live c
   }
   const first = await ghost(248),
     second = await ghost(606);
-  if (!(await button('Conveyor').isVisible())) await button('Tools').click();
-  await button('Conveyor').click();
+  await chooseWorldTool(page, 'Conveyor');
   const pin = (id: string) => world.locator('[data-pin="' + id + '"]');
   await pin(first).click();
   await pin(second).click();
   await world.getByTestId('plan-run').click({ timeout: 7000 });
+  await button('Track').click();
   const link = world.locator('[data-planned-run]');
   await expect(link).toBeVisible();
   const linkId = await link.getAttribute('data-planned-run');

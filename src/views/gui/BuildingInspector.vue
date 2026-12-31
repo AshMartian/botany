@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { METHANE_GENERATOR, methaneStatus } from '@/models/machines/MethaneGenerator';
 import { waterHubStatus } from '@/models/machines/WaterPresentation';
 import { machineSectionTarget, finishMachineSection } from './hubNavigation';
 import { computed, nextTick, ref, watch, onMounted, onBeforeUnmount } from 'vue';
@@ -24,6 +25,10 @@ import BuildingConnectionsPanel from './BuildingConnectionsPanel.vue';
 import BuildingManagePanel from './BuildingManagePanel.vue';
 import WorldBuildIcon from './WorldBuildIcon.vue';
 import IconSelect from './IconSelect.vue';
+import TerrCStatus from './TerrCStatus.vue';
+import TerrCOreOverlay from './TerrCOreOverlay.vue';
+import TerrCDriveToggle from './TerrCDriveToggle.vue';
+import { useTerrCControlStore } from '@/stores/terrCControlStore';
 const props = defineProps<{
   site: PlacedBuildingData;
   initialBay?: number;
@@ -61,6 +66,11 @@ const machineStatus = computed(() =>
     ? 'Loading saved building…'
     : !enabled.value
       ? 'Paused'
+      : props.site.blueprintId === METHANE_GENERATOR.host
+        ? methaneStatus(
+            production.data.units[props.site.id],
+            machines.powerDispatch.generationKw.get(props.site.id) ?? 0
+          )
       : props.site.blueprintId === FARM && production.data.soy?.[props.site.id]?.planted &&
           !machines.isMachinePowered(props.site.id, FARM)
         ? 'No grid power'
@@ -153,6 +163,7 @@ const operationKeys = computed(() => {
 });
 function shortcut(event: KeyboardEvent) {
   if (
+    !!useTerrCControlStore().activeId ||
     event.repeat ||
     event.shiftKey ||
     !acceptsShortcut(event) ||
@@ -201,6 +212,7 @@ watch(
   async ([id, request]) => {
     if (!request || request.buildingId !== id) return;
     const section = request.section;
+    if (section === 'borer-panel' && props.site.blueprintId === 'excavator_01') { useTerrCControlStore().open(id, 'tunnel'); finishMachineSection(request); return; }
     let tab: BuildingInspectorTab = 'operate';
     if (section.includes('service') && caps.value.hauler) tab = 'operate';
     else if (section.includes('inventory') || section === 'utility-panel')
@@ -248,6 +260,7 @@ watch(
 </script>
 <template>
   <div class="inspector-wrapper" :data-testid="site.blueprintId === SEEDER ? 'irrigation' : undefined">
+    <TerrCOreOverlay v-if="site.blueprintId === 'excavator_01' && !useTerrCControlStore().activeId" :site-id="site.id" />
   <section
     ref="root"
     class="building-inspector"
@@ -262,7 +275,7 @@ watch(
     <header class="inspector-heading">
       <div>
         <h2>{{ title }}</h2>
-        <p role="status">{{ status }}</p>
+        <p v-if="site.blueprintId !== 'excavator_01'" role="status">{{ status }}</p>
       </div>
       <IconSelect
         v-if="session.tab === 'operate' && (caps.replicator || site.blueprintId === 'refinery_01')"
@@ -274,6 +287,7 @@ watch(
         @change="chooseOperation"
       />
       <div class="heading-actions">
+        <TerrCDriveToggle v-if="site.blueprintId === 'excavator_01'" :id="site.id" />
         <button
           v-if="canConfigure"
           type="button"
@@ -304,6 +318,7 @@ watch(
         <WorldBuildIcon :name="tab.icon" /><span>{{ tab.label }}</span>
       </button>
     </nav>
+    <TerrCStatus v-if="site.blueprintId === 'excavator_01' && !session.collapsed" :id="site.id" @navigate="select($event)" />
     <div
       ref="scroller"
       class="inspector-content"
@@ -364,14 +379,16 @@ watch(
         :aria-labelledby="tabId('manage')"
       >
         <slot name="siteActions" />
-        <BuildingManagePanel :key="site.id" :site="site" />
+        <BuildingManagePanel :key="site.id" :site="site" @console="emit('console', $event)" />
       </div>
     </div>
     <footer v-show="!session.collapsed">
       <span>{{
         ['water_tank_01', 'pipe_joint_01'].includes(site.blueprintId)
           ? 'Passive · no power required'
-          : 'Power: ' + machines.getMachinePowerMode(site.id, site.blueprintId)
+          : machines.powerDispatch.generationKw.has(site.id)
+            ? 'Grid output · ' + machines.powerDispatch.generationKw.get(site.id)?.toFixed(1) + ' kW'
+            : 'Power: ' + machines.getMachinePowerMode(site.id, site.blueprintId)
       }}</span
       ><button :disabled="!production.ready" @click="machines.toggleMachineEnabled(site.id)">
         <WorldBuildIcon :name="enabled ? 'pause' : 'play'" />{{

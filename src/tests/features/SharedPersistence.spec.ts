@@ -37,6 +37,42 @@ describe('shared colony persistence boundary', () => {
       key: 'terraform-colony-v1',
     });
   });
+  it('isolates personal ship fuel and waypoints between solo and separate rooms without broadcasting them', () => {
+    const keys = ['terraform-personal-starship-v1', 'terraform-navigation-v1'];
+    const originalCode = scope.worldScope.code;
+    try {
+      for (const key of keys) {
+        original.set.call(localStorage, key, 'solo-' + key);
+        expect(localStorage.getItem(key)).toBeNull();
+        expect(scope.sharedStorageKey(key)).toBe(false);
+        localStorage.setItem(key, 'first-room-' + key);
+      }
+      scope.worldScope.code = 'JKLMNPQR';
+      for (const key of keys) {
+        expect(localStorage.getItem(key)).toBeNull();
+        localStorage.setItem(key, 'second-room-' + key);
+        localStorage.removeItem(key);
+        expect(localStorage.getItem(key)).toBeNull();
+        expect(original.get.call(localStorage, key)).toBe('solo-' + key);
+      }
+      scope.worldScope.code = originalCode;
+      for (const key of keys) {
+        expect(localStorage.getItem(key)).toBe('first-room-' + key);
+        expect([...scope.worldScope.dirty.values()].some((record) => record.key === key)).toBe(
+          false
+        );
+        localStorage.removeItem(key);
+        expect(original.get.call(localStorage, key)).toBe('solo-' + key);
+      }
+    } finally {
+      scope.worldScope.code = originalCode;
+      for (const key of keys) {
+        original.remove.call(localStorage, key);
+        original.remove.call(localStorage, 'terraform-room-' + originalCode + ':' + key);
+        original.remove.call(localStorage, 'terraform-room-JKLMNPQR:' + key);
+      }
+    }
+  });
   it('tracks both direct and transactional writes, and rejects writes without ownership', async () => {
     const db = await database.openDB('game-inventory', 3, {
       upgrade(db) {
@@ -73,6 +109,26 @@ describe('shared colony persistence boundary', () => {
     expect(roundTrip.baseGrid).toBeInstanceOf(Float32Array);
     expect([...roundTrip.baseGrid]).toEqual([...value.baseGrid]);
     expect(roundTrip.vertices).toEqual(value.vertices);
+  });
+  it('keeps conveyor quotes synchronous before and during a write but fences building and returns', async () => {
+    const { sharedActionPlugin } = await import('@/services/shared/SharedActions');
+    const survey = { issue: '', cost: { Iron: 2, Wire: 2 } };
+    const quoteConveyor = () => survey;
+    const store = {
+      $id: 'sitePlan',
+      quoteConveyor,
+      commitConveyor: () => true,
+      returnCargo: () => true,
+    };
+    sharedActionPlugin({ store } as any);
+    // The editor and the commit-time survey comparison both need the immediate value.
+    expect(store.quoteConveyor).toBe(quoteConveyor);
+    for (const writing of [true, false]) {
+      scope.worldScope.writing = writing;
+      expect(store.quoteConveyor()).toBe(survey);
+    }
+    await expect(store.commitConveyor()).rejects.toThrow('Reconnect');
+    await expect(store.returnCargo()).rejects.toThrow('Reconnect');
   });
   it('gates durable command stores while preserving synchronous queries and the simulation clock', async () => {
     const { sharedActionPlugin } = await import('@/services/shared/SharedActions');

@@ -43,11 +43,7 @@ export function beltCargoOptions(
   return [
     {
       value: '__auto__',
-      label: unavailable
-        ? 'Auto · waiting'
-        : waiting
-          ? 'Auto · waiting for demand'
-          : 'Auto · compatible cargo',
+      label: unavailable ? 'Auto · waiting' : waiting ? 'Auto · no demand' : 'Auto',
       icon: 'belt' as const,
     },
     ...visible.map((item) => {
@@ -63,7 +59,7 @@ export function beltCargoOptions(
           : !fromSource
             ? 'Other stock · manual only'
             : !autoCompatible(item)
-              ? 'Manual only · destination cannot use automatically'
+              ? 'Manual only'
               : outputs
                 ? unavailable
                   ? 'Source output · waiting'

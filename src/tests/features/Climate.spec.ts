@@ -134,7 +134,7 @@ it('warms local air and the whole planet from actual draw and CO₂, then cools 
   expect(local.temperature).toBeGreaterThan(planet.temperature);
   expect(planet.temperature).toBeGreaterThan(AIR.temperature);
   expect(local.dustFactor).toBeGreaterThan(planet.dustFactor);
-  const weather = (factor: number) => localClimate(7700, 3100, 0, 0, 0, factor);
+  const weather = (factor: number) => localClimate(0.4 * factor, 0, 0);
   expect(weather(local.dustFactor).density).toBeGreaterThan(weather(1).density);
   const cool = advanceAtmosphere(next, setup([]));
   expect(cool.next.heat).toBeLessThan(next.heat);

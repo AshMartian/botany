@@ -39,7 +39,7 @@ const explicit: Record<string, Set<string>> = {
 // Keep the exclusions explicit: new durable verbs must not silently escape the save boundary.
 const commandQueries: Record<string, Set<string>> = {
   production: new Set(['site', 'canDismantle', 'supplyPlan', 'worksitePlan', 'surveyOre', 'tick']),
-  sitePlan: new Set(['open']),
+  sitePlan: new Set(['open', 'quoteConveyor']),
   utilities: new Set(['tank', 'applyCredits']),
   recovery: new Set(['quote', 'blocked']),
   materials: new Set([

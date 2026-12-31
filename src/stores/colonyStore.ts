@@ -184,6 +184,7 @@ function planTick(
   efficiency: number,
   surplus: number,
   production: ProductionState = useProductionStore().data,
+  generationKw?: ReadonlyMap<string, number>,
   ready: boolean = useProductionStore().ready
 ) {
   const d = draft.data,
@@ -268,6 +269,7 @@ function planTick(
     efficiency,
     production,
     productionReady: ready,
+    generationKw,
     disabled: d.disabled,
     stored: d.stored,
     residents: d.residents,
@@ -394,10 +396,11 @@ export function stageTick(
   routes: Map<string, Circuit>,
   efficiency: number,
   surplus: number,
-  production?: ProductionState
+  production?: ProductionState,
+  generationKw?: ReadonlyMap<string, number>
 ) {
   const planned = sites.map((site) => ({ ...site }));
-  const result = planTick(draft, planned, routes, efficiency, surplus, production);
+  const result = planTick(draft, planned, routes, efficiency, surplus, production, generationKw);
   return () => {
     owner.climateReport = result.climate;
     const changed = new Set(result.changed);
@@ -730,16 +733,16 @@ export const useColonyStore = defineStore('colony', {
         this.busy = false;
       }
     },
-    async tick(sites: Site[], routes: Map<string, Circuit>, efficiency: number, surplus: number) {
+    async tick(sites: Site[], routes: Map<string, Circuit>, efficiency: number, surplus: number, generationKw?: ReadonlyMap<string, number>) {
       if (memoryOnly.has(this)) {
-        const result = planTick(new ColonyDraft(this.data), sites, routes, efficiency, surplus);
+        const result = planTick(new ColonyDraft(this.data), sites, routes, efficiency, surplus, undefined, generationKw);
         this.climateReport = result.climate;
         return result.changed;
       }
       let publish: ReturnType<typeof stageTick> | undefined;
       const ok = await this.edit(
         (d, production) => {
-          publish = stageTick(this, new ColonyDraft(d), sites, routes, efficiency, surplus, production);
+          publish = stageTick(this, new ColonyDraft(d), sites, routes, efficiency, surplus, production, generationKw);
         },
         undefined,
         true

@@ -13,7 +13,7 @@ interface AtmosphericMaterials {
 /** Standalone process skids in metres. Pipes depict equipment, not extra resource stores. */
 export function buildAtmospheric(
   root: TransformNode,
-  preset: 'moxie' | 'sabatier',
+  preset: 'moxie' | 'sabatier' | 'methane_generator',
   m: AtmosphericMaterials
 ) {
   const p = new MachineParts(root);
@@ -29,7 +29,39 @@ export function buildAtmospheric(
   for (const z of [-0.96, 0.96]) p.box(steel, [0, 0.26, z], [3.18, 0.14, 0.2]);
   p.box(frame, [0, 0.34, 0], [3.3, 0.13, 2.52]);
 
-  if (preset === 'moxie') {
+  if (preset === 'methane_generator') {
+    // Horizontal generator shaft on saddles. The pairs of insulated
+    // cylinders and the raised exhaust distinguish it from the gas plants.
+    const axis: [number, number, number] = [0, 0, Math.PI / 2];
+    for (const x of [-1.1, 0, 1.1]) p.casing(steel, [x, 0.63, 0], [0.33, 0.5, 1.44], 0.05);
+    p.drum(frame, [0, 1.12, 0], 1.17, 2.91, 1.17, 24, axis);
+    p.drum(hull, [-0.95, 1.12, 0], 1.32, 0.81, 1.32, 24, axis);
+    for (const x of [-1.39, -0.56, 1.28]) p.drum(steel, [x, 1.12, 0], 1.38, 0.09, 1.38, 24, axis);
+    for (const x of [-1.48, 1.48]) {
+      p.drum(frame, [x, 1.12, 0], 1.03, 0.14, 1.03, 24, axis);
+      p.drum(m.amberGlow, [x * 1.05, 1.12, 0], 0.77, 0.04, 0.77, 24, axis);
+      p.drum(steel, [x * 1.06, 1.12, 0], 0.61, 0.04, 0.61, 20, axis);
+    }
+    for (const x of [-0.21, 0.34, 0.89]) {
+      for (const side of [-1, 1]) {
+        const tilt: [number, number, number] = [side * 0.46, 0, 0];
+        p.drum(steel, [x, 1.8, side * 0.42], 0.45, 0.78, 0.45, 12, tilt);
+        p.drum(hull, [x, 2.1, side * 0.57], 0.5, 0.22, 0.5, 12, tilt);
+        for (const y of [1.75, 1.83, 1.91])
+          p.drum(frame, [x, y, side * (0.42 + (y - 1.8) * 0.5)], 0.5, 0.04, 0.5, 12, tilt);
+      }
+    }
+    p.link(steel, [-1, 1.28, -0.33], [-1, 1.28, -0.91], 0.31);
+    p.drum(steel, [-1, 1.94, -0.91], 0.31, 1.55, 0.31, 16);
+    for (const y of [2.32, 2.46, 2.6]) p.drum(frame, [-1, y, -0.91], 0.4, 0.075, 0.4, 16);
+    for (const [x, finish] of [
+      [0.22, m.greenGlow],
+      [1, oxygen],
+    ] as const) {
+      p.link(steel, [x, 0.86, 0.36], [x, 0.86, 1.25], 0.2);
+      p.drum(finish, [x, 0.86, 1.23], 0.29, 0.12, 0.29, 16, [Math.PI / 2, 0, 0]);
+    }
+  } else if (preset === 'moxie') {
     // Insulated SOXE hot box: replaceable ceramic panels around the oxygen stack.
     p.casing(steel, [-0.68, 1.01, -0.13], [1.63, 1.24, 1.75], 0.11);
     p.casing(hull, [-0.68, 1.07, -0.13], [1.7, 1.1, 1.8], 0.09);

@@ -8,6 +8,9 @@ import {
   type Scene,
   type Observer,
 } from '@babylonjs/core';
+import { createPioneerStairs } from '@/models/starship/PioneerStairs';
+import { createPioneerLandingDust } from '@/models/starship/PioneerLandingDust';
+import { createPioneerFlightCamera } from '@/services/PioneerFlightCamera';
 import { createStarship } from '@/models/starship/StarshipModel';
 import WorldManager from '@/models/terrain/WorldManager';
 import { BuildRegistry } from '@/models/building/BuildRegistry';
@@ -38,6 +41,7 @@ export interface PersonalStarship {
   pilot(): boolean;
   setAutopilot(enabled?: boolean, destination?: MapPoint): Promise<boolean>;
   land(): Promise<boolean>;
+  cycleCamera(): void;
   setThrottle(value: number): void;
   setInput(value: Partial<Pick<RocketFlightInput, 'pitch' | 'yaw' | 'roll'>>): void;
   setSas(value: boolean): void;
@@ -120,9 +124,21 @@ export function startPersonalStarship(scene: Scene): PersonalStarship {
   let animation: AbortController | null = null;
   const pending = new Set<() => void>();
   let pilotCamera: FreeCamera | null = null;
+  let flightCamera: ReturnType<typeof createPioneerFlightCamera> | null = null;
+  const stairs = createPioneerStairs(scene, ship.root);
+  const dust = createPioneerLandingDust(scene);
+  let dustThrust = 0;
+  function thrust(amount: number) {
+    dustThrust = amount;
+    ship.setThrust(amount);
+  }
   let pilotPrior: Scene['activeCamera'] = null;
   let activeCamera: FreeCamera | null = null;
   let watchPrior: Scene['activeCamera'] = null;
+  let watchPriorActive = false;
+  let directedManager: ReturnType<typeof createPioneerFlightCamera> | null = null;
+  let cinematicHeading = 0;
+  const managedShots = new Map<FreeCamera, ReturnType<typeof createPioneerFlightCamera>>();
   let input = { pitch: 0, yaw: 0, roll: 0 };
   let credit = 0;
   let reserving: Promise<boolean> | undefined;
@@ -145,18 +161,24 @@ export function startPersonalStarship(scene: Scene): PersonalStarship {
   marker.setEnabled(false);
   const hullCollider = MeshBuilder.CreateBox(
     'personal-starship-hull-collider',
-    { width: 2.55, height: 5.7, depth: 2.3 },
+    { width: 2.55, height: 5.7, depth: 1.6 },
     scene
   );
   hullCollider.parent = ship.root;
-  hullCollider.position.y = 4.35;
+  hullCollider.position.set(0, 4.35, -0.35);
   hullCollider.isVisible = false;
   hullCollider.isPickable = false;
   hullCollider.checkCollisions = true;
   ship.setLanding(1);
   ship.setHatch(1);
-  for (const mesh of ship.root.getChildMeshes())
-    if (mesh !== hullCollider) registerObjectShadow(mesh, true);
+  for (const mesh of ship.root.getChildMeshes()) {
+    // Walking clearance differs from the complete visible shell. Keep the
+    // shoulder boom outside opaque panels, fins and doors without making
+    // decorative geometry part of the player's physical collision hull.
+    if (mesh.isVisible && mesh.material && mesh.material.alpha >= 1)
+      mesh.metadata = { ...mesh.metadata, pioneerCameraObstacle: true };
+    if (mesh !== hullCollider && mesh !== stairs.mesh) registerObjectShadow(mesh, true);
+  }
 
   function foot() {
     return scene.getMeshByName('playerFoot_' + playerId);
@@ -211,11 +233,13 @@ export function startPersonalStarship(scene: Scene): PersonalStarship {
     }
     ship.root.setEnabled(true);
     ship.root.position.copyFrom(position(state.anchor));
+    stairs.conformGround((x, z) => window.terrainManager?.sampleHeightAtEngine(x, z)?.y ?? null);
     ship.root.rotationQuaternion = null;
     ship.root.rotation.setAll(0);
     ship.setLanding(1);
     ship.setHatch(1);
-    ship.setThrust(0);
+    stairs.setDeployed(true);
+    thrust(0);
   }
   const coastWarning = 'Thrust unavailable. Coast to touchdown, then retry Full.';
   function reserveThrust() {
@@ -300,6 +324,16 @@ export function startPersonalStarship(scene: Scene): PersonalStarship {
   }
   const sync = scene.onBeforeRenderObservable.add(() => {
     if (!current()) return;
+    const dustGround = window.terrainManager?.sampleHeightAtEngine(
+      ship.root.position.x,
+      ship.root.position.z
+    )?.y;
+    dust.update(
+      ship.root.position,
+      dustGround ?? ship.root.position.y,
+      dustGround === undefined ? 0 : dustThrust,
+      Math.min(0.1, scene.getEngine().getDeltaTime() / 1000)
+    );
     if (state.cinematic || state.piloting) window.miniMap?.hide();
     const player = foot();
     state.nearby = !!(
@@ -407,19 +441,21 @@ export function startPersonalStarship(scene: Scene): PersonalStarship {
       ship.root.setEnabled(true);
       ship.setLanding(state.landed ? 1 : 0);
       ship.setHatch(state.landed ? 1 : 0);
-      ship.setThrust(burned > 0 ? f.throttle : 0);
+      thrust(burned > 0 ? f.throttle : 0);
       if (player) {
         player.position.copyFrom(ship.root.position.add(new Vector3(0, 2.8, 0)));
         window.terrainManager?.updateChunks(player.position);
       }
-      pilotCamera.position.copyFrom(ship.root.position.add(new Vector3(18, 10, -25)));
-      pilotCamera.setTarget(ship.root.position.add(new Vector3(0, app.isMobile ? -1 : 4, 0)));
+      stairs.setDeployed(state.landed);
+      flightCamera?.setEnabled(!app.mapOpen);
+      flightCamera?.update(ship.root.position, f.yaw, dt);
       return;
     }
     if (flying || !state.anchor) return;
     const p = position(state.anchor);
     ship.root.setEnabled(Math.hypot(p.x, p.z) < 1800);
     ship.root.position.copyFrom(p);
+    stairs.conformGround((x, z) => window.terrainManager?.sampleHeightAtEngine(x, z)?.y ?? null);
   });
 
   function animate(seconds: number, draw: (t: number) => void): Promise<void> {
@@ -461,7 +497,8 @@ export function startPersonalStarship(scene: Scene): PersonalStarship {
   async function withFlight(
     run: (camera: FreeCamera) => Promise<boolean>,
     signal?: AbortSignal,
-    takeCamera = true
+    takeCamera = true,
+    interactiveCamera = true
   ): Promise<boolean> {
     if (!current() || state.busy) return false;
     state.busy = true;
@@ -474,13 +511,26 @@ export function startPersonalStarship(scene: Scene): PersonalStarship {
       state.cinematic = true;
       app.cinematicActive = true;
     }
+    cinematicHeading = 0;
     flying = true;
+    stairs.setDeployed(false);
     const priorCamera = scene.activeCamera;
-    const camera = new FreeCamera(
-      'personal-starship-camera',
-      ship.root.position.add(new Vector3(16, 10, 22)),
-      scene
-    );
+    const manager = interactiveCamera
+      ? createPioneerFlightCamera(scene, { mode: state.cameraMode })
+      : null;
+    const camera =
+      manager?.camera ??
+      new FreeCamera(
+        'personal-starship-camera',
+        ship.root.position.add(new Vector3(16, 10, 22)),
+        scene
+      );
+    if (manager) {
+      managedShots.set(camera, manager);
+      directedManager = manager;
+      manager.setEnabled(takeCamera);
+    }
+    state.cameraAvailable = !!manager && takeCamera;
     camera.minZ = 0.1;
     camera.maxZ = 4000;
     camera.fov = 0.75;
@@ -502,7 +552,10 @@ export function startPersonalStarship(scene: Scene): PersonalStarship {
       signal?.removeEventListener('abort', abort);
       animation?.abort();
       animation = null;
-      camera.dispose();
+      managedShots.delete(camera);
+      if (manager) manager.dispose();
+      else camera.dispose();
+      directedManager = null;
       if (current()) {
         park();
         if (takeCamera) avatar()?.setEnabled(true);
@@ -521,6 +574,7 @@ export function startPersonalStarship(scene: Scene): PersonalStarship {
         }
         if (takeCamera || state.watching) scene.activeCamera = priorCamera;
         activeCamera = null;
+        state.cameraAvailable = false;
         state.watching = false;
         state.landingTarget = null;
         flying = false;
@@ -534,6 +588,12 @@ export function startPersonalStarship(scene: Scene): PersonalStarship {
     }
   }
   function frame(camera: FreeCamera, target: Vector3) {
+    const manager = managedShots.get(camera);
+    if (manager) {
+      manager.setEnabled(!app.mapOpen && scene.activeCamera === camera);
+      manager.update(target, cinematicHeading);
+      return;
+    }
     const focus = target.add(new Vector3(0, 3.5, 0));
     const eye = target.add(new Vector3(16, 12, 22));
     for (const t of [0.2, 0.4, 0.6, 0.8, 1]) {
@@ -558,10 +618,12 @@ export function startPersonalStarship(scene: Scene): PersonalStarship {
       frame(camera, ship.root.position);
       ship.root.rotation.z = (1 - t) * -0.2;
       ship.setLanding(1);
-      ship.setThrust(0.5 + (1 - t) * 0.4);
+      thrust(0.5 + (1 - t) * 0.4);
     });
     if (!current()) return;
-    ship.setThrust(0);
+    thrust(0);
+    stairs.setDeployed(true);
+    stairs.conformGround((x, z) => window.terrainManager?.sampleHeightAtEngine(x, z)?.y ?? null);
     phase(
       'Touchdown',
       disembark ? 'Pioneer-1 · Terra A deployment' : 'Pioneer-1 · rendezvous complete'
@@ -573,22 +635,43 @@ export function startPersonalStarship(scene: Scene): PersonalStarship {
     const end = new Vector3(target.x, (exitSample?.y ?? target.y) + 0.94, target.z + 9);
     player.position.copyFrom(start);
     player.rotation.y = 0;
+    const body = scene.getMeshByName('characterBody_' + usePlayerStore().selfPlayerId);
+    function faceExit() {
+      if (body) {
+        scene.stopAnimation(body);
+        body.rotationQuaternion = null;
+        body.rotation.y = 0;
+      }
+    }
+    faceExit();
     avatar()?.setEnabled(true);
     if (players.selfPlayerId) {
+      players.setForward(players.selfPlayerId, {
+        front: true,
+        back: false,
+        left: false,
+        right: false,
+        isMoving: true,
+        sprint: false,
+      });
       players.setIsFlying(players.selfPlayerId, false);
       players.setSpeed(players.selfPlayerId, 1.25);
       players.setSpeedType(players.selfPlayerId, 'Walk');
     }
     const tip = target.add(new Vector3(0, 0.07 + 0.94, 4.79));
     await animate(2.7, (t) => {
-      player.position.copyFrom(Vector3.Lerp(start, tip, smooth(t)));
+      faceExit();
+      player.position.copyFrom(Vector3.Lerp(start, tip, t));
       frame(camera, target);
-      camera.setTarget(Vector3.Lerp(target.add(new Vector3(0, 3.5, 0)), tip, t * 0.4));
+      if (!managedShots.has(camera))
+        camera.setTarget(Vector3.Lerp(target.add(new Vector3(0, 3.5, 0)), tip, t * 0.4));
     });
     await animate(2.5, (t) => {
-      player.position.copyFrom(Vector3.Lerp(tip, end, smooth(t)));
+      faceExit();
+      player.position.copyFrom(Vector3.Lerp(tip, end, t));
       frame(camera, target);
-      camera.setTarget(Vector3.Lerp(target.add(new Vector3(0, 3.5, 0)), end, 0.4 + t * 0.3));
+      if (!managedShots.has(camera))
+        camera.setTarget(Vector3.Lerp(target.add(new Vector3(0, 3.5, 0)), end, 0.4 + t * 0.3));
     });
     if (!current()) return;
     await game?.savePosition?.();
@@ -615,11 +698,13 @@ export function startPersonalStarship(scene: Scene): PersonalStarship {
     keys.clear();
     input = { pitch: 0, yaw: 0, roll: 0 };
     state.piloting = false;
+    state.cameraAvailable = false;
     state.flight = null;
     app.cinematicActive = false;
     window.miniMap?.show();
     if (pilotPrior && !scene.isDisposed) scene.activeCamera = pilotPrior;
-    pilotCamera?.dispose();
+    flightCamera?.dispose();
+    flightCamera = null;
     pilotCamera = null;
     if (disembark && state.anchor) {
       const at = position(state.anchor);
@@ -633,7 +718,26 @@ export function startPersonalStarship(scene: Scene): PersonalStarship {
     return true;
   }
   function flightKey(e: KeyboardEvent) {
-    if (!current() || !state.piloting) return;
+    if (!current()) return;
+    if (!state.piloting) {
+      if (
+        e.type === 'keydown' &&
+        e.code === 'KeyC' &&
+        !e.repeat &&
+        !app.mapOpen &&
+        !app.menuOpen &&
+        !(
+          e.target instanceof Element && e.target.closest('input,select,textarea,[contenteditable]')
+        ) &&
+        directedManager &&
+        state.cameraAvailable
+      ) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        handle.cycleCamera();
+      }
+      return;
+    }
     const code = e.code;
     if (e.type === 'keyup') {
       keys.delete(code);
@@ -647,6 +751,7 @@ export function startPersonalStarship(scene: Scene): PersonalStarship {
       return;
     if (
       ![
+        'KeyC',
         'KeyW',
         'KeyS',
         'KeyA',
@@ -674,6 +779,7 @@ export function startPersonalStarship(scene: Scene): PersonalStarship {
     }
     if (e.repeat) return;
     keys.add(code);
+    if (code === 'KeyC') handle.cycleCamera();
     if (code === 'KeyX') handle.setThrottle(0);
     if (code === 'KeyZ') handle.setThrottle(1);
     if (code === 'KeyT') void handle.setAutopilot(state.mode !== 'autopilot');
@@ -760,6 +866,19 @@ export function startPersonalStarship(scene: Scene): PersonalStarship {
   const onMap = watch(
     () => app.mapOpen,
     () => resetFlightInput()
+  );
+  const onWaypoint = watch(
+    () => useNavigationStore().waypoint,
+    (point) => {
+      if (
+        point &&
+        Number.isFinite(point.x) &&
+        Number.isFinite(point.z) &&
+        state.error === 'Set a waypoint in the atlas before engaging autopilot.'
+      )
+        state.error = '';
+    },
+    { flush: 'sync' }
   );
   window.addEventListener('blur', resetFlightInput);
   window.addEventListener('keydown', flightKey, true);
@@ -863,12 +982,13 @@ export function startPersonalStarship(scene: Scene): PersonalStarship {
         angularVelocity: { x: 0, y: 0, z: 0 },
       };
       pilotPrior = scene.activeCamera;
-      pilotCamera = new FreeCamera('Pioneer pilot camera', p.add(new Vector3(18, 10, -25)), scene);
-      pilotCamera.maxZ = 4000;
-      pilotCamera.minZ = 0.1;
+      flightCamera = createPioneerFlightCamera(scene, { mode: state.cameraMode });
+      pilotCamera = flightCamera.camera;
+      flightCamera.update(p, state.flight.yaw, 1);
       scene.activeCamera = pilotCamera;
       thrustFailed = false;
       state.piloting = true;
+      state.cameraAvailable = true;
       state.mode = 'manual';
       state.error = '';
       app.cinematicActive = true;
@@ -876,6 +996,10 @@ export function startPersonalStarship(scene: Scene): PersonalStarship {
       avatar()?.setEnabled(false);
       document.exitPointerLock?.();
       return true;
+    },
+    cycleCamera() {
+      const manager = flightCamera ?? directedManager;
+      if (manager) state.cameraMode = manager.cycle();
     },
     setThrottle(value) {
       if (current() && state.flight && Number.isFinite(value))
@@ -904,7 +1028,11 @@ export function startPersonalStarship(scene: Scene): PersonalStarship {
     },
     watch(enabled = !state.watching) {
       if (!current() || !activeCamera || state.piloting) return;
+      if (enabled && !state.watching) watchPriorActive = app.cinematicActive;
+      app.cinematicActive = enabled ? true : watchPriorActive;
       state.watching = enabled;
+      state.cameraAvailable = enabled && !!directedManager;
+      directedManager?.setEnabled(enabled);
       if (enabled) scene.activeCamera = activeCamera;
       else if (watchPrior) scene.activeCamera = watchPrior;
     },
@@ -924,6 +1052,8 @@ export function startPersonalStarship(scene: Scene): PersonalStarship {
         state.landingTarget = null;
         return false;
       }
+      if (state.error === 'Set a waypoint in the atlas before engaging autopilot.')
+        state.error = '';
       const local = WorldManager.toEngine(new Vector3(point.x, 0, point.z));
       const ground = window.terrainManager?.sampleHeightAtEngine(local.x, local.z)?.y;
       if (
@@ -995,7 +1125,7 @@ export function startPersonalStarship(scene: Scene): PersonalStarship {
         if (!current()) return false;
         await descend(target, camera, true);
         return true;
-      }, signal);
+      }, signal, true, false);
     },
     async summon() {
       if (state.busy || !current() || state.piloting) return false;
@@ -1023,8 +1153,8 @@ export function startPersonalStarship(scene: Scene): PersonalStarship {
               });
               await animate(2, (t) => {
                 ship.root.position.copyFrom(departure.add(new Vector3(0, smooth(t) * 65, 0)));
-                ship.setThrust(0.85);
-                camera.setTarget(ship.root.position.add(new Vector3(0, 4, 0)));
+                thrust(0.85);
+                frame(camera, ship.root.position);
               });
             }
             // Persist before committing a new location. A full disk leaves the old ship in place.
@@ -1078,8 +1208,8 @@ export function startPersonalStarship(scene: Scene): PersonalStarship {
         });
         await animate(2.5, (t) => {
           ship.root.position.copyFrom(departure.add(new Vector3(0, smooth(t) * 80, 0)));
-          ship.setThrust(1);
-          camera.setTarget(ship.root.position.add(new Vector3(0, 4, 0)));
+          thrust(1);
+          frame(camera, ship.root.position);
         });
         if (!current()) return false;
         phase('Surface transfer', 'Loading destination terrain');
@@ -1133,11 +1263,14 @@ export function startPersonalStarship(scene: Scene): PersonalStarship {
       for (const finish of pending) finish();
       scene.onBeforeRenderObservable.remove(sync);
       onMap();
+      onWaypoint();
       window.removeEventListener('blur', resetFlightInput);
       window.removeEventListener('keydown', flightKey, true);
       window.removeEventListener('keyup', flightKey, true);
       marker.dispose();
       markerMaterial.dispose();
+      stairs.dispose();
+      dust.dispose();
       ship.dispose();
       services.delete(scene);
     },

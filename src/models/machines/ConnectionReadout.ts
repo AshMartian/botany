@@ -1,3 +1,4 @@
+import { conveyorCargo, networkSpan } from './ConveyorNetwork';
 import { automationCapability } from './MachineAutomation';
 import { beltSourceAvailable } from './BeltSource';
 import { tankCapacity } from '@/models/building/StructureUpgrades';
@@ -30,6 +31,7 @@ export interface Connection {
   quick?: Remedy;
 }
 export function stationName(site: ProductionSite, names: Record<string, string>) {
+  if (automationCapability(site.blueprintId).conveyorTransit) return names[site.id] || 'Junction';
   return names[site.id] || BuildRegistry.getById(site.blueprintId)?.name || site.blueprintId;
 }
 export function lineHeading(line: SiteLine, signal: RouteReading, a: string, b: string) {
@@ -105,8 +107,14 @@ export function connectionReadout(
     : (src?.stock[line.item] ?? 0);
   const room = bufferCapacity(b.blueprintId) - usedCapacity(dst);
   if (line.kind === 'belt') {
-    add('At pickup', String(count));
-    add('Free slots', String(room));
+    if (networkSpan(ctx.data, line)) {
+      const parcel = conveyorCargo(ctx.data, line.id);
+      add('Cargo', parcel ? item(parcel.item) : 'Empty');
+      if (parcel) add('Leg', parcel.leg + 1 + ' / ' + parcel.path.length);
+    } else {
+      add('At pickup', String(count));
+      add('Free slots', String(room));
+    }
     add('Keep here', String(line.reserve));
     add('Speed', line.fast ? 'Fast' : 'Standard');
   } else if (gasPipe(line)) {

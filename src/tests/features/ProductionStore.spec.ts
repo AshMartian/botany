@@ -311,3 +311,28 @@ it('commits a sloped quarry order and its required machine enablement together',
   expect(production.data.units.b.quarryPlan).toEqual(plan);
   expect(await colony.edit((d) => !d.disabled.b)).toBe(true);
 });
+
+it('keeps a manual cut in flight while the terrain worker prepares, then acknowledges once', async () => {
+  const { operator } = await import('@/models/machines/ToolControl');
+  const production = useProductionStore();
+  await production.load();
+  useBuildingStore().placedBuildings[0].blueprintId = 'excavator_01';
+  useBuildingStore().placedBuildings.push({ ...useBuildingStore().placedBuildings[0], id: 'wind', blueprintId: 'wind_turbine_01', position: { x: 12, y: 0, z: 12 } });
+  const shot = { tool: 'bucket' as const, heading: 180, reach: 5, pitch: 30 };
+  operator.value = { id: 'b', tool: 'bucket', shot };
+  let calls = 0;
+  try {
+    const navigation = () => ({ engineOrigin: { x: 0, z: 0 }, ground: { obstacles: [], sample: () => 0 }, operate: () => { calls++; return calls === 1 ? { pending: true, status: 'Preparing terrain' } : { credited: true, status: 'One committed cut' }; } });
+    for (let i = 0; i < 5; i++) await production.tick(navigation);
+    expect(operator.value?.shot).toEqual(shot);
+    expect(production.data.units.b.progress).toBe(5);
+    expect(production.data.units.b.stock.regolith).toBeUndefined();
+    await production.tick(navigation);
+    expect(operator.value?.shot).toBeUndefined();
+    expect(operator.value?.tool).toBe('bucket');
+    expect(production.data.units.b.stock.regolith).toBe(1);
+    await production.tick(navigation);
+    expect(calls).toBe(2);
+    expect(production.data.units.b.stock.regolith).toBe(1);
+  } finally { operator.value = undefined; }
+});

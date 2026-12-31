@@ -1,3 +1,4 @@
+import { METHANE_GENERATOR } from '@/models/machines/MethaneGenerator';
 import { POWERPACK } from '../machines/Powerpack';
 import { PLANET_INDUSTRY, industryPurpose } from '../machines/PlanetIndustry';
 import { REGOLITH_CELL_CAPACITY } from '@/models/machines/ResourceBudgets';
@@ -157,6 +158,22 @@ function createStarterBlueprints(): IBuildObject[] {
       }
     ),
     new BuildObject(
+      METHANE_GENERATOR.host,
+      METHANE_GENERATOR.name,
+      METHANE_GENERATOR.description,
+      METHANE_GENERATOR.cost,
+      '',
+      Vector3.Zero(),
+      {
+        category: 'colony',
+        tier: 2,
+        proceduralPreset: 'methane_generator',
+        footprintRadius: 2.4,
+        powerOutputKw: METHANE_GENERATOR.powerKw,
+        tags: ['Power', 'Methane', 'Oxygen', 'Automation'],
+      }
+    ),
+    new BuildObject(
       'storage_depot_01',
       'Storage Zone',
       'Stores 240 items. Load or collect stock here; Terr-D moves cargo between buffers and zones.',
@@ -272,7 +289,7 @@ function createStarterBlueprints(): IBuildObject[] {
     new BuildObject(
       'solar_array_01',
       'Solar Array',
-      'Generates 12 kW for the colony grid. The current grid is shared across all placed structures.',
+      'Up to 12 kW in clear daylight. Dust reduces output and generation stops at night.',
       { 'Photovoltaic Cell': 2, Wire: 2, Iron: 1 },
       '',
       Vector3.Zero(),
@@ -288,7 +305,7 @@ function createStarterBlueprints(): IBuildObject[] {
     new BuildObject(
       'wind_turbine_01',
       'Wind Turbine',
-      'Silicon-free wind power: rotor blades and an aluminium Alternator generate 18 kW day and night. Craft at Terr-B from surface metals or recovered aluminium.',
+      'Up to 18 kW in strong wind. Calm stops generation. Craft rotor blades and an aluminium Alternator at Terr-B without silicon.',
       { 'Rotor Blade': 3, Alternator: 1, Wire: 2 },
       '',
       Vector3.Zero(),

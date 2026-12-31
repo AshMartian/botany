@@ -76,7 +76,8 @@ function verifyStructure(
   store: BuildingState,
   entry: ConstructionEdit,
   expected?: PlacedBuildingData,
-  target?: PlacedBuildingData
+  target?: PlacedBuildingData,
+  surveys?: import('@/models/machines/ConstructionPayment').ConstructionPaymentReceipt['surveys']
 ) {
   const { id } = entry.after;
   const current = store.placedBuildings.find((b) => b.id === id);
@@ -99,7 +100,9 @@ function verifyStructure(
     store.placedBuildings,
     { id, planned: false },
     WorldManager.getSpatialOrigin(),
-    target?.position
+    target?.position,
+    target?.rotation,
+    surveys
   );
   if (reason) throw Error(reason);
   const colony = useColonyStore().data;
@@ -259,16 +262,18 @@ export async function replayConstruction(
       foundationId: target.foundationId,
       moveReceipt: key,
     };
+    const surveys = {};
     const success = await material.withConstructionPayment(
       {
         id: key,
         playerId,
+        surveys,
         cost: {},
         replay: {
           undo: !redo,
           debits: entry.debits,
           validate: (draft) => {
-            verifyStructure(draft.production, store, entry, expected, target);
+            verifyStructure(draft.production, store, entry, expected, target, surveys);
             validateTarget();
           },
         },

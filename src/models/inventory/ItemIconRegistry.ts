@@ -99,6 +99,15 @@ export const ITEM_ICON_SPECS: readonly ItemIconSpec[] = [
     blueprintIds: ['sabatier_01'],
     source: { kind: 'handcrafted' },
   },
+  {
+    fileStem: 'methane_generator',
+    fileExtension: 'svg',
+    displayName: 'Methane Generator',
+    itemIds: [],
+    aliases: ['Methane Generator'],
+    blueprintIds: ['methane_generator_01'],
+    source: { kind: 'handcrafted' },
+  },
   ...PLANET_INDUSTRY.map(
     ({ id, name, preset }): ItemIconSpec => ({
       fileStem: preset,

@@ -2,6 +2,8 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
+import { build } from 'esbuild';
+import { colonyBrowserOptions } from './colony-options.mjs';
 import { chromium } from '@playwright/test';
 import { createServer, loadEnv } from 'vite';
 import { temporaryViteCache } from './temporary-cache.mjs';
@@ -18,6 +20,10 @@ const simpleName = (name) => {
 export async function runColonyScenario(scenario, options = {}) {
   validateScenario(scenario);
   const root = process.cwd();
+  const target = colonyBrowserOptions(scenario, options);
+  const publicUrl = target.url,
+    touch = target.touch,
+    viewport = target.context.viewport;
   const label = simpleName(options.label ?? new Date().toISOString().replace(/[:.]/g, '-'));
   const out = path.resolve('playtest-results/colony', label);
   await fs.mkdir(path.dirname(out), { recursive: true });
@@ -36,6 +42,8 @@ export async function runColonyScenario(scenario, options = {}) {
       location: scenario.location ?? null,
       layout: scenario.layout ?? [],
       inventory: scenario.inventory ?? {},
+      equip: scenario.equip ?? [],
+      paused: scenario.paused ?? [],
     },
     actions: [],
     checks: [],
@@ -58,6 +66,23 @@ export async function runColonyScenario(scenario, options = {}) {
   };
   const write = (name, data) => fs.writeFile(path.join(out, name), JSON.stringify(data, null, 2));
   const aliases = {};
+  const continuation = options.resume
+    ? { save: path.resolve(options.resume), report: path.resolve(options['prior-report'] ?? '') }
+    : null;
+  let retainedStorage;
+  if (continuation) {
+    if (!options['prior-report']) throw Error('Resume requires --prior-report');
+    const previous = JSON.parse(await fs.readFile(continuation.report, 'utf8'));
+    retainedStorage = JSON.parse(await fs.readFile(continuation.save, 'utf8'));
+    Object.assign(aliases, previous.aliases);
+    report.setup.continuation = {
+      ...continuation,
+      saveSha256: hash(await fs.readFile(continuation.save)),
+      reportSha256: hash(await fs.readFile(continuation.report)),
+      newGrants: 0,
+      newStructures: 0,
+    };
+  }
   const abort = (reason) => {
     report.interrupted = reason;
     void context?.close().catch(() => {});
@@ -71,14 +96,12 @@ export async function runColonyScenario(scenario, options = {}) {
   );
   const state = () =>
     page.evaluate(async () => {
-      const b = (await import('/src/stores/buildingStore.ts')).useBuildingStore();
-      const p = (await import('/src/stores/productionStore.ts')).useProductionStore();
-      const c = (await import('/src/stores/colonyStore.ts')).useColonyStore();
-      const i = (await import('/src/stores/inventoryStore.ts')).useInventoryStore();
-      const W = (await import('/src/models/terrain/WorldManager.ts')).default;
-      const geographic = W.toGlobal(
-        window.scene.getMeshByName('playerFoot_' + i.currentPlayerId).position
-      );
+      const stores = window.__colonyStores();
+      const b = stores.get('building'),
+        p = stores.get('production'),
+        c = stores.get('colony'),
+        i = stores.get('inventory');
+      const geographic = window.__colonyGeographic(window.__GAME_DEBUG__.getState().playerPosition);
       const camera = window.scene.activeCamera;
       return JSON.parse(
         JSON.stringify({
@@ -107,8 +130,10 @@ export async function runColonyScenario(scenario, options = {}) {
     await write('report.json', report);
     return observed;
   }
+  const activate = (control, options = {}) =>
+    touch ? control.tap(options) : control.click(options);
   async function ready() {
-    await page.locator('.play .button').first().click();
+    await activate(page.locator('.play .button').first(), { timeout: 120_000 });
     await page.waitForFunction(
       () => {
         const s = window.__GAME_DEBUG__?.getState();
@@ -118,6 +143,12 @@ export async function runColonyScenario(scenario, options = {}) {
       { timeout: 120_000 }
     );
     await page.locator('#loading_overlay').waitFor({ state: 'hidden' });
+    await page.waitForFunction(
+      () =>
+        document
+          .querySelector('#app')
+          .__vue_app__?.config.globalProperties.$pinia._s.get('production')?.ready
+    );
   }
   async function waitFor(predicate, timeout = 30_000) {
     const deadline = Date.now() + timeout;
@@ -137,15 +168,19 @@ export async function runColonyScenario(scenario, options = {}) {
   async function world() {
     const ui = page.getByTestId('world-build-view');
     if (!(await ui.isVisible())) {
-      await page.locator('#canvas').focus();
-      await page.keyboard.press('KeyN');
+      if (touch)
+        await activate(page.getByRole('button', { name: 'Open construction', exact: true }));
+      else {
+        await page.locator('#canvas').focus();
+        await page.keyboard.press('KeyN');
+      }
     }
     await page.locator('[data-testid="world-build-view"][data-camera="drone"]').waitFor();
     return ui;
   }
   async function walk() {
     const ui = page.getByTestId('world-build-view');
-    if (await ui.isVisible()) await ui.getByRole('button', { name: 'Done', exact: true }).click();
+    if (await ui.isVisible()) await activate(ui.getByRole('button', { name: 'Done', exact: true }));
     await ui.waitFor({ state: 'hidden' });
     await page.waitForFunction(() => window.scene.activeCamera.name !== 'construction-view');
     await page.locator('#canvas').focus();
@@ -162,10 +197,50 @@ export async function runColonyScenario(scenario, options = {}) {
       await page.keyboard.up(key);
     }
   }
+  async function drag(x, y, dx, dy, right = false) {
+    if (touch) {
+      const session = await page.context().newCDPSession(page);
+      try {
+        await session.send('Input.dispatchTouchEvent', {
+          type: 'touchStart',
+          touchPoints: [{ x, y, id: 1 }, ...(right ? [{ x: x + 16, y: y + 16, id: 2 }] : [])],
+        });
+        for (let n = 1; n <= 8; n++) {
+          await session.send('Input.dispatchTouchEvent', {
+            type: 'touchMove',
+            touchPoints: [
+              { x: x + (dx * n) / 8, y: y + (dy * n) / 8, id: 1 },
+              ...(right ? [{ x: x + 16 + (dx * n) / 8, y: y + 16 + (dy * n) / 8, id: 2 }] : []),
+            ],
+          });
+          await page.waitForTimeout(20);
+        }
+        await session.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+      } finally {
+        await session.detach();
+      }
+    } else {
+      await page.mouse.move(x, y);
+      await page.mouse.down({ button: right ? 'right' : 'left' });
+      try {
+        await page.mouse.move(x + dx, y + dy, { steps: 8 });
+      } finally {
+        await page.mouse.up({ button: right ? 'right' : 'left' });
+      }
+    }
+  }
   async function inspect(name) {
     const id = aliases[name] ?? name;
     const ui = await world();
-    await ui.getByRole('button', { name: 'Manage', exact: true }).click();
+    const openInspector = page.getByTestId('building-inspector');
+    const current = ui.locator('[data-pin=' + JSON.stringify(id) + '].chosen');
+    if (await openInspector.isVisible()) {
+      if (await current.count()) return ui;
+      await activate(
+        openInspector.getByRole('button', { name: 'Close building inspector', exact: true })
+      );
+    }
+    await activate(ui.getByRole('button', { name: 'Manage', exact: true }));
     const pin = ui.locator('[data-pin=' + JSON.stringify(id) + ']');
     let clickable = false;
     for (let i = 0; i < 12; i++) {
@@ -176,20 +251,20 @@ export async function runColonyScenario(scenario, options = {}) {
         clickable = true;
         break;
       } catch {
-        await ui.getByRole('button', { name: 'Zoom out', exact: true }).click();
+        await activate(ui.getByRole('button', { name: 'Zoom out', exact: true }));
       }
     }
     if (!clickable)
       throw Error(
         'Building pin is outside the accessible view; pan closer before inspecting ' + name
       );
-    await pin.click();
+    await activate(pin);
     // Opening the inspector reserves part of the viewport. Pan through real
     // pointer input so the selected model stays visible beside its controls.
     await page.getByTestId('building-inspector').waitFor({ state: 'visible' });
     for (let step = 0; step < 6; step++) {
       const pan = await page.evaluate(async (id) => {
-        const b = (await import('/src/stores/buildingStore.ts')).useBuildingStore();
+        const b = window.__colonyStores().get('building');
         const site = b.placedBuildings.find((s) => s.id === id);
         const s = window.scene,
           c = s.activeCamera;
@@ -202,7 +277,9 @@ export async function runColonyScenario(scenario, options = {}) {
           c.getTransformationMatrix(),
           viewport
         );
-        const x = viewport.x + viewport.width / 2,
+        const width =
+          typeof c.workingWidth === 'number' ? c.workingWidth * innerWidth : viewport.width;
+        const x = viewport.x + width / 2,
           y = innerHeight * 0.55;
         const dx = Math.max(-150, Math.min(150, x - point.x));
         const dy = Math.max(-150, Math.min(150, y - point.y));
@@ -217,22 +294,21 @@ export async function runColonyScenario(scenario, options = {}) {
       }, id);
       if (pan.error < 25) break;
       if (!pan.clear) throw Error('Inspection camera pan is covered by another control');
-      await page.mouse.move(pan.x, pan.y);
-      await page.mouse.down({ button: 'right' });
-      try {
-        await page.mouse.move(pan.x + pan.dx, pan.y + pan.dy, { steps: 6 });
-      } finally {
-        await page.mouse.up({ button: 'right' });
-      }
+      await drag(pan.x, pan.y, pan.dx, pan.dy, true);
     }
     log('inspect', { name, id });
     return ui;
   }
   async function tool(name) {
     const ui = await world();
+    const inspector = page.getByTestId('building-inspector');
+    if (await inspector.isVisible())
+      await activate(
+        inspector.getByRole('button', { name: 'Close building inspector', exact: true })
+      );
     const menu = ui.getByRole('menu', { name: 'Site tools', exact: true });
-    if (!(await menu.isVisible())) await ui.getByRole('button', { name: /^Site tools/ }).click();
-    await menu.getByRole('menuitem', { name, exact: true }).click();
+    if (!(await menu.isVisible())) await activate(ui.getByRole('button', { name: /^Site tools/ }));
+    await activate(menu.getByRole('menuitem', { name, exact: true }));
     await menu.waitFor({ state: 'hidden' });
     log('choose-tool', { name });
   }
@@ -246,6 +322,8 @@ export async function runColonyScenario(scenario, options = {}) {
     )
       throw Error('Placement requires a new alias, finite x/z offsets and -8..8 rotation steps');
     simpleName(name);
+    if (publicUrl)
+      throw Error('Public paid placement adapter is not yet supported; use normal page controls');
     const ui = await world();
     const market = ui.getByTestId('structure-market');
     if (!(await market.isVisible())) {
@@ -314,22 +392,48 @@ export async function runColonyScenario(scenario, options = {}) {
     if (!['overview', 'orbit'].includes(name))
       throw Error('View must be overview, orbit or ground');
     const ui = await world();
-    await ui.getByRole('button', { name: 'Center on player', exact: true }).click();
+    const inspector = page.getByTestId('building-inspector');
+    if (await inspector.isVisible())
+      await activate(
+        inspector.getByRole('button', { name: 'Close building inspector', exact: true })
+      );
+    await activate(ui.getByRole('button', { name: 'Manage', exact: true }));
+    await activate(ui.getByRole('button', { name: 'Center on player', exact: true }));
     if (name === 'overview') {
       for (let i = 0; i < 3; i++)
-        await ui.getByRole('button', { name: 'Zoom out', exact: true }).click();
+        await activate(ui.getByRole('button', { name: 'Zoom out', exact: true }));
     } else {
       const orbit = ui.getByRole('button', { name: 'Orbit', exact: true });
-      if ((await orbit.getAttribute('aria-pressed')) !== 'true') await orbit.click();
-      const box = await ui.getByTestId('world-ground').boundingBox();
-      await page.mouse.move(box.x + box.width * 0.7, box.y + box.height * 0.65);
-      await page.mouse.down();
-      try {
-        await page.mouse.move(box.x + box.width * 0.82, box.y + box.height * 0.53, { steps: 12 });
-      } finally {
-        await page.mouse.up();
-      }
-      await orbit.click();
+      if ((await orbit.getAttribute('aria-pressed')) !== 'true') await activate(orbit);
+      const point = await page.evaluate(() => {
+        for (const fx of [0.2, 0.35, 0.5, 0.65])
+          for (const fy of [0.55, 0.45, 0.65]) {
+            const x = innerWidth * fx,
+              y = innerHeight * fy,
+              dx = Math.min(80, innerWidth * 0.12),
+              dy = -Math.min(60, innerHeight * 0.12);
+            if (
+              [x, x + dx].every((v, i) =>
+                document
+                  .elementFromPoint(v, y + (i ? dy : 0))
+                  ?.closest('[data-testid=world-ground]')
+              )
+            )
+              return { x, y, dx, dy };
+          }
+        return null;
+      });
+      if (!point) throw Error('No uncovered ground gesture for orbit');
+      const before = (await state()).camera.position;
+      await drag(point.x, point.y, point.dx, point.dy);
+      await page.waitForTimeout(200);
+      const after = (await state()).camera.position;
+      check(
+        'orbit-camera-actually-moves',
+        Math.hypot(after.x - before.x, after.y - before.y, after.z - before.z) > 0.01,
+        { before, after, gesture: point }
+      );
+      await activate(orbit);
     }
     log('view', { name });
   }
@@ -363,36 +467,41 @@ export async function runColonyScenario(scenario, options = {}) {
       sourceHashes,
       node: process.version,
       scenarioHash: options.scenarioFile ? hash(await fs.readFile(options.scenarioFile)) : null,
-      inputMode: 'keyboard/pointer/UI after declared setup',
+      inputMode: touch
+        ? 'touchscreen/form input and disclosed keyboard navigation after declared setup'
+        : 'keyboard/pointer/UI after declared setup',
+      publicUrl: publicUrl?.href ?? null,
+      profile: touch ? 'touch' : 'desktop',
       clockMode: 'real time; no injected ticks',
     });
-    server = await createServer({
-      root,
-      logLevel: 'warn',
-      cacheDir: temporaryViteCache(),
-      plugins: [
-        {
-          name: 'colony-qa-no-watch',
-          configResolved(config) {
-            config.server.watch = null;
+    if (!publicUrl)
+      server = await createServer({
+        root,
+        logLevel: 'warn',
+        cacheDir: temporaryViteCache(),
+        plugins: [
+          {
+            name: 'colony-qa-no-watch',
+            configResolved(config) {
+              config.server.watch = null;
+            },
           },
+        ],
+        define: {
+          'import.meta.env.VUE_APP_RESOURCES_PATH': JSON.stringify(
+            loadEnv('development', root, 'VUE_APP_').VUE_APP_RESOURCES_PATH || '/resources/'
+          ),
         },
-      ],
-      define: {
-        'import.meta.env.VUE_APP_RESOURCES_PATH': JSON.stringify(
-          loadEnv('development', root, 'VUE_APP_').VUE_APP_RESOURCES_PATH || '/resources/'
-        ),
-      },
-      optimizeDeps: { entries: [path.join(root, 'index.html')] },
-      server: {
-        host: '127.0.0.1',
-        port: Number(options.port ?? 4192),
-        strictPort: true,
-        watch: null,
-      },
-    });
-    await server.listen();
-    log('server-ready');
+        optimizeDeps: { entries: [path.join(root, 'index.html')] },
+        server: {
+          host: '127.0.0.1',
+          port: Number(options.port ?? 4192),
+          strictPort: true,
+          watch: null,
+        },
+      });
+    if (server) await server.listen();
+    log(publicUrl ? 'public-server' : 'server-ready', { url: publicUrl?.href ?? null });
     const renderer = options.renderer ?? 'hardware';
     if (!['hardware', 'software'].includes(renderer))
       throw Error('Renderer must be hardware or software');
@@ -410,16 +519,10 @@ export async function runColonyScenario(scenario, options = {}) {
         '--ignore-gpu-blocklist',
       ],
     });
-    const touch = scenario.touch === true;
-    const viewport = touch ? { width: 844, height: 390 } : { width: 1280, height: 800 };
-    report.browserContext = {
-      viewport,
-      hasTouch: touch,
-      isMobile: touch,
-      reducedMotion: scenario.reducedMotion === true ? 'reduce' : 'no-preference',
-    };
+    report.browserContext = target.context;
     context = await browser.newContext({
       ...report.browserContext,
+      ...(retainedStorage ? { storageState: retainedStorage } : {}),
       recordVideo: {
         dir: path.join(out, 'video'),
         size: touch ? { width: 844, height: 844 } : viewport,
@@ -428,27 +531,46 @@ export async function runColonyScenario(scenario, options = {}) {
     await context.tracing.start({ screenshots: true, snapshots: true });
     page = await context.newPage();
     page.setDefaultTimeout(30_000);
-    page.setDefaultNavigationTimeout(120_000);
+    // Cold isolated Vite optimizers can take over two minutes on a busy host.
+    // This only affects loading the game, never the scenario's real-time play budget.
+    page.setDefaultNavigationTimeout(300_000);
     page.on('pageerror', (error) => report.errors.push(error.message));
     page.on('console', (message) => {
       if (['error', 'warning'].includes(message.type()) && report.console.length < 100)
         report.console.push({ type: message.type(), text: message.text() });
     });
-    await page.goto('http://127.0.0.1:' + (options.port ?? 4192) + '/?quality=low', {
-      waitUntil: 'domcontentloaded',
+    const bridge = await build({
+      entryPoints: [path.join(root, 'scripts/qa/colony-browser.ts')],
+      bundle: true,
+      write: false,
+      format: 'iife',
+      platform: 'browser',
     });
-    if (scenario.location) {
-      // Boot imports legacy keys only once. Seed after hydration and
-      // before Play, through the same acknowledged position writer.
-      await page.locator('.play .button').first().waitFor();
-      await page.evaluate(async ({ latitude, longitude }) => {
-        const { saveRecord } = await import('/src/services/GameRecords.ts');
-        await saveRecord('playerGlobalPosition', {
-          position: { x: (longitude + 180) / 360, z: (90 - latitude) / 180 },
-        });
+    await fs.writeFile(path.join(out, 'browser-bridge.js'), bridge.outputFiles[0].text);
+    report.browserBridgeSha256 = hash(bridge.outputFiles[0].contents);
+    await page.addInitScript({ content: bridge.outputFiles[0].text });
+    if (publicUrl) {
+      report.servedBefore = await (
+        await context.request.get(new URL('/build-info.json', publicUrl).href)
+      ).json();
+      if (report.servedBefore.dirty !== false)
+        throw Error('Public game must identify a clean release');
+    }
+    if (scenario.location && !continuation) {
+      await page.addInitScript(({latitude,longitude})=>{
+        if(!localStorage.getItem('playerGlobalPosition'))
+          localStorage.setItem('playerGlobalPosition', JSON.stringify({
+            position:{x:(longitude+180)/360,z:(90-latitude)/180}
+          }));
       }, scenario.location);
       log('seed-location', scenario.location);
     }
+    await page.goto(
+      new URL('/?quality=low', publicUrl ?? 'http://127.0.0.1:' + (options.port ?? 4192)).href,
+      {
+        waitUntil: 'domcontentloaded',
+      }
+    );
     await ready();
     log('player-ready');
     await checkpoint('arrival');
@@ -469,16 +591,15 @@ export async function runColonyScenario(scenario, options = {}) {
       });
       log('end-arrival-input');
     }
-    if (scenario.mode === 'fixture') {
+    if (scenario.mode === 'fixture' && !continuation) {
       Object.assign(
         aliases,
         await page.evaluate(
-          async ({ layout, inventory }) => {
-            const b = (await import('/src/stores/buildingStore.ts')).useBuildingStore();
-            const W = (await import('/src/models/terrain/WorldManager.ts')).default;
-            const i = (await import('/src/stores/inventoryStore.ts')).useInventoryStore();
-            const { productionItem } = await import('/src/models/machines/Production.ts');
-            const { seedSites } = await import('/scripts/qa/seed-sites.ts');
+          async ({ layout, inventory, equip, paused }) => {
+            const b = window.__colonyStores().get('building');
+            const stores = window.__colonyStores(),
+              i = stores.get('inventory'),
+              m = stores.get('machine');
             const result = {};
             for (const site of layout) {
               if (!b.availableBlueprints.some((bp) => bp.id === site.blueprint))
@@ -500,20 +621,35 @@ export async function runColonyScenario(scenario, options = {}) {
               const v = window.scene.activeCamera.position
                 .clone()
                 .set(placed.position.x, placed.position.y, placed.position.z);
-              const global = W.toGlobal(v);
+              const global = window.__colonyGeographic(v);
               placed.globalPosition = { x: global.x, y: global.y, z: global.z };
               placed.surfaceFrameVersion = 2;
               placed.anchorVersion = 2;
               result[site.name] = id;
             }
-            await seedSites(b, Object.values(result));
+            if (layout.length) {
+              const { seedSites } = await import('/scripts/qa/seed-sites.ts');
+              await seedSites(b, Object.values(result));
+            }
             for (const [item, quantity] of Object.entries(inventory)) {
-              const added = await i.addItem(i.currentPlayerId, productionItem(item, quantity));
+              const added = await i.addItem(i.currentPlayerId, i.createItemFromId(item, quantity));
               if (added !== quantity) throw Error('Inventory capacity rejected grant ' + item);
             }
+            for (const id of Array.isArray(equip) ? equip : equip ? [equip] : []) {
+              const item = i.getItemById(id);
+              if (!item || !(await i.equipItem(i.currentPlayerId, item.stackId)))
+                throw Error('Fixture equipment failed: ' + id);
+            }
+            for (const name of paused ?? [])
+              if (m.isMachineEnabled(result[name])) await m.toggleMachineEnabled(result[name]);
             return result;
           },
-          { layout: scenario.layout ?? [], inventory: scenario.inventory ?? {} }
+          {
+            layout: scenario.layout ?? [],
+            inventory: scenario.inventory ?? {},
+            equip: scenario.equip,
+            paused: scenario.paused ?? [],
+          }
         )
       );
       log('seed-fixture', { aliases, inventory: scenario.inventory ?? {} });
@@ -534,6 +670,10 @@ export async function runColonyScenario(scenario, options = {}) {
     );
     const qa = {
       page,
+      touch,
+      resumed: !!continuation,
+      activate,
+      drag,
       out,
       aliases,
       state,
@@ -599,6 +739,16 @@ export async function runColonyScenario(scenario, options = {}) {
       check('no-developer-mutations-after-reload', forbidden.length === 0, forbidden);
     }
     check('no-page-errors', report.errors.length === 0, report.errors);
+    if (publicUrl) {
+      report.servedAfter = await (
+        await context.request.get(new URL('/build-info.json', publicUrl).href)
+      ).json();
+      check(
+        'same-public-revision-throughout',
+        report.servedBefore.revision === report.servedAfter.revision,
+        { before: report.servedBefore, after: report.servedAfter }
+      );
+    }
     report.result = 'pass';
   } catch (error) {
     report.result = 'fail';

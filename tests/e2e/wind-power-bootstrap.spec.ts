@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import { startAtConstructionSite } from './helpers/construction';
 import { fixtureAssets, installBenchmarkNetwork } from '../../scripts/bench/browser.mjs';
 
 test.beforeEach(async ({ context, baseURL }) => {
@@ -8,7 +9,8 @@ test.beforeEach(async ({ context, baseURL }) => {
 test('paid regolith-only aluminium funds first wind power and Terr-C with no silicon or water', async ({
   page,
 }, info) => {
-  test.setTimeout(120000);
+  test.setTimeout(240000);
+  await startAtConstructionSite(page);
   const errors: string[] = [];
   page.on('pageerror', (error) => errors.push(error.message));
   await page.goto('/?quality=low');
@@ -25,7 +27,7 @@ test('paid regolith-only aluminium funds first wind power and Terr-C with no sil
     w.windQA = { inv, building, machine, stores };
     // Isolated gathering fixture. Every craft and structure below pays its real recipe.
     await inv.addItem(inv.currentPlayerId, inv.createItemFromId('iron', 11));
-    await inv.addItem(inv.currentPlayerId, inv.createItemFromId('regolith', 41));
+    await inv.addItem(inv.currentPlayerId, inv.createItemFromId('regolith', 46));
   });
   async function place(id: string, x: number) {
     return test.step(
@@ -53,8 +55,27 @@ test('paid regolith-only aluminium funds first wind power and Terr-C with no sil
     );
   }
   await place('replicator_01', -8);
+  const refinery = await place('refinery_01', 7);
+  await page.evaluate(async (id) => {
+    const production = (window as any).windQA.stores.get('production');
+    if (
+      !(await production.configureRefinery(id, { goal: 'aluminium' })) ||
+      !(await production.transfer(id, 'regolith', 32, 'deposit'))
+    )
+      throw Error(production.message);
+  }, refinery);
+  // Four paid, dry, 20-second cycles at the Refinery before the Replicator crafts parts.
+  await page.waitForFunction(
+    (id) => (window as any).windQA.stores.get('production').data.units[id]?.stock.aluminium === 4,
+    refinery,
+    { timeout: 150000 }
+  );
+  await page.evaluate(async (id) => {
+    const production = (window as any).windQA.stores.get('production');
+    if (!(await production.transfer(id, 'aluminium', 4, 'withdraw')))
+      throw Error(production.message);
+  }, refinery);
   for (const [id, batches] of [
-    ['recover_aluminium', 4],
     ['craft_rotor_blade', 2],
     ['craft_wire', 2],
     ['craft_alternator', 1],
@@ -80,24 +101,31 @@ test('paid regolith-only aluminium funds first wind power and Terr-C with no sil
   await expect(page.getByTestId('place-button-wind_turbine_01')).toBeEnabled();
   await page.screenshot({ path: info.outputPath('wind-ready-alternator.png') });
   await page.evaluate(() => (window as any).windQA.building.exitBuildMode());
-  await place('wind_turbine_01', -20);
+  const turbine = await place('wind_turbine_01', -20);
   const excavator = await place('excavator_01', 14);
-  const state = await page.evaluate((id) => {
-    const { building, machine, stores } = (window as any).windQA;
-    return {
-      generation: machine.powerGridStats.totalGenerationKw,
-      efficiency: machine.powerGridStats.efficiency,
-      powered: machine.isMachinePowered(id),
-      silicon: building.getResourceCount('Silicon'),
-      water: building.getResourceCount('Water'),
-      core: building.getResourceCount('Power Core'),
-      alternator: building.getResourceCount('Alternator'),
-      lesson: stores.get('quests').objectives.find((q: any) => q.id === 'power')?.complete,
-    };
-  }, excavator);
+  const state = await page.evaluate(
+    ({ id, turbine }) => {
+      const { building, machine, stores } = (window as any).windQA;
+      return {
+        generation: machine.powerDispatch.generatedKw,
+        factor: machine.renewableFactors.get(turbine),
+        load: machine.powerDispatch.demandKw,
+        efficiency: machine.powerGridStats.efficiency,
+        powered: machine.isMachinePowered(id),
+        silicon: building.getResourceCount('Silicon'),
+        water: building.getResourceCount('Water'),
+        core: building.getResourceCount('Power Core'),
+        alternator: building.getResourceCount('Alternator'),
+        lesson: stores.get('quests').objectives.find((q: any) => q.id === 'power')?.complete,
+      };
+    },
+    { id: excavator, turbine }
+  );
+  expect(state.factor).toBeGreaterThan(0);
+  expect(state.factor).toBeLessThanOrEqual(1);
+  expect(state.generation).toBeCloseTo(18 * state.factor);
+  expect(state.efficiency).toBeCloseTo(Math.min(1, state.generation / state.load));
   expect(state).toMatchObject({
-    generation: 18,
-    efficiency: 1,
     powered: true,
     silicon: 0,
     water: 0,
