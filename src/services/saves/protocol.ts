@@ -1,0 +1,36 @@
+import type { SnapshotChunk } from './snapshot';
+
+export interface SaveSchema {
+  name: string;
+  version: number;
+  stores: Record<
+    string,
+    {
+      keyPath?: string;
+      indexes?: Record<string, { keyPath: string; unique?: boolean }>;
+    }
+  >;
+  jsonStore?: string;
+}
+
+export type SaveKey = string | number;
+export type Validators = Record<string, (value: unknown) => unknown>;
+export type Operation =
+  | { op: 'get'; store: string; key: SaveKey; validator?: string }
+  | { op: 'getAll' | 'getAllKeys' | 'clear'; store: string }
+  | { op: 'put' | 'add'; store: string; key?: SaveKey; value: unknown; validator?: string }
+  | { op: 'delete'; store: string; key: SaveKey }
+  | { op: 'saveJSON' | 'importJSON'; key: string; value: unknown; validator?: string }
+  | { op: 'readJSON'; key: string; validator?: string }
+  | { op: 'deleteJSON'; key: string };
+
+export type Command = Operation | { op: 'begin'; schema: SaveSchema } | { op: 'commit' };
+export type RequestFrame = { id: number } & (
+  | { kind: 'input'; chunk: SnapshotChunk }
+  | { kind: 'pull' | 'abort' }
+);
+export type ReplyFrame = { id: number } & (
+  | { kind: 'ack' }
+  | { kind: 'output'; chunk: SnapshotChunk }
+  | { kind: 'error' | 'fatal'; name: string; message: string }
+);
