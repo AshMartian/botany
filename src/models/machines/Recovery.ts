@@ -1,3 +1,4 @@
+import { MAX_FLOOR_MODULES } from '@/models/building/FactoryLayout';
 import { validResidue, type Residue } from './RegolithRecovery';
 import { POWERPACK, validPowerpack } from './Powerpack';
 import { GRID_BATTERY } from './FactoryEnergy';
@@ -88,7 +89,7 @@ function validKit(c: RecoveryClaim, kit: PackedBuilding) {
       ((kit.expanded === true ||
         (Number.isInteger(kit.expanded) &&
           Number(kit.expanded) >= 1 &&
-          Number(kit.expanded) <= 8)) &&
+          Number(kit.expanded) <= MAX_FLOOR_MODULES)) &&
         c.blueprintId === 'industrial_factory_01')) &&
     validResidue(kit.residue) &&
     (kit.residue === undefined ||

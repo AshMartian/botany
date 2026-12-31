@@ -25,7 +25,6 @@ import {
   moduleCount,
   type FactoryExpansion,
   machinePose,
-  EXPANDED_COUNT,
   compactPose,
   type MachinePose,
 } from './FactoryLayout';
@@ -678,6 +677,7 @@ const kits = new WeakMap<Scene, Kit>();
 // A factory can also own live signals and workcells. Only the shell belongs
 // to the resize operation, even if other systems attach meshes to this root.
 const factoryShells = new WeakSet<AbstractMesh>();
+export function isFactoryShell(mesh: AbstractMesh) { return factoryShells.has(mesh); }
 
 function assemble(
   parent: TransformNode,

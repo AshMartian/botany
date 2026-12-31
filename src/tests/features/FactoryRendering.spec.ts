@@ -9,7 +9,7 @@ import {
   Scene,
   Vector3,
 } from '@babylonjs/core';
-import { arrangeFactory, createPlacedArcology } from '@/models/building/Arcology';
+import { arrangeFactory, createPlacedArcology, isFactoryShell } from '@/models/building/Arcology';
 import { emptyBays, type BayKind } from '@/models/machines/FactoryBays';
 import { FactoryFloor } from '@/models/building/FactoryFloor';
 import { dispatchFactoryEnergy } from '@/models/machines/FactoryEnergy';
@@ -202,13 +202,19 @@ it('opens only the selected factory at long range and shares one visual inlet ac
 });
 
 it('keeps a live cutaway open across paid shell replacements and restores the latest shell', async () => {
-  const root = createPlacedArcology(scene, 'placed_growing', 'industrial_factory', true);
-  for (const m of root.getChildMeshes()) m.metadata = { ...m.metadata, buildingId: 'growing' };
-  const close = openFactoryRoof(scene, 'growing');
-  arrangeFactory(root, emptyBays(2), 2);
-  for (const m of root.getChildMeshes()) m.metadata = { ...m.metadata, buildingId: 'growing' };
+  const id = 'e2e_industrial_factory_01_growing';
+  const root = createPlacedArcology(scene, 'placed_' + id, 'industrial_factory', true);
+  root.metadata = {...root.metadata, buildingId: id};
+  for (const m of root.getChildMeshes()) m.metadata = { ...m.metadata, buildingId: id };
+  const close = openFactoryRoof(scene, id);
+  const bays = emptyBays(2);
+  bays[8] = {kind: 'press', progress: 0, batches: 0};
+  arrangeFactory(root, bays, 2);
   await new Promise((resolve) => setTimeout(resolve, 0));
-  const shells = root.getChildMeshes(true).filter((m) => m.name.includes('_industrial_factory_'));
+  const shells = root.getChildMeshes(true).filter(isFactoryShell);
+  const machines = root.getChildMeshes().filter(m => m.metadata?.factoryBay === 8);
+  expect(machines.length).toBeGreaterThan(0);
+  expect(machines.every(m => m.isVisible)).toBe(true);
   expect(shells.length).toBeGreaterThan(0);
   expect(shells.every((m) => !m.isVisible)).toBe(true);
   expect(scene.meshes.some((m) => m.name === 'drone-cutaway' && !m.isDisposed())).toBe(true);

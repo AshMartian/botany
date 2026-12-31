@@ -43,10 +43,18 @@ export function factoryStreams(
   }
   terminals.forEach(add);
   configured.filter((i) => !covered.has(i)).forEach(add);
-  return [...groups.values()].map((group) => ({
-    item: group.item,
-    // Upstream steps precede their consumers for the ordinary acyclic line.
-    steps: [...group.steps].reverse(),
-    routes: belts.filter((b) => group.routes.has(beltKey(b))),
-  }));
+  return [...groups.values()].map(group => {
+    const steps: number[] = [];
+    const seen = new Set<number>();
+    function visit(i: number) {
+      if (seen.has(i)) return;
+      seen.add(i);
+      for (const belt of belts.filter(b => b.to === i))
+        if (group.steps.has(belt.from)) visit(belt.from);
+      steps.push(i);
+    }
+    // Keep parallel producers in bay order, with upstream work before its consumers.
+    [...group.steps].sort((a,b) => a-b).forEach(visit);
+    return { item: group.item, steps, routes: belts.filter(b => group.routes.has(beltKey(b))) };
+  });
 }

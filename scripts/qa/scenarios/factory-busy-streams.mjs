@@ -39,7 +39,7 @@ export default {
         await chooseOption(page.getByTestId('factory-belt-item'), item);
         await page.getByTestId('factory-connect').click();
         count++;
-        await qa.waitFor(s => s.production.units[aliases.factory].belts.length === count);
+        await qa.waitFor(s => (s.production.units[aliases.factory].belts?.length ?? 0) === count);
       }
     }
     const installed = await qa.state();

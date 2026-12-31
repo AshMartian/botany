@@ -122,7 +122,6 @@ import {
 } from '@/models/building/FactoryLayout';
 import { hasRequiredResources } from '@/models/inventory/ResourceCost';
 import {
-  BAY_COUNT,
   BELT_COST,
   EXPANSION_COST,
   beltError,

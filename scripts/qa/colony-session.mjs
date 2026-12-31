@@ -297,17 +297,22 @@ export async function runColonyScenario(scenario, options = {}) {
         );
         const width =
           typeof c.workingWidth === 'number' ? c.workingWidth * innerWidth : viewport.width;
-        const x = viewport.x + width / 2,
-          y = innerHeight * 0.55;
-        const dx = Math.max(-150, Math.min(150, x - point.x));
-        const dy = Math.max(-150, Math.min(150, y - point.y));
+        const inspector = document.querySelector('[data-testid="building-inspector"]')?.getBoundingClientRect();
+        const bottom = inspector && inspector.left < width * 0.3 ? Math.min(innerHeight, inspector.top) : innerHeight;
+        const targetX = viewport.x + width / 2, targetY = bottom * 0.55;
+        const dx = Math.max(-150, Math.min(150, targetX - point.x));
+        const dy = Math.max(-150, Math.min(150, targetY - point.y));
+        let gesture;
+        for (const fx of [0.5, 0.25, 0.7]) {
+          for (const fy of [0.55, 0.4, 0.7]) {
+            const x = viewport.x + width * fx, y = Math.max(90, bottom * fy);
+            if (document.elementFromPoint(x,y)?.closest('[data-testid="world-ground"]')) {gesture = {x,y}; break;}
+          }
+          if (gesture) break;
+        }
         return {
-          x,
-          y,
-          dx,
-          dy,
-          error: Math.hypot(x - point.x, y - point.y),
-          clear: !!document.elementFromPoint(x, y)?.closest('[data-testid="world-ground"]'),
+          x: gesture?.x ?? targetX, y: gesture?.y ?? targetY, dx, dy,
+          error: Math.hypot(targetX - point.x, targetY - point.y), clear: !!gesture,
         };
       }, id);
       if (pan.error < 25) break;

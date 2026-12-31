@@ -1,3 +1,4 @@
+import { isFactoryShell } from '@/models/building/Arcology';
 import type { FloorPoint } from '@/models/building/FactoryLayout';
 import { setCutaway } from '@/models/building/FactoryVisibility';
 import {
@@ -122,7 +123,7 @@ export function openFactoryRoof(scene: Scene, id: string) {
     const shell = toRaw(scene).meshes.filter(
       (m) =>
         m.metadata?.buildingId === id &&
-        m.name.includes('_industrial_factory_') &&
+        isFactoryShell(m) &&
         !captured.has(m) &&
         m.isVisible &&
         m.geometry

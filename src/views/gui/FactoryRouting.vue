@@ -719,7 +719,11 @@ const floor = computed(() => {
   border-bottom: 1px solid #284859;
   background: transparent;
 }
+.stream button > span { min-width: 0; flex: 1; }
 .stream button > small {
+  flex-shrink: 0;
+  overflow-wrap: normal;
+  word-break: normal;
   margin-left: auto;
   text-align: right;
   max-width: 50%;

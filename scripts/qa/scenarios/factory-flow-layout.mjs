@@ -17,6 +17,7 @@ export default function scenario(options = {}) {
     layout: [
       { name: 'factory', blueprint: 'industrial_factory_01', x: 0, z: 18, yaw },
       { name: 'power', blueprint: 'wind_turbine_01', x: variant === 'spread' ? 28 : 0, z: -2 },
+      ...(variant === 'spread' ? [{name:'pylon', blueprint:'power_pylon_01', x:14, z:8}] : []),
     ],
     async run(qa) {
       const { page, aliases } = qa;
@@ -38,13 +39,15 @@ export default function scenario(options = {}) {
       await qa.checkpoint('colony-oblique');
       await qa.view('overview');
       const ui = await qa.world();
-      await qa.tool('Wire');
-      for (const id of [aliases.power, aliases.factory]) {
-        const pin = ui.locator('[data-pin=' + JSON.stringify(id) + ']');
-        await pin.focus();
-        await pin.click();
+      const powerLinks = variant === 'spread' ? [['power','pylon'],['pylon','factory']] : [['power','factory']];
+      for (const pair of powerLinks) {
+        await qa.tool('Wire');
+        for (const name of pair) {
+          const pin = ui.locator('[data-pin=' + JSON.stringify(aliases[name]) + ']');
+          await pin.focus(); await press(pin);
+        }
+        await press(ui.getByTestId('world-connect'));
       }
-      await ui.getByTestId('world-connect').click();
       await qa.inspect('factory');
       const starter = page.getByTestId('factory-starter');
       if (!(await starter.evaluate((el) => el.open))) await starter.locator('summary').click();

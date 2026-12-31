@@ -14,7 +14,6 @@ import IconSelect, { type IconSelectOption } from './IconSelect.vue';
 import QuantityControl from './QuantityControl.vue';
 import {
   machinePose,
-  defaultPose,
   placementError,
   factoryBayCount,
   moduleCount,
@@ -33,7 +32,6 @@ import {
   recipeFitsBay,
   bayTypes,
   type BayKind,
-  BAY_COUNT,
   EXPANSION_COST,
   recipeFitsBelts,
 } from '@/models/machines/FactoryBays';
