@@ -92,3 +92,12 @@ Astra reaffirmed Ready. Current-lock dependencies match exactly; types and
 78 merged tests pass. Thirty selected material/ore/haul/transfer modules are
 byte-identical to public 65ea85ab, allowing clearly attributed material trials
 during publication and separate final public HUD/reload checks afterward.
+
+The confirmed follow-up separates inspection from construction navigation.
+Manage pans now move only the camera and cancel a previously commanded pan
+approach. Default construction following and preview-footprint clearance
+remain; transfer, payment and reach rules do not change. Real Scene/View/Move
+regressions failed before the fix and pass afterward (21 focused tests, types
+and lint). The pose probe independently showed correct saved-address restore:
+ending the construction pan and waiting for normal autosave convergence
+yields sub-millimetre reload accuracy without a forced save or pose rewrite.

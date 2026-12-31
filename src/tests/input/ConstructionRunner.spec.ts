@@ -7,6 +7,8 @@ import { useBuildingStore } from '@/stores/buildingStore';
 import { ConstructionRunner, runnerPath } from '@/services/ConstructionRunner';
 import { ConstructionView } from '@/services/ConstructionView';
 import { TAP_PROFILE } from '@/services/TapNavigation';
+import Move from '@/models/common/Move';
+import { useAppStore } from '@/stores/appStore';
 
 vi.mock('@/services/RoverService', () => ({
   sceneGroundNavigation: () => ({ ground: { sample: () => 0, obstacles: [] } }),
@@ -41,6 +43,7 @@ it('stops at missing terrain and does not cross a steep trench', () => {
 
 let scene: Scene, view: ConstructionView, runner: ConstructionRunner;
 let site: { x: number; z: number; radius: number; overlap: boolean } | undefined;
+let movement: Move | undefined;
 const tick = () => scene.onBeforeAnimationsObservable.notifyObservers(scene);
 const moving = () => usePlayerStore().selfPlayer?.move.forward.isMoving;
 beforeEach(() => {
@@ -57,12 +60,91 @@ beforeEach(() => {
   view.onPan = runner.pan;
 });
 afterEach(() => {
+  movement?.dispose();
+  movement = undefined;
   site = undefined;
   runner.dispose();
   view.dispose();
   const engine = scene.getEngine();
   scene.dispose();
   engine.dispose();
+});
+function contextualRunner() {
+  const mode = { value: 'structure' };
+  runner.dispose();
+  runner = new ConstructionRunner(
+    scene,
+    () => site,
+    () => mode.value !== 'inspect'
+  );
+  view.onPan = runner.pan;
+  return mode;
+}
+function enableMovement() {
+  globalThis.scene = scene;
+  globalThis.average = 1;
+  useAppStore().isWorldLoading = false;
+  useAppStore().isPlayerSpawned = true;
+  MeshBuilder.CreateBox('playerHead_pilot', {}, scene);
+  const foot = scene.getMeshByName('playerFoot_pilot');
+  if (!foot) throw Error('Missing test player');
+  foot.position.y = 2;
+  foot.computeWorldMatrix(true);
+  movement = new Move('pilot');
+  return foot;
+}
+it('pans the inspection camera without issuing movement or moving the actual player', () => {
+  const mode = contextualRunner();
+  mode.value = 'inspect';
+  const foot = enableMovement();
+  const beforeFoot = foot.position.clone();
+  const camera = scene.activeCamera;
+  if (!camera) throw Error('Missing construction camera');
+  const beforeCamera = camera.position.clone();
+  view.pan(140, 0);
+  for (let i = 0; i < 8; i++) tick();
+  expect(camera.position.equalsWithEpsilon(beforeCamera)).toBe(false);
+  expect(moving()).toBe(false);
+  expect(foot.position.x).toBe(beforeFoot.x);
+  expect(foot.position.z).toBe(beforeFoot.z);
+});
+it('cancels an active pan when inspection starts and requires a fresh pan after leaving', () => {
+  const mode = contextualRunner();
+  const foot = enableMovement();
+  view.pan(140, 0);
+  tick();
+  expect(moving()).toBe(true);
+  expect(Math.hypot(foot.position.x, foot.position.z)).toBeGreaterThan(0);
+  const stopped = foot.position.clone();
+  mode.value = 'inspect';
+  for (let i = 0; i < 8; i++) tick();
+  expect(moving()).toBe(false);
+  expect(foot.position.x).toBe(stopped.x);
+  expect(foot.position.z).toBe(stopped.z);
+  view.pan(140, 0);
+  tick();
+  expect(moving()).toBe(false);
+  mode.value = 'structure';
+  tick();
+  expect(moving()).toBe(false);
+  expect(foot.position.x).toBe(stopped.x);
+  expect(foot.position.z).toBe(stopped.z);
+  view.pan(140, 0);
+  tick();
+  expect(moving()).toBe(true);
+});
+it('retains preview-overlap clearance even when inspection pan-follow is disabled', () => {
+  const mode = contextualRunner();
+  mode.value = 'inspect';
+  site = { ...start, radius: 2, overlap: true };
+  view.pan(140, 0);
+  tick();
+  expect(moving()).toBe(true);
+  expect(runner.clearing.value).toBe(true);
+  site = undefined;
+  tick();
+  expect(moving()).toBe(false);
+  expect(runner.clearing.value).toBe(false);
 });
 it('ignores framing, zoom and orbit, follows a pan and releases movement on recenter', () => {
   view.frame(focus);
