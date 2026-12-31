@@ -318,10 +318,10 @@ export const useQuestStore = defineStore('quests', {
           id: 'food',
           title: 'Grow the first ration',
           detail: !garden
-            ? 'Build a garden within 18 m of water. Reserve 4 kW.'
+            ? 'Build a garden within 18 m of water. Allow 2 kW in bright sun and 4 kW at night.'
             : data.disabled[garden] ? 'Resume the garden.'
             : !tray?.planted ? (tray?.soil ? 'Sow soy.' : 'Load soil and sow soy.')
-            : !machines.isMachinePowered(garden, FARM) ? 'Supply 4 kW.'
+            : !machines.isMachinePowered(garden, FARM) ? 'Supply up to 4 kW for water circulation and grow lights.'
             : needsWater ? 'Connect water within 18 m.'
             : 'Soy growing · ' + Math.floor(100 * tray.progress / SOY_SECONDS) + '%',
           blueprintId: FARM,

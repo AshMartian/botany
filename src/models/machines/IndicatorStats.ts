@@ -79,7 +79,7 @@ export function indicatorStats(ctx: FlowContext, site: ProductionSite) {
         kw(
           ctx.disabled[id]
             ? 0
-            : demand * (wiredSites(ctx.sites, ctx.disabled, lines).has(id) ? 0.9 : 1)
+            : ctx.growLights?.get(id)?.demandKw ?? demand * (wiredSites(ctx.sites, ctx.disabled, lines).has(id) ? 0.9 : 1)
         )
       );
     if (internal && stats.length < 4) add('Auxiliary', kw(ctx.disabled[id] ? 0 : internal));

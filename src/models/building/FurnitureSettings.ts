@@ -7,7 +7,7 @@ import {
   type AssetSpec,
 } from './AssetSettings';
 
-type Slot = 'shell' | 'linen' | 'fabric' | 'frame' | 'cyan' | 'amber' | 'growLight';
+type Slot = 'shell' | 'linen' | 'fabric' | 'frame' | 'cyan' | 'amber' | 'growLight' | 'reading';
 function color<T extends Slot>(slot: T, label: string, id = 'color', original?: string): AssetField<T> {
   const authored = slot === 'fabric' ? '#e67c42' : slot === 'linen' ? '#468c94' : '#efe1bc';
   const choices: AssetChoice[] = [
@@ -56,7 +56,7 @@ export const towerSpec = [
 const cushion = [color('fabric', 'Fabric'), texture('fabric')];
 const cabinet = [color('shell', 'Color'), texture('shell')];
 export const furnitureSpec: Record<Furnishing, AssetSpec<Slot>> = {
-  lamp: [color('shell', 'Shade'), light('growLight')],
+  lamp: [color('shell', 'Shade'), light('reading')],
   footstool: cushion,
   shelf: cabinet,
   screen: [color('shell', 'Case'), light('cyan')],

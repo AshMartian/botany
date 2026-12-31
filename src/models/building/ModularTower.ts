@@ -36,8 +36,13 @@ function cabinFinishes(root: TransformNode, palette: Palette) {
     root.onDisposeObservable.addOnce(() => mat.dispose());
     return mat;
   };
+  // A freestanding reading lamp must not follow the grow bed dimmer.
+  const reading = palette.growLight.clone(root.name + '_reading');
+  reading.metadata = null;
+  root.onDisposeObservable.addOnce(() => reading.dispose(false, false));
   return {
     ...palette,
+    reading,
     shell: finish('laminate', '#efe1bc', 0.51),
     fabric: finish('upholstery', '#e67c42', 0.9),
     linen: finish('blanket', '#468c94', 0.96),
@@ -209,7 +214,7 @@ function placeItem(
   if (kind === 'lamp') {
     p.drum(m.frame, [x, base + 0.06, z], 0.56, 0.12, 0.42);
     p.drum(m.steel, [x, base + 0.76, z], 0.06, 1.34);
-    p.drum(m.growLight, [x, base + 1.39, z], 0.51, 0.22, 0.36);
+    p.drum(m.reading, [x, base + 1.39, z], 0.51, 0.22, 0.36);
     p.drum(m.shell, [x, base + 1.57, z], 0.6, 0.28, 0.35);
     p.drum(m.frame, [x, base + 1.73, z], 0.36, 0.045);
     part(m.shell, 0.13, 1.21, 0, 0.04, 0.39, 0.04);

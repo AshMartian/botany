@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
+import { lightingReading } from '@/stores/growLights';
+import { lampKw } from '@/models/machines/GrowLights';
 import { climateAt } from '@/models/MarsClimate';
 import { worldPosition } from '@/models/machines/Spatial';
 import WorldManager from '@/models/terrain/WorldManager';
@@ -28,6 +30,7 @@ const sky = computed(() => climateAt(
   props.site.globalPosition ?? worldPosition(props.site, WorldManager.getSpatialOrigin())
 ));
 const def = computed(() => definitionForSite(props.site));
+const lights = computed(() => lampKw(props.site.blueprintId) ? lightingReading(props.site.id) : undefined);
 const visibleStatus = computed(() => {
   const status = production.data.units[props.site.id]?.status;
   return status === 'Select recipe and batches' ? '' : status;
@@ -82,8 +85,12 @@ async function act(id: string) {
           <dd>{{ sky.windMps.toFixed(1) }} m/s</dd>
         </div>
         <div v-if="getMachineDemandKw(def)">
-          <dt>Demand</dt>
-          <dd>{{ getMachineDemandKw(def) }} kW</dd>
+          <dt>{{ lights ? 'Power supplied' : 'Demand' }}</dt>
+          <dd>{{ lights?.power ?? getMachineDemandKw(def) + ' kW' }}</dd>
+        </div>
+        <div v-if="lights">
+          <dt>Canopy</dt>
+          <dd>{{ lights.label }}</dd>
         </div>
         <div v-if="getMachineInternalPowerKw(def)">
           <dt>Internal supply</dt>

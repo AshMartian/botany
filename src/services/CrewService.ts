@@ -8,7 +8,7 @@ import { actor } from './CrewActor';
 import { crewCrowd, rigSlots, type CrewSample } from './CrewCrowd';
 import { isHabitatGlazed } from '@/models/building/HabitatLOD';
 import { visitRoute } from './DomeVisits';
-import { BLOCK, type Resident } from './Residents';
+import { BLOCK, schedule, type Resident } from './Residents';
 import { crewRoute, smooth, turn, type CrewPose } from './CrewRoute';
 import { TOWER, commute, trip } from './DistrictRoutes';
 import { useMachineStore } from '@/stores/machineStore';
@@ -229,11 +229,23 @@ function createCrew(scene: Scene) {
     const p = building.position;
     let route: CrewPose;
     let y = p.y + 0.36;
-    const destination = person.dome && gardens.get(person.dome);
+    const plan = schedule(person, time);
+    // Four sleep cassettes share one rest bay. Hide the rig once its
+    // resident is inside, then walk out at wake-up, not every 48 seconds.
+    if (
+      plan.solar &&
+      plan.task === 'rest' &&
+      plan.phase >= 10.5 &&
+      plan.phase <= plan.duration - 10.5
+    )
+      return;
+    const destination = plan.outdoors && person.dome && gardens.get(person.dome);
     if (destination) {
       route = visitRoute(building, destination, person, time);
       y = destination.position.y + 0.11;
     } else if (building.blueprintId === TOWER) {
+      // The tower's work and rest bays are inside the shell.
+      if (!plan.outdoors) return;
       // An assigned resident follows a single route. Fallback rounds stay
       // outside the tower's +Z airlock when there is no powered connection.
       // Growers patrol the ground entrance between visits. Complete four
@@ -245,7 +257,7 @@ function createCrew(scene: Scene) {
         ));
       const walk = rounds ? undefined : commute(scene, person, time);
       const yard = rounds
-        ? trip(time + BLOCK - person.bed * 4, 3, 3 / (BLOCK / 8 - 0.75))
+        ? trip(plan.phase, 3, 3 / (BLOCK / 8 - 0.75))
         : trip(time + person.bed * 2, 3.2, 0.66);
       const lateral = (person.bed - 1.5) * (rounds ? 1 : 0.85),
         front = (rounds ? 7 : 6.95) + yard.d;
@@ -266,7 +278,15 @@ function createCrew(scene: Scene) {
       };
       if (walk) y = walk.y;
     } else {
-      route = crewRoute(time, person.bed, yaw, powered, colony.data.layouts[building.id], person);
+      route = crewRoute(
+        time,
+        person.bed,
+        yaw,
+        powered,
+        colony.data.layouts[building.id],
+        person,
+        plan
+      );
       if (opaque && route.floor === 1) return;
     }
     const x = p.x + route.x,
@@ -302,8 +322,6 @@ function createCrew(scene: Scene) {
     gardens.clear();
     const camera = scene.activeCamera?.globalPosition;
     if (!camera) return;
-    const grid = machines.powerGridStats;
-    const online = grid.totalGenerationKw > 0 && grid.efficiency >= 1;
     for (const building of toRaw(buildings.placedBuildings)) {
       if (building.blueprintId === 'living_dome_01') gardens.set(building.id, building);
       if (
@@ -318,7 +336,7 @@ function createCrew(scene: Scene) {
       homes.set(building.id, {
         building,
         yaw: Math.atan2(2 * (q.w * q.y + q.x * q.z), 1 - 2 * (q.y * q.y + q.x * q.x)),
-        powered: online && machines.isMachineEnabled(building.id),
+        powered: machines.isCrewPowered(building.id),
         opaque: isHabitatGlazed(scene, building.id),
       });
     }

@@ -10,6 +10,7 @@ import { indoorClimate } from '@/models/biology/PlantClimate';
 import PlantVitals from './PlantVitals.vue';
 import { useProductionStore } from '@/stores/productionStore';
 import { useBuildingStore } from '@/stores/buildingStore';
+import { lightingReading } from '@/stores/growLights';
 import { useMachineStore } from '@/stores/machineStore';
 import SeedPicker from './SeedPicker.vue';
 import WorldBuildIcon from './WorldBuildIcon.vue';
@@ -43,7 +44,7 @@ const paused = computed(
     !machines.isMachineEnabled(props.id) ||
     production.data.recovery?.['building:' + props.id]?.phase === 'reserved'
 );
-const powered = computed(() => !paused.value && machines.powerGridStats.efficiency >= 1);
+const powered = computed(() => !paused.value && (machines.powerDispatch.siteEfficiency?.get(props.id) ?? machines.powerGridStats.efficiency) >= 1);
 const climate = computed(() => indoorClimate(undefined, false, powered.value));
 const percent = computed(() => Math.floor((plot.value?.growth ?? 0) * 100));
 const sizes = computed(() =>
@@ -146,13 +147,13 @@ async function act(kind: 'pot' | 'pickPot' | 'fruitPot' | 'liftPot') {
     <div v-if="!farm || (plot && !powered)" class="lighting" :class="{ paused: !powered }">
       <WorldBuildIcon name="power" />
       <div>
-        <b>{{ powered ? 'Grow lights on' : 'Growth paused' }}</b
+        <b>{{ powered ? lightingReading(id).label : 'Growth paused' }}</b
         ><small>{{
           paused
             ? 'Enable this building to resume growth.'
             : !powered
               ? 'Restore full building power to resume growth.'
-              : 'Overhead grow lights use building power.'
+              : 'Lamps dim in sunlight.'
         }}</small>
       </div>
     </div>

@@ -265,7 +265,7 @@ function createStarterBlueprints(): IBuildObject[] {
     new BuildObject(
       'hydroponics_01',
       'Hydroponic Garden',
-      'Sow soy in soil. 4 kW + 1 L/min → food, biomass and O₂.',
+      'Sow soy in soil. Supply 1 L/min and 2–4 kW. Grow lights dim in sunlight.',
       { Iron: 2, Silicon: 2, Water: 1 },
       '',
       Vector3.Zero(),

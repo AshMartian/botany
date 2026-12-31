@@ -69,6 +69,7 @@ export function planterLamp(root: TransformNode, sceneOwned = false) {
   if (!record) {
     const lamp = new PBRMaterial('indoor_grow_light', scene);
     lamp.albedoColor = Color3.FromHexString('#fff0d2').toLinearSpace();
+    lamp.metadata = { growLamp: true };
     lamp.metallic = 0;
     lamp.roughness = 0.62;
     lamp.emissiveColor = lamp.albedoColor.scale(0.65);
