@@ -94,10 +94,13 @@ export async function runColonyScenario(scenario, options = {}) {
     retainedStorage = JSON.parse(await fs.readFile(continuation.save, 'utf8'));
     // Isolated QA ports are interchangeable; browser storage is origin-scoped.
     // Preserve every saved record while restoring the one local QA origin.
-    const targetOrigin=new URL(publicUrl??`http://127.0.0.1:${options.port??4192}`).origin;
-    const localOrigins=retainedStorage.origins.filter(o=>['127.0.0.1','localhost'].includes(new URL(o.origin).hostname));
-    const originMapping=localOrigins.length===1?{from:localOrigins[0].origin,to:targetOrigin}:undefined;
-    if(originMapping)localOrigins[0].origin=targetOrigin;
+    const targetOrigin = new URL(publicUrl ?? `http://127.0.0.1:${options.port ?? 4192}`).origin;
+    const localOrigins = retainedStorage.origins.filter((o) =>
+      ['127.0.0.1', 'localhost'].includes(new URL(o.origin).hostname)
+    );
+    const originMapping =
+      localOrigins.length === 1 ? { from: localOrigins[0].origin, to: targetOrigin } : undefined;
+    if (originMapping) localOrigins[0].origin = targetOrigin;
     Object.assign(aliases, previous.aliases);
     report.setup.continuation = {
       ...continuation,

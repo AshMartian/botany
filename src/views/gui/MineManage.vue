@@ -38,6 +38,9 @@ watch(lift, () => {
   if (lift.value && mines.previewId === props.id) mines.previewId = '';
   else if (!lift.value && liftDetails.value?.open) mines.previewId=props.id;
 });
+watch(mine, (active) => {
+  if (!active && mines.previewId === props.id) mines.previewId = '';
+});
 onBeforeUnmount(() => {
   if (mines.previewId === props.id) mines.previewId = '';
 });

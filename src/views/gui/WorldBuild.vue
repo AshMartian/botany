@@ -3574,7 +3574,7 @@ function key(e: KeyboardEvent) {
 let roverTimer: number;
 watch(() => useMineStore().previewId, async (id) => {
   const plan = production.data.units[id]?.quarryPlan;
-  if (!id || !plan || !view) return;
+  if (!id || !plan?.mine || !view) return;
   const survey = mineLiftSurvey(plan);
   if (survey.issue) return;
   await nextTick();

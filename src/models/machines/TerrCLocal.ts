@@ -293,8 +293,10 @@ function advanceMineTrip(
     local.position = { ...next, y: floor };
     route.position += ds;
     budget -= Math.abs(ds);
-    local.yaw = Math.atan2(next.x - old.x, next.z - old.z);
-    local.pitch = -Math.atan2(next.y - old.y, Math.hypot(next.x - old.x, next.z - old.z));
+    const a = ground.frame?.project(old) ?? old,
+      b = ground.frame?.project(next) ?? next;
+    local.yaw = Math.atan2(b.x - a.x, b.z - a.z);
+    local.pitch = -Math.atan2(next.y - old.y, groundDistance(next, old, ground));
   }
   if (Math.abs(target - route.position) > 1e-6) {
     unit.status = local.phase === 'return' ? 'Hauling hopper' : 'Returning to work';

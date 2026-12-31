@@ -125,8 +125,8 @@ export const useMineStore = defineStore('mine', {
         return u.status;
       });
     },
-    retire(id: string) {
-      return this.edit(id, ({ production, colony }) => {
+    async retire(id: string) {
+      const saved = await this.edit(id, ({ production, colony }) => {
         const u = unitFor(production, id);
         if (!u.mine) throw Error('No mine plan to retire.');
         if (u.terrC || u.mine.lift)
@@ -139,6 +139,8 @@ export const useMineStore = defineStore('mine', {
         colony.stage();
         return 'Mine retired · terrain, home and stock retained';
       });
+      if (saved && this.previewId === id) this.previewId = '';
+      return saved;
     },
   },
 });

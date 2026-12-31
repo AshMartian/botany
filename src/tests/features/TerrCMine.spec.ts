@@ -2,6 +2,11 @@ import { describe, expect, it } from 'vitest';
 import { registerPoint } from '@/models/terrain/GeologyRegistration';
 import { mineQuote } from '@/models/terrain/MineQuote';
 import {
+  advanceQuarryOrders,
+  commissionQuarries,
+  dispatchProblem,
+} from '@/models/machines/QuarryOrders';
+import {
   quarryFloor,
   quarryPlanIssue,
   quarryWorkStrokes,
@@ -87,6 +92,15 @@ function fixture(distance = 0) {
   return { state, unit, nav, live, plan: p };
 }
 describe('predictable mine geometry', () => {
+  it('rejects a backward entrance or a goal above the surveyed portal without a zero-length route loop', () => {
+    const p = plan('ramp', 12);
+    p.mine!.portalRise = -16;
+    expect(quarryPlanIssue(p)).toContain('stopping depth');
+    delete p.mine!.portalRise;
+    p.opening[0].z = p.opening[1].z = -37.5;
+    p.opening[2].z = p.opening[3].z = 10.5;
+    expect(quarryPlanIssue(p)).toContain('ahead');
+  });
   it('quotes a traversable default entrance and rejects a short opening before starting', () => {
     const p = plan(),
       ctx = { surface: () => 0, spent: {}, resourcePoint: (p: { x: number; z: number }) => p };
@@ -130,6 +144,23 @@ describe('predictable mine geometry', () => {
   });
 });
 describe('mine movement and custody', () => {
+  it('orients a return haul in the local terrain frame rather than wrapped geographic axes', () => {
+    const f = fixture(5);
+    f.nav.ground.sample = () => 0;
+    f.nav.ground.frame = {
+      id: 'rotated-fixture',
+      project: (p) => ({ x: p.z, z: p.x }),
+      unproject: (p) => ({ x: p.z, z: p.x }),
+    };
+    f.nav.minePoint = (_p, s) => ({ x: 0, y: 0, z: s });
+    f.unit.terrC!.position = f.unit.terrC!.work = { x: 0, y: 0, z: 5 };
+    holdTerrCOutput(f.unit, 'regolith');
+    beginMineReturn(f.unit);
+    advanceTerrCLocal(home, f.state, f.unit, f.nav, f.live, 0.1, 32);
+    expect(f.unit.terrC!.yaw).toBeCloseTo(-Math.PI / 2);
+    expect(f.unit.terrC!.route!.position).toBeCloseTo(4.85);
+    expect(hopperSize(f.unit)).toBe(1);
+  });
   it('moves only after a completed bench, in bounded steps, then resumes actual cutting', () => {
     const f = fixture();
     expect(advanceMineWork(home, f.state, f.unit, f.nav, f.live, 1)).toBe(false);
@@ -232,6 +263,30 @@ describe('mine movement and custody', () => {
   });
 });
 describe('paid lift lifecycle', () => {
+  it('holds an older replacement budget even while a mine is paused at home, then releases the hold on retirement', () => {
+    const f = fixture();
+    f.unit.mine!.enabled = false;
+    delete f.unit.terrC;
+    const order = {
+      sourceId: home.id,
+      key: 'old',
+      itemId: 'regolith' as const,
+      routes: [{ kind: 'manual' as const, truckId: 'truck', destinationId: 'storage' }],
+      budget: 1,
+      wait: 0,
+    };
+    f.state.quarries = { proven: true, orders: [order] };
+    const ctx = { sites: [home], disabled: {}, powered: true, navigation: f.nav };
+    expect(advanceQuarryOrders(f.state, ctx)).toBeUndefined();
+    expect(dispatchProblem(f.state, order, ctx)).toContain('Retire');
+    expect(commissionQuarries(f.state, [home])).toEqual([]);
+    expect(f.state.quarries.orders[0].hold).toContain('Retire');
+    expect(order.budget).toBe(1);
+    delete f.unit.mine;
+    delete f.unit.quarryPlan!.mine;
+    commissionQuarries(f.state, [home]);
+    expect(f.state.quarries.orders[0].hold).toBeUndefined();
+  });
   it('holds completed assembly through worker wait and installs one reserved section after completion', () => {
     const f = fixture();
     f.unit.mine!.lift = { built: 0, sections: 15, assembly: 8, parcels: [] };

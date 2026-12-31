@@ -35,6 +35,9 @@ storage and aliases, skips new fixture grants and structures, and exposes
 `qa.resumed`. The scenario must retain paid work and finite depletion instead
 of blindly repeating earlier commands. Keep failed runs and original source
 identities; a continuation is a new result, not a replacement for a failure.
+The runner maps a single saved loopback origin to the selected QA port and records
+that mapping; saved database contents remain unchanged. Retain any declared
+terrain assistance when continuing a prepared terrain fixture.
 
 Choose a different site with `--latitude=70 --longitude=30`. Latitude is north-positive in [-90,90], longitude is east-positive in [-180,180). The runner translates this into the game's normalized saved landing address before pressing Play. World dimensions and polar projections come from the game. Placement offsets use local terrain-chart metres relative to arrival, rather than degrees or orbital-map pixels. Yaw is degrees about the up axis. This permits polar and seam tests without treating latitude as physical distance.
 

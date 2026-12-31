@@ -71,6 +71,8 @@ export function mineManualTrail(plan: QuarryPlan, distance: number) {
 
 /** Survey a normal graded feeder before taking payment. Saved offsets survive rebases. */
 export function mineLiftSurvey(plan: QuarryPlan) {
+  if (plan.mine?.pattern !== 'spiral')
+    return { issue: 'Choose a spiral mine before planning its lift.', headRise: 0, feeder: [], sections: 0, cost: { Iron: 0, Wire: 0 } };
   const active = quarryAtWorkface(plan, engineToOre({ x: 0, y: 0, z: 0 })),
     path = mineSurfacePath(active);
   const feeder: Array<{ x: number; y: number; z: number }> = [];

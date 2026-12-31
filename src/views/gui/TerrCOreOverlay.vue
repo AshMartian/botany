@@ -48,7 +48,7 @@ function refresh() {
   const unit = production.data.units[home.id],
     nav = sceneGroundNavigation(window.scene, true),
     site = terrCWorkSite(home, unit, nav.engineOrigin);
-  if (useMineStore().previewId === home.id && unit?.quarryPlan && !unit.mine?.lift) {
+  if (useMineStore().previewId === home.id && unit?.mine && unit.quarryPlan?.mine && !unit.mine.lift) {
     const survey = mineLiftSurvey(unit.quarryPlan);
     if (!survey.issue) {
       const active = quarryAtWorkface(unit.quarryPlan, engineToOre({ x: 0, y: 0, z: 0 }));

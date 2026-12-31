@@ -6,6 +6,7 @@ import { Vector3 } from '@babylonjs/core';
 import { newProduction, unitFor } from '@/models/machines/Production';
 import { registerPoint } from '@/models/terrain/GeologyRegistration';
 import { mineLiftCost } from '@/models/terrain/MinePath';
+import { mineLiftSurvey } from '@/services/MineNavigation';
 import WorldManager from '@/models/terrain/WorldManager';
 import { useBuildingStore } from '@/stores/buildingStore';
 import { useInventoryStore } from '@/stores/inventoryStore';
@@ -164,7 +165,10 @@ it('extends the same mine and lift by paying only additional sections, then reti
   expect(prod.data.units.storage.stock).toEqual({ iron: 52, wire: 76 });
   expect(await mines.retire('mine')).toBe(false);
   expect(await mines.removeLift('mine')).toBe(true);
+  mines.previewId='mine';
   expect(await mines.retire('mine')).toBe(true);
+  expect(mines.previewId).toBe('');
+  expect(mineLiftSurvey(prod.data.units.mine.quarryPlan!).issue).toContain('spiral mine');
   expect(prod.data.units.mine.mine).toBeUndefined();
   expect(prod.data.units.mine.quarryPlan!.mine).toBeUndefined();
   expect(prod.data.units.storage.stock).toEqual({ iron: 52, wire: 76 });

@@ -11,6 +11,7 @@ import type { VolumePoint, VolumeBrush } from './VolumeTypes';
 import { BACKHOE_RADIUS, BACKHOE_REACH, type BackhoeStroke } from './BackhoeWorkPlan';
 import {
   minePathPoint,
+  mineEntrance,
   minePathDistance,
   minePathProjection,
   mineRouteLength,
@@ -73,6 +74,9 @@ export function quarryPlanIssue(plan: QuarryPlan): string {
     if (!validMineSettings(plan.mine))
       return 'Choose a mine pattern and depth between 12 and 120 m.';
     const length = mineRouteLength(plan);
+    if (mineEntrance(plan) < 3 - 1e-5) return 'Place the mine entrance at least 3 m ahead of home.';
+    if (!Number.isFinite(length) || length <= 0)
+      return 'Choose a stopping depth below the mine entrance.';
     for (let s = 0; s <= length + 0.1; s += Math.min(2, length)) {
       const p = minePathPoint(plan, s);
       if (Math.hypot(p.x - plan.base.x, p.z - plan.base.z) + MINE_WIDTH / 2 > 64)
