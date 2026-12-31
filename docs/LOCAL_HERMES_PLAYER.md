@@ -50,6 +50,26 @@ node scripts/local-agent/manage.mjs checkpoint
 node scripts/local-agent/manage.mjs call '{"command":"act","action":"click","ref":"CURRENT:REF"}'
 ```
 
+To attach another local harness, register this standard MCP stdio server (the
+Python interpreter is the existing Ashbox environment with the MCP SDK):
+
+```json
+{
+  "mcpServers": {
+    "terraform": {
+      "command": "/home/ash/.hermes/hermes-agent/venv/bin/python",
+      "args": ["/mnt/sammy/code/Terraform-Together/scripts/local-agent/game_mcp.py"],
+      "env": { "TERRAFORM_AGENT_DATA": "/home/ash/.local/share/terraform-colony-agent" }
+    }
+  }
+}
+```
+
+Start the player service first. All harnesses and the CLI reach the same serialized
+controller and persistent player; do not run competing campaign workers. Supply
+`scripts/local-agent/PLAYER.md` as the playbook and use the existing shared
+llama-swap endpoint. No Hermes gateway or new model host is required.
+
 Screenshots are taken for requested checkpoints and issue reports, not every
 movement or observation. Use them for a visual audit, close 3D inspection and
 failure evidence under [the playtesting standard](AGENT_PLAYTESTING.md).
