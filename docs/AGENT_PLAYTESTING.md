@@ -20,6 +20,22 @@ npm run qa:colony -- --scenario=scripts/qa/scenarios/colony-placement.mjs --labe
 
 Runs use an isolated, disposable Chromium context and a private Vite server on loopback 4192. Each uses a new save. An occupied port fails; use `--port=4193` to select another. No live Ashbox saves, existing previews or personal browser profiles are used. Source watching is disabled: finish source changes before running and use a fresh run after edits. Do not run against a different worktree's dependencies. `--headed=true` shows the browser when a desktop display is available. `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH` overrides `/usr/bin/chromium-browser`. The default renderer uses the host GPU; `--renderer=software` uses SwiftShader when necessary and can be much slower. Neither constitutes a physical-device performance test.
 
+For the compiled public game, pass `--url=https://ashbox.tailb01c12.ts.net:4175/`.
+This still creates a disposable browser context; it does not use a player's
+existing browser profile. The report records the clean served revision before
+and after the trial. Public mode uses an observation bridge rather than Vite
+source imports. `--profile=desktop` selects 1280 × 800; `--profile=touch` selects
+390 × 844 with trusted touch input. With no profile override, a scenario's
+`touch: true` retains the 844 × 390 landscape convention. Record the actual
+viewport and disclose any keyboard navigation separately.
+
+Continue a retained colony with both `--resume=<checkpoint-save.json>` and
+`--prior-report=<report.json>`, using a new label. The runner restores its saved
+storage and aliases, skips new fixture grants and structures, and exposes
+`qa.resumed`. The scenario must retain paid work and finite depletion instead
+of blindly repeating earlier commands. Keep failed runs and original source
+identities; a continuation is a new result, not a replacement for a failure.
+
 Choose a different site with `--latitude=70 --longitude=30`. Latitude is north-positive in [-90,90], longitude is east-positive in [-180,180). The runner translates this into the game's normalized saved landing address before pressing Play. World dimensions and polar projections come from the game. Placement offsets use local terrain-chart metres relative to arrival, rather than degrees or orbital-map pixels. Yaw is degrees about the up axis. This permits polar and seam tests without treating latitude as physical distance.
 
 ## Choose the evidence claim first

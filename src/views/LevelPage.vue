@@ -7,7 +7,11 @@
         @contextmenu.prevent
         id="canvas"
       ></canvas>
-      <div :inert="cinematic || watching || undefined" v-show="!cinematic && !watching" class="game-hud">
+      <div
+        :inert="cinematic || watching || undefined"
+        v-show="!cinematic && !watching"
+        class="game-hud"
+      >
         <div v-if="!isMobile && !isLoading && !worldBuilding && !boring" class="drag-hint">
           Drag any mouse button to look · Left click to use the crosshair
         </div>
@@ -37,15 +41,14 @@
         <!-- Add our new components -->
         <Hotbar v-show="!inspecting && !inventoryOpen && !journalOpen" :inInventory="false" />
         <Inventory />
-        <GameplayActionDock v-if="!isLoading && !inspecting && !journalOpen" />
         <Crosshair v-show="!inspecting && !journalOpen" />
         <ReleaseNotice v-if="gameInstance" :save-position="savePosition" />
       </div>
+      <GameplayActionDock v-if="!cinematic && !isLoading && !inspecting && !journalOpen" />
       <ArrivalOverlay v-if="cinematic && !selectingLanding && !piloting" />
       <OrbitalMap v-if="selectingLanding" arrival />
       <OrbitalMap v-else-if="piloting && mapOpen" />
       <FlightHud v-if="piloting" />
-      <ShipPanel v-if="!cinematic && !mapOpen" />
     </div>
   </div>
 </template>
@@ -153,7 +156,6 @@ import { defineComponent, markRaw } from 'vue';
 import Game from '@/models/Game';
 import ArrivalOverlay from '@/views/gui/ArrivalOverlay.vue';
 import FlightHud from '@/views/gui/FlightHud.vue';
-import ShipPanel from '@/views/gui/ShipPanel.vue';
 import { useStarshipStore } from '@/stores/starshipStore';
 import FieldSurvey from '@/views/gui/FieldSurvey.vue';
 import WaterSurveyOverlay from '@/views/gui/WaterSurveyOverlay.vue';
@@ -249,7 +251,9 @@ export default defineComponent({
     inventoryOpen() {
       return useInventoryStore().isOpen;
     },
-    quarryEditing() { return !!useBuildingStore().worldBuild?.quarryId; },
+    quarryEditing() {
+      return !!useBuildingStore().worldBuild?.quarryId;
+    },
     worldBuilding() {
       return !!useBuildingStore().worldBuild;
     },
@@ -288,7 +292,6 @@ export default defineComponent({
   },
   components: {
     FlightHud,
-    ShipPanel,
     ArrivalOverlay,
     ReleaseNotice,
     BorerCab,
