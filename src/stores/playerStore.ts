@@ -67,6 +67,7 @@ interface GameSettings {
 export type PlayerSubscriptionFunction = (type: string, data: unknown) => void;
 
 export type ActionIcon =
+  | 'board'
   | 'build'
   | 'load'
   | 'power'
@@ -98,6 +99,8 @@ export interface WorldAction {
   detail?: string;
   delivery?: DeliveryRow[];
   disabled?: boolean;
+  /** Consequential commands can require a fresh press rather than repeat while held. */
+  repeat?: boolean;
   /** Provider-owned work deadline; survives the ordinary input debounce. */
   cooldown?: { readyAt: number; durationMs: number; pending?: boolean };
 }

@@ -1,3 +1,4 @@
+import { pioneerTargetGlance } from './PioneerTarget';
 import { actionMotionPending } from '@/models/common/character/ToolMotion';
 import { useSurveyToolStore } from '@/stores/surveyToolStore';
 import { inspectionReach, resourceInspection, showResourceInspection } from './ResourceInspection';
@@ -40,6 +41,7 @@ type HeldAction = {
   tool: string | undefined;
   mode: string;
   toolAction: boolean;
+  repeat?: boolean;
   icon?: ActionIcon;
   handler?: InteractionHandler;
 };
@@ -281,6 +283,7 @@ class CrosshairService {
       // These meshes are visible to the reticle only. Keep ordinary geometry
       // in the same depth comparison so a wall still obscures the controls.
       if (
+        mesh.metadata?.personalStarship ||
         mesh.metadata?.station ||
         mesh.metadata?.spanTarget ||
         mesh.metadata?.siteLineId ||
@@ -336,7 +339,9 @@ class CrosshairService {
     const meta = hit?.hit && hit.pickedMesh?.metadata;
     const link = hit?.hit ? connectionTarget(hit) : undefined;
     const focus = hit?.pickedPoint ?? undefined;
-    if (link && hit)
+    if (meta?.personalStarship && hit)
+      glance.aimWorldTarget(pioneerTargetGlance(), hit.distance <= this.maxDistance, focus);
+    else if (link && hit)
       glance.aim(link.id, hit.distance <= this.maxDistance, true, false, link.run, focus);
     else if (meta?.spanTarget) glance.aim(meta.spanTarget, false, true, true, undefined, focus);
     else if (meta?.station && hit)
@@ -463,6 +468,7 @@ class CrosshairService {
     const inventory = useInventoryStore();
     const held: HeldAction = {
       key: action.key,
+      repeat: action.repeat,
       identity: actionIdentity(action),
       target: this.targetIdentity(),
       tool: inventory.loadout.hand?.stackId,
@@ -490,6 +496,8 @@ class CrosshairService {
     if (isGameplayInputBlocked() || document.hidden) return this.releaseTool();
     const inventory = useInventoryStore();
     for (const [owner, held] of this.heldActions) {
+      // A one-shot stays latched until key/pointer release, even if pending text changes.
+      if (held.repeat === false) continue;
       const action = this.displayed(held.key);
       if (
         (action?.disabled && !this.providerWaiting(action)) ||
@@ -516,6 +524,7 @@ class CrosshairService {
     const latest = [...this.heldActions].pop();
     if (
       latest &&
+      latest[1].repeat !== false &&
       this.isInteractionReady &&
       this.displayed(latest[1].key) &&
       !this.displayed(latest[1].key)?.disabled &&

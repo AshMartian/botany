@@ -8,8 +8,8 @@
         id="canvas"
       ></canvas>
       <div
-        :inert="cinematic || watching || undefined"
-        v-show="!cinematic && !watching"
+        :inert="cinematic || watching || transferring || undefined"
+        v-show="!cinematic && !watching && !transferring"
         class="game-hud"
       >
         <div v-if="!isMobile && !isLoading && !worldBuilding && !boring" class="drag-hint">
@@ -220,6 +220,10 @@ export default defineComponent({
   },
   // --- End unmounted hook ---
   computed: {
+    transferring() {
+      const ship = useStarshipStore();
+      return ship.boarding || ship.disembarking;
+    },
     watching() {
       return useStarshipStore().watching;
     },

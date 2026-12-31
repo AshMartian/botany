@@ -75,3 +75,24 @@ test('optional first landing input is fresh-only', () => {
   assert.throws(() => validateScenario({ ...scenario(), onArrival }), /onArrival/);
   assert.throws(() => validateScenario({ ...fresh(), onArrival: true }), /onArrival/);
 });
+
+test('declared gas fixtures use the crafting registry and unknown grants fail before adding', async () => {
+  const { fixtureItems } = await import('./colony-session.mjs');
+  const store = { createItemFromId: (id, quantity) => (id === 'iron' ? { id, quantity } : null) };
+  const load = async () => ({
+    createCraftedItem: (id, quantity) => ({ id, quantity, crafted: true }),
+  });
+  assert.deepEqual(await fixtureItems({ iron: 2, methane: 4, oxygen: 16 }, store, load), {
+    iron: { id: 'iron', quantity: 2 },
+    methane: { id: 'methane', quantity: 4, crafted: true },
+    oxygen: { id: 'oxygen', quantity: 16, crafted: true },
+  });
+  await assert.rejects(
+    fixtureItems({ missing: 1 }, store, load),
+    /Unknown fixture inventory item: missing/
+  );
+  await assert.rejects(
+    fixtureItems({ methane: 1 }, store, async () => ({ createCraftedItem: () => null })),
+    /Unknown fixture inventory item: methane/
+  );
+});

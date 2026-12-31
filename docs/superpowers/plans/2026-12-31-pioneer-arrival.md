@@ -35,3 +35,9 @@ First arrival runs automatically to orbit, then one site selection (optional) an
 Separate asset, cinematic and surface implementers own their modules. An Astra QA owner tests fresh and prepared feature runs through normal controls, with location/assistance distinguished. Another independent Astra UI auditor reviews rendered animation, effects, sequencing, camera continuity, ground/oblique/above views, flight controls, failure recovery and touch layouts. Keep screenshots, videos, saves and traces outside Git.
 
 Run TypeScript, meaningful model/timeline/fuel/persistence/input tests, the full suite, a production build and gameplay checks. Merge current local main; retain unrelated work. Stage only intended files, inspect the staged diff, submit a Local-Release ready commit, wait for the local publisher and report merged/served identities. The crash and return-to-Earth narrative remain future story work.
+
+## Walk-through boarding
+
+Walk up the deployed stairs and cross the supported hatch inward to board automatically. Side/below-hull movement does not board. The shared aimed-target card shows Pioneer, propellant, F Board shuttle and E Refuel with its gas cost. Explicit Board walks the same route and offers Cancel; it adds no confirmation. Exit ship shows Terra A walking back down, then restores ground controls. Ordinary exits do not move the robot directly to the outside endpoint. A fresh press buys one refuel batch; holding the command does not repeat paid purchases.
+
+[Planetary flight and terrain streaming plan](2026-12-31-pioneer-orbital-flight.md) records the current limits and future orbit work.

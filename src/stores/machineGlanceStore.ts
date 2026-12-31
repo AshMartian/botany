@@ -11,7 +11,7 @@ import { LAB, DOME, COMPOSTER } from '@/models/biology/Biosphere';
 import { indicatorStats } from '@/models/machines/IndicatorStats';
 import { faultTrails } from '@/models/machines/FaultTrails';
 import { defineStore } from 'pinia';
-import { computed, ref } from 'vue';
+import { computed, ref, shallowRef } from 'vue';
 import { BuildRegistry } from '@/models/building/BuildRegistry';
 import { CraftingRegistry } from '@/models/building/CraftingRecipe';
 import { getItemDisplayName as item } from '@/models/inventory/ItemIconRegistry';
@@ -37,6 +37,12 @@ type Offer =
   | { kind: 'enable'; label: string }
   | { kind: 'harvest'; label: string }
   | { kind: 'deposit' | 'withdraw'; label: string; itemId: string; quantity: number };
+export interface WorldTargetGlance {
+  id: string;
+  name: string;
+  reading: Reading;
+  hint?: string;
+}
 interface Glance {
   reading: Reading;
   hint?: string;
@@ -129,6 +135,7 @@ export function machineGlance(
 }
 
 export const useMachineGlanceStore = defineStore('machineGlance', () => {
+  const worldTarget = shallowRef<WorldTargetGlance>();
   const link = ref(false),
     internal = ref('');
   const focus = ref<{ x: number; y: number; z: number }>();
@@ -253,7 +260,7 @@ export const useMachineGlanceStore = defineStore('machineGlance', () => {
     }
   }
   const trace = computed(() => {
-    if (link.value) return;
+    if (worldTarget.value || link.value) return;
     if (!target.value) return;
     const cause = trails.value.causes.get(target.value);
     if (!cause) {
@@ -268,19 +275,21 @@ export const useMachineGlanceStore = defineStore('machineGlance', () => {
     return ['Follow amber arrows', label, cause.reason].filter(Boolean).join(' · ');
   });
   const site = computed(() =>
-    target.value && production.ready
+    !worldTarget.value && target.value && production.ready
       ? buildings.placedBuildings.find((s) => s.id === target.value)
       : undefined
   );
   const name = computed(
     () =>
+      worldTarget.value?.name ||
       connection.value?.title ||
       (site.value &&
         (colony.data.names[target.value] ||
           BuildRegistry.getById(site.value.blueprintId)?.name ||
           'Station'))
   );
-  const card = computed(() => {
+  const card = computed<Glance | undefined>(() => {
+    if (worldTarget.value) return worldTarget.value;
     if (link.value)
       return connection.value ? ({ reading: connection.value.reading } as Glance) : undefined;
     if (!site.value) return;
@@ -321,6 +330,7 @@ export const useMachineGlanceStore = defineStore('machineGlance', () => {
     run?: string,
     point?: { x: number; y: number; z: number }
   ) {
+    worldTarget.value = undefined;
     focus.value = id && point ? { x: point.x, y: point.y, z: point.z } : undefined;
     if (internal.value !== (run ?? '') || link.value !== (run !== undefined)) feedback.value = '';
     link.value = run !== undefined;
@@ -330,6 +340,15 @@ export const useMachineGlanceStore = defineStore('machineGlance', () => {
     if (id !== target.value || !reachable) feedback.value = '';
     target.value = id;
     near.value = reachable;
+  }
+  function aimWorldTarget(
+    next: WorldTargetGlance,
+    reachable: boolean,
+    point?: { x: number; y: number; z: number }
+  ) {
+    const previous = worldTarget.value;
+    aim(next.id, reachable, false, false, undefined, point);
+    worldTarget.value = JSON.stringify(previous) === JSON.stringify(next) ? previous : next;
   }
   async function perform(id: string) {
     const offer = action.value,
@@ -383,6 +402,8 @@ export const useMachineGlanceStore = defineStore('machineGlance', () => {
       JSON.stringify([target.value, indicator.value, span.value, link.value, internal.value])
     ),
     focus,
+    worldTarget,
+    aimWorldTarget,
     connection,
     editConnection,
     fixConnection,

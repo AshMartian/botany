@@ -16,6 +16,7 @@ const service = vi.hoisted(() => ({
   refuel: vi.fn(),
   watch: vi.fn(),
   cycleCamera: vi.fn(),
+  cancelBoarding: vi.fn(),
 }));
 vi.mock('@/models/Game', () => ({
   default: class {
@@ -131,33 +132,56 @@ it('retains the page loading, inspection, journal and cinematic guards around th
     expect(dock()).toBeVisible();
   }
 });
-it('keeps nearby ship actions after tool, resource and target controls in the shared dock', async () => {
+it('keeps parked boarding and refuelling in the aimed target instead of a duplicate proximity panel', async () => {
   const ship = useStarshipStore();
   const view = mountDock();
-  expect(view.queryByRole('region', { name: 'Pioneer shuttle' })).toBeNull();
   ship.nearby = true;
   ship.fuel = 0.3;
   await nextTick();
-  const panel = view.getByRole('region', { name: 'Pioneer shuttle' });
-  const dock = view.getByRole('group', { name: 'Tools and target actions' });
-  expect(panel.parentElement).toBe(dock);
-  expect([...dock.children]).toEqual([
-    view.getByTestId('tools'),
-    view.getByTestId('resource'),
-    view.getByTestId('target'),
-    panel,
-  ]);
-  await fireEvent.click(view.getByRole('button', { name: 'Board ship' }));
-  await fireEvent.click(view.getByRole('button', { name: /Refuel/ }));
-  expect(service.pilot).toHaveBeenCalledOnce();
-  expect(service.refuel).toHaveBeenCalledOnce();
-  ship.fuel = 1;
-  await nextTick();
-  const refuel = view.getByRole('button', { name: /Refuel/ }) as HTMLButtonElement;
-  expect(refuel).toBeDisabled();
-  refuel.click();
-  expect(service.refuel).toHaveBeenCalledOnce();
+  expect(view.queryByRole('region', { name: 'Pioneer shuttle' })).toBeNull();
+  expect(view.getByTestId('tools')).toBeVisible();
+  expect(view.getByTestId('resource')).toBeVisible();
+  expect(view.getByTestId('target')).toBeVisible();
+  expect(view.queryByRole('button', { name: 'Board ship' })).toBeNull();
+  expect(view.queryByRole('button', { name: /Refuel/ })).toBeNull();
 });
+
+it.each(['boarding', 'disembarking'] as const)(
+  'keeps the %s transfer outside the inert HUD and restores tools afterward',
+  async (phase) => {
+    const ship = useStarshipStore();
+    Object.assign(ship, {
+      busy: true,
+      [phase]: true,
+      status: phase === 'boarding' ? 'Boarding Pioneer' : 'Leaving Pioneer',
+    });
+    const view = mountLevel();
+    await nextTick();
+    const hud = view.container.querySelector('.game-hud');
+    expect(hud).not.toBeVisible();
+    expect(hud).toHaveAttribute('inert');
+    const panel = view.getByRole('region', { name: 'Pioneer shuttle' });
+    expect(panel).toBeVisible();
+    expect(panel.closest('.game-hud')).toBeNull();
+    expect(view.getByTestId('tools')).not.toBeVisible();
+    expect(view.queryByTestId('target')).toBeNull();
+    if (phase === 'boarding') {
+      service.cancelBoarding.mockImplementationOnce(() => {
+        ship.boarding = false;
+        ship.busy = false;
+      });
+      await fireEvent.click(view.getByRole('button', { name: 'Cancel boarding' }));
+      expect(service.cancelBoarding).toHaveBeenCalledOnce();
+    } else {
+      ship.disembarking = false;
+      ship.busy = false;
+    }
+    await nextTick();
+    expect(hud).toBeVisible();
+    expect(view.getByTestId('tools')).toBeVisible();
+    expect(view.getByTestId('target')).toBeVisible();
+  }
+);
 it('retains busy watch controls, state and errors without allowing boarding or refuelling', async () => {
   const ship = useStarshipStore();
   Object.assign(ship, {
@@ -187,7 +211,7 @@ it('retains busy watch controls, state and errors without allowing boarding or r
 it('keeps map, cinematic and piloting visibility guards after moving into the dock', async () => {
   const ship = useStarshipStore(),
     app = useAppStore();
-  ship.nearby = true;
+  Object.assign(ship, { nearby: true, busy: true, landingTarget: { x: 1, y: 2, z: 3 } });
   const view = mountDock();
   for (const flag of ['cinematic', 'piloting'] as const) {
     ship[flag] = true;

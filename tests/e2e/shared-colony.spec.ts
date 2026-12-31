@@ -545,6 +545,73 @@ async function pilot(page: Page) {
   });
 }
 
+// Read the personal foot pose, then use the same ordinary look and walking
+// controls as the boarding scenario. The other crew member has a separate avatar.
+async function aimPioneer(page: Page) {
+  const pose = () =>
+    page.evaluate(async () => {
+      const path = '/src/stores/playerStore.ts';
+      const id = (await import(/* @vite-ignore */ path)).usePlayerStore().selfPlayerId;
+      const scene = (window as any).scene;
+      const foot = scene.getMeshById('playerFoot_' + id);
+      const ship = scene.getTransformNodeByName('pioneer-shuttle');
+      return {
+        x: foot.position.x - ship.position.x,
+        z: foot.position.z - ship.position.z,
+        yaw: foot.rotation.y,
+        scale: (window as any).average || 1,
+      };
+    });
+  await page.locator('#canvas').focus();
+  // Turn toward the stair side (-Z). Keep fine corrections in the same drag.
+  for (let drag = 0; drag < 5; drag++) {
+    if (Math.cos((await pose()).yaw) < -0.9999) break;
+    let x = 640;
+    await page.mouse.move(x, 400);
+    await page.mouse.down({ button: 'right' });
+    try {
+      for (let n = 0; n < 16; n++) {
+        const { yaw, scale } = await pose();
+        const error = Math.atan2(Math.sin(Math.PI - yaw), Math.cos(Math.PI - yaw));
+        if (n && Math.abs(error) < 0.01) break;
+        x += n ? Math.round(Math.max(-160, Math.min(160, error / (0.004 * scale)))) : 12;
+        if (x < 10 || x > 1270) break;
+        await page.mouse.move(x, 400);
+        await page.waitForTimeout(120);
+      }
+    } finally {
+      await page.mouse.up({ button: 'right' });
+    }
+  }
+  expect(Math.cos((await pose()).yaw)).toBeLessThan(-0.9999);
+  // Stay clear of the fins until aligned with the front stairs.
+  for (const [axis, target] of [
+    ['z', 8.8],
+    ['x', 0],
+    ['z', 5],
+  ] as const) {
+    for (let i = 0; i < 25; i++) {
+      const delta = target - (await pose())[axis];
+      if (Math.abs(delta) < 0.3) break;
+      const key = axis === 'x' ? (delta > 0 ? 'KeyA' : 'KeyD') : delta > 0 ? 'KeyS' : 'KeyW';
+      await page.keyboard.down(key);
+      try {
+        await page.waitForTimeout(Math.min(800, 85 + Math.abs(delta) * 236));
+      } finally {
+        await page.keyboard.up(key);
+      }
+      await page.waitForTimeout(150);
+    }
+    expect(Math.abs(target - (await pose())[axis])).toBeLessThan(0.3);
+  }
+  const card = page.getByTestId('machine-glance');
+  await expect(card).toContainText('Pioneer shuttle');
+  await expect(card).toContainText('Refuel +10%');
+  await expect(card).toContainText('Board shuttle');
+  await expect(card.locator('.glance-action[aria-disabled=true]')).toHaveCount(0);
+  return pose();
+}
+
 test('private Pioneer flight waits for SQL, fences lost replies and recovers one refill', async ({
   browser,
   baseURL,
@@ -589,13 +656,16 @@ test('private Pioneer flight waits for SQL, fences lost replies and recovers one
     const other = await pilot(second);
     expect(other.id).not.toBe((await pilot(first)).id);
     expect(other.position).not.toEqual((await pilot(first)).position);
-    // Prepared propellant. Both flights use the rendered ship controls.
-    await supply(first, 'methane', 1);
-    await supply(first, 'oxygen', 4);
-    await first.getByRole('button', { name: /Refuel \+/ }).click();
+    // Prepare both purchases before input play. No top-up between sessions.
+    await supply(first, 'methane', 2);
+    await supply(first, 'oxygen', 8);
+    expect(await pilot(first)).toMatchObject({ fuel: 0.3, methane: 2, oxygen: 8 });
+    observations.approach = await aimPioneer(first);
+    await captureUi(first, info, 'pioneer-target');
+    await first.keyboard.press('KeyE');
     await expect
       .poll(() => pilot(first))
-      .toMatchObject({ fuel: 0.4, stored: 0.4, methane: 0, oxygen: 0 });
+      .toMatchObject({ fuel: 0.4, stored: 0.4, methane: 1, oxygen: 4 });
     await first.route('**/api/colonies/*/commit', async (route) => {
       const body = route.request().postDataJSON();
       if (
@@ -630,7 +700,9 @@ test('private Pioneer flight waits for SQL, fences lost replies and recovers one
       dropped++;
       return route.abort('connectionclosed');
     });
-    await first.getByRole('button', { name: 'Board ship', exact: true }).click();
+    await first.waitForTimeout(650); // Let the shared action cooldown finish.
+    await first.keyboard.press('KeyF');
+    await expect(first.locator('.flight-hud')).toBeVisible();
     mode = 'hold';
     await first.getByRole('button', { name: 'Full', exact: true }).click();
     await expect.poll(() => waiting).toBe(true);
@@ -664,10 +736,11 @@ test('private Pioneer flight waits for SQL, fences lost replies and recovers one
     expect(unchanged.position.z).toBeCloseTo(other.position.z, 4);
     // Lose both identical receipts after SQL. No unacknowledged fuel,
     // inventory consumption or successful checkpoint may become visible.
-    await supply(first, 'methane', 1);
-    await supply(first, 'oxygen', 4);
+    expect(await pilot(first)).toMatchObject({ methane: 1, oxygen: 4 });
+    observations.returnApproach = await aimPioneer(first);
+    await captureUi(first, info, 'pioneer-recovered-target');
     mode = 'drop';
-    await first.getByRole('button', { name: /Refuel \+/ }).click();
+    await first.keyboard.press('KeyE');
     await expect.poll(() => dropped).toBe(2);
     await expect(first.getByRole('alertdialog')).toBeVisible();
     expect(observations.pending).toMatchObject({
@@ -1026,7 +1099,9 @@ test('delayed legacy models stay read-only and a replayed refill keeps an interv
       }
       return route.fulfill({ response });
     });
-    await first.getByRole('button', { name: /Refuel \+/ }).click();
+    const approach = await aimPioneer(first);
+    await captureUi(first, info, 'legacy-pioneer-target');
+    await first.keyboard.press('KeyE');
     await expect
       .poll(() => pilot(first))
       .toMatchObject({ fuel: 0.4, stored: 0.4, methane: 0, oxygen: 0 });
@@ -1040,7 +1115,7 @@ test('delayed legacy models stay read-only and a replayed refill keeps an interv
     await captureUi(first, info, 'replayed-after-deposit');
     console.log(
       'Replay and model',
-      JSON.stringify({ attempts, deposit, stock, spawns: await spawns(), errors })
+      JSON.stringify({ approach, attempts, deposit, stock, spawns: await spawns(), errors })
     );
     expect(errors).toEqual([]);
   } finally {

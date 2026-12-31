@@ -74,7 +74,9 @@
             aria-hidden="true"
             >{{ cooldownLabel(feedbackFor(action).remainingMs) }}</small
           >
-          <kbd class="key" v-else-if="!action.disabled && shortcut(action.key)">{{ shortcut(action.key) }}</kbd>
+          <kbd class="key" v-else-if="!action.disabled && shortcut(action.key)">{{
+            shortcut(action.key)
+          }}</kbd>
         </span>
         <span class="copy">
           <ActionLabel class="text" :action="displayAction(action)" />
@@ -133,7 +135,14 @@ import { useBuildingStore } from '@/stores/buildingStore';
 
 export default defineComponent({
   name: 'CrosshairTooltip',
-  components: { PlacementTurn, MachineGlance, WorldBuildIcon, WorksiteMaterials, ActionFeedback, ActionLabel },
+  components: {
+    PlacementTurn,
+    MachineGlance,
+    WorldBuildIcon,
+    WorksiteMaterials,
+    ActionFeedback,
+    ActionLabel,
+  },
   props: {
     placement: { type: Boolean, default: false },
     docked: { type: Boolean, default: false },
@@ -179,7 +188,13 @@ export default defineComponent({
         };
       if (app.isMobile && glance.connection && action.text.endsWith(' line'))
         return { ...action, displayText: action.text.slice(0, -5) };
-      if (app.isMobile && glance.card && !glance.connection && action.key === 'F')
+      if (
+        app.isMobile &&
+        glance.card &&
+        !glance.connection &&
+        !glance.worldTarget &&
+        action.key === 'F'
+      )
         return { ...action, displayText: 'Console' };
       return action;
     };

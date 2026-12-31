@@ -2,7 +2,9 @@ import { test, expect, type Locator } from '@playwright/test';
 import { captureUi } from './helpers/uiAudit';
 import { writeFile } from 'node:fs/promises';
 
-test('shared ship dock preserves tool settings and scroll access', async ({ page }, info) => {
+test('shared dock keeps parked actions contextual and preserves tool and tracking access', async ({
+  page,
+}, info) => {
   const touch = !!info.project.use.hasTouch;
   await page.goto(
     '/tests/fixtures/tool-overlay-layering.html?ship=1&touch=' + (touch ? '1' : '0'),
@@ -127,10 +129,7 @@ test('shared ship dock preserves tool settings and scroll access', async ({ page
     expect(g.visible && g.hit).toBe(true);
     return g;
   }
-  await expect(ship).toBeVisible({ timeout: 60000 });
-  expect(
-    await ship.evaluate((el) => el.parentElement?.classList.contains('gameplay-action-dock'))
-  ).toBe(true);
+  await expect(ship).not.toBeVisible();
   await reachable(title, -1);
   if ((await title.getAttribute('aria-expanded')) === 'false') await activate(title);
   const radius = page.getByRole('slider', { name: 'Dig radius', exact: true });
@@ -139,16 +138,14 @@ test('shared ship dock preserves tool settings and scroll access', async ({ page
   await activate(radius);
   expect(await radius.inputValue()).not.toBe(before);
   await captureUi(page, info, 'auger-and-ship.png');
-  for (const name of ['Board ship', /^Refuel/]) {
-    const button = ship.getByRole('button', { name });
-    const g = await reachable(button);
-    expect(g.w).toBeGreaterThanOrEqual(44);
-    expect(g.h).toBeGreaterThanOrEqual(44);
-    await button.focus();
-    await expect(button).toBeFocused();
-  }
-  await captureUi(page, info, 'ship-actions-reachable.png');
+  // Parked boarding/refuelling are aimed world actions, not proximity controls.
+  await expect(ship).not.toBeVisible();
+  await captureUi(page, info, 'parked-actions-contextual.png');
   await page.evaluate(() => (window as any).overlayFixture.ship(true));
+  await expect(ship).toBeVisible();
+  expect(
+    await ship.evaluate((el) => el.parentElement?.classList.contains('gameplay-action-dock'))
+  ).toBe(true);
   const watch = ship.getByRole('button', { name: 'Return to robot', exact: true });
   await expect(title).not.toBeVisible();
   for (const button of [watch, ship.getByRole('button', { name: 'Camera: Chase', exact: true })]) {

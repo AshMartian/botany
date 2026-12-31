@@ -40,7 +40,9 @@ async function seed(page: Page, mode: 'repeat' | 'network' | 'silicon' | 'lost')
     const second = mode === 'network' ? add(0, -6) : add(-6, -6);
     const target = mode === 'network' ? add(0, 18, processor) : add(6, -6, processor);
     const wind = add(-14, -4, 'wind_turbine_01');
-    await (await import('/scripts/qa/seed-sites.ts' as string)).seedSites(b, [source, dest, second, target, wind]);
+    await (
+      await import('/scripts/qa/seed-sites.ts' as string)
+    ).seedSites(b, [source, dest, second, target, wind]);
     await p.load();
     if (
       !(await p.transact(({ production: s, items }: any) => {
@@ -339,7 +341,10 @@ for (const touch of [false, true])
       expect((await bounds(header)).height).toBe(heldHeight);
       // A second tap at the retry position must never hit another command.
       expect(
-        await page.evaluate(({ x, y }) => !!document.elementFromPoint(x, y)?.closest('button'), center)
+        await page.evaluate(
+          ({ x, y }) => !!document.elementFromPoint(x, y)?.closest('button'),
+          center
+        )
       ).toBe(false);
       await ui.activate(ui.button('Remove'));
       await ui.activate(ui.button('Remove without refund'));
@@ -1081,17 +1086,8 @@ for (const touch of [false, true])
       await expect(page.getByTestId('notifications').locator('article').first()).toBeVisible();
       await ui.capture('planner-resumed');
       if (touch) {
-        const ship = page.getByRole('region', { name: 'Pioneer shuttle' });
-        for (const name of ['Board ship', /^Refuel/]) {
-          const button = ship.getByRole('button', { name });
-          await reachable(button);
-          expect(
-            await button.evaluate((el) => {
-              const r = el.getBoundingClientRect();
-              return el.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
-            })
-          ).toBe(true);
-        }
+        // Nearby parked ships no longer add duplicate proximity controls to the planner.
+        await expect(page.getByRole('region', { name: 'Pioneer shuttle' })).not.toBeVisible();
       }
       await writeFile(info.outputPath('planner-paid.json'), JSON.stringify({ entry, retry, paid }));
       expect({ entry, retry }).toEqual({ entry: 2, retry: 1 });

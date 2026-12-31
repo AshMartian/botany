@@ -157,7 +157,7 @@ it('imports the v2 reserve once and refuses malformed authoritative balances', a
   await expect(reload()).rejects.toThrow();
 });
 
-async function runtimeShip(existingId?: string) {
+async function runtimeShip(existingId?: string, initial?: Vector3) {
   const engine = new NullEngine();
   const scene = new Scene(engine);
   WorldManager.initialize(new Vector3(3744, 0, 3744));
@@ -166,12 +166,15 @@ async function runtimeShip(existingId?: string) {
     sampleHeightAtEngine: () => ({ y: 20, chunkId: '29_29' }),
     updateChunks: vi.fn(),
   });
-  vi.stubGlobal('game', { teleportToVirtualPosition: vi.fn(async () => true) });
+  vi.stubGlobal('game', {
+    teleportToVirtualPosition: vi.fn(async () => true),
+    savePosition: vi.fn(async () => {}),
+  });
   const player = usePlayerStore();
   player.setPlayerId(existingId ?? 'runtime-' + crypto.randomUUID());
   player.addPlayer(player.selfPlayerId!, Color3.White());
   const foot = MeshBuilder.CreateBox('playerFoot_' + player.selfPlayerId, {}, scene);
-  foot.position.set(0, 20.94, 0);
+  foot.position.copyFrom(initial ?? new Vector3(0, 20.94, 0));
   const pack = useInventoryStore();
   await pack.initializeInventory(player.selfPlayerId!);
   const handle = startPersonalStarship(scene);
@@ -190,6 +193,18 @@ async function runtimeShip(existingId?: string) {
       engine.dispose();
     },
   };
+}
+async function finishExit(r: Awaited<ReturnType<typeof runtimeShip>>) {
+  const action = r.handle.exit();
+  let done = false;
+  void action.finally(() => {
+    done = true;
+  });
+  for (let i = 0; i < 200 && !done; i++) {
+    if (r.state.disembarking) r.handle.skip();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  }
+  return action;
 }
 it('atomically charges methane and oxygen once for a refuel and retains it on reload', async () => {
   const r = await runtimeShip();
@@ -241,7 +256,7 @@ it('rejects powered summon and travel with empty fuel while allowing landed boar
     expect(r.state.fuel).toBe(0);
     expect(r.handle.pilot()).toBe(true);
     expect(r.state.piloting).toBe(true);
-    expect(await r.handle.exit()).toBe(true);
+    expect(await finishExit(r)).toBe(true);
     expect(r.state.piloting).toBe(false);
   } finally {
     r.dispose();
@@ -264,7 +279,7 @@ it('lifts under thrust, coasts with engines off, then lands ballistically at emp
     }
     expect(r.state.altitude).toBeGreaterThan(8);
     expect(r.state.landed).toBe(false);
-    expect(await r.handle.exit()).toBe(false);
+    expect(await finishExit(r)).toBe(false);
     const burn = r.state.fuel;
     expect(burn).toBeLessThan(0.3);
     const vy = r.state.flight!.velocity.y;
@@ -282,7 +297,7 @@ it('lifts under thrust, coasts with engines off, then lands ballistically at emp
     }
     expect(r.state.landed).toBe(true);
     expect(r.state.fuel).toBe(0);
-    expect(await r.handle.exit()).toBe(true);
+    expect(await finishExit(r)).toBe(true);
     expect(r.state.airborne).toBe(false);
   } finally {
     r.dispose();
@@ -320,7 +335,7 @@ it('flies local autopilot to its actual support marker and settles without endle
     expect(Math.hypot(r.state.anchor!.x - target.x, r.state.anchor!.z - target.z)).toBeLessThan(2);
     expect(r.state.fuel).toBeGreaterThan(0);
     expect(r.state.fuel).toBeLessThan(0.3);
-    expect(await r.handle.exit()).toBe(true);
+    expect(await finishExit(r)).toBe(true);
   } finally {
     r.dispose();
   }
@@ -473,12 +488,12 @@ it.each(['reserve', 'refund', 'close'])(
       expect(r.state.airborne).toBe(true);
       if (phase === 'refund') {
         loseShipAcknowledgement();
-        expect(await r.handle.exit()).toBe(false);
+        expect(await finishExit(r)).toBe(false);
         r.handle.setThrottle(1);
         r.scene.onBeforeRenderObservable.notifyObservers(r.scene);
         expect(r.state.landed).toBe(true);
         expect(r.state.fuel).toBe(0.3);
-        expect(await r.handle.exit()).toBe(false);
+        expect(await finishExit(r)).toBe(false);
       }
     }
     r.dispose();
@@ -507,8 +522,8 @@ it('prevents stale pilots from refunding reserve after another owner recovers th
     const latest = useStarshipStore(createPinia());
     expect(latest.airborne).toBe(true);
     expect(await latest.saveAnchor(latest.anchor!)).toBe(true);
-    expect(await r.handle.exit()).toBe(false);
-    expect(await r.handle.exit()).toBe(false);
+    expect(await finishExit(r)).toBe(false);
+    expect(await finishExit(r)).toBe(false);
     expect(r.state.error).toMatch(/Reload/);
     const saved = await gameSaves().database(inventorySchema).readJSON(STARSHIP_STORAGE_KEY);
     expect(saved.fuel).toBeCloseTo(0.3 - MAX_THRUST_CREDIT, 12);
@@ -713,7 +728,7 @@ it.each(['ground', 'air', 'settlement'])(
       }
       if (ground) {
         expect(r.state.error).toContain('exit and reboard');
-        expect(await r.handle.exit()).toBe(true);
+        expect(await finishExit(r)).toBe(true);
         step();
         expect(r.handle.pilot()).toBe(true);
       } else {
@@ -734,3 +749,214 @@ it.each(['ground', 'air', 'settlement'])(
     }
   }
 );
+
+async function driveWalk(
+  r: Awaited<ReturnType<typeof runtimeShip>>,
+  action: Promise<boolean>,
+  samples?: Vector3[]
+) {
+  vi.spyOn(r.engine, 'getDeltaTime').mockReturnValue(50);
+  let done = false;
+  void action.finally(() => {
+    done = true;
+  });
+  for (let i = 0; i < 1500 && !done; i++) {
+    r.scene.onBeforeRenderObservable.notifyObservers(r.scene);
+    samples?.push(r.scene.getMeshByName('playerFoot_' + r.player.selfPlayerId)!.position.clone());
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  }
+  return action;
+}
+function atShip(r: Awaited<ReturnType<typeof runtimeShip>>, x: number, y: number, z: number) {
+  const root = r.scene.getTransformNodeByName('test-starship')!;
+  r.scene
+    .getMeshByName('playerFoot_' + r.player.selfPlayerId)!
+    .position.copyFrom(root.position.add(new Vector3(x, y, z)));
+  r.scene.onBeforeRenderObservable.notifyObservers(r.scene);
+}
+it('walks in through the front stairs and visibly walks out without an automatic reboarding loop', async () => {
+  const r = await runtimeShip();
+  try {
+    atShip(r, 0, 0.94, 9);
+    expect(r.handle.canBoard()).toBe(true);
+    const fuel = r.state.fuel;
+    const entry = r.handle.board();
+    expect(r.state.boarding).toBe(true);
+    expect(r.state.cinematic).toBe(false);
+    expect(r.scene.getMeshByName('pioneer-walkable-stair')!.isEnabled()).toBe(true);
+    expect(await driveWalk(r, entry)).toBe(true);
+    expect(r.state.piloting).toBe(true);
+    const exit = r.handle.exit();
+    const samples: Vector3[] = [];
+    expect(await driveWalk(r, exit, samples)).toBe(true);
+    expect(samples.length).toBeGreaterThan(40);
+    expect(samples.some((p) => p.z > 3 && p.z < 5)).toBe(true);
+    for (let i = 1; i < samples.length; i++)
+      expect(Vector3.Distance(samples[i - 1], samples[i])).toBeLessThan(0.15);
+    const root = r.scene.getTransformNodeByName('test-starship')!,
+      foot = r.scene.getMeshByName('playerFoot_' + r.player.selfPlayerId)!;
+    expect(foot.position.z - root.position.z).toBeCloseTo(9);
+    expect(r.state.piloting).toBe(false);
+    expect(r.state.fuel).toBe(fuel);
+    for (let i = 0; i < 5; i++) r.scene.onBeforeRenderObservable.notifyObservers(r.scene);
+    expect(r.state.piloting).toBe(false);
+  } finally {
+    r.dispose();
+  }
+});
+it('requires a supported centered inward hatch crossing and ignores side, below-hull and backing away', async () => {
+  const r = await runtimeShip();
+  try {
+    r.player.setForward(r.player.selfPlayerId!, {
+      front: true,
+      back: false,
+      left: false,
+      right: false,
+      isMoving: true,
+      sprint: false,
+    });
+    atShip(r, 2, 2.99, 1.3);
+    expect(r.state.boarding).toBe(false);
+    atShip(r, 0, 0.94, 1.3);
+    expect(r.state.boarding).toBe(false);
+    atShip(r, 0, 2.38, 2.4);
+    atShip(r, 0, 2.45, 2.8);
+    expect(r.state.boarding).toBe(false);
+    atShip(r, 0, 2.9, 1.6);
+    atShip(r, 0, 2.99, 1.4);
+    expect(r.state.boarding).toBe(true);
+    r.handle.cancelBoarding();
+    await vi.waitFor(() => expect(r.state.boarding).toBe(false));
+    expect(r.state.piloting).toBe(false);
+    expect(useAppStore().cinematicActive).toBe(false);
+  } finally {
+    r.dispose();
+  }
+});
+it('keeps the robot outside the cockpit and restores controls after a rejected boarding checkpoint', async () => {
+  const r = await runtimeShip();
+  try {
+    atShip(r, 0, 0.94, 9);
+    vi.spyOn(window.game!, 'savePosition' as any).mockRejectedValue(
+      new Error('Position could not be saved.')
+    );
+    expect(await driveWalk(r, r.handle.board())).toBe(false);
+    expect(r.state.piloting).toBe(false);
+    expect(r.state.boarding).toBe(false);
+    expect(useAppStore().cinematicActive).toBe(false);
+  } finally {
+    r.dispose();
+  }
+});
+
+it('restores walking controls and cancels stale boarding work when the scene is disposed', async () => {
+  const r = await runtimeShip();
+  try {
+    atShip(r, 0, 0.94, 9);
+    const entry = r.handle.board();
+    expect(useAppStore().cinematicActive).toBe(true);
+    r.scene.dispose();
+    expect(await entry).toBe(false);
+    expect(useAppStore().cinematicActive).toBe(false);
+    expect(r.state.boarding).toBe(false);
+    expect(r.state.piloting).toBe(false);
+  } finally {
+    r.dispose();
+  }
+});
+
+it('restores raised hatch support after a boarded checkpoint reload without auto-boarding', async () => {
+  let r = await runtimeShip();
+  const id = r.player.selfPlayerId!;
+  atShip(r, 0, 0.94, 9);
+  expect(await driveWalk(r, r.handle.board())).toBe(true);
+  const at = r.scene.getTransformNodeByName('test-starship')!.position.clone();
+  const fuel = r.state.fuel;
+  r.dispose();
+  await reload();
+  r = await runtimeShip(id, at.add(new Vector3(0, 2, 1.1)));
+  try {
+    const actor = r.scene.getMeshByName('playerFoot_' + id)!;
+    expect(actor.position.z - at.z).toBeCloseTo(1.1);
+    expect(actor.position.y - at.y).toBeCloseTo(2.99);
+    expect(r.state.piloting).toBe(false);
+    expect(r.state.boarding).toBe(false);
+    expect(r.state.fuel).toBe(fuel);
+  } finally {
+    r.dispose();
+  }
+});
+it('recovers a grounded cabin checkpoint to a supported exit only at startup and leaves outside spawns alone', async () => {
+  let r = await runtimeShip();
+  const id = r.player.selfPlayerId!,
+    at = r.scene.getTransformNodeByName('test-starship')!.position.clone(),
+    fuel = r.state.fuel;
+  r.dispose();
+  await reload();
+  r = await runtimeShip(id, at.add(new Vector3(0, 2.8, 0)));
+  expect(r.scene.getMeshByName('playerFoot_' + id)!.position.z - at.z).toBeCloseTo(9);
+  expect(r.state.fuel).toBe(fuel);
+  r.dispose();
+  await reload();
+  const outside = at.add(new Vector3(3, 2, 0));
+  r = await runtimeShip(id, outside);
+  try {
+    expect(r.scene.getMeshByName('playerFoot_' + id)!.position.equals(outside)).toBe(true);
+  } finally {
+    r.dispose();
+  }
+});
+
+it('honors Cancel while the boarding position save is awaiting acknowledgement', async () => {
+  const r = await runtimeShip();
+  let release!: () => void;
+  try {
+    atShip(r, 0, 0.94, 9);
+    const save = vi.spyOn(window.game!, 'savePosition' as any).mockImplementation(
+      () =>
+        new Promise<void>((resolve) => {
+          release = resolve;
+        })
+    );
+    const entry = r.handle.board(),
+      driving = driveWalk(r, entry);
+    await vi.waitFor(() => expect(save).toHaveBeenCalledOnce());
+    expect(r.state.boarding).toBe(true);
+    r.handle.cancelBoarding();
+    release();
+    expect(await driving).toBe(false);
+    expect(r.state.piloting).toBe(false);
+    expect(r.state.boarding).toBe(false);
+    expect(r.state.busy).toBe(false);
+    expect(useAppStore().cinematicActive).toBe(false);
+  } finally {
+    release?.();
+    r.dispose();
+  }
+});
+it('rearms canceled boarding after a short outward retreat on the stairs', async () => {
+  const r = await runtimeShip();
+  try {
+    atShip(r, 0, 2.055, 3);
+    const entry = r.handle.board();
+    r.handle.cancelBoarding();
+    expect(await entry).toBe(false);
+    r.player.setForward(r.player.selfPlayerId!, {
+      front: true,
+      back: false,
+      left: false,
+      right: false,
+      isMoving: true,
+      sprint: false,
+    });
+    atShip(r, 0, 1.78, 3.5);
+    atShip(r, 0, 2.825, 1.6);
+    atShip(r, 0, 2.935, 1.4);
+    expect(r.state.boarding).toBe(true);
+    r.handle.cancelBoarding();
+    await vi.waitFor(() => expect(r.state.boarding).toBe(false));
+    expect(r.state.piloting).toBe(false);
+  } finally {
+    r.dispose();
+  }
+});

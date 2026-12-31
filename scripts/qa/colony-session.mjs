@@ -16,6 +16,23 @@ const simpleName = (name) => {
   return name;
 };
 
+// Playwright serializes this function for fixture setup. No pack writes here.
+export async function fixtureItems(
+  inventory,
+  store = window.__colonyStores().get('inventory'),
+  loadCrafting = () => import('/src/models/building/CraftingRecipe.ts')
+) {
+  const result = {};
+  for (const [id, quantity] of Object.entries(inventory)) {
+    const item = ['methane', 'oxygen'].includes(id)
+      ? (await loadCrafting()).createCraftedItem(id, quantity)
+      : store.createItemFromId(id, quantity);
+    if (!item) throw Error('Unknown fixture inventory item: ' + id);
+    result[id] = item;
+  }
+  return result;
+}
+
 /** A fresh browser and local server per run. All setup writes finish before input play begins. */
 export async function runColonyScenario(scenario, options = {}) {
   validateScenario(scenario);
@@ -595,7 +612,7 @@ export async function runColonyScenario(scenario, options = {}) {
       Object.assign(
         aliases,
         await page.evaluate(
-          async ({ layout, inventory, equip, paused }) => {
+          async ({ layout, inventory, grants, equip, paused }) => {
             const b = window.__colonyStores().get('building');
             const stores = window.__colonyStores(),
               i = stores.get('inventory'),
@@ -630,7 +647,7 @@ export async function runColonyScenario(scenario, options = {}) {
             if (layout.length)
               await window.__GAME_DEBUG__.savePreparedBuildings(Object.values(result));
             for (const [item, quantity] of Object.entries(inventory)) {
-              const added = await i.addItem(i.currentPlayerId, i.createItemFromId(item, quantity));
+              const added = await i.addItem(i.currentPlayerId, grants[item]);
               if (added !== quantity) throw Error('Inventory capacity rejected grant ' + item);
             }
             for (const id of Array.isArray(equip) ? equip : equip ? [equip] : []) {
@@ -645,6 +662,7 @@ export async function runColonyScenario(scenario, options = {}) {
           {
             layout: scenario.layout ?? [],
             inventory: scenario.inventory ?? {},
+            grants: await page.evaluate(fixtureItems, scenario.inventory ?? {}),
             equip: scenario.equip,
             paused: scenario.paused ?? [],
           }

@@ -34,6 +34,8 @@ export const useStarshipStore = defineStore('personal-starship', {
     pendingDestination: null as MapPoint | null,
     flight: null as RocketFlightState | null,
     piloting: false,
+    boarding: false,
+    disembarking: false,
     cameraMode: 'Chase' as import('@/services/PioneerFlightCamera').PioneerCameraMode,
     mode: 'manual' as 'manual' | 'autopilot',
     sas: true,

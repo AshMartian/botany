@@ -2,26 +2,20 @@
   <section
     v-if="visible"
     class="ship-panel no_focus_game"
+    :class="{ transferring: state.boarding || state.disembarking }"
     aria-label="Pioneer shuttle"
     @pointerdown.stop
     @click.stop
     @wheel.stop
   >
     <div class="ship-reading">
-      <strong>PIONEER</strong
+      <strong v-if="!state.boarding && !state.disembarking">PIONEER</strong
       ><span>{{ state.busy ? state.status : `Propellant ${Math.floor(state.fuel * 100)}%` }}</span>
     </div>
-    <div v-if="!state.busy && state.landed" class="ship-actions">
-      <button @click="service()?.pilot()">Board ship</button>
-      <button
-        :disabled="state.fuel >= 1"
-        title="1 Methane + 4 Oxygen adds up to 10% propellant"
-        @click="service()?.refuel()"
-      >
-        Refuel +{{ gain }}%<small>1 Methane · 4 Oxygen</small>
-      </button>
+    <div v-if="state.boarding" class="ship-actions">
+      <button @click="service()?.cancelBoarding()">Cancel boarding</button>
     </div>
-    <div v-else-if="state.busy && state.landingTarget" class="ship-actions">
+    <div v-else-if="state.busy && state.landingTarget && !state.disembarking" class="ship-actions">
       <button class="watch" :aria-pressed="state.watching" @click="service()?.watch()">
         {{ state.watching ? 'Return to robot' : 'Watch ship' }}
       </button>
@@ -44,7 +38,6 @@ import { getPersonalStarship } from '@/services/PersonalStarship';
 const state = useStarshipStore(),
   app = useAppStore();
 const service = () => getPersonalStarship();
-const gain = computed(() => Math.min(10, Math.round((1 - state.fuel) * 1000) / 10));
 const visible = computed(
   () =>
     !app.mapOpen &&
@@ -58,7 +51,8 @@ const visible = computed(
     !state.cinematic &&
     !state.piloting &&
     !app.isWorldLoading &&
-    (state.nearby || state.busy)
+    state.busy &&
+    (state.boarding || state.disembarking || !!state.landingTarget)
 );
 </script>
 <style scoped>
@@ -78,6 +72,13 @@ const visible = computed(
   border-radius: 8px;
   pointer-events: auto;
   font: 14px/1.3 system-ui;
+}
+.ship-panel.transferring {
+  width: fit-content;
+  align-self: flex-end;
+}
+.transferring .ship-actions > button {
+  flex: 0 1 auto;
 }
 .ship-reading {
   display: flex;

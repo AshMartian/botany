@@ -48,6 +48,7 @@ const icons = {
   power: 'M12 2v9m5.5-6a8.5 8.5 0 1 1-11 0',
   rooms: 'M3 3h18v18H3zM3 12h5m4-9v5m0 4v9m0-9h9',
   transfer: 'M3 8h17m-4-4 4 4-4 4M21 16H4m4-4-4 4 4 4',
+  board: 'M10 3H3v18h7M7 12h14m-4-4 4 4-4 4',
   console: 'M11 4H4v16h16v-7M14 4h6v6m0-6-9 9',
   load: 'M12 3v11m-4-4 4 4 4-4M3 14v6h18v-6',
   collect: 'M12 15V4M8 8l4-4 4 4M3 14v6h18v-6',

@@ -62,7 +62,7 @@ const keys = computed(() =>
         pad,
         id,
         icon: action.icon,
-        label: id === 'F' && !glance.connection ? 'Console' : action.text,
+        label: id === 'F' && !glance.connection && !glance.worldTarget ? 'Console' : action.text,
         action,
       },
     ];
@@ -300,7 +300,13 @@ onBeforeUnmount(() => {
       <footer v-if="glance.span">Aim at the station for controls</footer>
       <footer v-else-if="!glance.near">Move closer to interact</footer>
       <footer v-else-if="keys.length" class="commands">
-        <span v-for="command in keys" :key="command.id" class="glance-action">
+        <span
+          v-for="command in keys"
+          :key="command.id"
+          class="glance-action"
+          :class="{ unavailable: command.action.disabled }"
+          :aria-disabled="command.action.disabled || undefined"
+        >
           <ActionFeedback :action="command.action" />
           <WorldBuildIcon
             v-if="keys.length < 3 && !controls.connected && command.icon"
@@ -309,11 +315,16 @@ onBeforeUnmount(() => {
           <small v-if="actionFeedback.remainingMs > 0" class="cooldown-countdown">{{
             cooldownLabel()
           }}</small>
-          <kbd v-else-if="command.key">{{ command.key }}</kbd>
+          <kbd v-else-if="command.key && !command.action.disabled">{{ command.key }}</kbd>
           <kbd v-if="command.pad" class="pad" :aria-label="'Gamepad ' + command.pad">{{
             command.pad
           }}</kbd>
-          <span>{{ command.label }}</span>
+          <span class="command-copy"
+            ><span>{{ command.label }}</span
+            ><small v-if="command.action.detail" class="command-detail">{{
+              command.action.detail
+            }}</small></span
+          >
         </span>
       </footer>
       <footer v-else-if="!app.isMobile">Set shortcuts in Menu › Machine controls</footer>
@@ -331,6 +342,18 @@ onBeforeUnmount(() => {
   </Teleport>
 </template>
 <style scoped>
+.command-copy {
+  min-width: 0;
+}
+.command-detail {
+  display: block;
+  color: #bcd3dc;
+  font-size: 11px;
+  font-weight: normal;
+}
+.glance-action.unavailable {
+  opacity: 0.65;
+}
 .glance-action {
   position: relative;
   isolation: isolate;

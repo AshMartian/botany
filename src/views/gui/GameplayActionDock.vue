@@ -5,7 +5,11 @@
     role="group"
     aria-label="Tools and target actions"
   >
-    <div v-if="!ship.watching && actionError" class="action-error" role="alert">
+    <div
+      v-if="!ship.watching && !ship.boarding && !ship.disembarking && actionError"
+      class="action-error"
+      role="alert"
+    >
       <span>{{ actionError }}</span>
       <button
         v-if="!buildings.pendingPlacementRefund"
@@ -16,10 +20,10 @@
         ×
       </button>
     </div>
-    <ToolSettingsOverlay v-show="!ship.watching" />
-    <ResourceInspection v-show="!ship.watching" />
+    <ToolSettingsOverlay v-show="!ship.watching && !ship.boarding && !ship.disembarking" />
+    <ResourceInspection v-show="!ship.watching && !ship.boarding && !ship.disembarking" />
     <CrosshairTooltip
-      v-if="!ship.watching"
+      v-if="!ship.watching && !ship.boarding && !ship.disembarking"
       docked
       :placement="buildings.isPlacing && !buildings.worldBuild"
     />
