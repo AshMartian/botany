@@ -576,6 +576,8 @@ export async function runColonyScenario(scenario, options = {}) {
     await ready();
     log('player-ready');
     await checkpoint('arrival');
+    // A first landing is a player choice during boot. Entry can outlast the
+    // originating click, so the post-landing atlas guard starts after this hook.
     if (scenario.onArrival) {
       log('begin-arrival-input');
       await scenario.onArrival({

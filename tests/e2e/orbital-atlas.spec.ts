@@ -75,11 +75,11 @@ test('atlas selects structures, previews flooding, saves waypoints and restores 
   await page.getByLabel('Planning level').press('End');
   await expect(page.locator('.risk')).toContainText('Below planning water level');
   await expect(
-    page.getByRole('button', { name: 'Prototype transfer to destination' })
+    page.getByRole('button', { name: 'Fly shuttle to destination' })
   ).toBeDisabled();
   await page.getByLabel('Accept future flood exposure').check();
   await expect(
-    page.getByRole('button', { name: 'Prototype transfer to destination' })
+    page.getByRole('button', { name: 'Fly shuttle to destination' })
   ).toBeEnabled();
   await page.screenshot({ path: 'test-results/atlas-surface.png' });
   await page.keyboard.press('Escape');

@@ -6,7 +6,9 @@ import scenario from './scenarios/colony-layout.mjs';
 const fresh = () => ({
   mode: 'fresh',
   hypothesis: 'Starter kit can fund the next tool',
-  async run() {},
+  async run() {
+    // This test exercises validation only.
+  },
 });
 test('fresh strategy trials reject each kind of setup assistance', () => {
   for (const setup of [
@@ -65,4 +67,11 @@ test('reload comparison tolerates rebasing but detects lost rotation and planeta
     durableLayout([site]),
     durableLayout([{ ...site, globalPosition: { x: 0, y: 10, z: 0 } }])
   );
+});
+
+test('optional first landing input is fresh-only', () => {
+  const onArrival = async () => undefined;
+  assert.equal(validateScenario({ ...fresh(), onArrival }).onArrival, onArrival);
+  assert.throws(() => validateScenario({ ...scenario(), onArrival }), /onArrival/);
+  assert.throws(() => validateScenario({ ...fresh(), onArrival: true }), /onArrival/);
 });

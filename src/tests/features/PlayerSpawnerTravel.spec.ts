@@ -17,6 +17,7 @@ import PlayerSpawner from '@/models/playerOnline/PlayerSpawner';
 import SharedPlayerState from '@/models/playerOnline/SharedPlayerState';
 import WorldManager from '@/models/terrain/WorldManager';
 import BuildingSpawnService from '@/services/BuildingSpawnService';
+import { useAppStore } from '@/stores/appStore';
 import { usePlayerStore } from '@/stores/playerStore';
 
 let engine: NullEngine, scene: Scene, spawner: PlayerSpawner;
@@ -118,6 +119,16 @@ describe('Atlas transfer loading registration and cleanup', () => {
       x: 500 / WorldManager.WORLD_WIDTH,
       z: 600 / WorldManager.WORLD_HEIGHT,
     });
+  });
+
+  it('uses the flight overlay rather than the engine loading graphic during a cinematic transfer', async () => {
+    useAppStore().cinematicActive = true;
+    const display = vi.spyOn(engine, 'displayLoadingUI'),
+      hide = vi.spyOn(engine, 'hideLoadingUI');
+    expect(await spawner.teleportToVirtualPosition(new Vector3(500, 0, 600))).toBe(true);
+    expect(display).not.toHaveBeenCalled();
+    expect(hide).not.toHaveBeenCalled();
+    expect(WorldManager.getGlobalPlayerPosition().asArray()).toEqual([500, 0, 600]);
   });
 
   it('contains a loading UI failure before origin changes and reports it instead of rejecting Atlas transfer', async () => {
