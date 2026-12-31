@@ -43,12 +43,13 @@ it('applies and restores effects and removes its watcher on scene disposal', () 
   store.setMode('low');
   expect(scaling).toHaveBeenLastCalledWith(1);
 });
-it('persists a manual preference while auto chooses conservatively for touch', () => {
+it('persists a manual preference while auto chooses conservatively for touch', async () => {
   useAppStore().isMobile = true;
   const store = usePerformanceStore();
   expect(store.quality).toBe('low');
-  store.setMode('balanced');
+  const pending = store.setMode('balanced');
   expect(store.quality).toBe('balanced');
+  await pending;
   setActivePinia(createPinia());
   expect(usePerformanceStore().mode).toBe('balanced');
 });

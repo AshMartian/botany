@@ -1,3 +1,7 @@
+import { registerPoint } from '@/models/terrain/GeologyRegistration';
+import type { QuarryPlan } from '@/models/terrain/QuarryPlan';
+import { useColonyStore } from '@/stores/colonyStore';
+import { failRecord } from '../persistence/gameStorage';
 import 'fake-indexeddb/auto';
 import '@/stores/terrainStore';
 import { beforeEach, expect, it } from 'vitest';
@@ -263,4 +267,47 @@ it('preserves an existing repeat selection when migrating a different legacy run
   expect(await production.load()).toBe(true);
   expect(production.data.units.b).toMatchObject({ recipeId: 'craft_wire', batches: 2, progress: 0 });
   expect(production.data.units.b.repeatRecipe).toBeUndefined();
+});
+
+it('commits a sloped quarry order and its required machine enablement together', async () => {
+  const base = { x: 0, y: 0, z: 0 };
+  const plan: QuarryPlan = {
+    version: 1,
+    id: 'test-quarry',
+    frame: 'raster',
+    base,
+    surfaceY: 0,
+    yaw: 0,
+    stageDepth: 6,
+    registration: registerPoint('test', base, 'raster', 0),
+    opening: [
+      { x: -7, z: 3 },
+      { x: 7, z: 3 },
+      { x: 7, z: 23 },
+      { x: -7, z: 23 },
+    ],
+  };
+  const production = useProductionStore();
+  const colony = useColonyStore();
+  useBuildingStore().placedBuildings[0].blueprintId = 'excavator_01';
+  await production.load();
+  expect(
+    await colony.edit((d) => {
+      d.disabled.b = true;
+    })
+  ).toBe(true);
+  const quota = failRecord();
+  try {
+    expect(await production.configureQuarry('b', plan)).toBe(false);
+  } finally {
+    quota.mockRestore();
+  }
+  expect(colony.data.disabled.b).toBe(true);
+  expect(await production.load()).toBe(true);
+  expect(production.data.units.b?.quarryPlan).toBeUndefined();
+  expect(await production.configureQuarry('b', plan)).toBe(true);
+  expect(colony.data.disabled.b).toBeUndefined();
+  expect(await production.load()).toBe(true);
+  expect(production.data.units.b.quarryPlan).toEqual(plan);
+  expect(await colony.edit((d) => !d.disabled.b)).toBe(true);
 });

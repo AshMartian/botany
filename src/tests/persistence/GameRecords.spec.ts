@@ -321,3 +321,54 @@ it('refuses failed polar data and cancellation after polar load before installin
   await pending;
   expect(window.terrainManager).toBe(original);
 });
+
+it('keeps the latest immediate quality and supersampling choices through an older native failure', async () => {
+  await restart();
+  const { usePerformanceStore } = await import('@/stores/performanceStore');
+  const store = usePerformanceStore();
+  const mode = 'terraform-performance-v1';
+  const detail = 'terraform-supersample-v1';
+  for (const field of ['mode', 'supersample'] as const) {
+    const abort = failRecord(field === 'mode' ? mode : detail);
+    try {
+      const pending =
+        field === 'mode'
+          ? [store.setMode('high'), store.setMode('auto'), store.setMode('high')]
+          : [store.setSupersample(true), store.setSupersample(false), store.setSupersample(true)];
+      expect(store.saving).toBe(3);
+      await pending[0];
+      expect(store[field]).toBe(field === 'mode' ? 'high' : true);
+      await Promise.all(pending);
+      expect(store[field]).toBe(field === 'mode' ? 'high' : true);
+      expect(store.saving).toBe(0);
+      expect(store.storageMessage).toBe('');
+    } finally {
+      abort.mockRestore();
+    }
+  }
+  await restart();
+  expect(usePerformanceStore()).toMatchObject({ mode: 'high', supersample: true });
+});
+
+it('rolls a failed quality change back to the worker-confirmed choice even with an initial URL override', async () => {
+  const url = location.href;
+  try {
+    history.replaceState({}, '', '?quality=low');
+    await restart();
+    const { usePerformanceStore } = await import('@/stores/performanceStore');
+    const store = usePerformanceStore();
+    expect(store.mode).toBe('low');
+    await store.setMode('high');
+    failRecord('terraform-performance-v1');
+    await Promise.all([store.setMode('balanced'), store.setSupersample(true)]);
+    expect(store.mode).toBe('high');
+    expect(store.supersample).toBe(true);
+    expect(store.storageMessage).toContain('Could not save');
+    expect(savedRecord('terraform-performance-v1')).toBe('high');
+    await store.setMode('balanced');
+    expect(store.storageMessage).toBe('');
+    expect(savedRecord('terraform-performance-v1')).toBe('balanced');
+  } finally {
+    history.replaceState({}, '', url);
+  }
+});

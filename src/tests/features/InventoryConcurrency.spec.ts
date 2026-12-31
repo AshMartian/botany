@@ -159,3 +159,16 @@ test('a failed batch save retains every ingredient and produces no output', asyn
   expect(quantity(inv.items, 'regolith')).toBe(8);
   expect(quantity(inv.items, 'wire')).toBe(0);
 });
+
+test('keeps ownership and revisions across distinct Pinia action proxies', async () => {
+  const inventory = useInventoryStore();
+  const nested = new Proxy(inventory, {});
+  const commit = inventory.commitProductionDraft;
+  vi.spyOn(inventory, 'commitProductionDraft').mockImplementation((...args) =>
+    commit.apply(nested, args)
+  );
+  const result = await inventory.productionTransaction(playerId, () => 'owned');
+  expect(result.success).toBe(true);
+  expect(await nested.commitItems(playerId, inventory.items)).toBe(true);
+  expect(quantity(await saved(), 'regolith')).toBe(8);
+});

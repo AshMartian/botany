@@ -113,7 +113,7 @@ export class SaveHost {
           committed = true;
           await this.end();
         }
-        this.output = chunks(result);
+        this.output = chunks(result, undefined, true);
       }
       const result = this.output?.next();
       if (!result || result.done) throw Error('Missing save response.');

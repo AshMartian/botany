@@ -343,10 +343,10 @@ export const useTerrainStore = defineStore('terrain', {
       if (this.chunks[chunkId] && !this.chunks[chunkId].resourcesPending)
         return this.ensureAluminium(this.chunks[chunkId], chunkX, chunkY);
       // Concurrent cold streaming requests must share the same loaded object and migration.
-      let loads = chunkLoads.get(this);
+      let loads = chunkLoads.get(this.$state);
       if (!loads) {
         loads = new Map();
-        chunkLoads.set(this, loads);
+        chunkLoads.set(this.$state, loads);
       }
       const pending = loads.get(chunkId);
       if (pending) return pending;

@@ -27,40 +27,60 @@ function preference(): QualityMode {
   }
 }
 export const usePerformanceStore = defineStore('performance', {
-  state: () => ({
-    saving: 0,
-    storageMessage: '',
-    mode: preference(),
-    supersample: detailPreference(),
-    panelOpen: false,
-    recording: false,
-  }),
-  getters: { quality: (state) => resolveQuality(state.mode, useAppStore().isMobile) },
+  state: () => {
+    const mode = preference();
+    const supersample = detailPreference();
+    return {
+      saving: 0,
+      mode,
+      supersample,
+      // A query-string override selects the initial display only. Roll back
+      // to the last acknowledged choice even if a newer preview is active.
+      confirmed: { mode, supersample },
+      request: { mode: 0, supersample: 0 },
+      failed: { mode: false, supersample: false },
+      panelOpen: false,
+      recording: false,
+    };
+  },
+  getters: {
+    quality: (state) => resolveQuality(state.mode, useAppStore().isMobile),
+    storageMessage: ({ failed }) =>
+      failed.mode || failed.supersample ? 'Could not save quality. Try again.' : '',
+  },
   actions: {
     async setSupersample(enabled: boolean) {
       if (this.supersample === enabled) return;
+      const request = ++this.request.supersample;
       this.supersample = enabled;
       this.saving++;
       try {
         await saveRecord(detailKey, enabled ? '1' : '0');
-        this.storageMessage = '';
+        this.confirmed.supersample = enabled;
+        if (request === this.request.supersample) this.failed.supersample = false;
       } catch {
-        if (this.supersample === enabled) this.supersample = detailPreference();
-        this.storageMessage = 'Could not save quality. Try again.';
+        if (request === this.request.supersample) {
+          this.supersample = this.confirmed.supersample;
+          this.failed.supersample = true;
+        }
       } finally {
         this.saving--;
       }
     },
     async setMode(mode: QualityMode) {
       if (!isQualityMode(mode) || mode === this.mode) return;
+      const request = ++this.request.mode;
       this.mode = mode;
       this.saving++;
       try {
         await saveRecord(KEY, mode);
-        this.storageMessage = '';
+        this.confirmed.mode = mode;
+        if (request === this.request.mode) this.failed.mode = false;
       } catch {
-        if (this.mode === mode) this.mode = preference();
-        this.storageMessage = 'Could not save quality. Try again.';
+        if (request === this.request.mode) {
+          this.mode = this.confirmed.mode;
+          this.failed.mode = true;
+        }
       } finally {
         this.saving--;
       }

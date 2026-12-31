@@ -376,7 +376,7 @@ export const useProductionStore = defineStore('production', {
       );
     },
     async configureQuarry(id: string, plan: QuarryPlan): Promise<boolean> {
-      const ok = await this.transact(({ production }) => {
+      return this.transact(({ production, colony }) => {
         if (this.site(id).blueprintId !== 'excavator_01') throw Error('Choose a Terr-C excavator.');
         const error = quarryPlanIssue(plan);
         if (error) throw Error(error);
@@ -397,10 +397,12 @@ export const useProductionStore = defineStore('production', {
         delete unit.excavationWorkKey;
         delete unit.excavationOrderStamp;
         unit.status = 'Planned quarry · preparing workface';
+        if (colony.data.disabled[id]) {
+          delete colony.data.disabled[id];
+          colony.stage();
+        }
         return 'Quarry started. Existing cuts, stock and depletion retained.';
       });
-      if (ok && !useMachineStore().isMachineEnabled(id)) useMachineStore().toggleMachineEnabled(id);
-      return ok;
     },
     async configureExcavation(
       id: string,

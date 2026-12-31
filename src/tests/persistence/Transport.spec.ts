@@ -1,8 +1,8 @@
 import 'fake-indexeddb/auto';
 import { afterEach, expect, it, vi } from 'vitest';
-import { reactive } from 'vue';
+import { reactive, toRaw } from 'vue';
 import { SaveClient } from '@/services/saves';
-import type { SnapshotChunk } from '@/services/saves/snapshot';
+import { chunks, type SnapshotChunk } from '@/services/saves/snapshot';
 import { createTestSaveClient, TestSavePort } from './testTransport';
 
 const schema = {
@@ -235,3 +235,115 @@ it.each(['plain', 'nested reactive'])(
     expect(await db.readJSON('ambiguous')).toEqual({ water: 7 });
   }
 );
+
+it('discards a partially sent BEGIN descriptor even before a session opens', async () => {
+  const client = createTestSaveClient();
+  const stores = Object.fromEntries(Array.from({ length: 1500 }, (_, i) => ['row' + i, {}]));
+  const bad = { ...schema, stores: { ...stores, ['x'.repeat(4097)]: {} } };
+  await expect(client.database(bad).get('stock', 'k')).rejects.toThrow('property name too long');
+  const db = client.database(schema);
+  await db.put('stock', 42, 'after-rejection');
+  expect(await db.get('stock', 'after-rejection')).toBe(42);
+});
+
+it('tracks wide owned tables across Vue edits, native commits and JSON reloads without rescanning keys', async () => {
+  const client = createTestSaveClient();
+  const db = client.database(schema);
+  const original = Object.fromEntries(
+    Array.from({ length: 6000 }, (_, i) => ['receipt:' + i, { quantity: i }])
+  );
+  const table = reactive(await db.importJSON('receipts', JSON.stringify(original)));
+  const raw = toRaw(table);
+  const keys = Object.keys;
+  const trap = vi.spyOn(Object, 'keys').mockImplementation((value) => {
+    if (value === raw) throw Error('Rescanned the whole table.');
+    return keys(value);
+  });
+  try {
+    delete table['receipt:1'];
+    delete table['receipt:2'];
+    table['receipt:1'] = { quantity: 100 };
+    table.added = reactive({ quantity: 40 });
+    table.added.quantity++;
+    table['receipt:5999'].quantity++;
+    Object.defineProperty(table, 'defined', { enumerable: true, value: { quantity: 7 } });
+    Object.defineProperty(table, 'receipt:3', { enumerable: false });
+    Object.defineProperty(table, 'receipt:4', { enumerable: false });
+    Object.defineProperty(table, 'receipt:4', { enumerable: true });
+    Object.defineProperty(table, '__proto__', { enumerable: true, value: { quantity: 2 } });
+    await db.put('stock', { table }, 'receipts');
+    await db.saveJSON('receipts', table);
+  } finally {
+    trap.mockRestore();
+    client.close();
+  }
+  const next = createTestSaveClient().database(schema);
+  for (const saved of [
+    (await next.get('stock', 'receipts')).table,
+    await next.readJSON('receipts'),
+  ]) {
+    expect(saved['receipt:1']).toEqual({ quantity: 100 });
+    expect(saved['receipt:2']).toBeUndefined();
+    expect(saved['receipt:3']).toBeUndefined();
+    expect(saved['receipt:4']).toEqual({ quantity: 4 });
+    expect(saved.added).toEqual({ quantity: 41 });
+    expect(saved['receipt:5999']).toEqual({ quantity: 6000 });
+    expect(saved.defined).toEqual({ quantity: 7 });
+    expect(Object.hasOwn(saved, '__proto__')).toBe(true);
+    expect(Object.keys(saved)).toHaveLength(6001);
+  }
+});
+
+it('refuses unsafe table mutations, cycles and changed in-flight owned inputs', async () => {
+  const db = createTestSaveClient().database(schema);
+  const table = await db.importJSON(
+    'wide',
+    JSON.stringify(Object.fromEntries(Array.from({ length: 5000 }, (_, i) => [i, true])))
+  );
+  expect(() => Object.defineProperty(table, 'get', { get: () => 2 })).toThrow('Unsupported');
+  expect(Reflect.setPrototypeOf(table, null)).toBe(false);
+  const frames = chunks(table);
+  expect(frames.next().value.last).toBe(false);
+  table[1] = false;
+  expect(() => frames.next()).toThrow('changed during upload');
+  table.cycle = table;
+  await expect(db.saveJSON('wide', table)).rejects.toThrow('Circular');
+  delete table.cycle;
+  table.unsupported = new Set();
+  await expect(db.saveJSON('wide', table)).rejects.toThrow('Unsupported');
+  expect((await db.readJSON('wide'))[1]).toBe(true);
+});
+
+it('keeps bounded rows cloneable and honors table property invariants on both sides of a page boundary', async () => {
+  const db = createTestSaveClient().database(schema);
+  const plain = Object.fromEntries(Array.from({ length: 4096 }, (_, i) => ['key' + i, i]));
+  const bounded = await db.importJSON('small', JSON.stringify(plain));
+  expect(structuredClone(bounded).key4095).toBe(4095);
+  const table = await db.importJSON(
+    'large',
+    JSON.stringify({ ...plain, constructor: 'own', hasOwnProperty: 7 })
+  );
+  expect(table.constructor).toBe('own');
+  expect(table.hasOwnProperty).toBe(7);
+  expect(Reflect.preventExtensions(table)).toBe(false);
+  expect(() => Object.freeze(table)).toThrow();
+  expect(Object.isExtensible(table)).toBe(true);
+  expect(() => Object.defineProperty(table, Symbol(), { value: true })).toThrow('Unsupported');
+  Object.defineProperty(table, 'key1023', { configurable: false, writable: false, value: 9 });
+  expect(Reflect.deleteProperty(table, 'key1023')).toBe(false);
+  expect(Reflect.set(table, 'key1023', 3)).toBe(false);
+  Object.defineProperty(table, 'key1024', { configurable: false, writable: true });
+  table.key1024 = 91;
+  expect(Object.getOwnPropertyDescriptor(table, 'key1024')).toMatchObject({
+    configurable: false,
+    value: 91,
+  });
+  delete table.key0;
+  table.key0 = 'again';
+  expect(Object.keys(table).at(-1)).toBe('key0');
+  await db.saveJSON('large', table);
+  const reloaded = await db.readJSON('large');
+  expect(reloaded.key0).toBe('again');
+  expect(reloaded.key1023).toBe(9);
+  expect(reloaded.key1024).toBe(91);
+});

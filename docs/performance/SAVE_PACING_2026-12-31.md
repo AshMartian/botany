@@ -1,80 +1,51 @@
-# Save work and frame pacing
+# Worker saves, recovery and frame pacing
 
-The supplied eight-second capture contains one 1,349.9 ms frame gap and one
-1,365 ms browser long task. The slow frame reports 10.2 ms of scene CPU work,
-9.1 ms of GPU work and zero pending terrain chunks. Other recorded intervals
-are mostly 16.7 ms. The report has no save timings or JavaScript stack trace,
-so it establishes a main-thread stall, not which save or callback caused it.
+The original eight-second capture contained a 1,349.9 ms frame gap and a 1,365 ms browser long task. That frame reported 10.2 ms of scene CPU work, 9.1 ms of GPU work and zero pending terrain chunks. Without a stack trace or save timings we cannot attribute that stall to a particular callback or claim that this change eliminates it.
 
-## Changes
+## Where game saves live
 
-Production drafts normally come from IndexedDB as plain objects. Saving them
-previously built a full JSON string, parsed another full object graph, and then
-asked IndexedDB to snapshot it again. The common path now uses IndexedDB's native
-snapshot directly. An action that attaches non-cloneable reactive data still
-uses the previous JSON conversion after a synchronous `DataCloneError`.
+Startup waits for `hydrateRecords()`. A dedicated module worker opens the existing databases, validates durable records, and imports recognized legacy gameplay keys from `localStorage` in one inventory transaction. The marker `legacy-import-complete-v1` commits with the imported records. Original strings remain untouched as backups. Once marked, deleting a migrated key leaves it absent. Corrupt values or unavailable storage fail loading instead of silently reusing a backup or spawning a new game. Other browser preferences stay separate.
 
-The fallback remains inside the original transaction. Input and output
-validation, inventory and machine writes, depletion checks, construction
-receipts, aborts, and waiting for `tx.done` are retained. No schema or save-format
-migration is required. A failed quota write is not retried as a clone conversion.
+| Database | Current version | Durable records |
+| --- | --- | --- |
+| `game-inventory` | 4 | Player packs, production, construction receipts, polar depletion and `game-json`, including the colony, identity, position, gameplay preferences, revisions and terrain journal |
+| `game-buildings` | 2 | Existing `placed-structures` rows keyed by ID |
+| `game-terrain` | 3 | Terrain chunks and `terrain-metadata`, including the last terrain proof |
 
-Colony JSON serialization unwraps nested Vue records as it walks them, avoiding
-reactive enumeration and getter overhead for resident and receipt tables.
-`localStorage` still acknowledges critical colony writes synchronously. Payment
-and recovery callers continue to receive failure before applying a patch.
+A previous game tab can block an upgrade. Close that older tab and use **Reload** if loading stalls. A slow-load hint alone cannot identify the cause. Old writers opening an earlier version after upgrade receive `VersionError`. Reverting to an old executable cannot downgrade the save. Preserve the browser profile and use a compatible build. If the game reports a failed save, check available storage and retry after making space. Do not clear site data as a recovery step.
 
-The one-second update is scheduled in a timer after scene rendering, leaving
-the browser a paint opportunity before periodic work. Per-frame movement and
-presentation retain their render callbacks. Only one periodic job can be pending
-through its production commit; slow storage cannot accumulate a queue of ticks.
-Unstarted work is cancelled on scene disposal; an active commit can finish.
-The normal tick retains fractional elapsed time. During slow commits, simulation
-does not replay an unbounded backlog of missed seconds.
+## Ordering and failure behavior
 
-This reduces main-thread work; it does not move the simulation or all storage to
-a worker. Native IndexedDB snapshotting, validation and `localStorage` can still
-take main-thread time. Scheduling alone cannot make a very large task nonblocking.
+The main thread computes gameplay changes inside an owned logical session. The worker serializes JSON and performs IndexedDB snapshots and full record validation. It stages writes and metadata together, opens a native readwrite transaction only for commit, and acknowledges completion after that transaction succeeds. Each session holds a Web Lock across planning, with a connection-lifetime IndexedDB mutex on browsers without Web Locks. No native transaction is kept alive while waiting on gameplay. Take the construction command lock before inventory when both are needed.
 
-## Capture attribution
+Production, inventory, depletion and staged colony changes commit together in the inventory database. Cross-database operations use durable evidence. A pending shovel or surface grant records its pack revision, rollback inputs and experience before the separate terrain batch. Terrain mutations and the matching proof commit together. Under inventory ownership, settlement checks that proof and revision, then either compensates the pack and affected beds or applies the experience receipt and retires the claim together. A mismatch blocks further changes for recovery. Construction similarly reconciles payment receipts with saved structures.
 
-The existing Perf report now includes synchronous CPU zones:
+Navigation checkpoints await position, colony and pending actions. A failed drain keeps the mission open. A successful retry can acknowledge a confirmed quota or abort error if no newer failure intervened. A dead worker or missing commit acknowledgement invalidates its client. Reload to hydrate the actual committed state before continuing. Abrupt tab or process termination cannot guarantee pending writes. Activity rewards outside the terrain journal may be separate follow-up commands.
 
-- `save.production.restore`, `save.production.validate`, `save.production.clone`
-  and `save.production.proxyClone` distinguish the native path from compatibility
-  conversion. IndexedDB completion waits are excluded from these CPU timings.
-- `save.colony.serialize`, `save.colony.write`, `save.position` and `save.playtest`
-  distinguish periodic local-storage work.
-- `simulation.production`, `simulation.colony` and `simulation.quests` identify
-  the update work surrounding those saves. Nested zones overlap; do not sum them.
+## Main-thread costs
 
-Repeat a 30-second Perf capture in the affected browser after updating. Compare
-long-task duration and the slowest-frame zones. A remaining long task without a
-matching zone needs a Chromium Performance trace; this patch does not establish
-that the original freeze was caused by saving or has been eliminated.
+The one-second update remains scheduled after rendering, with one pending job and no unbounded backlog. Live simulation and UI still run on the main thread. The save transport exchanges one packet at a time. Each packet has at most 1,024 tokens, with an approximate 32 KiB target and a time check every 32 tokens. Geometry uses copied slices of at most 8 KiB so the live buffer remains usable.
 
-## Validation
+The worker marks objects wider than 4,096 enumerable properties during its own traversal. On the client these dictionaries use 1,024-entry pages behind a single proxy. A planner can edit, delete, reinsert or redefine ordinary data properties. The next upload walks each page directly, including through Vue wrappers. This avoids both a whole-table key scan and giant dictionary resizes while receiving a snapshot. Individual random lookups may visit each page. The worker reconstructs plain values and the on-disk record format stays unchanged.
 
-Regression tests cover native snapshot detachment, reactive fallback, quota
-failure, malformed input, atomic rollback after queued writes, competing inventory
-actions, cross-client construction recovery and reloads. Scheduler checks cover
-render ordering, no pending-job backlog, failure, and disposal before and during
-a durable commit.
+Keep drafts owned and stable until staging completes. Avoid spreading or enumerating entire receipt tables in a planner. Explicit `Object.keys`, `Object.entries`, or constructing a huge plain object before calling the API can still materialize a whole key list in a single task. Wide client proxies cannot be passed directly to native `structuredClone`. Use the snapshot transport. Accessors, symbol fields, prototype changes and sealing a virtual table are unsupported. A caller attaching mutable live data must guard against changes during staging.
 
-An isolated Node/Vue fixture with 232 resident records, 32 bonds per resident and
-2,048 receipts compared the old and new colony JSON serialization in alternating
-order. After four warmups, 20 observations per path had medians of 7.72 and
-1.88 ms on this host. This is a synthetic serialization measurement, not a
-measurement of the player's save or an FPS comparison.
+## Reproduce and interpret
 
-A production-browser check used a fresh save, a test Replicator to activate
-periodic production, seven inventory regolith and keyboard movement. Ten
-production and colony snapshots completed during the capture; all seven items
-and the colony clock survived reload, with no page errors. This host used
-SwiftShader, so its frame rate is not a device performance result.
+Run `node scripts/qa/save-worker.mjs` with Playwright Chromium installed. It builds the production worker in memory and opens an isolated temporary browser origin. Fixture construction and raw legacy JSON creation are outside the measured interval. The probe records individual generator steps and reader calls on the actual client alongside animation frames and Long Tasks. It also checks native aborts, competing clients, worker termination, missing commit replies, production validation and reload. Run `npm run qa:colony -- --label=my-worker-check --variant=compact` for a separate prepared-colony movement, production, transfer and reload check. See [the playtesting standard](../AGENT_PLAYTESTING.md).
 
-In the same browser, an isolated IndexedDB test alternated the old and native
-write paths for a synthetic payload of 128 arrays of 1,024 heights. After two
-warmups and eight observations per path, median synchronous preparation and
-`put` time was 12.1 ms before and 2.7 ms after. These timings exclude waiting for
-transaction completion. Both paths wait for commit before the next observation.
+The Perf panel's simulation zones and position dispatch timing help locate surrounding gameplay. An asynchronous dispatch zone excludes later worker CPU and the native commit wait. For an unexplained slow frame, record a browser Performance trace with both main and worker tracks. Packet limits cannot guarantee a particular frame rate. Scheduling, rendering, garbage collection, page allocation and upstream gameplay work also affect frame gaps.
+
+### Chromium sample on 31 December 2026
+
+One headless Chromium 159.0.8154.6 run on the shared Linux host used the compiled module worker on a blank loopback page. Each row reports elapsed milliseconds inside one main-thread generator step (writes) or reader call (reads), including any interruptions. Frame counts cover the operation. The maximum frame gap includes two trailing frames.
+
+| Operation | Step p99 / max (ms) | Frames | Maximum gap (ms) | Long Tasks |
+| --- | ---: | ---: | ---: | ---: |
+| Prebuilt plain 500,000-entry record, write | 2.2 / 217.9 | 413 | 199.9 | 1 × 218 ms |
+| Worker-imported record, read | 0.5 / 17.6 | 247 | 16.8 | 0 |
+| Same record after deletion, nested edit and insertion, write | 1.8 / 3.4 | 319 | 16.8 | 0 |
+| 100,000 rows and an 8 MiB typed array, write | 1.6 / 3.0 | 65 | 16.8 | 0 |
+| Same array and geometry, read | 0.5 / 1.7 | 49 | 16.8 | 0 |
+
+The 500,000-entry read took 4.13 seconds end to end. Saving it after edits took 5.33 seconds. Rendering can proceed during that time, but commands sharing the lock still wait. These numbers describe a synthetic sample without a live 3D renderer. They are neither device targets nor guaranteed upper bounds.

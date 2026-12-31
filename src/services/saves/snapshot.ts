@@ -19,16 +19,94 @@ type BinaryType = keyof typeof arrays;
 type Scalar = string | number | boolean | null | undefined;
 type Token =
   | ['value', string, Scalar]
-  | ['object' | 'array', string]
+  | ['object' | 'array' | 'table', string]
   | ['end']
   | ['text', string]
   | ['binary', string, BinaryType, number]
   | ['bytes', Uint8Array];
 export type SnapshotChunk = { tokens: Token[]; last: boolean };
 
+// Rebuilding a single very wide object or Set can stall a browser task at a
+// hash-table resize, even with small message packets. Only the client uses
+// these bounded pages. Rows and all worker/IndexedDB values stay plain.
+const TABLE_THRESHOLD = 4096;
+const PAGE_SIZE = 1024;
+type Page = Record<string, unknown>;
+
+const tables = new WeakMap<object, OwnedTable>();
+
+class OwnedTable {
+  readonly pages: Page[] = [];
+  revision = 0;
+  private length = 0;
+  private recent?: Page;
+
+  private tail() {
+    if (this.length++ % PAGE_SIZE === 0) this.pages.push(Object.create(null));
+    return this.pages[this.pages.length - 1];
+  }
+
+  // The worker emits each own enumerable key exactly once. Append while
+  // decoding, before exposing the table to any code that can edit it.
+  append(key: string, value: unknown) {
+    this.tail()[key] = value;
+  }
+
+  private find(key: PropertyKey) {
+    if (this.recent && Object.hasOwn(this.recent, key)) return this.recent;
+    // Individual planner edits check at most one lookup per page. Keep
+    // sequential inspection cheap and stream pages directly when saving.
+    return (this.recent = this.pages.find((page) => Object.hasOwn(page, key)));
+  }
+
+  record() {
+    const table = new Proxy<Page>(
+      {},
+      {
+        get: (target, key, receiver) => {
+          const page = this.find(key);
+          return page ? Reflect.get(page, key) : Reflect.get(target, key, receiver);
+        },
+        has: (target, key) => !!this.find(key) || Reflect.has(target, key),
+        ownKeys: () => this.pages.flatMap((page) => Reflect.ownKeys(page)),
+        getOwnPropertyDescriptor: (_, key) => {
+          const page = this.find(key);
+          return page && Reflect.getOwnPropertyDescriptor(page, key);
+        },
+        // Ordinary assignment also calls defineProperty with the proxy receiver.
+        defineProperty: (target, key, descriptor) => {
+          if (typeof key !== 'string' || 'get' in descriptor || 'set' in descriptor)
+            throw Error('Unsupported save table property.');
+          const page = this.find(key) ?? this.tail();
+          if (!Reflect.defineProperty(page, key, descriptor)) return false;
+          // A nonconfigurable property must also exist on the proxy target.
+          // Only explicit planner edits can create these, never decoded rows.
+          const actual = Reflect.getOwnPropertyDescriptor(page, key);
+          if (actual && !actual.configurable) Object.defineProperty(target, key, actual);
+          this.revision++;
+          return true;
+        },
+        deleteProperty: (_, key) => {
+          const page = this.find(key);
+          if (!page) return true;
+          if (!Reflect.deleteProperty(page, key)) return false;
+          this.revision++;
+          return true;
+        },
+        // Virtual keys cannot legally coexist with a sealed proxy target.
+        preventExtensions: () => false,
+        setPrototypeOf: () => false,
+      }
+    );
+    tables.set(table, this);
+    return table;
+  }
+}
+
 export function* chunks(
   root: unknown,
-  unwrap: (value: object) => object = (value) => value
+  unwrap: (value: object) => object = (value) => value,
+  workerOutput = false
 ): Generator<SnapshotChunk> {
   const parents = new Set<object>();
   function* visit(key: string, value: unknown): Generator<Token> {
@@ -68,9 +146,20 @@ export function* chunks(
         const proto = Object.getPrototypeOf(raw);
         if (proto !== null && proto.constructor?.name !== 'Object')
           throw Error('Unsupported save object.');
-        yield ['object', key];
-        for (const name in raw) {
-          if (Object.hasOwn(raw, name)) yield* visit(name, (raw as Record<string, unknown>)[name]);
+        // Object.keys and even the first step of for-in can synchronously
+        // enumerate the entire object. Detect width while already off-thread.
+        const table = tables.get(raw);
+        const revision = table?.revision;
+        if (table) {
+          yield ['object', key];
+          for (const page of table.pages) {
+            for (const name of Object.keys(page)) yield* visit(name, page[name]);
+            if (table.revision !== revision) throw Error('Save table changed during upload.');
+          }
+        } else {
+          const names = Object.keys(raw);
+          yield [workerOutput && names.length > TABLE_THRESHOLD ? 'table' : 'object', key];
+          for (const name of names) yield* visit(name, (raw as Page)[name]);
         }
       }
       parents.delete(raw);
@@ -100,6 +189,7 @@ export function* chunks(
 }
 
 export class SnapshotReader {
+  constructor(private readonly client = false) {}
   private stack: (Record<string, unknown> | unknown[])[] = [];
   private text = '';
   private binary?: Uint8Array;
@@ -129,12 +219,17 @@ export class SnapshotReader {
         } else if (kind === 'value') {
           value = this.text ? this.text + token[2] : token[2];
           this.text = '';
+        } else if (kind === 'table') {
+          if (!this.client) throw Error('Unexpected save table.');
+          value = new OwnedTable().record();
         } else value = kind === 'array' ? [] : {};
 
         const parent = this.stack.at(-1);
         if (Array.isArray(parent)) parent.push(value);
         else if (parent) {
-          if (key === '__proto__')
+          const table = tables.get(parent);
+          if (table) table.append(key, value);
+          else if (key === '__proto__')
             Object.defineProperty(parent, key, {
               value,
               enumerable: true,
@@ -147,7 +242,7 @@ export class SnapshotReader {
           this.root = value;
           this.started = true;
         }
-        if (kind === 'array' || kind === 'object')
+        if (kind === 'array' || kind === 'object' || kind === 'table')
           this.stack.push(value as Record<string, unknown>);
       }
     }

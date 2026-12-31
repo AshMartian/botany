@@ -175,7 +175,7 @@ export class SaveClient {
   }
 
   private async send<T>(command: Command): Promise<T> {
-    const reader = new SnapshotReader();
+    const reader = new SnapshotReader(true);
     for (const chunk of chunks(command, unwrapRecord)) {
       let reply = await this.exchange({ id: ++this.sequence, kind: 'input', chunk });
       if (!chunk.last && reply.kind === 'ack') continue;
@@ -198,7 +198,6 @@ export class SaveClient {
   }
 
   private async session<T>(schema: SaveSchema, work: (tx: SaveTransaction) => Promise<T>) {
-    await this.send({ op: 'begin', schema });
     let open = true;
     let pending: Promise<unknown> = Promise.resolve();
     const tx = new SaveTransaction(<U>(command: Operation) => {
@@ -210,6 +209,9 @@ export class SaveClient {
       return result;
     });
     try {
+      // Even a descriptor can span packets. Abort discards a partial
+      // upload if traversal fails before the worker starts its session.
+      await this.send({ op: 'begin', schema });
       const value = await work(tx);
       open = false;
       await pending;

@@ -1,3 +1,6 @@
+import { gameSaves } from '@/services/GameSaves';
+import { saveRecord } from '@/services/GameRecords';
+import { failRecord } from '../persistence/gameStorage';
 import '@/stores/terrainStore';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { createPinia, setActivePinia } from 'pinia';
@@ -82,4 +85,33 @@ it('leaves the running game intact if the release goes offline or the checkpoint
   await flushPromises();
   expect(view.getByRole('status').textContent).toBe('Save failed');
   expect(savePosition).toHaveBeenCalledOnce();
+});
+
+it('holds Update through pending actions and leaves the player an escape after a failed drain', async () => {
+  revision = 'next';
+  const view = render(ReleaseNotice, { props: { savePosition } });
+  const update = await view.findByRole('button', { name: 'Update' });
+  const client = gameSaves();
+  const finish = client.trackAction();
+  const flush = vi.spyOn(client, 'flush');
+  try {
+    await fireEvent.click(update);
+    await vi.waitFor(() => expect(flush).toHaveBeenCalled());
+    expect(view.getByRole('status').textContent).toBe('Saving…');
+    expect(update.hasAttribute('disabled')).toBe(true);
+    const failure = failRecord('terraform-performance-v1');
+    try {
+      await expect(saveRecord('terraform-performance-v1', 'balanced')).rejects.toThrow('Full');
+    } finally {
+      failure.mockRestore();
+    }
+    expect(view.getByRole('status').textContent).toBe('Saving…');
+  } finally {
+    finish();
+    flush.mockRestore();
+  }
+  await view.findByText('Save failed');
+  expect(update.hasAttribute('disabled')).toBe(false);
+  await fireEvent.click(view.getByRole('button', { name: 'Dismiss update' }));
+  expect(view.queryByRole('group', { name: 'Game update' })).toBeNull();
 });
