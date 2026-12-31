@@ -20,7 +20,12 @@ import type { CatalogDrag } from './CatalogDrag';
 import ResourceItemIcon from './ResourceItemIcon.vue';
 import WorldBuildIcon from './WorldBuildIcon.vue';
 
-const props = defineProps<{ current: string; open: boolean; locked: boolean }>();
+const props = defineProps<{
+  current: string;
+  open: boolean;
+  locked: boolean;
+  supplyPosition?: { x: number; z: number };
+}>();
 const emit = defineEmits<{
   carry: [id: string, event: CatalogDrag];
   track: [id: string];
@@ -62,10 +67,15 @@ const rack = ref<HTMLElement>();
 watch(popoverOpen, (open) => {
   if (!open) supplying.value = false;
 });
-const available = computed(() => materials.accessSnapshot().available);
 const cards = computed(() =>
   performanceService.measure('build.catalog', () => {
-    const stock = available.value;
+    // The Babylon foot is not reactive. Reopen and the existing operator
+    // position signal invalidate visible budgets without per-card scans.
+    if (props.open) {
+      void props.supplyPosition?.x;
+      void props.supplyPosition?.z;
+    }
+    const stock = materials.accessSnapshot().available;
     // Share this update's live supply and name lookups across the catalog. A
     // fresh update resolves names again, including newly registered recipes.
     const names = new Map<string, string>();

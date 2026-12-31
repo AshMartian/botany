@@ -73,3 +73,48 @@ it('combines different names for one material rather than funding each alias ind
   await nextTick();
   expect(card.classList.contains('unfunded')).toBe(false);
 });
+
+
+it('uses fresh spatial stock when the catalog recomputes after an untracked operator move', async () => {
+  const materials = useMaterialStore();
+  let x = 0;
+  vi.mocked(materials.center).mockImplementation(() => ({ x, y: 0, z: 0 }));
+  const buildings = useBuildingStore();
+  const view = render(StructureMarket, {
+    props: { current: 'storage_depot_01', open: true, locked: false },
+  });
+  await nextTick();
+  const card = view.getByTestId('blueprint-storage_depot_01');
+  expect(card.classList.contains('unfunded')).toBe(false);
+  // Babylon's foot position is not reactive. A later placement-state update
+  // must not reuse the old spatial snapshot when cards are evaluated again.
+  x = 1000;
+  buildings.placingFromInventoryStackId = 'changed-placement-context';
+  await nextTick();
+  expect(card.classList.contains('unfunded')).toBe(true);
+});
+
+
+it('refreshes spatial funding on reopen and while the visible operator position changes', async () => {
+  const materials = useMaterialStore();
+  let x = 0;
+  vi.mocked(materials.center).mockImplementation(() => ({ x, y: 0, z: 0 }));
+  const discovery = vi.spyOn(materials, 'sources');
+  const view = render(StructureMarket, {
+    props: { current: 'storage_depot_01', open: true, locked: false, supplyPosition: { x, z: 0 } },
+  });
+  await nextTick();
+  const card = view.getByTestId('blueprint-storage_depot_01');
+  expect(card.classList.contains('unfunded')).toBe(false);
+  await view.rerender({ open: false });
+  x = 1000;
+  discovery.mockClear();
+  await view.rerender({ open: true });
+  expect(card.classList.contains('unfunded')).toBe(true);
+  expect(discovery.mock.calls.length).toBeLessThanOrEqual(5);
+  x = 0;
+  discovery.mockClear();
+  await view.rerender({ supplyPosition: { x, z: 1 } });
+  expect(card.classList.contains('unfunded')).toBe(false);
+  expect(discovery.mock.calls.length).toBeLessThanOrEqual(5);
+});
