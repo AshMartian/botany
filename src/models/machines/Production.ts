@@ -1,3 +1,4 @@
+import { factoryRewardUnits } from '@/models/PassiveExperience';
 import { planGoals, finishGoalBatch, validateGoal } from './ProductionGoals';
 import { manualGoalLimit, settleGoalDelivery } from './GoalFreight';
 import { advanceDrill, drillApproaches, validDrill, type OreDrill } from './OreDrill';
@@ -267,6 +268,8 @@ export interface ProductionState {
   groundAliases?: Record<string, string>;
   capReferenceVersion?: 2;
   completed: Record<string, number>;
+  /** Weighted new factory work; committed with each paid batch. */
+  factoryExperienceUnits?: number;
   /** Lifetime spent dry-ice canisters by machine. Kept when a buffer is emptied. */
   ventedCoolant?: Record<string, number>;
   /** Lifetime powered seconds by site. Climate receipts are committed separately. */
@@ -471,6 +474,12 @@ function advanceOrder(
   }
   wear(unit, BATCH_WEAR);
   state.completed[recipe.id] = (state.completed[recipe.id] ?? 0) + 1;
+  if (site.blueprintId === 'industrial_factory_01' && site.factoryLayout === 1) {
+    const next = (state.factoryExperienceUnits ?? 0) + factoryRewardUnits(recipe.tier);
+    if (!Number.isSafeInteger(next))
+      throw new Error('Factory experience ledger requires recovery.');
+    state.factoryExperienceUnits = next;
+  }
   if (order === unit && unit.supplyFor) finishGoalBatch(unit, recipe.id);
   if (index !== undefined || !unit.continuous) order.batches--;
   if (order === unit) delete unit.automatic;
@@ -1149,6 +1158,11 @@ export function restoreProduction(value: unknown): ProductionState {
   const record = (v: unknown): v is Record<string, unknown> =>
     !!v && typeof v === 'object' && !Array.isArray(v);
   const amount = (v: unknown) => typeof v === 'number' && Number.isFinite(v) && v >= 0;
+  if (
+    state?.factoryExperienceUnits !== undefined &&
+    (!Number.isSafeInteger(state.factoryExperienceUnits) || state.factoryExperienceUnits < 0)
+  )
+    throw new Error('Factory experience ledger requires recovery.');
   if (state?.surveyEquipment !== undefined && !validSurveyEquipment(state.surveyEquipment))
     throw new Error('Survey equipment save needs recovery. Items and discoveries retained.');
   if (state?.biology !== undefined && !validBiosphere(state.biology))

@@ -1,3 +1,9 @@
+import {
+  advancePassiveExperience,
+  initialPassiveExperience,
+  restorePassiveExperience,
+  residentsWell,
+} from '@/models/PassiveExperience';
 import { MAX_TANK_CAPACITY } from '@/models/building/StructureUpgrades';
 import { levelProgress, legacyLevelCredit } from '@/models/ColonyLevels';
 import {
@@ -101,6 +107,7 @@ export function initial() {
     levelCredit: 0,
     questAwards: {} as Quantities,
     activityAwards: {} as Record<string, boolean>,
+    passiveExperience: initialPassiveExperience(),
     deliveryRecords: {} as Quantities,
     upgrades: [] as Skill[],
     ...factoryBody(),
@@ -200,6 +207,7 @@ function load(): ReturnType<typeof initial> {
       restored.shortage = newShortage();
     }
     restored.atmosphere = restoreAtmosphere(saved.atmosphere);
+    restored.passiveExperience = restorePassiveExperience(saved.passiveExperience);
     restored.shortageReasons = Array.isArray(saved.shortageReasons)
       ? saved.shortageReasons.filter((v): v is string => typeof v === 'string')
       : [];
@@ -888,10 +896,18 @@ export const useColonyStore = defineStore('colony', {
       const notice = evacuate
         ? `${victim?.name ?? 'One resident'} evacuated because essential services failed.`
         : d.evacuationNotice;
+      const passive = advancePassiveExperience(
+        d.passiveExperience,
+        useProductionStore().ready
+          ? (useProductionStore().data.factoryExperienceUnits ?? 0)
+          : undefined,
+        residentsWell(residents, settlers, d.disabled, essential)
+      );
       const candidate = {
         ...d,
+        passiveExperience: passive.next,
         atmosphere: climate.next,
-        xp: d.xp + climate.xp,
+        xp: d.xp + climate.xp + passive.xp,
         shortage,
         shortageReasons: essential,
         residents,
@@ -912,6 +928,7 @@ export const useColonyStore = defineStore('colony', {
         this.climateReport = climate.report;
         Object.assign(d, {
           atmosphere: climate.next,
+          passiveExperience: passive.next,
           xp: candidate.xp,
           shortage,
           shortageReasons: essential,
