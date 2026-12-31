@@ -549,6 +549,11 @@ it('uses the terrain receipt after a lost commit acknowledgement without undoing
   expect(lost).toBe(true);
   expect(report).not.toHaveBeenCalled();
   expect(port.closed).toBe(true);
+  setGameSaveClient(createTestGameClient());
+  expect(await pendingStroke()).toMatchObject({
+    player,
+    experience: { source: 'terrain.regolith', amount: 1 },
+  });
   await reloadPack();
   expect(quantity()).toBe(1);
   expect(await pendingStroke()).toBeUndefined();

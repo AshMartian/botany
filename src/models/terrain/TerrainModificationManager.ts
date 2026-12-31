@@ -1,4 +1,4 @@
-import type { RecordShovel } from '@/services/GameSaves';
+import type { RecordTerrainChange } from '@/services/GameSaves';
 import { structureUpgrade } from '@/models/building/StructureUpgrades';
 import { planRadius } from '@/models/building/FloorPlan';
 import { DOME } from '@/models/biology/Biosphere';
@@ -197,7 +197,7 @@ export default class TerrainModificationManager {
       cost,
       lowered,
       changed: !!edits.length,
-      apply: async (recordShovel?: RecordShovel) => {
+      apply: async (recordChange?: RecordTerrainChange) => {
         const blocked = this.protectedSurface(undefined, mode === 'Dig');
         const touched = new Map<string, { mesh: Mesh; patch: TerrainEdits }>();
         if (!edits.length || blocked(point.x, point.z)) return false;
@@ -239,7 +239,7 @@ export default class TerrainModificationManager {
         try {
           await useTerrainStore().saveTerrainEdits(
             [...touched.values()].map(({ patch }) => patch),
-            recordShovel
+            recordChange
           );
           for (const [id, { mesh, patch }] of touched) {
             if (mesh.isDisposed() || this.findChunkMesh(id) !== mesh) continue;

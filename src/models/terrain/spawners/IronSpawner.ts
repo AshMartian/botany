@@ -1,8 +1,6 @@
 import { registerDistancePickup } from '@/models/building/BuildingBounds';
 import { detailSurface } from '@/models/scene/SurfaceMaterials';
-import { gainExperience } from '@/services/Experience';
 import { registerObjectShadow } from '@/models/scene/ObjectShadows';
-import type { ReportResourceChange } from '@/services/ActionFeedback';
 import {
   AbstractMesh,
   Color4,
@@ -691,74 +689,28 @@ export class IronSpawner extends Spawner {
     return new Iron(quantity);
   }
 
-  protected async handleResourceInteraction(
-    node: ResourceNode,
-    playerId: string,
-    mesh: AbstractMesh,
-    hitPoint?: Vector3,
-    report?: ReportResourceChange
-  ): Promise<boolean> {
-    // For loose iron, collect the whole item
-    if (node.loose) {
-      // Create iron item (1 piece)
-      const iron = this.createResourceItem(1);
-
-      // Add to player inventory
-      if ((await this.inventoryStore.addItem(playerId, iron.serialize())) !== 1) return false;
-      report?.([{ itemId: iron.id, delta: 1 }]);
-      gainExperience({ source: 'terrain.iron', amount: 1 });
-
-      // Mark as mined so it disappears
-      node.mined = true;
-
-      return true;
-    } else {
-      // Take only what fits and persist the actual depletion.
-      if (node.quantity > 0) {
-        const pick = this.inventoryStore.loadout.hand?.id === 'pickaxe';
-        const room =
-          this.inventoryStore.inventoryItemCount < this.inventoryStore.maxInventorySize
-            ? 2
-            : this.inventoryStore.items.reduce(
-                (n, item) =>
-                  item.id === this.getResourceType() ? n + item.maxStackSize - item.quantity : n,
-                0
-              );
-        const mineAmount = Math.min(pick ? 2 : 1, node.quantity, room);
-        if (mineAmount < 1) return false;
-        const iron = this.createResourceItem(mineAmount);
-
-        // Add to player inventory
-        if ((await this.inventoryStore.addItem(playerId, iron.serialize())) !== mineAmount)
-          return false;
-        report?.([{ itemId: iron.id, delta: mineAmount }]);
-        gainExperience({ source: 'terrain.iron', amount: mineAmount });
-
-        // Reduce the deposit quantity
-        node.quantity -= mineAmount;
-
-        // Tactile metallic chip burst at the impact point
-        this.spawnMiningChipParticles(hitPoint ?? mesh.getAbsolutePosition());
-
-        console.log(
-          `Mined ${this.getResourceType()} deposit, remaining quantity: ${node.quantity}`
-        );
-
-        if (node.quantity <= 0) {
-          node.mined = true;
-        } else if (mesh instanceof Mesh) {
-          this.chipDepositMesh(mesh, node, hitPoint);
-        }
-
-        return true;
-      }
-
-      return false;
-    }
+  protected planCollection(node: ResourceNode) {
+    const pick = !node.loose && this.inventoryStore.loadout.hand?.id === 'pickaxe';
+    const room =
+      this.inventoryStore.inventoryItemCount < this.inventoryStore.maxInventorySize
+        ? 2
+        : this.inventoryStore.items.reduce(
+            (n, item) =>
+              item.id === this.getResourceType() ? n + item.maxStackSize - item.quantity : n,
+            0
+          );
+    const amount = Math.min(pick ? 2 : 1, node.quantity, room);
+    if (amount < 1) return;
+    return {
+      item: this.createResourceItem(amount).serialize(),
+      experience: { source: 'terrain.iron' as const, amount },
+    };
   }
 
-  protected async updateResourceState(node: ResourceNode, _playerId: string): Promise<number> {
-    return node.loose ? 0 : Math.max(0, node.quantity);
+  protected onCollected(mesh: AbstractMesh, node: ResourceNode, hitPoint?: Vector3) {
+    if (node.loose) return;
+    this.spawnMiningChipParticles(hitPoint ?? mesh.getAbsolutePosition());
+    if (!node.mined && mesh instanceof Mesh) this.chipDepositMesh(mesh, node, hitPoint);
   }
 
   /**

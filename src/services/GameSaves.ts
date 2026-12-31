@@ -12,7 +12,7 @@ export const buildingSchema: SaveSchema = {
   stores: { 'placed-structures': { keyPath: 'id' } },
 };
 // Only a journaled inventory command supplies this one-shot proof writer.
-export type RecordShovel = (tx: SaveTransaction) => Promise<void>;
+export type RecordTerrainChange = (tx: SaveTransaction) => Promise<void>;
 export const terrainSchema: SaveSchema = {
   name: 'game-terrain',
   version: 3,

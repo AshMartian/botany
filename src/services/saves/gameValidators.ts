@@ -66,6 +66,17 @@ export const gameValidators: Validators = {
       Array.isArray(claim.previousBeds)
     )
       throw Error('Invalid shovel claim.');
+    if (claim.experience !== undefined) {
+      const gain = claim.experience as { source: string; amount: number };
+      const valid =
+        gain &&
+        Object.keys(gain).length === 2 &&
+        (gain.source === 'terrain.iron'
+          ? gain.amount === 1 || gain.amount === 2
+          : (gain.source === 'terrain.water' || gain.source === 'terrain.regolith') &&
+            gain.amount === 1);
+      if (!valid) throw Error('Invalid terrain experience.');
+    }
     inventory(claim.previousItems);
     return claim;
   },

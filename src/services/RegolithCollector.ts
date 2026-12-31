@@ -1,4 +1,4 @@
-import type { RecordShovel } from '@/services/GameSaves';
+import type { RecordTerrainChange } from '@/services/GameSaves';
 import { soilAt } from '@/models/biology/Biosphere';
 import type { ReportResourceChange } from './ActionFeedback';
 import { rootWarning } from '@/models/biology/RootNetwork';
@@ -299,7 +299,8 @@ class RegolithCollector implements InteractionHandler {
       const done = await inventoryStore.withExclusiveAccess(playerId, async () => {
         if (!stillSelected() || outOfReach()) return false;
         if (!cost) return plan.apply();
-        const finish = (recordShovel: RecordShovel) => stillSelected() && plan.apply(recordShovel);
+        const finish = (recordChange: RecordTerrainChange) =>
+          stillSelected() && plan.apply(recordChange);
         if (
           cost < 0 &&
           plan.lowered?.length &&
@@ -316,7 +317,15 @@ class RegolithCollector implements InteractionHandler {
             ? grant.items
             : null
           : planResourceConsumption(before, { Regolith: cost });
-        return !!next && !!(await inventoryStore.commitShovel(playerId, next, finish));
+        return (
+          !!next &&
+          !!(await inventoryStore.commitTerrainChange(
+            playerId,
+            next,
+            finish,
+            cost < 0 ? { source: 'terrain.regolith', amount: 1 } : undefined
+          ))
+        );
       });
       if (!done) return;
       if (cost)

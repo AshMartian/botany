@@ -1,7 +1,4 @@
-import { gainExperience } from '@/services/Experience';
 import { registerObjectShadow } from '@/models/scene/ObjectShadows';
-import type { ReportResourceChange } from '@/services/ActionFeedback';
-import type { AbstractMesh } from '@babylonjs/core';
 import {
   Vector3,
   Scene,
@@ -147,24 +144,13 @@ export class WaterSpawner extends Spawner {
     }
   }
 
-  protected async handleResourceInteraction(
-    node: ResourceNode,
-    playerId: string,
-    _mesh?: AbstractMesh,
-    _hitPoint?: Vector3,
-    report?: ReportResourceChange
-  ): Promise<boolean> {
-    // Create water item (5-10 units per collection)
-    const waterAmount = 5 + Math.floor(Math.random() * 6);
-    const water = new Water(waterAmount);
-
-    // Add to player inventory
-    if ((await this.inventoryStore.addItem(playerId, water.serialize())) !== waterAmount)
-      return false;
-    report?.([{ itemId: water.id, delta: waterAmount }]);
-    gainExperience({ source: 'terrain.water', amount: 1 });
-
-    return true;
+  protected planCollection(node: ResourceNode) {
+    // Draw once and use the same amount for both the grant and depletion.
+    const amount = Math.min(node.quantity, 5 + Math.floor(Math.random() * 6));
+    return {
+      item: new Water(amount).serialize(),
+      experience: { source: 'terrain.water' as const, amount: 1 },
+    };
   }
 
   updateMesh(mesh: Mesh, node: ResourceNode): void {

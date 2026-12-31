@@ -1,4 +1,4 @@
-import type { RecordShovel } from '@/services/GameSaves';
+import type { RecordTerrainChange } from '@/services/GameSaves';
 import { Vector3 } from '@babylonjs/core';
 import type { Biosphere } from '@/models/biology/Biosphere';
 import { cutRoots, rootsNear } from '@/models/biology/RootNetwork';
@@ -74,22 +74,28 @@ export async function saveRootStroke(
   playerId: string,
   item: IInventoryItem,
   lowered: readonly LoweredSample[],
-  apply: (recordShovel: RecordShovel) => Promise<boolean> | boolean
+  apply: (recordChange: RecordTerrainChange) => Promise<boolean> | boolean
 ) {
   const pack = useInventoryStore();
   const production = useProductionStore();
   const grant = planInventoryAddition(pack.items, item, pack.maxInventorySize);
   if (grant.added !== 1) return false;
-  const saved = await pack.commitShovel(playerId, grant.items, apply, (state) => {
-    const bio = state.biology;
-    const previous: Biosphere['beds'] = {};
-    if (bio) {
-      const volumes = shovelRootVolumes(bio, lowered);
-      for (const id of volumes.keys()) previous[id] = structuredClone(bio.beds[id]);
-      cutRoots(bio, volumes);
+  const saved = await pack.commitTerrainChange(
+    playerId,
+    grant.items,
+    apply,
+    { source: 'terrain.regolith', amount: 1 },
+    (state) => {
+      const bio = state.biology;
+      const previous: Biosphere['beds'] = {};
+      if (bio) {
+        const volumes = shovelRootVolumes(bio, lowered);
+        for (const id of volumes.keys()) previous[id] = structuredClone(bio.beds[id]);
+        cutRoots(bio, volumes);
+      }
+      return previous;
     }
-    return previous;
-  });
+  );
   if (!saved?.production) return false;
   production.data = saved.production;
   return true;

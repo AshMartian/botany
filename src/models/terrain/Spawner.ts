@@ -1,13 +1,19 @@
 import { Vector3, Scene, Mesh, SceneLoader, AbstractMesh } from '@babylonjs/core';
 import { ResourceNode, useTerrainStore } from '@/stores/terrainStore';
-import { useInventoryStore } from '@/stores/inventoryStore';
+import {
+  planInventoryAddition,
+  useInventoryStore,
+  type TerrainExperience,
+} from '@/stores/inventoryStore';
+import type { IInventoryItem } from '@/models/inventory/InventoryItem';
+import { gainExperience } from '@/services/Experience';
 import type { ReportResourceChange } from '@/services/ActionFeedback';
 
 /**
  * Base abstract Spawner class that all specific spawners will extend.
  * Provides common functionality and required method signatures for spawners.
  */
-const pendingNodes = new WeakSet<ResourceNode>();
+const pendingMeshes = new WeakSet<AbstractMesh>();
 export abstract class Spawner {
   protected scene: Scene;
   protected prefabPath = '';
@@ -91,62 +97,75 @@ export abstract class Spawner {
     hitPoint?: Vector3,
     report?: ReportResourceChange
   ): Promise<boolean> {
-    if (!mesh.metadata) return false;
-
-    const { chunkId } = mesh.metadata;
-    const node = await this.terrainStore.getResourceNode(chunkId, nodeId);
-
-    if (!node || node.mined || pendingNodes.has(node)) return false;
-    pendingNodes.add(node);
-    try {
-      // Handle the interaction based on the resource type
-      const success = await this.handleResourceInteraction(node, playerId, mesh, hitPoint, report);
-
-      if (success) {
-        // Update the resource node state
-        const remainingQuantity = await this.updateResourceState(node, playerId);
-
-        if (remainingQuantity <= 0) {
-          // Resource is fully depleted
-          await this.terrainStore.mineResourceNode(chunkId, nodeId);
-          this.disposeMesh(mesh);
-        } else {
-          await this.terrainStore.updateResourceNode(chunkId, nodeId, {
-            quantity: remainingQuantity,
-          });
-          // Update the mesh to reflect new quantity
-          this.updateMesh(mesh, { ...node, quantity: remainingQuantity });
-        }
-
-        return true;
-      }
-
+    const chunkId = mesh.metadata?.chunkId;
+    if (
+      !chunkId ||
+      mesh.metadata?.resourceId !== nodeId ||
+      mesh.isDisposed() ||
+      pendingMeshes.has(mesh)
+    )
       return false;
+    pendingMeshes.add(mesh);
+    let complete = false;
+    try {
+      const result = await this.inventoryStore.withExclusiveAccess(playerId, async () => {
+        const node = await this.terrainStore.savedResourceNode(chunkId, nodeId);
+        if (!node || node.type !== this.getResourceType() || mesh.isDisposed()) return;
+        if (node.mined || node.quantity === 0) {
+          this.disposeMesh(mesh);
+          return;
+        }
+        const grant = this.planCollection(node);
+        if (!grant) return;
+        const { item, experience } = grant;
+        const next = planInventoryAddition(
+          this.inventoryStore.items,
+          item,
+          this.inventoryStore.maxInventorySize
+        );
+        if (next.added !== item.quantity) return;
+        const saved = await this.inventoryStore.commitTerrainChange(
+          playerId,
+          next.items,
+          (recordChange) =>
+            !mesh.isDisposed() &&
+            this.terrainStore.consumeResourceNode(chunkId, node, next.added, recordChange),
+          experience
+        );
+        if (!saved) return;
+        const quantity = node.quantity - next.added;
+        return { item, experience, node: { ...node, quantity, mined: quantity === 0 } };
+      });
+      if (!result) return false;
+      complete = true;
+      const { item, experience, node } = result;
+      gainExperience(experience);
+      if (!mesh.isDisposed()) {
+        this.onCollected?.(mesh, node, hitPoint);
+        if (node.mined) this.disposeMesh(mesh);
+        else this.updateMesh(mesh, node);
+      }
+      report?.([{ itemId: item.id, delta: item.quantity }]);
+      return true;
+    } catch (error) {
+      console.warn(
+        complete ? 'Resource collection feedback failed:' : 'Resource collection failed:',
+        error
+      );
+      return complete;
     } finally {
-      pendingNodes.delete(node);
+      pendingMeshes.delete(mesh);
     }
   }
 
-  /**
-   * Handle the actual resource collection logic
-   * Override this in resource-specific spawners
-   */
-  protected abstract handleResourceInteraction(
-    node: ResourceNode,
-    playerId: string,
-    mesh: AbstractMesh,
-    hitPoint?: Vector3,
-    report?: ReportResourceChange
-  ): Promise<boolean>;
+  protected abstract planCollection(node: ResourceNode):
+    | {
+        item: IInventoryItem;
+        experience: TerrainExperience;
+      }
+    | undefined;
 
-  /**
-   * Update the resource state after an interaction
-   * Override this in resource-specific spawners if needed
-   */
-  protected async updateResourceState(node: ResourceNode, playerId: string): Promise<number> {
-    // Default implementation reduces quantity by 1 for loose items, 5 for deposits
-    return Math.max(0, node.quantity - (node.loose ? 1 : 5));
-  }
+  protected onCollected?(mesh: AbstractMesh, node: ResourceNode, hitPoint?: Vector3): void;
 
   /**
    * Clean up a mesh when it's no longer needed

@@ -3,7 +3,7 @@ import WorldManager from '@/models/terrain/WorldManager';
 import { toRaw } from 'vue';
 import { defineStore } from 'pinia';
 import type { SaveTransaction } from '@/services/saves';
-import { gameSaves, terrainSchema, type RecordShovel } from '@/services/GameSaves';
+import { gameSaves, terrainSchema, type RecordTerrainChange } from '@/services/GameSaves';
 import { surfaceResourceNodes } from '@/models/terrain/SurfaceResources';
 import alea from 'alea';
 import { VertexData } from '@babylonjs/core';
@@ -243,6 +243,65 @@ export const useTerrainStore = defineStore('terrain', {
       return chunk.resourceNodes.find((node) => node.nodeId === nodeId) || null;
     },
 
+    /** Read the durable node only after acquiring inventory command ownership.
+     * A missing or stale mesh cache can never authorize a grant.
+     */
+    async savedResourceNode(chunkId: string, nodeId: string) {
+      const chunk = await loadFromIndexedDB(chunkId);
+      const node = chunk?.resourceNodes.find((entry) => entry.nodeId === nodeId);
+      if (!node) return;
+      if (
+        !Number.isSafeInteger(node.quantity) ||
+        node.quantity < 0 ||
+        typeof node.loose !== 'boolean' ||
+        typeof node.mined !== 'boolean'
+      )
+        throw Error('Invalid saved resource.');
+      const cached = this.chunks[chunkId]?.resourceNodes.find((entry) => entry.nodeId === nodeId);
+      if (cached) Object.assign(cached, node);
+      return node;
+    },
+
+    /** Compare the quoted node against the current transaction row so
+     * independent terrain patches may proceed without invalidating payment.
+     */
+    async consumeResourceNode(
+      chunkId: string,
+      quoted: ResourceNode,
+      amount: number,
+      recordChange: RecordTerrainChange
+    ) {
+      const { nodeId, quantity, type, loose } = quoted;
+      if (!Number.isSafeInteger(amount) || amount <= 0 || amount > quantity)
+        throw Error('Invalid resource depletion.');
+      const saved = await getTerrainDB().transaction(async (tx) => {
+        const row = await loadFromIndexedDB(chunkId, tx);
+        const current = row?.resourceNodes.find((entry) => entry.nodeId === nodeId);
+        if (
+          !row ||
+          !current ||
+          current.mined ||
+          current.quantity !== quantity ||
+          current.type !== type ||
+          current.loose !== loose
+        )
+          throw Error('Resource changed during collection.');
+        current.quantity -= amount;
+        current.mined = current.quantity === 0;
+        row.updatedAt = new Date().toISOString();
+        await tx.objectStore(STORE_NAME).put(row, chunkId);
+        await recordChange(tx);
+        return { current, updatedAt: row.updatedAt };
+      });
+      const chunk = this.chunks[chunkId];
+      const cached = chunk?.resourceNodes.find((entry) => entry.nodeId === nodeId);
+      if (cached) {
+        Object.assign(cached, saved.current);
+        this.lastUpdated = chunk.updatedAt = saved.updatedAt;
+      }
+      return true;
+    },
+
     /**
      * Mark a resource node as mined
      */
@@ -466,7 +525,7 @@ export const useTerrainStore = defineStore('terrain', {
 
     // A shovel stroke can cross up to four chunks. Its receipt must exist
     // exactly when all affected height overrides committed.
-    async saveTerrainEdits(edits: TerrainEdits[], recordShovel?: RecordShovel) {
+    async saveTerrainEdits(edits: TerrainEdits[], recordChange?: RecordTerrainChange) {
       if (!edits.length || edits.some(({ updates }) => !updates.length))
         throw Error('Empty terrain edit.');
       const owned = edits.map(({ chunkId, updates, baseGrid }) => ({
@@ -482,7 +541,7 @@ export const useTerrainStore = defineStore('terrain', {
           await tx.objectStore(STORE_NAME).put(row, row.chunkId);
           rows.push(row);
         }
-        await recordShovel?.(tx);
+        await recordChange?.(tx);
         return rows;
       });
       for (const row of saved) {
