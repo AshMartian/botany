@@ -2,7 +2,7 @@ import WorldManager from '@/models/terrain/WorldManager';
 // src/stores/terrainStore.ts
 import { toRaw } from 'vue';
 import { defineStore } from 'pinia';
-import { openDB, IDBPDatabase } from 'idb';
+import { openDB, type IDBPDatabase } from '@/services/shared/WorldDatabase';
 import { surfaceResourceNodes } from '@/models/terrain/SurfaceResources';
 import alea from 'alea';
 import { VertexData } from '@babylonjs/core';

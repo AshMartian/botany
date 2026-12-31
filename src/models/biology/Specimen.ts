@@ -5,7 +5,7 @@ import { hostTrees, vineTip, type Arbor, type Runner } from './ClimbingVines';
 import { Color3, PBRMaterial, TransformNode, Vector3 } from '@babylonjs/core';
 import alea from 'alea';
 import { ramp } from './DomeProfile';
-import { kindOf, originKinds, type FlowerGenes } from './FlowerGenes';
+import { kindOf, originKinds, wildPlant, type FlowerGenes } from './FlowerGenes';
 import { specimenHeight, trainCrown, type GrowingRoom } from './PlantSpace';
 export { specimenHeight } from './PlantSpace';
 import { Layer } from './OrganicLayer';
@@ -29,9 +29,64 @@ export function buildSpecimen(
   ripeness = 0,
   woodland = false
 ): TransformNode {
-  const lowDetail = distant || age < 0.22;
+  const { layer, paint, lowDetail, arbors } = growSpecimen(genes, age, {
+    distant,
+    room,
+    runner,
+    ripeness,
+    woodland,
+  });
   const node = new TransformNode(root.name + '_specimen_' + genes.key, root.getScene());
   node.parent = root;
+  if (arbors.length) hostTrees.set(node, arbors);
+  const mesh = layer.finish(node, node.name + '_flower', 'tissue');
+  mesh.metadata = { decorative: true, speciesKey: genes.key, climbing: runner?.kind };
+  mesh.isPickable = mesh.checkCollisions = false;
+  mesh.receiveShadows = true;
+  lightGrowth(mesh, !lowDetail);
+  const material = mesh.material;
+  if (material instanceof PBRMaterial) {
+    paint?.apply(mesh, material);
+    material.roughness = genes.pioneer === 'moss' ? 0.94 : 0.71;
+    material.specularIntensity = genes.pioneer === 'moss' ? 0.18 : 0.48;
+  }
+  mesh.onDisposeObservable.addOnce(() => material?.dispose(false, false));
+  return node;
+}
+
+// Trays share the specimen renderer but batch the resulting vertex data.
+// The shape seed stays fixed as the stalk unfolds and across save reloads.
+export function soySpecimen(age: number, variant: number) {
+  const genes: FlowerGenes = {
+    ...wildPlant('soy', variant, 'flower'),
+    form: 'spire',
+    size: 1,
+    curl: 0.32,
+    hue: 82,
+  };
+  return growSpecimen(genes, age, { soy: true, distant: true }).layer.vertexData();
+}
+
+function growSpecimen(
+  genes: FlowerGenes,
+  age: number,
+  {
+    distant,
+    room,
+    runner,
+    ripeness = 0,
+    woodland,
+    soy,
+  }: {
+    distant: boolean;
+    room?: GrowingRoom;
+    runner?: Runner;
+    ripeness?: number;
+    woodland?: boolean;
+    soy?: boolean;
+  }
+) {
+  const lowDetail = distant || age < 0.22;
   const layer = new Layer();
   const paint = genes.art && new PlantPigments(layer, genes.art);
   const random = alea(String(genes.shapeSeed));
@@ -646,9 +701,42 @@ export function buildSpecimen(
     if (flowering) blossom(trunk[16], bias, 0.41 * k, age, true);
   }
 
+  // Paired seed leaves give way to alternate stems with three leaflets.
+  // Pods hang from the same joints, so they follow the curved growing stem.
+  function soybean(spine: Vector3[]) {
+    const open = ramp(0, 0.23, age);
+    for (const a of [phase, phase + Math.PI])
+      leaf(spine[5], a, 0.21 * open, 0.72 - 0.5 * open, 0.4);
+    for (let i = 0; i < 5; i++) {
+      const growth = ramp(0.08 + 0.09 * i, 0.36 + 0.09 * i, age);
+      if (growth < 0.04) continue;
+      const a = phase + turn * i;
+      const joint = spine[7 + 4 * i];
+      const tip = radial(joint, a, 0.23 * growth, 0.11 * growth);
+      layer.vein([joint, tip], [0.017 * growth, 0.011 * growth], stem, 4);
+      for (const side of [-1, 0, 1])
+        leaf(tip, a + side * 1.21, growth * (side ? 0.31 : 0.39), 0.33 + 0.06 * i, 0.36);
+      const pod = ramp(0.65 + i * 0.04, 0.84 + i * 0.035, age);
+      if (pod < 0.05) continue;
+      const end = radial(tip, a, 0.09 * pod, -0.29 * pod);
+      layer.vein(
+        [tip, radial(tip, a, 0.09 * pod, -0.09 * pod), Vector3.Lerp(tip, end, 0.78), end],
+        [0.012, 0.055, 0.047, 0.004].map((r) => r * pod),
+        hue(85 - 39 * ripe, 0.67, 0.86),
+        5
+      );
+    }
+  }
+
   // Both a free-standing climber and the old flower forms start from
   // a single centre line. A climbing parent adds trailing stems to each arm.
   function herb() {
+    // Keep the seed visible until the paired leaves can be seen above the rim.
+    if (soy && age < 0.19) {
+      const seed = 1 - ramp(0.08, 0.19, age);
+      bead(new Vector3(0, 0.036 * seed, 0), 0.088 * seed, 0.072 * seed, '#f2cb79');
+      if (age === 0) return;
+    }
     const curve = (t: number) => {
       const radius = (vine ? 0.145 : 0.064) * Math.sin(Math.PI * t * 0.87) * ramp(0, 0.45, age);
       return radial(
@@ -665,6 +753,7 @@ export function buildSpecimen(
       stem,
       lowDetail ? 3 : 8
     );
+    if (soy) return soybean(spine);
     const leafCount = kind === 'vine' ? petals : 13;
     for (let i = 0; i < leafCount; i++) {
       const t = i / (leafCount - 1);
@@ -790,7 +879,6 @@ export function buildSpecimen(
       axis.points = axis.points.map((_, i) => Vector3.FromArray(coords, 3 * i));
       axis.radii = axis.radii.map((r) => r * size);
     }
-  if (arbors.length) hostTrees.set(node, arbors);
   // Only the rosette competes for ground space. Beyond it the support
   // defines the available surface and the direction of each new frond.
   if (runner) {
@@ -865,17 +953,5 @@ export function buildSpecimen(
       }
     }
   }
-  const mesh = layer.finish(node, node.name + '_flower', 'tissue');
-  mesh.metadata = { decorative: true, speciesKey: genes.key, climbing: runner?.kind };
-  mesh.isPickable = mesh.checkCollisions = false;
-  mesh.receiveShadows = true;
-  lightGrowth(mesh, !lowDetail);
-  const material = mesh.material;
-  if (material instanceof PBRMaterial) {
-    paint?.apply(mesh, material);
-    material.roughness = genes.pioneer === 'moss' ? 0.94 : 0.71;
-    material.specularIntensity = genes.pioneer === 'moss' ? 0.18 : 0.48;
-  }
-  mesh.onDisposeObservable.addOnce(() => material?.dispose(false, false));
-  return node;
+  return { layer, paint, lowDetail, arbors };
 }

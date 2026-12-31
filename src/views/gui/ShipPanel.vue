@@ -21,14 +21,14 @@
         Refuel +{{ gain }}%<small>1 Methane · 4 Oxygen</small>
       </button>
     </div>
-    <button
-      v-else-if="state.busy && state.landingTarget"
-      class="watch"
-      :aria-pressed="state.watching"
-      @click="service()?.watch()"
-    >
-      {{ state.watching ? 'Return to robot' : 'Watch ship' }}
-    </button>
+    <div v-else-if="state.busy && state.landingTarget" class="ship-actions">
+      <button class="watch" :aria-pressed="state.watching" @click="service()?.watch()">
+        {{ state.watching ? 'Return to robot' : 'Watch ship' }}
+      </button>
+      <button v-if="state.watching && state.cameraAvailable" @click="service()?.cycleCamera()">
+        Camera: {{ state.cameraMode }}
+      </button>
+    </div>
     <p v-if="state.error" role="alert">{{ state.error }}</p>
   </section>
 </template>

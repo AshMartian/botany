@@ -542,6 +542,36 @@ export default class TerrainChunk {
     // Potentially apply a default/network material here too.
   }
 
+  /** Rebuild just this loaded surface from its canonical base and shared overrides. */
+  public refreshSharedTerrain(data?: import('@/stores/terrainStore').TerrainChunkData): void {
+    if (!this.mesh || !this.baseGrid) return;
+    const { positions } = buildTerrainMeshBuffers({
+      heightmapData: data?.baseGrid ?? this.baseGrid,
+      chunkX: this.x,
+      chunkY: this.y,
+      chunkSize: this.size,
+      resolution: this.resolution,
+      heightScale: this.heightScale,
+      skirtDepth: DEFAULT_TERRAIN_SKIRT_DEPTH,
+    });
+    if (data?.vertexData?.length) applyTerrainHeights(positions, data.vertexData, 3);
+    this.commitStitchedPositions(positions);
+    if (this.splatBuffer) {
+      // Remove locally predicted paint before replaying the accepted overrides.
+      for (let index = 0; index < this.splatBuffer.length; index += 4) {
+        this.splatBuffer[index] = 0;
+        this.splatBuffer[index + 1] = 0;
+      }
+      for (const texel of data?.splatOverrides ?? []) {
+        const index = texel.idx * 4;
+        if (index < 0 || index + 1 >= this.splatBuffer.length) continue;
+        this.splatBuffer[index] = texel.r;
+        this.splatBuffer[index + 1] = texel.g;
+      }
+      this.uploadSplat();
+    }
+  }
+
   /**
    * Set position of the terrain chunk AND make it visible
    */

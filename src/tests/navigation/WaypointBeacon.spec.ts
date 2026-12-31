@@ -1,3 +1,5 @@
+import { createPinia, setActivePinia } from 'pinia';
+import { useAppStore } from '@/stores/appStore';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import {
   FreeCamera,
@@ -24,6 +26,7 @@ const direction = (name: string, axis: Vector3) =>
   Vector3.TransformNormal(axis, marker(name).computeWorldMatrix(true)).normalize();
 
 beforeEach(() => {
+  setActivePinia(createPinia());
   scene = new Scene(new NullEngine());
   camera = new FreeCamera('view', new Vector3(0, 2, -5), scene);
   const player = MeshBuilder.CreateBox('playerFoot_test', {}, scene);
@@ -116,5 +119,18 @@ it('pins the roof of a moving machine and respects reduced motion', () => {
   scene.render();
   expect(marker('landing').position.y).toBeCloseTo(4.06);
   expect(marker('pin').position.x).toBeCloseTo(3);
+  clear();
+});
+
+it('hides robot guidance during ship cameras and restores it on return', () => {
+  const clear = waypointGuide(scene, { x: 110, z: 100 });
+  scene.render();
+  expect(marker('pin').isEnabled()).toBe(true);
+  useAppStore().cinematicActive = true;
+  scene.render();
+  for (const name of ['arrow', 'pin', 'landing']) expect(marker(name).isEnabled()).toBe(false);
+  useAppStore().cinematicActive = false;
+  scene.render();
+  expect(marker('pin').isEnabled()).toBe(true);
   clear();
 });

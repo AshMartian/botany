@@ -177,6 +177,14 @@
           <button type="button" title="Choose a destination (M)" @click="app.setMapOpen(true)">
             Atlas
           </button>
+          <button
+            type="button"
+            :title="`Cycle flight camera (C): ${ship.cameraMode}`"
+            :aria-label="`Camera, View: ${ship.cameraMode === 'Overhead' ? 'Top (Overhead)' : ship.cameraMode}`"
+            @click="service()?.cycleCamera()"
+          >
+            View: {{ ship.cameraMode === 'Overhead' ? 'Top' : ship.cameraMode }}
+          </button>
           <button v-if="ship.landed" type="button" @click="service()?.exit()">Exit ship</button>
         </div>
         <div
