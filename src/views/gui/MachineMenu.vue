@@ -472,6 +472,7 @@
                 v-if="mode === 'bulk'"
                 v-model="bulkCount"
                 label="Bulk cycles"
+                resettable
                 :min="1"
                 :max="100"
                 :increments="[5, 10, 100]"
@@ -485,7 +486,7 @@
                   :class="{
                     unaffordable:
                       !isActiveMachinePowered ||
-                      !buildingStore.canCraftRecipe(recipe.id, cycles).ok,
+                      !offer(recipe).ok,
                   }"
                   :data-testid="`machine-recipe-${recipe.id}`"
                 >
@@ -502,7 +503,7 @@
                         <div class="recipe-title-row">
                           <h4>{{ recipe.name }}</h4>
                           <span class="output-badge">
-                            +{{ recipe.outputQuantity * cycles }}
+                            +{{ recipe.outputQuantity * (offer(recipe).amount || cycles) }}
                             {{ formatOutputLabel(recipe.outputItemId) }}
                           </span>
                         </div>
@@ -521,62 +522,60 @@
                         v-for="(required, resource) in recipe.inputs"
                         :key="resource"
                         class="resource-pill"
-                        :class="getResourceStatusClass(String(resource), required * cycles)"
+                        :class="getResourceStatusClass(String(resource), required * (offer(recipe).amount || cycles))"
                       >
                         <ResourceItemIcon :item="String(resource)" decorative class="pill-icon" />
                         <span>
                           {{ resource }}: {{ materials.count(String(resource)) }}/{{
-                            required * cycles
+                            required * (offer(recipe).amount || cycles)
                           }}
                         </span>
                       </span>
                     </div>
 
                     <div class="craft-actions">
-                      <button
+                      <BuildAction
                         type="button"
                         class="craft-button"
                         :disabled="
                           !isActiveMachinePowered ||
-                          !buildingStore.canCraftRecipe(recipe.id, cycles).ok ||
+                          !offer(recipe).ok ||
                           craftingRecipeId !== null
                         "
                         :title="
                           !isActiveMachinePowered
                             ? 'Machine requires power to craft.'
-                            : buildingStore.canCraftRecipe(recipe.id, cycles).reason ||
-                              `Craft ${recipe.name}`
+                            : offer(recipe).title
                         "
                         :data-testid="`machine-craft-button-${recipe.id}`"
-                        @click="handleCraft(recipe.id)"
+                        @click="handleCraft(recipe, offer(recipe).amount)"
                       >
                         <WorldBuildIcon name="build" />
                         {{
                           craftingRecipeId === recipe.id
                             ? 'Working…'
-                            : mode === 'bulk'
-                              ? 'Craft ×' + cycles
+                            : mode === 'bulk' && offer(recipe).ok
+                              ? 'Craft ×' + offer(recipe).amount
                               : 'Craft'
                         }}
-                      </button>
+                      </BuildAction>
 
-                      <button
+                      <BuildAction
                         type="button"
-                        v-if="mode !== 'bulk'"
+                        v-if="mode !== 'bulk' && quickOffer(recipe).amount > 1"
                         class="craft-batch-button"
                         :class="{ boosted: isActiveMachineGridBoosted }"
                         :disabled="
                           !isActiveMachinePowered ||
-                          !buildingStore.canCraftRecipe(recipe.id, cycles).ok ||
                           craftingRecipeId !== null
                         "
-                        :title="getBatchCraftTooltip(recipe)"
+                        :title="isActiveMachinePowered ? quickOffer(recipe).title : 'Machine requires power to craft.'"
                         :data-testid="`machine-craft-batch-${recipe.id}`"
-                        @click="handleBatchCraft(recipe, 5)"
+                        @click="handleCraft(recipe, quickOffer(recipe).amount)"
                       >
                         <WorldBuildIcon name="assembler" />
-                        ×5
-                      </button>
+                        ×{{ quickOffer(recipe).amount }}
+                      </BuildAction>
                       <button
                         v-if="isReplicator"
                         type="button"
@@ -723,6 +722,8 @@ import ResourceItemIcon from './ResourceItemIcon.vue';
 import BiologyPanel from './BiologyPanel.vue';
 import OutdoorStandPanel from './OutdoorStandPanel.vue';
 import WorldBuildIcon from './WorldBuildIcon.vue';
+import { useCraftOffers } from './manualCraft';
+import BuildAction from './BuildAction.vue';
 import IconSelect, { type IconSelectOption } from './IconSelect.vue';
 import BuildingInspector from './BuildingInspector.vue';
 import { useBuildingInspectorStore } from '@/stores/buildingInspectorStore';
@@ -882,7 +883,7 @@ const queue = computed(() => {
     colony.level
   );
 });
-const bulkCount = ref(5);
+const bulkCount = ref(1);
 const cycles = computed(() =>
   mode.value !== 'bulk'
     ? 1
@@ -890,6 +891,8 @@ const cycles = computed(() =>
       ? bulkCount.value
       : 0
 );
+const offer = useCraftOffers(() => cycles.value);
+const quickOffer = useCraftOffers(() => 5);
 const automation = computed(() => mode.value === 'automation');
 const inventoryDock = provideInventoryDock(
   () => hasTabs.value && automation.value && !machineStore.workshop
@@ -905,7 +908,7 @@ const queueFull = computed(
 watch(activeBuildingId, () => {
   confirmingRemoval.value = false;
   mode.value = 'automation';
-  bulkCount.value = 5;
+  bulkCount.value = 1;
   localFeedback.value = null;
 });
 watch(
@@ -1169,7 +1172,7 @@ const machinePowerSummary = computed(() => {
     return `Generating ${+kw.toFixed(2)} / ${machineGenerationKw.value} kW`;
   }
   if (activeBuildingId.value && lampKw(activeBlueprintId.value ?? '')) {
-    const lights = lightingReading(activeBuildingId.value);
+    const lights = lightingReading(activeBuildingId.value, activeBlueprintId.value ?? undefined);
     return lights.label + ' · ' + lights.power + ' supplied';
   }
   if (machineDemandKw.value > 0) {
@@ -1291,14 +1294,6 @@ const handleAction = async (actionId: string) => {
   }
 };
 
-const getBatchCraftTooltip = (recipe: ICraftingRecipe): string => {
-  if (!isActiveMachinePowered.value) return 'Machine requires power to craft.';
-  return (
-    buildingStore.canCraftRecipe(recipe.id).reason ||
-    `Batch fabricate up to 5 cycles of ${recipe.name}`
-  );
-};
-
 async function enqueue(recipe: ICraftingRecipe) {
   const id = activeBuildingId.value;
   if (!id || craftingRecipeId.value || !cycles.value || !production.ready) return;
@@ -1313,39 +1308,14 @@ async function enqueue(recipe: ICraftingRecipe) {
   }
 }
 
-const handleCraft = async (recipeId: string) => {
-  if (craftingRecipeId.value || !isActiveMachinePowered.value) return;
-  craftingRecipeId.value = recipeId;
+const handleCraft = async (recipe: ICraftingRecipe, amount: number) => {
+  if (craftingRecipeId.value || !isActiveMachinePowered.value || !amount) return;
+  craftingRecipeId.value = recipe.id;
   try {
-    const result = await buildingStore.craftRecipe(recipeId, cycles.value);
+    const result = await buildingStore.craftRecipe(recipe.id, amount);
     localFeedback.value = {
       type: result.success ? 'success' : 'error',
       message: result.message,
-    };
-  } finally {
-    craftingRecipeId.value = null;
-  }
-};
-
-const handleBatchCraft = async (recipe: ICraftingRecipe, maxCycles = 5) => {
-  if (craftingRecipeId.value || !isActiveMachinePowered.value) return;
-  craftingRecipeId.value = recipe.id;
-  try {
-    let cycles = maxCycles;
-    while (cycles > 0 && !buildingStore.canCraftRecipe(recipe.id, cycles).ok) cycles--;
-    if (!cycles) {
-      localFeedback.value = {
-        type: 'error',
-        message: buildingStore.canCraftRecipe(recipe.id).reason || 'Cannot craft this order.',
-      };
-      return;
-    }
-    const result = await buildingStore.craftRecipe(recipe.id, cycles);
-    localFeedback.value = {
-      type: result.success ? 'success' : 'error',
-      message: result.success
-        ? `Batch fabricated ${cycles * recipe.outputQuantity}x ${formatOutputLabel(recipe.outputItemId)} (${cycles} ${cycles === 1 ? 'cycle' : 'cycles'}).`
-        : result.message,
     };
   } finally {
     craftingRecipeId.value = null;
@@ -2138,7 +2108,14 @@ onUnmounted(() => {
   transition: all 0.15s ease;
 }
 
-.craft-button:hover:not(:disabled) {
+.craft-actions .craft-button,
+.craft-actions .craft-batch-button {
+  min-height: 44px;
+  padding-inline: 8px;
+  white-space: nowrap;
+}
+
+.craft-button:not(.build-command):hover:not(:disabled) {
   filter: brightness(1.15);
 }
 
@@ -2167,7 +2144,7 @@ onUnmounted(() => {
   color: #dcfce7;
 }
 
-.craft-batch-button:hover:not(:disabled) {
+.craft-batch-button:not(.build-command):hover:not(:disabled) {
   filter: brightness(1.15);
 }
 
