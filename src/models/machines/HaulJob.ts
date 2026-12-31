@@ -11,6 +11,7 @@ import { roadAhead, roadLoaded, roadSurface, type DrivePoint } from './RoadDrivi
 import type { WorldPoint } from './Spatial';
 
 export interface CargoLoad {
+  foodAges?: Record<string, number>;
   /** Origin of the physical underground load, retained until it reaches storage. */
   borerId?: string;
   itemId: string;

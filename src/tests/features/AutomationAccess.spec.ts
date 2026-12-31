@@ -58,7 +58,7 @@ it.each(blueprints)(
     expect(pack.items).toHaveLength(0);
   }
 );
-it.each(['fiber_roll', 'alloy_frame', 'exchange_membrane'])(
+it.each(['fiber_roll', 'alloy_frame', 'exchange_membrane', 'spoiled_food', 'enriched_soil'])(
   'restores %s via the inventory item factory',
   (id) => {
     const restored = useInventoryStore().createItemClassFromId(id, 3);
@@ -90,9 +90,9 @@ it('restricts kit placement to the matching kit, including on final payment', as
 it('maps every stationary item buffer to a world delivery pin', () => {
   const stops = blueprints.filter((bp) => port('belt', bp.id, false)).map((bp) => bp.id);
   expect(port('belt', 'hydroponics_01', true)).toBe(true);
-  expect(port('belt', 'hydroponics_01', false)).toBe(false);
+  expect(port('belt', 'hydroponics_01', false)).toBe(true);
   expect(stops.sort()).toEqual(
-    PRODUCTION_BLUEPRINTS.filter((id) => id !== 'hydroponics_01' && bufferCapacity(id) > 0).sort()
+    PRODUCTION_BLUEPRINTS.filter((id) => bufferCapacity(id) > 0).sort()
   );
 });
 it('includes fill, on-hand concrete and batch leftovers in the plan', () => {

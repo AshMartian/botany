@@ -194,7 +194,7 @@ function createStarterBlueprints(): IBuildObject[] {
     new BuildObject(
       'freezer_01',
       'Freezer Chest',
-      'Stores 48 food. Power the chest for automatic transfers.',
+      'Freezes 48 food while powered.',
       { Iron: 2, Silicon: 1, Wire: 1 },
       '',
       Vector3.Zero(),
@@ -203,7 +203,7 @@ function createStarterBlueprints(): IBuildObject[] {
     new BuildObject(
       'digester_01',
       'Bio Digester',
-      'Water + biomass or food → methane and nutrients. Send nutrients to a Soil Reclaimer.',
+      'Water + spoiled food or biomass → methane and nutrients.',
       { Iron: 5, Regolith: 4, Wire: 2 },
       '',
       Vector3.Zero(),
@@ -450,7 +450,7 @@ function createStarterBlueprints(): IBuildObject[] {
     new BuildObject(
       'soil_reclaimer_01',
       'Soil Reclaimer',
-      'Mix regolith with nutrients for 2 soil, or biomass or waste for 1.',
+      'Regolith + nutrients → 2 enriched soil. Biomass or waste → 1 soil.',
       { Iron: 4, Wire: 2, Regolith: 4 },
       '',
       Vector3.Zero(),

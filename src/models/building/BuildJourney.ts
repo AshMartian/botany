@@ -72,8 +72,8 @@ const hints: Record<string, string> = {
     'Place within 18 m of the extractor for an automatic hose. Wait for 2 L in the tank.',
   restaurant_01: 'Four seats. Deliver food for shared meals near homes.',
   grocery_01: 'Neighborhood pickup for take-home meals. Supply food by belt or pack.',
-  freezer_01: 'Stores 48 food. Power the chest for automatic transfers.',
-  digester_01: 'Water + biomass or food → methane and nutrients. Send nutrients to a Soil Reclaimer.',
+  freezer_01: 'Freezes 48 food while powered.',
+  digester_01: 'Water + spoiled food or biomass → methane and nutrients.',
   storage_depot_01:
     'Store 4 items, then run an automatic batch at Terr-B. Buildings use stock within 300 m. Terr-D hauls up to 80 m.',
   excavator_01:

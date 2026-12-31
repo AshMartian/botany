@@ -6,7 +6,7 @@ import { structureUpgrade } from '@/models/building/StructureUpgrades';
 import * as requireTopology from '@/models/terrain/PlanetTopology';
 import { DOME, lineage, validLineage } from '@/models/biology/Biosphere';
 import { animateBiosphere } from './BiosphereView';
-import { soyCanopy } from '@/models/building/IndustrialModels';
+import { mountSoyHarvester } from '@/models/building/SoyHarvester';
 import { homePlanters } from '@/models/biology/HomePlanters';
 import { soyCups } from '@/models/biology/SoyView';
 import { mountHomePlanters } from './HomePlanterView';
@@ -419,10 +419,14 @@ export default class BuildingSpawnService {
         const plots = () => production.data.biology?.planters?.[buildingData.id];
         mountHomePlanters(instanceRoot, plots);
         if (buildingData.blueprintId === 'hydroponics_01') {
-          const draw = soyCanopy(instanceRoot);
+          const draw = mountSoyHarvester(instanceRoot);
           const stop = watchEffect(() => {
             const tray = production.data.soy?.[buildingData.id];
-            draw(tray?.soil ? tray.progress : undefined, soyCups(tray?.planted ?? 0, plots()));
+            draw(
+              tray?.soil ? tray.progress : undefined,
+              soyCups(tray?.planted ?? 0, plots()),
+              tray?.harvests ?? 0
+            );
           });
           instanceRoot.onDisposeObservable.addOnce(stop);
         }

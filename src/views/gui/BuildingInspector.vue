@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { bufferCapacity } from '@/models/machines/FactoryFlow';
 import { DIGESTER, digesterStatus } from '@/models/machines/Digester';
 import { servesMeals } from '@/models/machines/PlanetIndustry';
 import { METHANE_GENERATOR, methaneStatus } from '@/models/machines/MethaneGenerator';
@@ -71,6 +72,8 @@ const foodStatus = computed(() => {
   if (blueprintId !== 'grocery_01' && (power <= 0 || (blueprintId === 'restaurant_01' && power < 1)))
     return 'Need power';
   if (blueprintId === DIGESTER) return digesterStatus(stock);
+  if (stock.spoiled_food && (!stock.food || stock.food + stock.spoiled_food >= bufferCapacity(blueprintId)))
+    return 'Route waste to digester';
   return stock.food ? 'Stocked' : 'Load food or connect a belt';
 });
 const machineStatus = computed(() =>

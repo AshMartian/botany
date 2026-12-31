@@ -46,6 +46,7 @@ const next = computed(() => studies.find((t) => t.work > work.value));
 const samples = ['mycelium_culture', 'dome_spore'] as const;
 
 const stored = (item: string) => unit.value?.stock[item] ?? 0;
+const soilOutput = computed(() => (stored('enriched_soil') ? 'enriched_soil' : 'soil'));
 const carried = (item: string) =>
   pack.items.reduce((n, i) => (i.id === item ? n + i.quantity : n), 0);
 const canLoad = (item: string) =>
@@ -118,7 +119,8 @@ function collect(item: (typeof samples)[number]) {
           <button
             v-if="work >= studies[i].work"
             :disabled="!station || pending"
-            :data-quest="sample" @click="collect(sample)"
+            :data-quest="sample"
+            @click="collect(sample)"
           >
             {{ stored(sample) ? 'Collect' : 'Grow' }} {{ i ? 'dome spore' : 'mycelium culture' }}
             {{ stored(sample) ? '× ' + stored(sample) : '· 1 soil' }}
@@ -164,25 +166,26 @@ function collect(item: (typeof samples)[number]) {
     </template>
     <template v-else-if="type === COMPOSTER">
       <div class="reclaim">
-        <div v-for="item in ['regolith', 'nutrients', 'biomass', 'soil']" :key="item">
+        <div v-for="item in ['regolith', 'nutrients', 'biomass', soilOutput]" :key="item">
           <div class="bio-metrics">
             <ResourceItemIcon :item="item" decorative /><b>{{ stored(item) }}</b>
           </div>
           <button
-            :disabled="pending || !(item === 'soil' ? stored(item) : canLoad(item))"
+            :disabled="pending || !(item === soilOutput ? stored(item) : canLoad(item))"
             :data-quest="item"
-            @click="transfer(item, item === 'soil' ? 'withdraw' : 'deposit')"
+            @click="transfer(item, item === soilOutput ? 'withdraw' : 'deposit')"
           >
-            {{ item === 'soil' ? 'Take' : 'Load' }} 1 {{ item }}
+            {{ item === soilOutput ? 'Take' : 'Load' }} 1
+            {{ item === 'enriched_soil' ? 'enriched soil' : item }}
           </button>
         </div>
       </div>
       <progress max="8" :value="unit?.progress ?? 0" aria-label="Reclamation cycle" />
-      <small>Regolith + nutrients → 2 soil · biomass or waste → 1</small>
+      <small>Regolith + nutrients → 2 enriched soil</small>
       <small v-if="status === AWAIT_NUTRIENTS" role="status">
         {{ status }} · Pause belt for waste
       </small>
-      <small v-else>Habitat waste {{ (bio?.waste ?? 0).toFixed(1) }} / 24</small>
+      <small v-else>Biomass or waste → 1 soil · Waste {{ (bio?.waste ?? 0).toFixed(1) }}/24</small>
     </template>
     <template v-else>
       <div class="bio-metrics">
@@ -203,10 +206,18 @@ function collect(item: (typeof samples)[number]) {
       </p>
       <small>Soil queued {{ stored('soil') }} · Water queued {{ stored('water') }}</small>
       <div class="bio-actions">
-        <button :disabled="pending || !carried('soil')" @click="transfer('soil', 'deposit')" data-quest="feed-soil">
+        <button
+          :disabled="pending || !carried('soil')"
+          @click="transfer('soil', 'deposit')"
+          data-quest="feed-soil"
+        >
           Feed 1 soil · {{ carried('soil') }} held
         </button>
-        <button :disabled="pending || !carried('water')" data-quest="feed-water" @click="transfer('water', 'deposit')">
+        <button
+          :disabled="pending || !carried('water')"
+          data-quest="feed-water"
+          @click="transfer('water', 'deposit')"
+        >
           Feed 1 water · {{ carried('water') }} held
         </button>
       </div>
