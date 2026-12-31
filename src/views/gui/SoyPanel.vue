@@ -1,10 +1,12 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
-import { SOY_POTS, SOY_SECONDS, newSoyTray, soySlots } from '@/models/biology/Soy';
+import { useColonyStore } from '@/stores/colonyStore';
+import { foodReserve, SOY_POTS, SOY_SECONDS, newSoyTray, soySlots } from '@/models/biology/Soy';
 import { soyCups, soyStage } from '@/models/biology/SoyView';
 import { ringSlots } from '@/models/biology/HomePlanters';
 import { useInventoryStore } from '@/stores/inventoryStore';
 import { useProductionStore } from '@/stores/productionStore';
+import { lightingReading } from '@/stores/growLights';
 import { useMachineStore } from '@/stores/machineStore';
 import { canRecoverSoy, recoverSoy } from '@/stores/soySetup';
 import WorldBuildIcon from './WorldBuildIcon.vue';
@@ -28,6 +30,7 @@ const cups = computed(() =>
   })
 );
 const rate = computed(() => machines.irrigation.get(props.id)?.litresPerMinute ?? 0);
+const lights = computed(() => lightingReading(props.id));
 const demand = computed(() => (tray.value.planted || slots.value) / SOY_POTS);
 const seconds = computed(() =>
   Math.ceil((SOY_SECONDS - tray.value.progress) / Math.min(1, rate.value / demand.value))
@@ -51,9 +54,14 @@ const harvest = computed(() =>
     tray.value.lastSeeds + (tray.value.lastReplanted ? ' replanted' : ' seeds saved'),
   ].join(' · ')
 );
+const colony = useColonyStore();
+const surplus = computed(() => Math.max(0, Math.floor(colony.data.food) - foodReserve(colony.data.settlers)));
+const output = computed(() => production.data.units[props.id]?.stock);
+const biomass = computed(() => tray.value.biomass + (output.value?.biomass ?? 0));
 const collect = computed(() =>
   [
-    tray.value.biomass && tray.value.biomass + ' biomass',
+    biomass.value && biomass.value + ' biomass',
+    output.value?.food && output.value.food + ' food',
     tray.value.savedSeeds && tray.value.savedSeeds + ' seeds',
   ]
     .filter(Boolean)
@@ -84,6 +92,10 @@ async function toggle(e: Event) {
         !tray.planted ? SOY_SECONDS + ' s / crop' : !rate ? Math.floor(100 * tray.progress / SOY_SECONDS) + '%' : seconds + ' s left'
       }}</span>
     </header>
+    <div class="controls">
+      <span data-testid="garden-light">{{ lights.label }} · {{ lights.power }} {{ lights.limited ? 'supplied' : 'total' }}</span>
+      <span>{{ +(tray.planted ? rate : demand).toFixed(2) }} L/min</span>
+    </div>
     <div class="tray" aria-hidden="true">
       <svg v-for="(cup, i) in cups" :key="i" :data-cup="cup" viewBox="0 0 44 44">
         <circle cx="22" cy="22" r="19" fill="#243c47" stroke="#75a2ab" stroke-width="2" />
@@ -163,7 +175,6 @@ async function toggle(e: Event) {
         ><input type="checkbox" :checked="tray.auto" :disabled="locked" @change="toggle" />Auto-sow
         saved seeds</label
       >
-      <span>{{ +(tray.planted ? rate : demand).toFixed(2) }} L/min · 4 kW req.</span>
     </div>
     <div role="status" class="receipt">
       <span v-if="error" class="issue">{{ error }}</span>
@@ -177,9 +188,14 @@ async function toggle(e: Event) {
         / crop · O₂ to air</span
       >
     </div>
-    <button v-if="collect" type="button" :disabled="locked" @click="act(production.collectSoy)">
+    <div v-if="collect || surplus || tray.harvests" class="controls">
+      <button v-if="collect" type="button" :disabled="locked" @click="act(production.collectSoy)">
       <WorldBuildIcon name="collect" />Collect {{ collect }}
     </button>
+      <button :disabled="locked || !surplus" @click="act(production.packSoyFood)">
+        <ResourceItemIcon item="food" decorative />Pack 1 food · {{surplus}} spare
+      </button>
+    </div>
   </section>
   <details class="specialty">
     <summary>Specialty plants · {{ SOY_POTS - slots }} / {{ ringSlots.length }}</summary>
@@ -241,6 +257,7 @@ header span,
   width: 100%;
   max-width: 40px;
 }
+.soy button img,
 .cost img {
   width: 24px;
   height: 24px;
@@ -261,6 +278,7 @@ progress {
 }
 .soy button {
   justify-self: start;
+  min-height: 44px;
   font-weight: 600;
 }
 .soy .sow {

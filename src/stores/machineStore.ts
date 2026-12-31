@@ -1,3 +1,5 @@
+import { crewPower } from '@/services/Residents';
+import { lampKw, requestedLight } from '@/models/machines/GrowLights';
 import { ColonyDraft } from '@/services/ColonySession';
 import { pendingWater } from '@/models/machines/UtilityTransfers';
 import { gridReserve } from '@/models/machines/GridReserve';
@@ -5,6 +7,7 @@ import { climateActive, climateAt } from '@/models/MarsClimate';
 import { worldPosition } from '@/models/machines/Spatial';
 import { METHANE_GENERATOR, methanePowerKw } from '@/models/machines/MethaneGenerator';
 import WorldManager from '@/models/terrain/WorldManager';
+import { gardenOutlet } from '@/models/machines/GardenOutlet';
 import { soyDemand } from '@/models/biology/Soy';
 import { wiredSites, type SiteLine } from '@/models/building/SitePlan';
 import { planResourceConsumption } from '@/models/inventory/ResourceCost';
@@ -209,12 +212,23 @@ export const useMachineStore = defineStore('machine', {
       }
       return factors;
     },
+    growLightTargets(): ReadonlyMap<string, number> {
+      const levels = new Map<string, number>();
+      if (!climateActive()) return levels;
+      for (const site of useBuildingStore().placedBuildings) {
+        if (!lampKw(site.blueprintId)) continue;
+        const point = site.globalPosition ?? worldPosition(site, WorldManager.getSpatialOrigin());
+        levels.set(site.id, requestedLight(climateAt(point, false).solarFactor));
+      }
+      return levels;
+    },
     powerDispatch(): GridDispatch {
       return previewEnergy(
         useProductionStore().data,
         useBuildingStore().placedBuildings,
         this.disabledBuildingIds,
-        this.renewableFactors
+        this.renewableFactors,
+        this.growLightTargets
       );
     },
     gridReserve(): ReturnType<typeof gridReserve> {
@@ -222,7 +236,9 @@ export const useMachineStore = defineStore('machine', {
         useProductionStore().data,
         useBuildingStore().placedBuildings,
         this.powerDispatch.batteryKw,
-        this.powerDispatch.demandKw - this.powerDispatch.boostKw
+        this.powerDispatch.demandKw -
+          this.powerDispatch.boostKw +
+          this.powerDispatch.nightLightingKw
       );
     },
     powerGridStats(): PowerGridStats {
@@ -240,6 +256,11 @@ export const useMachineStore = defineStore('machine', {
         generatorCount: [...d.generationKw.values()].filter((kw) => kw > 0).length,
         consumerCount: d.consumers,
       };
+    },
+
+    isCrewPowered(): (id: string) => boolean {
+      const { gridEfficiency, siteEfficiency } = this.powerDispatch;
+      return crewPower(this.disabledBuildingIds, gridEfficiency, siteEfficiency);
     },
 
     isMachineEnabled(state): (buildingId: string) => boolean {
@@ -400,7 +421,10 @@ export const useMachineStore = defineStore('machine', {
     toggleMachineEnabled(buildingId: string, enabled?: boolean) {
       return useColonyStore().edit((d) => {
         if (enabled ?? d.disabled[buildingId]) delete d.disabled[buildingId];
-        else d.disabled[buildingId] = true;
+        else {
+          d.disabled[buildingId] = true;
+          for (const r of d.residents) if (r.meal?.site === buildingId) delete r.meal;
+        }
       });
     },
 
@@ -517,14 +541,18 @@ export function routeIrrigation(
   production = useProductionStore().data
 ) {
   const d = colony.data;
+  const sites = useBuildingStore().placedBuildings;
+  const outlets = new Set<string>();
+  for (const id of Object.keys(production.soy ?? {}))
+    if (gardenOutlet(production, sites, id)?.food) outlets.add(id);
   return routeWater(
-    useBuildingStore().placedBuildings,
+    sites,
     d.disabled,
     grid,
     d.spent,
     d.stored,
     d.upgrades.includes('pumping') ? 1.25 : 1,
-    planPantry(useBuildingStore().placedBuildings, d, grid, production.biology, production.soy)
+    planPantry(sites, d, grid, production.biology, production.soy)
       .remaining,
     d.inlets,
     colony.waterContext(),
@@ -540,6 +568,7 @@ export function routeIrrigation(
     colony.activeCore === 'Nursery' ? 2.5 : 2,
     lines,
     siteEfficiency,
-    production.soy ? (id) => soyDemand(production, id) : undefined
+    production.soy ? (id) => soyDemand(production, id) : undefined,
+    (id) => outlets.has(id)
   );
 }

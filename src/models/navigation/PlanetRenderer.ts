@@ -1,4 +1,5 @@
 import { liveMapSurfacePalette } from './LiveMapRaster';
+import type { GlobeAnnotationFrame } from './MarsLandmarkProjection';
 import { GlobeSun, trackGlobeSun } from './GlobeSun';
 import { globeReliefPositions } from './GlobeRelief';
 import { QUALITY_PRESETS } from '@/models/performance/QualityProfiles';
@@ -316,6 +317,7 @@ export default class PlanetRenderer {
   private unsubscribeTerrain: () => void = () => undefined;
   private unsubscribeCapacity: () => void = () => undefined;
   private terrainCapacityVersion = 0;
+  private readonly annotationMatrix = Matrix.Identity();
   private terrainDirty = true;
   private lastTerrainStream = 0;
   private terrainView = '';
@@ -350,6 +352,7 @@ export default class PlanetRenderer {
   private render = () => this.scene.render();
   private stopZoom: (() => void) | undefined;
   private interactive = true;
+  private consumedPointer = false;
   private visible = true;
   private markerDiameters = new Map<Mesh, number>();
   private altitudeZoom!: AtlasAltitudeZoom;
@@ -476,6 +479,16 @@ export default class PlanetRenderer {
     this.destination = this.marker('destination', 0.045, '#ffd48a');
     this.destination.setEnabled(false);
     this.scene.onPointerObservable.add((info) => {
+      if (info.type === PointerEventTypes.POINTERDOWN) this.consumedPointer = false;
+      // The viewport owns a multi-touch pinch and consumes its pointer-ups.
+      // Babylon can later synthesize a tap from the first finger on canvas blur
+      // (for example when Set waypoint takes focus). Only a fresh down rearms it.
+      if (
+        this.consumedPointer &&
+        (info.type === PointerEventTypes.POINTERTAP ||
+          info.type === PointerEventTypes.POINTERDOUBLETAP)
+      )
+        return;
       if (info.type === PointerEventTypes.POINTERTAP && info.event.button === 0) {
         const pick = info.pickInfo;
         const site = pick
@@ -1221,6 +1234,19 @@ export default class PlanetRenderer {
     this.camera.getViewMatrix(true);
     return fromGlobe(this.camera.position);
   }
+  /** Read-only camera snapshot for the single canvas annotation layer. */
+  getAnnotationFrame(): GlobeAnnotationFrame | null {
+    if (this.initializing || this.disposed || !this.camera) return null;
+    this.camera
+      .getViewMatrix()
+      .multiplyToRef(this.camera.getProjectionMatrix(), this.annotationMatrix);
+    return {
+      matrix: this.annotationMatrix.m,
+      camera: this.camera.position,
+      radius: GLOBE_RADIUS,
+      relief: this.relief ? this.reliefSource : null,
+    };
+  }
   getGroundView(): AtlasView {
     const point = this.getViewCenter();
     const { verticalFov, aspect } = cameraProjection(this.camera);
@@ -1250,11 +1276,19 @@ export default class PlanetRenderer {
       Math.min(0.01, (this.camera.radius - GLOBE_RADIUS) * 0.1)
     );
   }
+  private cancelPointerSelection(): void {
+    this.consumedPointer = true;
+    // Drain Babylon's active first finger through its public blur handler.
+    // A guard alone prevents the stale tap but can swallow the next real tap.
+    this.engine.getRenderingCanvas()?.blur();
+  }
   cancelOrbitGesture(): void {
+    this.cancelPointerSelection();
     freezeCamera(this.camera);
     if (this.interactive) this.camera.attachControl(this.engine.getRenderingCanvas(), true);
   }
   freezeView(): void {
+    this.cancelPointerSelection();
     this.altitudeZoom.reset();
     this.interactive = false;
     freezeCamera(this.camera);

@@ -30,7 +30,7 @@ import {
 import { useMachineGlanceStore } from '@/stores/machineGlanceStore';
 import IconSelect from './IconSelect.vue';
 import QuantityControl from './QuantityControl.vue';
-import { planetIndustry, requiredBufferItem } from '@/models/machines/PlanetIndustry';
+import { planetIndustry, requiredBufferItem, servesMeals } from '@/models/machines/PlanetIndustry';
 import RoadTools from './RoadTools.vue';
 import FloorDesigner from './FloorDesigner.vue';
 import { copyPlan, planRadius, type FloorPlan } from '@/models/building/FloorPlan';
@@ -42,6 +42,7 @@ import WorldBuildIcon from './WorldBuildIcon.vue';
 import PlacementHeading from './PlacementHeading.vue';
 import { projectBoundary, siteBoundary } from '@/models/building/StructureBoundaries';
 import PlacementTurn from './PlacementTurn.vue';
+import { diningStatus } from '@/services/Dining';
 import { placementTurnKey } from '@/services/PlacementRotation';
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, toRaw, watch } from 'vue';
 import { ConstructionRunner } from '@/services/ConstructionRunner';
@@ -2004,11 +2005,21 @@ const footprint = computed(() => {
       ? blockers.length + ' structures too close'
       : (placementHint.value?.label ?? (stackTarget.value ? 'Stack' : 'Ready'));
   const reading = ice.value;
+  let coverage: string | undefined;
+  if (['restaurant_01','grocery_01'].includes(blueprint.value)) {
+    const venue = {
+      id: 'dining-preview', blueprintId: blueprint.value, position: { x: p.x, y, z: p.z },
+      rotation: { x: 0, y: Math.sin(yaw / 2), z: 0, w: Math.cos(yaw / 2) },
+    };
+    const nearby = buildings.placedBuildings.filter(s => s.id !== moving.value?.id);
+    const { homes } = diningStatus(venue, [...nearby, venue], [], colony.data.disabled);
+    coverage = homes ? homes + (homes === 1 ? ' home' : ' homes') + ' in reach' : 'No clear walk';
+  }
   const suffix = reading
     ? reading.left > 0
       ? reading.left.toFixed(1) + ' L'
       : '0 L'
-    : renewable.value ?? distance(home, p).toFixed(1) + ' m';
+    : coverage ?? renewable.value ?? distance(home, p).toFixed(1) + ' m';
   // A clearance warning has its own distance. Don't pair it with the unrelated
   // distance from the player, or shift the caption across the whole viewport.
   const caption = !reading && placementHint.value ? title : title + ' · ' + suffix;
@@ -2094,6 +2105,7 @@ const haulIssue = computed(() => {
     return 'Build two item buffers, such as a Replicator and Storage Zone.';
   if (!targetPickup.value && !delivery.value) return 'Tap a pin for B · delivery.';
   if (!pickup.value) return 'Tap a pin for A · pickup or drag from pickup to delivery.';
+  if (servesMeals(pickup.value.blueprintId)) return 'Meal stock is for residents. Choose another pickup.';
   if (!delivery.value || pickup.value === delivery.value)
     return 'Tap another pin to change A or choose B to set delivery.';
   return '';
@@ -4542,7 +4554,7 @@ onBeforeUnmount(() => {
                   stop.id,
                 image: getBlueprintIcon(stop.blueprintId),
                 description: `${Math.round(stop.position.x)}, ${Math.round(stop.position.z)} · ${production.data.units[stop.id]?.stock[draft.item] ?? 0} ${getItemDisplayName(draft.item)}`,
-                disabled: stop.id === (from ? draft.to : draft.from),
+                disabled: stop.id === (from ? draft.to : draft.from) || (from ? servesMeals(stop.blueprintId) : stop.blueprintId === 'hydroponics_01'),
               }))
             "
           />

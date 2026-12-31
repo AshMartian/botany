@@ -22,6 +22,7 @@ import GridBattery from './GridBattery.vue';
 import { GRID_BATTERY } from '@/models/machines/FactoryEnergy';
 import WorldStation from './WorldStation.vue';
 import BuildingCraftPanel from './BuildingCraftPanel.vue';
+import ResidentRoster from './ResidentRoster.vue';
 import BuildingSdkPanel from './BuildingSdkPanel.vue';
 import ReplicatorQueue from './ReplicatorQueue.vue';
 import ExcavatorWorkPanel from './ExcavatorWorkPanel.vue';
@@ -42,7 +43,7 @@ const p = useProductionStore(),
   inspector = useBuildingInspectorStore();
 const state = computed(() => inspector.session(props.site.id));
 // Crop panels show their own costs and outputs. Recovery and power details live in Manage.
-const cropPanel = computed(() => [FARM, COMPOSTER].includes(props.site.blueprintId));
+const cropPanel = computed(() => [FARM, COMPOSTER, 'freezer_01','grocery_01','restaurant_01','digester_01'].includes(props.site.blueprintId));
 const caps = computed(() => inspectorCapabilities(props.site));
 // Initial charging priority is stable throughout a visit; background ticks do not reorder controls.
 const serviceFirst = ref(
@@ -112,6 +113,11 @@ const queue = computed(() =>
       >
         <WorldBuildIcon name="build" /> Draft 1 × {{ suggestion.name }}
       </button>
+      <ResidentRoster
+        v-if="['habitat_dome_01', 'residential_tower_01'].includes(site.blueprintId) && c.data.residents.some(r => r.home === site.id)"
+        :home="site.id"
+        :powered="m.isCrewPowered"
+      />
       <GridBattery
         v-if="site.blueprintId === GRID_BATTERY.host || site.blueprintId === POWERPACK.host"
         :key="site.id"

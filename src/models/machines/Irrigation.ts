@@ -148,7 +148,9 @@ export function routeWater(
   lines: readonly SiteLine[] = [],
   siteEfficiency?: ReadonlyMap<string, number>,
   // Unspecified for layout previews with a fully planted tray.
-  cropDemand?: (id: string) => number
+  cropDemand?: (id: string) => number,
+  // A connected tray with room for a whole ration can grow independently of pantry demand.
+  exportRoom?: (id: string) => boolean
 ) {
   // Paid runs take precedence over automatic hoses. Pausing returns to auto.
   const gasHubs = new Set(lines.filter((l) => gasPipe(l)).flatMap((l) => [l.from, l.to]));
@@ -188,7 +190,8 @@ export function routeWater(
       if (s.blueprintId === SEEDER && (s.irrigatedLitres ?? 0) >= MATURE_LITRES)
         c.status = 'Primed · flow stopped';
       else if (s.blueprintId === FARM && cropDemand && !cropDemand(s.id)) c.status = 'Sow soy';
-      else if (s.blueprintId === FARM && !farmLitres) c.status = 'Pantry full';
+      else if (s.blueprintId === FARM && !farmLitres && !exportRoom?.(s.id))
+        c.status = 'Pantry full';
       else beds.push(s);
     } else hubs.push(s);
   }
@@ -259,7 +262,8 @@ export function routeWater(
         (s.blueprintId === TANK && stored[s.id] > 0) ||
         (s.blueprintId === EXTRACTOR && surveyIntake(s, spent, context).left > 0)
     );
-    if (supplied) farms += group.filter((s) => s.blueprintId === FARM).length;
+    if (supplied)
+      farms += group.filter((s) => s.blueprintId === FARM && !exportRoom?.(s.id)).length;
   }
   for (const group of groups.values()) {
     const pumps = group.filter((s) => s.blueprintId === EXTRACTOR);
@@ -268,7 +272,10 @@ export function routeWater(
     const stock = sum(tanks, (t) => stored[t.id] ?? 0);
     const need = (s: Site) =>
       s.blueprintId === FARM
-        ? Math.min((power(s) * (cropDemand?.(s.id) ?? 1)) / 60, farmLitres / Math.max(1, farms))
+        ? Math.min(
+            (power(s) * (cropDemand?.(s.id) ?? 1)) / 60,
+            exportRoom?.(s.id) ? Infinity : farmLitres / Math.max(1, farms)
+          )
         : Math.min(MATURE_LITRES - (s.irrigatedLitres ?? 0), (mossRate * power(s)) / 60);
     const demand = sum(clients, need);
     let output = 0,

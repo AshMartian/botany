@@ -6,6 +6,8 @@ import { nextTick } from 'vue';
 import { useProductionStore } from '@/stores/productionStore';
 import { useInventoryStore, planInventoryAddition } from '@/stores/inventoryStore';
 import { productionItem, unitFor } from '@/models/machines/Production';
+import { restoreResidents } from '@/services/Residents';
+import { useColonyStore } from '@/stores/colonyStore';
 import StorageTransfer from '@/views/gui/StorageTransfer.vue';
 
 const site = { id: 'zone', blueprintId: 'storage_depot_01' };
@@ -147,4 +149,21 @@ it('transposes the three backpack rows, preserving holes, duplicate stacks, bays
   await fireEvent.click(button);
   expect(button.getAttribute('aria-pressed')).toBe('true');
   expect(view.command).not.toHaveBeenCalled();
+});
+
+it('explains a reserved meal in an empty pack on selection and direct transfer', async () => {
+  const meal = { site: 'zone', started: 0, takeaway: false, served: false, seat: 0 };
+  useColonyStore().data.residents = restoreResidents([{ id: 1, home: 'home', bed: 0, meal }], 1);
+  const production = useProductionStore();
+  unitFor(production.data, site.id).stock.food = 1;
+  const command = vi.spyOn(production, 'transfer');
+  const view = render(StorageTransfer, {
+    props: { compact: true, site: { ...site, blueprintId: 'restaurant_01' } },
+  });
+  const food = view.getByTestId('stock-here-food');
+  await fireEvent.click(food);
+  expect(view.getByTestId('storage-transfer-hint').textContent).toContain('Reserved for residents');
+  await fireEvent.click(food, { ctrlKey: true });
+  expect(view.getByTestId('storage-transfer-status').textContent).toBe('Reserved for residents');
+  expect(command).not.toHaveBeenCalled();
 });

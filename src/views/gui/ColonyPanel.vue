@@ -240,7 +240,7 @@
     <ResidentRoster
       v-if="type === 'habitat_dome_01' || id === 'terr_a'"
       :home="id === 'terr_a' ? undefined : id"
-      :powered="machine.powerGridStats.efficiency >= 1"
+      :powered="machine.isCrewPowered"
     />
     <details v-if="type === 'habitat_dome_01'">
       <summary>Habitat layout</summary>
@@ -275,6 +275,7 @@ import { defaultLayout, swapBay } from '@/services/CrewRoute';
 import ResidentRoster from './ResidentRoster.vue';
 import CrewRigs from './CrewRigs.vue';
 import { computed, ref, watch } from 'vue';
+import { useSupplyStore } from '@/stores/supplyStore';
 import { useColonyStore, skills, Skill, cargo, readiness } from '@/stores/colonyStore';
 import { useBuildingStore } from '@/stores/buildingStore';
 import { useMachineStore } from '@/stores/machineStore';
@@ -360,7 +361,7 @@ const support = computed(() =>
     buildings.placedBuildings,
     d.disabled,
     d.stored,
-    d.food,
+    useSupplyStore().food.admission,
     machine.powerGridStats.efficiency,
     useProductionStore().data.biology
   )

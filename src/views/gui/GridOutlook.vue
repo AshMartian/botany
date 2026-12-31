@@ -64,7 +64,7 @@ const backup = computed(() => {
       </div>
       <InfoTooltip
         label="How long will backup last?"
-        text="Time on batteries at essential demand without generation. Unwired starter machines use internal power. Cables can limit delivery."
+        text="Backup assumes no generation and full grow lights. Unwired starter machines use internal power. Cables can limit delivery."
       />
     </div>
   </div>

@@ -53,6 +53,7 @@ interface Glance {
 function outputs(site: ProductionSite, unit: ProductionUnit) {
   if (site.blueprintId === 'refinery_01') return ['iron', 'silicon', 'aluminium'];
   if (site.blueprintId === COMPOSTER) return ['soil'];
+  if (site.blueprintId === 'digester_01') return ['nutrients', 'methane'];
   if (site.blueprintId === LAB) return ['mycelium_culture', 'dome_spore'];
   if (['excavator_01', 'polar_harvester_01'].includes(site.blueprintId))
     return Object.keys(unit.stock);
@@ -160,6 +161,7 @@ export const useMachineGlanceStore = defineStore('machineGlance', () => {
     stored: colony.data.stored,
     disabled: machines.disabledBuildingIds,
     efficiency: machines.powerGridStats.efficiency,
+    growLights: machines.powerDispatch.growLights,
     generationKw: machines.powerDispatch.generationKw,
     wireKw: machines.powerDispatch.wireKw,
     batteryKw: machines.powerDispatch?.batteryKw,

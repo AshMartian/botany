@@ -4,6 +4,7 @@ import { levelProgress } from '@/models/ColonyLevels';
 import { advanceAtmosphere, releaseCoolant, type ClimateReport } from '@/models/scene/Climate';
 import type { SoyTray } from '@/models/biology/Soy';
 import { buildingExperience } from '@/models/ExperienceRewards';
+import { advanceMeals, availableRations, type DiningPower } from '@/services/Dining';
 import { assignVisits } from '@/services/DomeVisits';
 import {
   LAB,
@@ -15,7 +16,7 @@ import {
   studyBlock,
 } from '@/models/biology/Biosphere';
 import { restoreShortage, advanceShortage } from '@/models/machines/EssentialServices';
-import { allocateBeds, liveShift, performanceBonus } from '@/services/Residents';
+import { allocateBeds, crewPower, liveShift, performanceBonus } from '@/services/Residents';
 import { defineStore } from 'pinia';
 import {
   FOOD_PER_LITRE,
@@ -108,12 +109,17 @@ export function planPantry(
     food = Math.min(pantry, food + passive);
   }
   // Carry overflow until it fits, independently of hand-picked specialty fruit.
-  if (soy && food < pantry) {
+  if (soy) {
     for (const s of sites) {
       if (s.blueprintId !== FARM || d.disabled[s.id]) continue;
       const key = 'soy:' + s.id;
       const paid = d.gardenReceipts[key] ?? 0;
-      const credit = Math.min((soy[s.id]?.produce ?? 0) - paid, pantry - food);
+      const packed = soy[s.id]?.packed ?? 0;
+      // The outlet owns these rations even after delivery. Receipt only for grower bonuses.
+      const cargoKey = 'packed:' + s.id;
+      if (packed > (d.gardenReceipts[cargoKey] ?? 0)) receipts[cargoKey] = packed;
+      const unclaimed = (soy[s.id]?.produce ?? 0) - packed - paid - (soy[s.id]?.packing ?? 0);
+      const credit = Math.min(unclaimed, pantry - food);
       if (credit > 0) {
         receipts[key] = paid + credit;
         food += credit;
@@ -187,7 +193,9 @@ function planTick(
   surplus: number,
   production: ProductionState = useProductionStore().data,
   generationKw?: ReadonlyMap<string, number>,
-  ready: boolean = useProductionStore().ready
+  siteEfficiency?: ReadonlyMap<string, number>,
+  ready: boolean = useProductionStore().ready,
+  diningPower?: DiningPower
 ) {
   const d = draft.data,
     changed: string[] = [];
@@ -195,10 +203,14 @@ function planTick(
   d.clock++;
   const { biology: bio, soy } = production;
   const { pantry, food, receipts } = planPantry(sites, d, efficiency, bio, soy);
-  const farms: number[] = [];
+  // One grower bonus per garden, even when a mixed tray splits a payout.
+  const gains = new Map<string, number>();
   for (const [key, paid] of Object.entries(receipts)) {
-    if (key.startsWith('soy:')) farms.push(paid - (d.gardenReceipts[key] ?? 0));
+    if (!key.startsWith('soy:') && !key.startsWith('packed:')) continue;
+    const id = key.slice(key.indexOf(':') + 1);
+    gains.set(id, (gains.get(id) ?? 0) + paid - (d.gardenReceipts[key] ?? 0));
   }
+  const farms = [...gains.values()];
   d.food = food;
   Object.assign(d.gardenReceipts, receipts);
   const homes = sites
@@ -255,7 +267,8 @@ function planTick(
       }
     }
   }
-  const support = readiness(sites, d.disabled, d.stored, d.food, efficiency, bio);
+  const stock = diningPower ? availableRations(d, sites, production, diningPower).admission : d.food;
+  const support = readiness(sites, d.disabled, d.stored, stock, efficiency, bio);
   if (support.capacity > d.settlers) {
     if (++d.arrival >= 30) {
       d.settlers++;
@@ -277,12 +290,19 @@ function planTick(
     residents: d.residents,
   });
   const essential: string[] = [];
-  if (d.settlers && efficiency < 1) essential.push('Habitat power');
+  const supplied = crewPower(d.disabled, efficiency, siteEfficiency);
+  if (
+    d.settlers &&
+    (d.residents.length ? d.residents.some((r) => r.home && !supplied(r.home)) : efficiency < 1)
+  )
+    essential.push('Habitat power');
   if (d.settlers > homes.length * 4) essential.push('Enabled housing');
   if (d.settlers) {
     const demand = d.settlers / RATION_SECONDS;
-    const fed = Math.min(1, d.food / demand);
-    d.food = Math.max(0, d.food - demand);
+    const prepaid = advanceMeals(d, sites, production, diningPower);
+    const pantryDemand = (d.settlers - prepaid.size) / RATION_SECONDS;
+    const fed = pantryDemand ? Math.min(1, d.food / pantryDemand) : 1;
+    d.food = Math.max(0, d.food - pantryDemand);
     // Recycling reduces the draw of housed residents. No water enters stock.
     let thirsty =
       climate.report.residentsCondensing === d.settlers
@@ -301,7 +321,7 @@ function planTick(
     }
     if (fed < 1) essential.push('Food');
     if (thirsty > 1e-8) essential.push('Drinking water');
-    const { growers, operators } = liveShift(d, efficiency >= 1, fed, 1 - thirsty / demand);
+    const { growers, operators } = liveShift(d, supplied, fed, 1 - thirsty / demand, prepaid);
     const labs =
       bio && !studyBlock(bio)
         ? sites.filter((s) => s.blueprintId === LAB && !d.disabled[s.id]).length
@@ -311,7 +331,7 @@ function planTick(
         .slice(0, labs)
         .map((r) => r.id)
     );
-    assignVisits(d, sites, bio, d.disabled, studying, efficiency >= 1);
+    assignVisits(d, sites, bio, d.disabled, studying, supplied);
     // One worker per active circuit. Only credit the extra output that fits.
     farms.sort((a, b) => b - a);
     growers
@@ -399,10 +419,23 @@ export function stageTick(
   efficiency: number,
   surplus: number,
   production?: ProductionState,
-  generationKw?: ReadonlyMap<string, number>
+  generationKw?: ReadonlyMap<string, number>,
+  siteEfficiency?: ReadonlyMap<string, number>,
+  diningPower?: DiningPower
 ) {
   const planned = sites.map((site) => ({ ...site }));
-  const result = planTick(draft, planned, routes, efficiency, surplus, production, generationKw);
+  const result = planTick(
+    draft,
+    planned,
+    routes,
+    efficiency,
+    surplus,
+    production,
+    generationKw,
+    siteEfficiency,
+    undefined,
+    diningPower
+  );
   return Object.assign(
     () => {
       owner.climateReport = result.climate;
@@ -425,6 +458,7 @@ export function removeSite(d: ColonyData, id: string) {
   delete d.stored[id];
   delete d.gardenReceipts[id];
   delete d.gardenReceipts['soy:' + id];
+  delete d.gardenReceipts['packed:' + id];
   delete d.inlets[id];
   for (const [consumer, source] of Object.entries(d.inlets))
     if (source === id) delete d.inlets[consumer];
@@ -763,7 +797,8 @@ export const useColonyStore = defineStore('colony', {
       routes: Map<string, Circuit>,
       efficiency: number,
       surplus: number,
-      generationKw?: ReadonlyMap<string, number>
+      generationKw?: ReadonlyMap<string, number>,
+      siteEfficiency?: ReadonlyMap<string, number>
     ) {
       if (memoryOnly.has(this)) {
         const result = planTick(
@@ -773,7 +808,10 @@ export const useColonyStore = defineStore('colony', {
           efficiency,
           surplus,
           undefined,
-          generationKw
+          generationKw,
+          siteEfficiency,
+          undefined,
+          () => efficiency
         );
         this.climateReport = result.climate;
         return result.changed;
@@ -789,7 +827,8 @@ export const useColonyStore = defineStore('colony', {
             efficiency,
             surplus,
             production,
-            generationKw
+            generationKw,
+            siteEfficiency
           );
         },
         undefined,

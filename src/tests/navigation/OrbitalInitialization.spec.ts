@@ -47,7 +47,11 @@ vi.mock('@/views/gui/SurfaceSurvey.vue', () => ({
     mounted() {
       (this as any).$emit('ready');
     },
-    methods: { prepareView: () => Promise.resolve(), getSpan: () => 64 },
+    methods: {
+      prepareView: () => Promise.resolve(),
+      getSpan: () => 64,
+      getViewCenter: () => ({ x: 0, z: 0 }),
+    },
     template: '<div data-testid="fallback-surface" />',
   },
 }));

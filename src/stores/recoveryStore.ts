@@ -193,13 +193,13 @@ export const useRecoveryStore = defineStore('recovery', {
       if (b.isPlacementPending) return 'Finish the current construction first.';
       if (b.placedBuildings.some((s) => s.foundationId === id))
         return 'Remove all modules from this foundation first.';
-      if (c.residents.some((r) => r.home === id || r.dome === id || r.resumeDome === id))
+      if (c.residents.some((r) => r.home === id || r.dome === id || r.resumeDome === id || r.meal?.site === id))
         return 'Occupied · rehouse residents or wait for their visit to end.';
       if (occupied(source)) return 'Move clear of the structure and wait for visitors to leave.';
       if (source.blueprintId === FARM && Object.keys(state.biology?.planters?.[id] ?? {}).length)
         return 'Remove plants under Specialty plants or use Move.';
       const tray = state.soy?.[id];
-      if (tray && tray.produce > (c.gardenReceipts['soy:' + id] ?? 0) + 1e-9)
+      if (tray && tray.produce - (tray.packed ?? 0) > (c.gardenReceipts['soy:' + id] ?? 0) + 1e-9)
         return 'Waiting for pantry space. Keep the garden enabled.';
       if (tray && tray.biomass > productionItem('biomass').maxStackSize)
         return 'Collect biomass first.';

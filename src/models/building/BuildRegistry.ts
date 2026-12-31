@@ -174,6 +174,42 @@ function createStarterBlueprints(): IBuildObject[] {
       }
     ),
     new BuildObject(
+      'restaurant_01',
+      'Colony Restaurant',
+      'Four seats. Deliver food for shared meals near homes.',
+      { Iron: 6, Regolith: 6, Wire: 2 },
+      '',
+      Vector3.Zero(),
+      { category: 'colony', proceduralPreset: 'restaurant', footprintRadius: 3.3, powerDrawKw: 2, tags: ['Food', 'Dining'] }
+    ),
+    new BuildObject(
+      'grocery_01',
+      'Grocery',
+      'Neighborhood pickup for take-home meals. Supply food by belt or pack.',
+      { Iron: 3, Regolith: 4 },
+      '',
+      Vector3.Zero(),
+      { category: 'colony', proceduralPreset: 'grocery', footprintRadius: 2.3, powerDrawKw: 0, tags: ['Food', 'Market'] }
+    ),
+    new BuildObject(
+      'freezer_01',
+      'Freezer Chest',
+      'Stores 48 food. Power the chest for automatic transfers.',
+      { Iron: 2, Silicon: 1, Wire: 1 },
+      '',
+      Vector3.Zero(),
+      { category: 'colony', proceduralPreset: 'freezer', footprintRadius: 0.8, powerDrawKw: 1, tags: ['Food', 'Storage'] }
+    ),
+    new BuildObject(
+      'digester_01',
+      'Bio Digester',
+      'Water + biomass or food → methane and nutrients. Send nutrients to a Soil Reclaimer.',
+      { Iron: 5, Regolith: 4, Wire: 2 },
+      '',
+      Vector3.Zero(),
+      { category: 'terraforming', proceduralPreset: 'digester', footprintRadius: 2.2, powerDrawKw: 4, tags: ['Compost', 'Methane', 'Recycling'] }
+    ),
+    new BuildObject(
       'storage_depot_01',
       'Storage Zone',
       'Stores 240 items. Load or collect stock here; Terr-D moves cargo between buffers and zones.',
@@ -265,7 +301,7 @@ function createStarterBlueprints(): IBuildObject[] {
     new BuildObject(
       'hydroponics_01',
       'Hydroponic Garden',
-      'Sow soy in soil. 4 kW + 1 L/min → food, biomass and O₂.',
+      'Sow soy in soil. Supply 1 L/min and 2–4 kW. Grow lights dim in sunlight.',
       { Iron: 2, Silicon: 2, Water: 1 },
       '',
       Vector3.Zero(),
@@ -414,7 +450,7 @@ function createStarterBlueprints(): IBuildObject[] {
     new BuildObject(
       'soil_reclaimer_01',
       'Soil Reclaimer',
-      'Makes Soil from Regolith and either Biomass or habitat waste.',
+      'Mix regolith with nutrients for 2 soil, or biomass or waste for 1.',
       { Iron: 4, Wire: 2, Regolith: 4 },
       '',
       Vector3.Zero(),
