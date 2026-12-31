@@ -178,6 +178,9 @@ export default class Game {
       const personalShip = startPersonalStarship(this.scene!);
       await personalShip.ready;
       if (this.disposed || !personalShip.current()) return;
+      // Publish readiness in the same Vue update that hides the HUD for a fresh arrival.
+      appStore.setPlayerSpawned(true);
+      appStore.setWorldLoading(false);
       await startArrivalSequence(this.scene!, personalShip, !savedPosition && !legacyHome);
       if (this.disposed || this.scene?.isDisposed) return;
       this.startPositionPersistence();
@@ -260,8 +263,6 @@ export default class Game {
       }
     );
     new Doors();
-    appStore.setPlayerSpawned(true);
-    appStore.setWorldLoading(false);
     const prepared = new Set<string>();
     (window as any).__GAME_DEBUG__ = {
       getPerformanceSnapshot: () => performanceService.snapshot(),
