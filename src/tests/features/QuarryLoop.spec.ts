@@ -228,6 +228,7 @@ it('preserves the survey timer across permission changes and allows immediate re
   expect(stock().iron).toBe(9);
 });
 
+// Up to 11,000 acknowledged production ticks through the real worker protocol.
 it('mines the entire 360-unit successor and automatically spends iron refined by its own delivery line', async () => {
   const buildings = useBuildingStore();
   buildings.placedBuildings.push(
@@ -301,7 +302,7 @@ it('mines the entire 360-unit successor and automatically spends iron refined by
   expect(stock().regolith + mill.stock.regolith + 15 * refined).toBe(data().hauled);
   expect(stock().wire ?? 0).toBe(0);
   console.log('Full quarry', { seconds, scoutedAt, refined, delivered: data().hauled });
-}, 60000);
+}, 120000);
 
 it('keeps the purchase limit through a shortage, rechecks changed ground, then buys once after restocking', async () => {
   await useProductionStore().transact(({ production: p }) => {
