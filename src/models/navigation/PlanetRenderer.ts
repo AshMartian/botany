@@ -1188,6 +1188,15 @@ export default class PlanetRenderer {
     );
   }
 
+  setWrecks(wrecks: { id: string; point: MapPoint }[]): void {
+    if (this.initializing || this.disposed) return;
+    this.updateMarkerBatch(
+      'atlas-pioneer-wrecks',
+      '#ff8c66',
+      wrecks.map((wreck) => ({ id: wreck.id, position: wreck.point }))
+    );
+  }
+
   private xyz(point: { x: number; y: number; z: number }): [number, number, number] {
     return [point.x, point.y, point.z];
   }

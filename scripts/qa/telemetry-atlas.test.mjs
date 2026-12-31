@@ -25,7 +25,16 @@ async function fixture(options, withShip = false) {
         body: `export function getPersonalStarship() { return window.personalShip; }
                export function prepareSurface(point) {
                  return window.game.teleportToVirtualPosition(point, window.personalShip.current);
+               }
+               export function arriveAt(point, owner) {
+                 return window.game.teleportToVirtualPosition(point, owner);
                }`,
+      });
+    if (path === '/src/services/ArrivalSequence.ts')
+      return route.fulfill({
+        contentType: 'application/javascript',
+        body: `import { arriveAt } from '/src/services/PersonalStarship.ts';
+               export function startArrivalSequence(point, owner) { return arriveAt(point, owner); }`,
       });
     if (path === '/src/models/starship/PlanetFlight.ts')
       return route.fulfill({
@@ -38,7 +47,10 @@ async function fixture(options, withShip = false) {
         body: 'export default { toGlobal(point) { return { ...point }; } };',
       });
     if (path === '/src/stores/playerStore.ts')
-      return route.fulfill({ contentType: 'application/javascript', body: 'export function usePlayerStore() { return { selfPlayerId: "test" }; }' });
+      return route.fulfill({
+        contentType: 'application/javascript',
+        body: 'export function usePlayerStore() { return { selfPlayerId: "test" }; }',
+      });
     return route.fulfill({ contentType: 'text/html', body: '<!doctype html>' });
   });
   await page.goto('http://telemetry.test/');
@@ -59,7 +71,8 @@ async function fixture(options, withShip = false) {
     window.scene = {
       activeCamera: { position: { constructor: Object } },
       transformNodes: [],
-      getMeshByName: (name) => name === 'playerFoot_test' ? { position: { x: 1, y: 2, z: 3 } } : null,
+      getMeshByName: (name) =>
+        name === 'playerFoot_test' ? { position: { x: 1, y: 2, z: 3 } } : null,
       getEngine: () => engine,
       onAfterRenderObservable: { add() {} },
       onDisposeObservable: { addOnce() {} },
@@ -398,6 +411,53 @@ test('orbital handover needs native service caller, trusted input, active flight
     assert.equal((await page.evaluate(() => window.calls)).length, 1);
     assert.equal(data.trustedAtlasTransfers[0]?.source, 'native-surface-handover');
     assert.equal(data.trustedAtlasTransfers[0]?.outcome, 'succeeded');
+  } finally {
+    await page.close();
+  }
+});
+
+test('replacement arrival permits one exact trusted landing through the native arrival service', async () => {
+  const page = await fixture({ allowAtlasTravel: true }, true);
+  try {
+    await page.evaluate(async () => {
+      window.personalShip.current = () => true;
+      const ship = { replacementPending: true, selectingLanding: true, arrivalSeen: false };
+      window.__colonyStores = () => new Map([['personal-starship', ship]]);
+      document.body.insertAdjacentHTML(
+        'beforeend',
+        '<div class="orbital-map" data-arrival="true"><button class="primary-action">Land here</button></div>'
+      );
+      document.querySelector('[data-arrival] button').addEventListener('click', () => {
+        ship.pendingDestination = { x: 12, z: 34 };
+      });
+      const arrival = await import('/src/services/ArrivalSequence.ts');
+      const personal = await import('/src/services/PersonalStarship.ts');
+      window.attemptArrival = async (kind) => {
+        const point = kind === 'wrong' ? { x: 13, y: 0, z: 34 } : { x: 12, y: 0, z: 34 };
+        try {
+          if (kind === 'direct') await personal.arriveAt(point, window.personalShip.current);
+          else await arrival.startArrivalSequence(point, window.personalShip.current);
+        } catch (error) {
+          window.caught.push(error.message);
+        }
+      };
+    });
+    await page.evaluate(async () => {
+      document.querySelector('[data-arrival] button').click();
+      await window.attemptArrival('real');
+    });
+    await page.locator('[data-arrival] button').click();
+    await page.evaluate(async () => {
+      await window.attemptArrival('wrong');
+      await window.attemptArrival('direct');
+      await window.attemptArrival('real');
+      await window.attemptArrival('real');
+    });
+    const data = await readTelemetry(page);
+    assert.equal((await page.evaluate(() => window.calls)).length, 1);
+    assert.deepEqual(data.forbiddenCalls, ['teleport', 'teleport', 'teleport', 'teleport']);
+    assert.equal(data.trustedAtlasTransfers[0].source, 'replacement-arrival');
+    assert.deepEqual(data.trustedAtlasTransfers[0].destination, { x: 12, y: 0, z: 34 });
   } finally {
     await page.close();
   }

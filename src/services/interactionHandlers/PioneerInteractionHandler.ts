@@ -19,7 +19,13 @@ export class PioneerInteractionHandler implements InteractionHandler {
 
   canInteract(hit: PickingInfo | null): boolean {
     const ship = useStarshipStore();
-    return !!this.service(hit) && !useBuildingStore().isPlacing && !ship.piloting;
+    return (
+      !!this.service(hit) &&
+      !useBuildingStore().isPlacing &&
+      !ship.piloting &&
+      !ship.replacementPending &&
+      !ship.pendingCrash
+    );
   }
 
   getActions(hit: PickingInfo | null): readonly WorldAction[] {

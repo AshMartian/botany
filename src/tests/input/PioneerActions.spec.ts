@@ -78,6 +78,18 @@ it('lets a nearer wall occlude the ship and removes stale vehicle actions', () =
   expect(service.board).not.toHaveBeenCalled();
 });
 
+it('hides and disables the crashed ship target during the replacement mission', () => {
+  scene.render();
+  expect(usePlayerStore().interactions).toHaveLength(2);
+  useStarshipStore().replacementPending = true;
+  scene.render();
+  expect(useMachineGlanceStore().worldTarget).toBeUndefined();
+  expect(usePlayerStore().interactions).toHaveLength(0);
+  expect(handler.canInteract(hit)).toBe(false);
+  expect(crosshair.interact('F')).toBe(false);
+  expect(service.board).not.toHaveBeenCalled();
+});
+
 it('issues one refuel command per held press until the key is released', async () => {
   scene.render();
   expect(crosshair.beginHold('key:E', 'E')).toBe(true);

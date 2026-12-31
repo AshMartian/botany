@@ -23,6 +23,11 @@ export interface DurableShip {
   revision: string;
   anchor: StarshipAnchor | null;
   arrivalSeen: boolean;
+  /** A replacement is in transit following a durably recorded crash. */
+  replacementPending?: boolean;
+  /** Crash awaiting its durable terrain receipt. */
+  pendingCrash?: string | null;
+  craterAchievement?: boolean;
   fuel: number;
   airborne: boolean;
   flightSnapshot?: FlightSnapshot | null;
@@ -34,6 +39,9 @@ export function newShip(): DurableShip {
     revision: 'initial',
     anchor: null,
     arrivalSeen: false,
+    replacementPending: false,
+    pendingCrash: null,
+    craterAchievement: false,
     fuel: 0.3,
     airborne: false,
     flightSnapshot: null,
@@ -49,6 +57,11 @@ export function validateShip(value: unknown): DurableShip {
     !ship.revision ||
     typeof ship.revision !== 'string' ||
     typeof ship.arrivalSeen !== 'boolean' ||
+    (ship.replacementPending !== undefined && typeof ship.replacementPending !== 'boolean') ||
+    (ship.craterAchievement !== undefined && typeof ship.craterAchievement !== 'boolean') ||
+    (ship.pendingCrash != null &&
+      (typeof ship.pendingCrash !== 'string' ||
+        !/^pioneer-crash-[\w-]+$/.test(ship.pendingCrash))) ||
     typeof ship.airborne !== 'boolean' ||
     !validFuel(ship.fuel)
   )
@@ -66,6 +79,8 @@ export function validateShip(value: unknown): DurableShip {
   )
     throw Error('Invalid ship anchor.');
   if (ship.airborne && !p) throw Error('Missing recovery anchor.');
+  if (ship.pendingCrash && (!ship.replacementPending || ship.arrivalSeen || ship.airborne || !p))
+    throw Error('Invalid pending crash state.');
   const pending = ship.refuelPending;
   if (
     pending !== null &&
@@ -147,6 +162,9 @@ export function legacyShip(value: unknown) {
     revision: 'legacy',
     anchor: v.anchor,
     arrivalSeen: v.arrivalSeen,
+    replacementPending: v.replacementPending ?? false,
+    pendingCrash: v.pendingCrash ?? null,
+    craterAchievement: v.craterAchievement ?? false,
     fuel: v.version === 1 ? 0.3 : v.fuel,
     airborne: v.version === 1 ? false : v.airborne,
     refuelPending: v.version === 1 ? null : v.refuelPending,

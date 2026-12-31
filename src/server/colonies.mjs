@@ -26,8 +26,14 @@ function visibleTo(patch, player) {
 }
 function workerRecord(patch, player) {
   if (!visibleTo(patch, player)) return false;
-  if (patch.db === 'game-terrain' && patch.store === 'terrain-metadata')
-    return patch.key === player.id + '/last-shovel';
+  if (patch.db === 'game-terrain' && patch.store === 'terrain-metadata') {
+    if (patch.key === player.id + '/last-shovel') return true;
+    return (
+      patch.key === player.id + '/last-pioneer-crash' &&
+      (patch.delete === true ||
+        (typeof patch.value === 'string' && /^[\w-]{1,120}$/.test(patch.value)))
+    );
+  }
   if (patch.db === 'game-inventory' && patch.store === 'game-json') {
     const key = patch.key.slice(player.id.length + 1);
     if (key === 'legacy-import-complete-v1') return !patch.delete && patch.value === 'true';
@@ -35,6 +41,7 @@ function workerRecord(patch, player) {
       patch.key === 'polar-revision-v1' ||
       [
         'terraform-personal-starship-v1',
+        'terraform-pioneer-wrecks-v1',
         'terraform-navigation-v1',
         'terraform-objectives-v1',
         'terraform-objectives-v1-active',
