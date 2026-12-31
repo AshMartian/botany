@@ -106,8 +106,8 @@ The final combined source merges local main `6a2455bd` (including current recove
 refining and playtesting changes). Type checking and 119 focused unit regressions
 pass; two pre-existing skips remain. The earlier full diagnostic run retained two
 OrePersistence failures because its mock lacked the new preparation API; that
-mock is corrected and all five persistence cases subsequently pass. A fresh full
-combined suite is still required from the ordinary local publisher.
+mock is corrected and all five persistence cases subsequently pass. The ordinary
+local publisher subsequently passed the fresh full combined archive suite: **447 files / 3,114 tests passed**, with the same two existing skips.
 
 Desktop keyboard testing exposed a QA-only race: opening Performance clears the
 world target, and its DOM closure can precede the next rendered ray. Programmatic
@@ -134,8 +134,9 @@ that failed run. Runtime source is frozen `3e5462ff`; the combined-main preparat
 checks above are recorded separately.
 
 Independent Astra review found no additional runtime blocker in the frozen
-terrain source. Final review and publisher identity are recorded below when
-complete. No physical iPad performance claim is made.
+terrain source. Final bounded review is **Pass** after the corrected first/repeat
+keyboard replay. The publication record below identifies the actual served
+artifact. No physical iPad performance claim is made.
 
 ## Remaining cost and incident limits
 
@@ -149,3 +150,25 @@ GPU upload, normal stitching and detail generation still require profiling.
 Worker phase totals in Perf are scene-lifetime diagnostics, not render CPU or a
 capture-only latency total. The original 1,365 ms task and transient checkerboard
 remain unattributed without their affected browser context or stack trace.
+
+## Published milestone
+
+The ordinary publisher integrated and served `37c1acee752e45e016103f017832786a50c45fb1`
+at [the 4175 play URL](https://ashbox.tailb01c12.ts.net:4175/). Type checking, the
+full archive suite, production compilation and compiled Chromium touch/install/
+reload/HUD/Perf smoke all passed. HTTPS build-info reports that revision with
+`dirty:false`. Downloaded `assets/index-Bh8kCvoZ.js` matches the qualified local
+release exactly: SHA-256
+`1f847cf0f6edc84af1f400f0ee66036d7166d1ac5b61311636583d9cf9254c33`.
+
+Post-promotion public-host checks passed **4/4**: first/repeat auger cuts and
+exact reload on desktop and touch, plus conserved falling-terrain repair/reload
+on both. The visible-ground palette, six texture readiness checks, saved cuts,
+finite ledgers and settled geometry passed. Evidence is retained in the external
+`live-critical-r3-01` directory and final acceptance JSON. These remain isolated
+engineering fixtures, not a physical iPad or paid progression claim. The served
+worker is byte-identical to the reviewed R2 worker (SHA-256
+`d01db4e70facdedfcf71d144ef7e4ff2b591da63b5f743cfbe815ce0c25a578a`).
+No personal browser save was accessed or modified. The
+4174 game, lake and unrelated previews were preserved. Existing open sessions
+need an update/reload to execute the worker build.
