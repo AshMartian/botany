@@ -112,6 +112,13 @@ export function getMachineInternalPowerKw(
   return Number.isFinite(value) && value > 0 ? value : 0;
 }
 
+// A starter RTG can run its own station. An explicit wire opts into
+// cable dispatch (including split priorities) as a normal grid load.
+export function usesAuxiliarySupply(def: MachineDefinition, wired: boolean) {
+  const demand = getMachineDemandKw(def);
+  return !wired && demand > 0 && getMachineInternalPowerKw(def) >= demand;
+}
+
 export function getMachineRelayRadius(
   def: Pick<MachineDefinition, 'powerRelayRadius' | 'powerProfile'>
 ): number {

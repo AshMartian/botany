@@ -127,7 +127,7 @@ it('promotes survey and recovery to core lessons, keeps two ore automation proje
   p.data.ore = newOreState();
   p.data.ore.deposits[deposit().id] = deposit();
   const lesson = (id: string) => q.objectives.find((row) => row.id === id)?.complete;
-  expect(q.objectives.filter((row) => !row.optional)).toHaveLength(37);
+  expect(q.objectives.filter((row) => !row.optional)).toHaveLength(38);
   expect(q.objectives.filter((row) => row.chapter === 'deep-resources')).toHaveLength(4);
   expect(
     q.objectives

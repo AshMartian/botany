@@ -61,5 +61,5 @@ export function gridReserve(
     if (storedKwh > 0) rate += rateKw;
     kw += batteryKw.get(site.id) ?? 0;
   }
-  return { max, stored, kw, rate, seconds: backupSeconds(banks, demandKw) };
+  return { max, stored, kw, rate, demandKw, seconds: backupSeconds(banks, demandKw) };
 }

@@ -67,6 +67,8 @@ it('guides a funded starter through wire, silicon-free wind parts and a scanner 
   expect(b.getResourceCount('Silicon')).toBe(0);
   // The separate paid wind test covers construction; keep following the guide here.
   q.completed.push('power');
+  expect(q.next?.blueprintId).toBe('power_pylon_01');
+  q.completed.push('night-power');
   await add('iron', 2);
   await add('regolith', 2);
   await craft('craft_scanner', 1);

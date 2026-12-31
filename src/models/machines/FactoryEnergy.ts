@@ -3,7 +3,12 @@ import { CraftingRegistry } from '@/models/building/CraftingRecipe';
 import { acceptsLoad, beltKey } from './FactoryJunctions';
 import { routeShares, type Sink } from './BranchFlow';
 import type { ProductionSite, ProductionState, ProductionUnit } from './Production';
-import { getMachineGenerationKw, getMachineDemandKw, MachineRegistry } from './MachineSDK';
+import {
+  getMachineGenerationKw,
+  getMachineDemandKw,
+  MachineRegistry,
+  usesAuxiliarySupply,
+} from './MachineSDK';
 import { METHANE_GENERATOR, methanePowerKw } from './MethaneGenerator';
 import { POWERPACK, powerpackModules } from './Powerpack';
 import { wireRelay, wiredSites, type SiteLine } from '../building/SitePlan';
@@ -50,6 +55,9 @@ export interface GridDispatch extends FactoryAllocation {
   /** One dispatch feeds the simulator, the grid overview and the on-machine readouts. */
   generationKw: ReadonlyMap<string, number>;
   generatedKw: number;
+  /** Discretionary grid boosts fall back to onboard power during shortages. */
+  boostKw: number;
+  auxiliary: ReadonlySet<string>;
   demandKw: number;
   consumedKw: number;
   consumers: number;
@@ -121,7 +129,11 @@ export function dispatchFactoryEnergy(
   const wireKw = new Map<string, number>(),
     siteEfficiency = new Map<string, number>();
   const batteryKw = new Map<string, number>();
+  const auxiliary = new Set<string>();
+  const optional = new Map<string, number>();
   const result: GridDispatch = {
+    auxiliary,
+    boostKw: 0,
     disabled,
     generationKw,
     generatedKw: 0,
@@ -197,7 +209,8 @@ export function dispatchFactoryEnergy(
     const def = MachineRegistry.get(site.blueprintId);
     if (!def) continue;
     const demandKw = getMachineDemandKw(def) * (wired.has(site.id) ? 0.9 : 1);
-    if (demandKw > 0) ordinary.set(site.id, { id: site.id, demandKw, inputKw: 0 });
+    if (usesAuxiliarySupply(def, wired.has(site.id))) optional.set(site.id, demandKw);
+    else if (demandKw > 0) ordinary.set(site.id, { id: site.id, demandKw, inputKw: 0 });
     const rated = getMachineGenerationKw(def);
     const available =
       site.blueprintId === METHANE_GENERATOR.host
@@ -334,9 +347,19 @@ export function dispatchFactoryEnergy(
     batteryKw.set(id, kw);
     unit.reserveKwh = Math.max(0, Math.min(capacityKwh, kwh - kw / 3600));
   }
+  // Boost only with generation left after essential loads and battery
+  // charging. Never borrow from a bank to replace working onboard power.
+  for (const [id, kw] of optional) {
+    if (surplus < kw) auxiliary.add(id);
+    else {
+      result.boostKw += kw;
+      surplus -= kw;
+      result.consumers++;
+    }
+  }
   result.consumers += ordinary.size;
-  result.demandKw = otherDemand;
-  result.consumedKw = otherDemand * result.gridEfficiency;
+  result.demandKw = otherDemand + result.boostKw;
+  result.consumedKw = otherDemand * result.gridEfficiency + result.boostKw;
   for (const id of controlled) {
     const load = ordinary.get(id)!;
     result.demandKw += load.demandKw;

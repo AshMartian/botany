@@ -21,7 +21,7 @@ export function waterHubStatus(
     return 'Supplying refinery';
   if ((circuit?.storedDelta ?? 0) > 1e-9) return 'Filling';
   if ((circuit?.storedDelta ?? 0) < -1e-9) return 'Discharging';
-  return !circuit?.status || circuit.status === 'No power'
+  return !circuit?.status || circuit.status === 'No power' || circuit.status === 'Idle'
     ? blueprintId === TANK
       ? 'Passive storage'
       : 'Passive junction'

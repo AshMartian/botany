@@ -137,7 +137,7 @@ it('requires completed transfers and work for the new optional lessons, preservi
       phase: 'reserved',
     },
   };
-  expect(quests.objectives.filter((q) => !q.optional)).toHaveLength(37);
+  expect(quests.objectives.filter((q) => !q.optional)).toHaveLength(38);
   expect(quests.objectives.filter((q) => ids.includes(q.id)).every((q) => !q.complete)).toBe(true);
   p.data.waterCredits.credit.status = 'refunded';
   expect(quests.objectives.find((q) => q.id === 'utility-refill')?.complete).toBe(false);
@@ -225,7 +225,7 @@ it('switches guide targets between Terr-A, drone placement and an existing machi
 it('orders shovel and silicon-free wind before deep surveying and advanced auger work', () => {
   const q = useQuestStore();
   expect(q.objectives.filter((row) => !row.optional).map((row) => row.id)).toEqual([
-    'starter-shovel', 'gather', 'replicator', 'first-wire', 'refinery', 'power', 'ore-survey', 'field-tools', 'ore-extraction', 'processing', 'ice-access',
+    'starter-shovel', 'gather', 'replicator', 'first-wire', 'refinery', 'power', 'night-power', 'ore-survey', 'field-tools', 'ore-extraction', 'processing', 'ice-access',
     'water', 'storage', 'grid-reserve', 'excavation', 'logistics', 'food', 'housing', 'recreation', 'landing', 'services', 'arrival',
     'biology','lab','mycelium-study','take-mycelium_culture','plant-bed','soil-quality','spore-study',
     'take-dome_spore','plant-dome','canopy','forest-study','forest','pollinators','seeds','splice',
