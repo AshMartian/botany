@@ -127,11 +127,18 @@ function controls(page: Page, info: TestInfo, touch: boolean) {
   const activate = (el: Locator) => (touch ? el.tap() : el.click());
   const tap = ({ x, y }: { x: number; y: number }) =>
     touch ? page.touchscreen.tap(x, y) : page.mouse.click(x, y);
-  const drag = async (a: Locator, b: Locator) => {
-    if (!touch) return a.dragTo(b);
-    const session = await page.context().newCDPSession(page);
+  const drag = async (a: Locator, b: Locator | { x: number; y: number }) => {
+    if (!touch && 'dragTo' in b) return a.dragTo(b);
     const start = await bounds(a),
-      end = await bounds(b);
+      end = 'dragTo' in b ? await bounds(b) : { ...b, width: 0, height: 0 };
+    if (!touch) {
+      await page.mouse.move(start.x + start.width / 2, start.y + start.height / 2);
+      await page.mouse.down();
+      await page.mouse.move(end.x, end.y, { steps: 5 });
+      await page.mouse.up();
+      return;
+    }
+    const session = await page.context().newCDPSession(page);
     for (let i = 0; i <= 5; i++) {
       const t = i / 5;
       const x = (1 - t) * (start.x + start.width / 2) + t * (end.x + end.width / 2);
@@ -383,6 +390,83 @@ for (const touch of [false, true])
       expect(result.units[ids.target].stock.regolith ?? 0).toBe(0);
       await writeFile(info.outputPath('delivery.json'), JSON.stringify(result));
     });
+    test('Add supply keeps B fixed through corrections and a drag ending on terrain', async ({
+      page,
+    }, info) => {
+      const ids = await seed(page, 'repeat');
+      const ui = controls(page, info, touch);
+      await ui.start();
+      await ui.activate(ui.pin(ids.source));
+      await ui.tap(await point(page, ids.source, 6, 0));
+      await ui.activate(ui.connect);
+      await expect(ui.dest).toHaveAttribute('data-value', '');
+      const before = await state(page);
+      expect(before.nodes).toHaveLength(1);
+      const hub = before.nodes[0].id;
+      await ui.activate(ui.button('Cancel'));
+      await page.waitForFunction(() =>
+        (window as any).scene.meshes.some((m: any) => m.metadata?.conveyorJunctionId)
+      );
+      await ui.tap(await point(page, ids.source, 6, 0, true));
+      await ui.activate(ui.button('Add supply'));
+      await expect(ui.dest).toBeDisabled();
+      await ui.activate(ui.pin(ids.dest));
+      await expect(ui.source).toHaveAttribute('data-value', ids.dest);
+      await ui.activate(ui.pin(ids.second));
+      await expect(ui.source).toHaveAttribute('data-value', ids.second);
+      await expect(ui.dest).toHaveAttribute('data-value', hub);
+      const ground = await point(page, ids.second, 5, 5);
+      await ui.tap(ground);
+      await ui.drag(ui.pin(ids.second), ground);
+      await expect(ui.source).toHaveAttribute('data-value', ids.second);
+      await expect(ui.dest).toHaveAttribute('data-value', hub);
+      await ui.capture('fixed-hub');
+      const wire = (s: typeof before) =>
+        s.units[ids.source].stock.wire + s.units[ids.second].stock.wire;
+      expect(wire(await state(page))).toBe(wire(before));
+      await ui.activate(ui.connect);
+      await expect(ui.dest).toHaveAttribute('data-value', '');
+      const paid = await state(page);
+      expect(paid.nodes).toEqual(before.nodes);
+      expect(paid.lines).toHaveLength(2);
+      expect(paid.lines[1]).toMatchObject({ from: ids.second, to: hub, sections: 2 });
+      expect(wire(paid)).toBe(wire(before) - 2);
+    });
+    test('a deferred Plan locks the submitting route and returns to its source', async ({
+      page,
+    }, info) => {
+      const ids = await seed(page, 'repeat');
+      const ui = controls(page, info, touch);
+      await ui.start();
+      await ui.drag(ui.pin(ids.source), ui.pin(ids.dest));
+      await page.evaluate(() => {
+        const p = (
+          document.querySelector('#app') as any
+        ).__vue_app__.config.globalProperties.$pinia._s.get('production');
+        const run = p.planRun;
+        p.planRun = async (...args: any[]) => {
+          await new Promise((resolve) => ((window as any).releasePlan = resolve));
+          return run(...args);
+        };
+      });
+      const plan = ui.world.getByTestId('plan-run');
+      await ui.activate(plan);
+      await expect(plan).toBeDisabled();
+      await expect(ui.button('Cancel')).toBeDisabled();
+      await expect(ui.world.getByRole('button', { name: /^Site tools/ })).toBeDisabled();
+      await expect(ui.button('Done')).toBeDisabled();
+      await expect(ui.edit).toBeDisabled();
+      await page.keyboard.press('Escape');
+      await ui.activate(ui.pin(ids.target));
+      await expect(ui.dest).toHaveAttribute('data-value', ids.dest);
+      await ui.capture('pending-plan');
+      await page.evaluate(() => (window as any).releasePlan());
+      await expect(ui.source).toHaveAttribute('data-value', ids.source);
+      await expect(ui.dest).toHaveAttribute('data-value', '');
+      await expect(ui.button('Track')).toBeVisible();
+      await ui.activate(ui.pin(ids.target));
+      await expect(ui.dest).toHaveAttribute('data-value', ids.target);
+    });
     test('parallel and stacked independent drops never split a crossing', async ({
       page,
     }, info) => {
@@ -456,6 +540,52 @@ test('generic inspector shortcut offers silicon and supplies wafers without movi
   await writeFile(info.outputPath('silicon-delivery.json'), JSON.stringify(s));
 });
 
+test('a bend drag owns its keys and Alt-Escape restores the previous shape', async ({
+  page,
+}, info) => {
+  const ids = await seed(page, 'repeat');
+  const ui = controls(page, info, false);
+  await ui.start();
+  await ui.drag(ui.pin(ids.source), ui.pin(ids.dest));
+  await ui.edit.click();
+  for (const x of [4, 8]) await ui.tap(await point(page, ids.source, x, 0));
+  const first = ui.world.locator('[data-bend="0"]'),
+    second = ui.world.locator('[data-bend="1"]');
+  const neighbor = await bounds(second);
+  const grab = async () => {
+    const box = await bounds(first);
+    const x = box.x + box.width / 2,
+      y = box.y + box.height / 2;
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    return { x, y };
+  };
+  const start = await grab();
+  await page.mouse.move(start.x, start.y + 8);
+  for (const key of ['Delete', 'Backspace', 'PageDown']) await page.keyboard.press(key);
+  await page.mouse.move(start.x, start.y + 16);
+  await page.mouse.up();
+  await expect(ui.world.locator('[data-bend]')).toHaveCount(2);
+  expect(await bounds(second)).toEqual(neighbor);
+  const previous = await bounds(first);
+  const height = ui.world.locator('.bend-height output');
+  await expect(height).toContainText('Ground');
+  await page.keyboard.down('Alt');
+  const handle = await grab();
+  await page.mouse.move(handle.x, handle.y - 32, { steps: 2 });
+  await expect(height).not.toContainText('Ground');
+  await page.keyboard.press('Escape');
+  await page.mouse.up();
+  await page.keyboard.up('Alt');
+  await expect(height).toContainText('Ground');
+  expect(await bounds(first)).toEqual(previous);
+  expect(await bounds(second)).toEqual(neighbor);
+  await ui.connect.click();
+  await expect(ui.dest).toHaveAttribute('data-value', '');
+  const [a, b] = (await state(page)).lines[0].bends;
+  expect(a.y).toBeUndefined();
+  expect(b).toEqual({ x: 8, z: 0 });
+});
 test('shortage, plan and retained source give optional tracking', async ({ page }, info) => {
   test.setTimeout(240000);
   const ids = await seed(page, 'repeat');

@@ -199,9 +199,11 @@ const mixing = ref(false),
 const planning = ref(false);
 const receipt = ref(false);
 const historyPending = ref(false);
+const planningRun = ref(false);
 const turning = ref(false);
 const busy = computed(
-  () => buildings.isPlacementPending || plan.pending || mixing.value || !!roads.value?.busy
+  () =>
+    buildings.isPlacementPending || plan.pending || planningRun.value || mixing.value || !!roads.value?.busy
 );
 const locked = computed(() => busy.value || turning.value || historyPending.value);
 const message = ref(''),
@@ -427,7 +429,6 @@ const quote = computed(() => {
 });
 const endsChosen = computed(() => !!a.value && !!b.value);
 const funded = computed(() => materials.canFund(quote.value.cost));
-const planningRun = ref(false);
 const dispatchItem = ref('');
 function previewDispatch(id: string) {
   showSupply.value = false;
@@ -467,7 +468,6 @@ const canRouteNow = computed(
   () =>
     endsChosen.value &&
     !locked.value &&
-    !planningRun.value &&
     (!editId.value || !!saved.value) &&
     production.ready &&
     !quote.value.issue &&
@@ -1027,8 +1027,12 @@ function lineOptions(first: boolean) {
 }
 const sources = computed(() => lineOptions(true));
 const destinations = computed(() => lineOptions(false));
+// Add supply fixes the junction at B. Scene corrections must keep picking A.
+const pickingSource = computed(() =>
+  mode.value === 'belt' && branch.value ? branch.value.merge : !a.value
+);
 const nextPorts = computed(
-  () => new Set((a.value ? destinations.value : sources.value).map((option) => option.value))
+  () => new Set((pickingSource.value ? sources.value : destinations.value).map((option) => option.value))
 );
 const pins = computed(() =>
   floorOpen.value
@@ -1530,7 +1534,7 @@ function selectSocket(first: boolean, id: string) {
   }
 }
 function selectPort(first: boolean, id: string, reframe = true) {
-  if (locked.value || planningRun.value || shapeLocked.value) return;
+  if (locked.value || shapeLocked.value) return;
   if (id && !(first ? sources.value : destinations.value).some((option) => option.value === id))
     return;
   const d = draft.value;
@@ -2107,7 +2111,7 @@ function chooseSite(id: string) {
     else setStop(targetPickup.value, id);
     return;
   }
-  if (!routing.value || shapeLocked.value) return;
+  if (!routing.value || locked.value || shapeLocked.value) return;
   const d = draft.value;
   if (id === d.from || id === d.to) return;
   if (!branchPort(id)) {
@@ -2115,11 +2119,12 @@ function chooseSite(id: string) {
     return;
   }
   if (nextPorts.value.has(id)) {
-    selectPort(!a.value, id, false);
+    selectPort(pickingSource.value, id, false);
     if (a.value && b.value) repeating.value = false;
-  }
-  else
-    message.value = a.value ? 'Choose a highlighted destination.' : 'Choose a highlighted supply.';
+  } else
+    message.value = pickingSource.value
+      ? 'Choose a highlighted supply.'
+      : 'Choose a highlighted destination.';
 }
 watch(
   [draft, () => materials.useStorage],
@@ -2163,20 +2168,21 @@ function repeatBelt(id?: string) {
   commandPanel.value?.scrollTo(0, 0);
 }
 async function queueRun() {
-  if (!canRouteNow.value || !canPlanLine.value) return;
+  if (gesture || !canRouteNow.value || !canPlanLine.value) return;
+  const belt = mode.value === 'belt';
   planningRun.value = true;
+  let id: string | undefined;
   try {
-    const belt = mode.value === 'belt';
-    const id = await production.planRun(belt ? conveyor.line.value : draft.value);
-    if (id && belt) repeatBelt(id);
-    else if (id) trackSupply(id);
-    else message.value = production.message;
+    id = await production.planRun(belt ? conveyor.line.value : draft.value);
   } finally {
     planningRun.value = false;
   }
+  if (id && belt) repeatBelt(id);
+  else if (id) trackSupply(id);
+  else message.value = production.message;
 }
 async function save() {
-  if (!canRouteNow.value || ghostEnds.value || !funded.value) return;
+  if (gesture || !canRouteNow.value || ghostEnds.value || !funded.value) return;
   if (mode.value === 'belt') {
     if (!await plan.commitConveyor(conveyor.input.value)) message.value = plan.message;
     else if (editId.value) {
@@ -2925,7 +2931,7 @@ function move(e: PointerEvent) {
     return;
   }
   if (mode.value === 'belt') {
-    if (shapeLocked.value) return;
+    if (shapeLocked.value || (branch.value?.merge && a.value && !routeEditing.value)) return;
     if (g.bend !== undefined && g.vertical && g.height !== undefined) {
       conveyor.height(g.height - Math.round(dy / 16) * 0.5);
       return;
@@ -3145,7 +3151,10 @@ function up(e: PointerEvent, cancel = false) {
       if (!point) return;
       if (routeEditing.value) return addBend(point);
       if (g.pin && !a.value && !b.value) return;
-      conveyor.setPoint(!a.value, point);
+      // Releasing a supplier drag on terrain must not add another paid fitting.
+      // Clear A first to deliberately start from a new junction.
+      if (branch.value?.merge && a.value) return;
+      conveyor.setPoint(pickingSource.value, point);
       repeating.value = false;
       plannedBelt.value = '';
     } finally {
@@ -3359,14 +3368,24 @@ function key(e: KeyboardEvent) {
     if (e.key === 'Escape' && !locked.value) planning.value = false;
     return;
   }
+  if (
+    mode.value === 'belt' &&
+    gesture &&
+    ['Escape', 'PageUp', 'PageDown', 'Delete', 'Backspace'].includes(e.key)
+  ) {
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    // The pointer owns its bend index until release. Alt-drag can still cancel.
+    if (e.key === 'Escape') cancelGesture();
+    return;
+  }
   if (e.metaKey || e.ctrlKey || e.altKey) return;
   const input = (e.target as HTMLElement)?.closest?.('input,select,textarea,[contenteditable]');
   e.stopImmediatePropagation();
   if ((input && e.key !== 'Escape') || locked.value) return;
   if (mode.value === 'belt' && e.key === 'Escape') {
     e.preventDefault();
-    if (gesture) cancelGesture();
-    else if (beltSettings.value) beltSettings.value = false;
+    if (beltSettings.value) beltSettings.value = false;
     else backFromConnection();
     return;
   }
@@ -3851,11 +3870,12 @@ onBeforeUnmount(() => {
         class="glass primary-toolbar"
         :class="{ 'with-history': historyVisible, 'with-other-target': otherTarget }"
       >
-        <button :aria-pressed="mode === 'inspect'" @click="inspect()">
+        <button :aria-pressed="mode === 'inspect'" :disabled="locked" @click="inspect()">
           <WorldBuildIcon name="manage" />Manage
         </button>
         <button
           :aria-pressed="marketOpen || (mode === 'structure' && blueprint !== padId)"
+          :disabled="locked"
           @click="openMarket"
         >
           <WorldBuildIcon name="structures" />Structures
@@ -4129,7 +4149,7 @@ onBeforeUnmount(() => {
         </button>
         <button v-if="mode === 'belt' && plannedBelt && production.data.lineSites?.[plannedBelt]"
           @click="trackSupply(plannedBelt)">Track</button>
-        <span v-if="plan.pending && mode === 'belt'" class="command-message">Saving…</span>
+        <span v-if="(plan.pending || planningRun) && mode === 'belt'" class="command-message">Saving…</span>
         <span v-else-if="message && !(mode === 'belt' && repeating && !endsChosen)" class="command-message">{{ message }}</span>
         <span
           v-else-if="
@@ -4575,7 +4595,7 @@ onBeforeUnmount(() => {
             :sources="sources"
             :destinations="destinations"
             :fixed="branch?.hub"
-            :locked="locked || planningRun || shapeLocked"
+            :locked="locked || shapeLocked"
             :from-site="a" :to-site="b"
             @socket="selectSocket"
             @pick="selectPort"
@@ -4608,6 +4628,7 @@ onBeforeUnmount(() => {
               class="settings-toggle"
               aria-label="Belt settings"
               :aria-expanded="beltSettings"
+              :disabled="locked"
               @click="beltSettings = !beltSettings"
             >
               <WorldBuildIcon name="settings" />{{ draft.fast ? 30 : 15 }}/min
@@ -4707,7 +4728,7 @@ onBeforeUnmount(() => {
             :sources="sources"
             :destinations="destinations"
             :fixed="branch?.hub"
-            :locked="locked || planningRun || shapeLocked"
+            :locked="locked || shapeLocked"
             :from-site="a" :to-site="b"
             @socket="selectSocket"
             @pick="selectPort"
