@@ -81,6 +81,11 @@ async function flight(action: 'refuel' | 'refuelGas' | 'toggle') {
         {{ ORE_VOLUME_PER_UNIT }} m³ per raw unit
       </p></template
     >
+    <p v-else-if="unit?.quarryPlan && unit.excavationResourceKey">
+      {{ Math.max(0,(production.data.groundCapacity?.[unit.excavationResourceKey]??360)-(production.data.groundSpent[unit.excavationResourceKey]??0)) }} /
+      {{ production.data.groundCapacity?.[unit.excavationResourceKey]??360 }} Regolith in the current rock layer
+    </p>
+    <p v-else-if="unit?.quarryPlan">Planned quarry · 4 m³ per Regolith</p>
     <p v-else>{{ ground.left }} / {{ ground.capacity }} regolith remaining · shared 12 m cell</p>
     <p v-if="trip" data-testid="drill-travel">
       {{ trip.label }} · {{ trip.elapsed }} / {{ DRILL_TRAVEL_SECONDS }} powered seconds

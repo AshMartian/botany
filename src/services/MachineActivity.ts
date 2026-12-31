@@ -1,3 +1,4 @@
+import { quarryInFrame, quarryWorkKey } from '@/models/terrain/QuarryPlan';
 import { batchReady, replicatorBatch } from '@/models/machines/ReplicatorBatch';
 import { backhoeHeading, backhoeWorkKey } from '@/models/terrain/BackhoeWorkPlan';
 import { activeOreFrame } from '@/models/terrain/OreCoordinates';
@@ -30,12 +31,17 @@ export function excavatorWorkEligible(
     const key =
       unit.excavationPlan?.mode === 'tunnel'
         ? `tunnel-v1:${site.id}:${unit.excavationPlan.yaw}:${unit.excavationPlan.pitch}`
-        : backhoeWorkKey(
-            site.id,
-            excavationSitePoint(site),
-            activeOreFrame(),
-            backhoeHeading(site.rotation, unit.excavationPlan)
-          );
+        : unit.quarryPlan
+          ? quarryWorkKey(
+              quarryInFrame(unit.quarryPlan, activeOreFrame()),
+              excavationSitePoint(site)
+            )
+          : backhoeWorkKey(
+              site.id,
+              excavationSitePoint(site),
+              activeOreFrame(),
+              backhoeHeading(site.rotation, unit.excavationPlan)
+            );
     const sameWorkface = !unit.excavationWorkKey || unit.excavationWorkKey === key;
     return (
       !(
@@ -46,12 +52,13 @@ export function excavatorWorkEligible(
             unit.status ?? ''
           ))
       ) &&
-      groundDeposit(
-        site,
-        production.groundSpent,
-        production.groundCapacity,
-        production.groundAliases
-      ).left >= 1
+      (!!unit.quarryPlan ||
+        groundDeposit(
+          site,
+          production.groundSpent,
+          production.groundCapacity,
+          production.groundAliases
+        ).left >= 1)
     );
   }
   const deposit = production.ore?.deposits[unit.oreDepositId];

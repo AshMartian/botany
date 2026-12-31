@@ -1,3 +1,7 @@
+import { quarryAtWorkface } from './QuarryView';
+import { quarryWorkKey, quarryWorkStrokes } from '@/models/terrain/QuarryPlan';
+import { quarryReserve } from '@/models/terrain/QuarryReserve';
+import { oreGeographicPoint } from '@/models/terrain/OreCoordinates';
 import { updateExcavationDetails } from './ExcavationDetailService';
 import {
   geologyBounds,
@@ -236,7 +240,13 @@ export class ExcavationService {
             const frame = activeOreFrame();
             const key = `${frame === 'raster' ? '' : `cap-aeqd-v1:${frame}:`}${cx}:${cz}:${gx}:${gz}`;
             if (state.patches[key]) {
-              patches.push(state.patches[key]);
+              const saved = state.patches[key];
+              const floor = brush.quarryColumn
+                ? Math.min(saved.origin.y, p.y - Math.abs(brush.axis?.y ?? 0) - r * 2 - 8)
+                : saved.origin.y;
+              patches.push(
+                floor < saved.origin.y ? { ...saved, origin: { ...saved.origin, y: floor } } : saved
+              );
               continue;
             }
             const nx = Math.min(SECTOR_CELLS + 1, resolution - gx),
@@ -259,7 +269,12 @@ export class ExcavationService {
               resolution,
               origin: {
                 x: cx * size + gx * step,
-                y: Math.min(...heights) - 32,
+                y: brush.quarryColumn
+                  ? Math.min(
+                      Math.min(...heights) - 32,
+                      p.y - Math.abs(brush.axis?.y ?? 0) - r * 2 - 8
+                    )
+                  : Math.min(...heights) - 32,
                 z: cz * size + gz * step,
               },
               width: (nx - 1) * step,
@@ -429,12 +444,14 @@ export class ExcavationService {
     id: string = crypto.randomUUID(),
     axis?: VolumeBrush['axis'],
     preferredOreOrRemote?: string | boolean,
-    remote = false
+    remote = false,
+    column?: Pick<VolumeBrush, 'quarryColumn' | 'floorSlope'>
   ) {
     const state = production.excavation ?? newExcavation();
     const reach = radius + (axis ? Math.hypot(axis.x, axis.y, axis.z) : 0);
     const brush: VolumeBrush = {
       ...(axis ? { axis } : {}),
+      ...column,
       id,
       center,
       radius,
@@ -681,6 +698,112 @@ export class ExcavationService {
       }
       unit.excavationCursor = Math.min(40, start + 12);
       return result(false, false, 'Tunnel workface complete · reposition or choose a new heading');
+    }
+    if (unit?.quarryPlan) {
+      const quarry = quarryAtWorkface(unit.quarryPlan, p);
+      workKey = quarryWorkKey(quarry, p);
+      const strokes = quarryWorkStrokes(
+        quarry,
+        p,
+        (cell) => workHeight(cell.x, cell.z, remote) ?? undefined
+      );
+      if (!strokes) return result(false, false, 'Quarry paused · load the workface');
+      const count = strokes.length;
+      const start = production.excavation?.autoOrdinal[workKey] ?? 0;
+      let depleted = false;
+      for (let ordinal = start; ordinal < Math.min(count, start + 48); ordinal++) {
+        const stroke = strokes[ordinal];
+        const advance = () => {
+          (production.excavation ??= newExcavation()).autoOrdinal[workKey!] = ordinal + 1;
+        };
+        if (!stroke?.reachable) {
+          advance();
+          continue;
+        }
+        const geographic = oreGeographicPoint({
+          center: stroke.center,
+          frame: quarry.frame,
+          registration: quarry.registration,
+        });
+        const reserve = quarryReserve(
+          geographic,
+          quarry.surfaceY - stroke.floorY - 0.25,
+          production.groundSpent,
+          production.groundCapacity,
+          production.groundAliases
+        );
+        (production.groundCapacity ??= {})[reserve.key] ??= reserve.capacity;
+        if (reserve.left < 1) {
+          depleted = true;
+          advance();
+          continue;
+        }
+        const band = Math.max(0, Math.floor((quarry.surfaceY - stroke.floorY - 0.25 - 1e-6) / 10));
+        const top = Math.min(
+          stroke.center.y + stroke.axis.y,
+          band ? quarry.surfaceY - band * 10 : Infinity
+        );
+        const axis = { x: 0, y: (top - stroke.floorY) / 2, z: 0 };
+        const center = { x: stroke.center.x, y: (top + stroke.floorY) / 2, z: stroke.center.z };
+        const bank = 'quarry:' + reserve.key;
+        if (this.credit(production, bank))
+          return { ...result(true, false, 'Processing quarry rubble'), resourceKey: reserve.key };
+        try {
+          const cut = this.cut(
+            production,
+            center,
+            stroke.radius,
+            false,
+            `terr-c:${workKey}:${ordinal}`,
+            axis,
+            remote,
+            remote,
+            { quarryColumn: true, floorSlope: stroke.floorSlope }
+          );
+          if (cut.removedVolume <= 1e-6) {
+            advance();
+            continue;
+          }
+          cut.state.autoOrdinal = { ...cut.state.autoOrdinal, [workKey]: ordinal + 1 };
+          const credited = this.bankCut(production, bank, cut);
+          return {
+            ...result(
+              credited,
+              true,
+              `Quarry · ${stroke.depth.toFixed(1)} m below opening · ${cut.removedVolume.toFixed(2)} m³`
+            ),
+            resourceKey: reserve.key,
+            scoop: {
+              key: workKey,
+              ordinal,
+              center,
+              axis,
+              radius: stroke.radius,
+              volume: cut.removedVolume,
+              planner: 'quarry-v1',
+              floorY: stroke.floorY,
+              drag: stroke.drag,
+            },
+          };
+        } catch (error) {
+          return result(
+            false,
+            false,
+            `Quarry paused · ${error instanceof Error ? error.message : 'workface blocked'}`
+          );
+        }
+      }
+      const complete = start + 48 >= count;
+      return result(
+        false,
+        false,
+        complete
+          ? depleted
+            ? 'Reachable layer exhausted · drive down or to fresh rock'
+            : 'Bench ready · drive down the approach to continue'
+          : 'Planning the next reachable pass',
+        complete ? 'complete' : 'working'
+      );
     }
     const cursorKey = workKey,
       start = production.excavation?.autoOrdinal[cursorKey] ?? 0,

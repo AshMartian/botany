@@ -28,7 +28,11 @@ import {
 } from './RoverVisualMotion';
 
 /** Adapter only: pathfinding and haul jobs consume this without depending on Babylon. */
-export function sceneGroundNavigation(scene: Scene, withObstacles = true): ProductionNavigation {
+export function sceneGroundNavigation(
+  scene: Scene,
+  withObstacles = true,
+  floorReference?: () => number
+): ProductionNavigation {
   const production = useProductionStore();
   const origin = WorldManager.getSpatialOrigin(),
     chart = origin.chart,
@@ -151,12 +155,16 @@ export function sceneGroundNavigation(scene: Scene, withObstacles = true): Produ
           });
           for (const deck of landings) {
             const y = deck.height(terrainPoint.x, terrainPoint.z, top);
-            if (y !== undefined) return y;
+            if (y !== undefined && (!floorReference || y <= floorReference() + 1.2)) return y;
           }
         }
         // A road solver must see an open quarry's real floor, not the old heightfield.
         let highest: number | null = null;
-        const ray = new Ray(new Vector3(x, top + 4, z), Vector3.Down(), 40);
+        const ray = new Ray(
+          new Vector3(x, floorReference ? floorReference() + 1.2 : top + 4, z),
+          Vector3.Down(),
+          floorReference ? 64 : 40
+        );
         for (const mesh of nearby) {
           if (!mesh?.isEnabled()) continue;
           mesh.computeWorldMatrix(true);

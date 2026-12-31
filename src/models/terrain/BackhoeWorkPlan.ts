@@ -17,6 +17,9 @@ export interface BackhoeScoop {
   axis: VolumePoint;
   radius: number;
   volume: number;
+  planner?: 'quarry-v1';
+  floorY?: number;
+  drag?: VolumePoint;
 }
 
 export function validBackhoeScoop(value: unknown): value is BackhoeScoop {
@@ -27,7 +30,12 @@ export function validBackhoeScoop(value: unknown): value is BackhoeScoop {
     scoop.key.length <= 256 &&
     Number.isSafeInteger(scoop.ordinal) &&
     scoop.ordinal >= 0 &&
-    scoop.ordinal < BACKHOE_STROKES &&
+    scoop.ordinal < (scoop.planner === 'quarry-v1' ? 1e9 : BACKHOE_STROKES) &&
+    (scoop.planner === undefined || scoop.planner === 'quarry-v1') &&
+    (scoop.floorY === undefined || Number.isFinite(scoop.floorY)) &&
+    (scoop.drag === undefined ||
+      ([scoop.drag.x, scoop.drag.y, scoop.drag.z].every(Number.isFinite) &&
+        Math.hypot(scoop.drag.x, scoop.drag.y, scoop.drag.z) <= 0.55)) &&
     [scoop.center, scoop.axis].every(
       (point) => point && [point.x, point.y, point.z].every(Number.isFinite)
     ) &&

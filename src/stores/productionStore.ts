@@ -1,3 +1,4 @@
+import { quarryPlanIssue, type QuarryPlan } from '@/models/terrain/QuarryPlan';
 import { AutomationRegistry } from '@/models/machines/AutomationSDK';
 import { newAutoBeltIssue } from '@/models/machines/BeltRoutePolicy';
 import { checkTarget, refreshStorageGoal } from '@/models/machines/StorageGoals';
@@ -378,6 +379,32 @@ export const useProductionStore = defineStore('production', {
             !unit.belts?.length &&
             usedCapacity(unit) === 0))
       );
+    },
+    async configureQuarry(id: string, plan: QuarryPlan): Promise<boolean> {
+      const ok = await this.transact(({ production }) => {
+        if (this.site(id).blueprintId !== 'excavator_01') throw Error('Choose a Terr-C excavator.');
+        const error = quarryPlanIssue(plan);
+        if (error) throw Error(error);
+        const unit = unitFor(production, id);
+        if (unit.drill?.item) throw Error('Wait for Terr-C to unload at the station.');
+        if (unit.goalDrill)
+          throw Error('Stop the Replicator goal before changing this work order.');
+        if (unit.borer) throw Error('Recover TBM-1 before resuming surface excavation.');
+        if (unit.oreDepositId) cancelOrder(production, id);
+        delete unit.drill;
+        delete unit.oreDepositId;
+        unit.quarryPlan = structuredClone(plan);
+        unit.excavationPlan = { mode: 'quarry', yaw: plan.yaw, pitch: 0 };
+        unit.progress = 0;
+        unit.excavationWorkState = 'working';
+        delete unit.excavationScoop;
+        delete unit.excavationWorkKey;
+        delete unit.excavationOrderStamp;
+        unit.status = 'Planned quarry · preparing workface';
+        return 'Quarry started. Existing cuts, stock and depletion retained.';
+      });
+      if (ok && !useMachineStore().isMachineEnabled(id)) useMachineStore().toggleMachineEnabled(id);
+      return ok;
     },
     async configureExcavation(
       id: string,
