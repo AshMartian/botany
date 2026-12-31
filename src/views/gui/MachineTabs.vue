@@ -3,7 +3,7 @@ import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import { acceptsShortcut, gameplayCode } from '@/models/playerSelf/GameplayKeyboard';
 import { operationLabel, type ConsoleMode } from './machineSections';
 import type { QueueView } from './replicatorQueue';
-import { PRODUCTION_CYCLE_SECONDS } from '@/models/machines/ProcessorQueue';
+import { cycleSeconds } from '@/models/machines/ProcessorQueue';
 import { useMachineControlsStore } from '@/stores/machineControlsStore';
 import { useMachineStore } from '@/stores/machineStore';
 import WorldBuildIcon from './WorldBuildIcon.vue';
@@ -126,7 +126,7 @@ const summary = computed(() => {
           </span>
           <progress
             v-if="queue.current"
-            :max="PRODUCTION_CYCLE_SECONDS"
+            :max="cycleSeconds(queue.current.recipeId)"
             :value="queue.current.progress"
             aria-label="Current batch"
           />

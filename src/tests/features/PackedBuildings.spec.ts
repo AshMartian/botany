@@ -270,6 +270,7 @@ it('keeps paid expansion and battery, without counting expansion twice on salvag
   await useProductionStore().transact(({ production }) => {
     const unit = unitFor(production, id);
     unit.expanded = true;
+    unit.residue = { iron: 7900, silicon: 42, aluminium: 100, lithium: 222 };
     unit.bays = emptyBays(true);
     unit.meter = {
       chargeKwh: 0.15,
@@ -292,6 +293,7 @@ it('keeps paid expansion and battery, without counting expansion twice on salvag
   const [factory] = useBuildingStore().placedBuildings;
   expect(useProductionStore().data.units[factory.id]).toMatchObject({
     expanded: true,
+    residue: { iron: 7900, silicon: 42, aluminium: 100, lithium: 222 },
     bays: emptyBays(true),
     meter: { chargeKwh: 0.15 },
   });

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { cycleSeconds } from '@/models/machines/ProcessorQueue';
 import { useBuildingInspectorStore } from '@/stores/buildingInspectorStore';
 import { initialRecipe, manualFeed, rememberRecipe } from './replicatorChoice';
 import RecipeRoutes from './RecipeRoutes.vue';
@@ -36,7 +37,6 @@ import { CraftingRegistry, recipeFitsProcessor } from '@/models/building/Craftin
 import { kinds, port, lineTools, type LineKind } from '@/models/building/SitePlan';
 import { MachineRegistry } from '@/models/machines/MachineSDK';
 import {
-  PRODUCTION_CYCLE_SECONDS,
   productionItemIds,
   recipeInputs,
   usedCapacity,
@@ -569,7 +569,7 @@ const pauseLabel = computed(
                   label="Order information"
                   :text="
                     'Save a recipe and batch count before routing its inputs. Each cycle needs ' +
-                    PRODUCTION_CYCLE_SECONDS +
+                    cycleSeconds(recipe) +
                     ' powered seconds. Zero batches stops the order. Paused or unpowered progress is retained.'
                   "
                 />

@@ -1,3 +1,4 @@
+import { soilRecipe, recoverSoil } from '../machines/RegolithRecovery';
 import { borerRecipes, type BorerPartId } from '../machines/BorerCrafting';
 import { borerItems } from '../inventory/items/components/BorerParts';
 import { gases } from '../machines/PipeMedia';
@@ -110,6 +111,11 @@ export function recipeOutputs(recipe: ICraftingRecipe): Record<string, number> {
     result[id] = (result[id] ?? 0) + quantity;
   }
   return result;
+}
+
+// Logistics must allow a fractional byproduct before its first whole unit.
+export function possibleOutputs(recipe: ICraftingRecipe) {
+  return recoverSoil(recipe.id)?.possible ?? recipeOutputs(recipe);
 }
 
 /** Legacy stand-alone processors lack the equipment of a fitted industrial bay. */
@@ -269,33 +275,25 @@ const STARTER_RECIPES: ICraftingRecipe[] = [
     tags: ['Refining', 'Ore', 'Electronics'],
   },
   {
-    id: 'refine_iron',
+    ...soilRecipe('refine_iron'),
     requiresBuildingId: 'refinery_01',
     requiresFactory: true,
     name: 'Wet Regolith Iron Recovery',
-    description:
-      'Low-yield fallback: consume 15 regolith and 1 L of water per iron. Smelt surveyed Iron Ore for a cheaper, water-free source.',
+    description: 'Wet recovery also separates silicon, aluminium and trace lithium. Ore saves water.',
     category: 'colony',
     tier: 1,
-    inputs: { Regolith: 15, Water: 1 },
     factoryBay: 'mill',
-    outputItemId: 'iron',
-    outputQuantity: 1,
     tags: ['Refining', 'Metal'],
   },
   {
-    id: 'refine_silicon',
+    ...soilRecipe('refine_silicon'),
     requiresBuildingId: 'refinery_01',
     requiresFactory: true,
     name: 'Wet Regolith Silicon Recovery',
-    description:
-      'Low-yield fallback: consume 15 regolith and 1 L of water per silicon. Refine surveyed Silica Ore to save water.',
+    description: 'Wet recovery also separates iron, aluminium and trace lithium. Ore saves water.',
     category: 'colony',
     tier: 1,
-    inputs: { Regolith: 15, Water: 1 },
     factoryBay: 'mill',
-    outputItemId: 'silicon',
-    outputQuantity: 1,
     tags: ['Refining', 'Electronics'],
   },
   {
@@ -412,32 +410,25 @@ const STARTER_RECIPES: ICraftingRecipe[] = [
     tags: ['Component', 'Solar', 'Power'],
   },
   {
-    id: 'recover_lithium',
+    ...soilRecipe('recover_lithium'),
     requiresBuildingId: 'refinery_01',
     requiresFactory: true,
     name: 'Recover Lithium',
-    description: 'Separate trace Lithium for Power Pylon batteries. Recover Iron and Silicon from the same batch.',
+    description: 'Concentrate three wet loads into one battery dose in 60 powered seconds. Other metals accumulate too.',
     category: 'colony',
     tier: 1,
     level: 1,
-    inputs: { Regolith: 45, Water: 3 },
-    outputItemId: 'lithium',
-    outputQuantity: 1,
-    byproducts: { iron: 1, silicon: 1 },
     tags: ['Refining', 'Metal', 'Battery', 'Power'],
   },
   {
-    id: 'recover_aluminium',
+    ...soilRecipe('recover_aluminium'),
     requiresBuildingId: 'refinery_01',
     requiresFactory: true,
     name: 'Recover Aluminium from Regolith',
-    description: 'Recover one aluminium from 8 regolith in the Refinery. Its internal RTG supplies the process; no water, silicon or external power grid is required. Surface aluminium deposits offer a faster route.',
+    description: 'Dry separation needs no water. Recover aluminium and save traces of the other metals.',
     category: 'colony',
     tier: 1,
     level: 1,
-    inputs: { Regolith: 8 },
-    outputItemId: 'aluminium',
-    outputQuantity: 1,
     tags: ['Refining', 'Metal', 'Wind', 'Power'],
   },
   {

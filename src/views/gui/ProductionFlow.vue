@@ -1,12 +1,10 @@
 <script setup lang="ts">
+import { cycleSeconds } from '@/models/machines/ProcessorQueue';
+import { metals, recoverSoil } from '@/models/machines/RegolithRecovery';
 import UpcomingOrders from './UpcomingOrders.vue';
 import { computed, ref, onMounted, onBeforeUnmount } from 'vue';
 import { recipeOutputs, CraftingRegistry } from '@/models/building/CraftingRecipe';
-import {
-  recipeInputs,
-  PRODUCTION_CYCLE_SECONDS,
-  type ProductionUnit,
-} from '@/models/machines/Production';
+import { recipeInputs, type ProductionUnit } from '@/models/machines/Production';
 import { getItemDisplayName } from '@/models/inventory/ItemIconRegistry';
 import ResourceItemIcon from './ResourceItemIcon.vue';
 const props = defineProps<{
@@ -38,10 +36,23 @@ onBeforeUnmount(() => {
   visibility?.disconnect();
 });
 const recipe = computed(() => CraftingRegistry.getById(props.recipeId));
-const outputs = computed(() => (recipe.value ? Object.entries(recipeOutputs(recipe.value)) : []));
+const seconds = computed(() => cycleSeconds(props.recipeId));
+const recovery = computed(() => recoverSoil(props.recipeId, props.unit?.residue));
+const outputs = computed(() => {
+  const soil = recovery.value;
+  if (soil && props.compact)
+    return Object.keys(soil.possible).map((id) => [id, soil.outputs[id] ?? 0] as const);
+  // Ore can take priority just as soil byproducts become ready.
+  if (props.compact && recipe.value && props.unit?.residue) {
+    const products = recipeOutputs(recipe.value);
+    for (const id of metals) if (props.unit.stock[id] && !products[id]) products[id] = 0;
+    return Object.entries(products);
+  }
+  return Object.entries(soil?.outputs ?? (recipe.value ? recipeOutputs(recipe.value) : {}));
+});
 const inputs = computed(() => Object.entries(recipeInputs(props.recipeId)));
 const progress = computed(() =>
-  props.preview ? 0 : Math.min(PRODUCTION_CYCLE_SECONDS, Math.max(0, props.unit?.progress ?? 0))
+  props.preview ? 0 : Math.min(seconds.value, Math.max(0, props.unit?.progress ?? 0))
 );
 </script>
 <template>
@@ -75,7 +86,7 @@ const progress = computed(() =>
         role="progressbar"
         aria-label="Powered cycle progress"
         :aria-valuenow="progress"
-        :aria-valuemax="PRODUCTION_CYCLE_SECONDS"
+        :aria-valuemax="seconds"
         aria-valuemin="0"
       >
         <svg viewBox="0 0 80 80" aria-hidden="true">
@@ -85,12 +96,12 @@ const progress = computed(() =>
             cx="40"
             cy="40"
             r="33"
-            :style="{ strokeDashoffset: 207.35 * (1 - progress / PRODUCTION_CYCLE_SECONDS) }"
+            :style="{ strokeDashoffset: 207.35 * (1 - progress / seconds) }"
           />
         </svg>
         <span
           ><b>{{ Math.floor(progress) }}</b
-          ><small>/ {{ PRODUCTION_CYCLE_SECONDS }} s</small></span
+          ><small>/ {{ seconds }} s</small></span
         >
       </div>
       <svg class="flow-link output-link" viewBox="0 0 24 24" aria-hidden="true">

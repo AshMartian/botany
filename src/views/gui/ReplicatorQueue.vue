@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { onBeforeUnmount, ref, watch } from 'vue';
-import { PRODUCTION_CYCLE_SECONDS, type QueueEdit } from '@/models/machines/ProcessorQueue';
+import { cycleSeconds, type QueueEdit } from '@/models/machines/ProcessorQueue';
 import { useProductionStore } from '@/stores/productionStore';
 import { useMachineStore } from '@/stores/machineStore';
 import { duration, type QueueView } from './replicatorQueue';
@@ -216,7 +216,7 @@ function drop(event: PointerEvent) {
                   {{ job.state }}<span v-if="job.eta"> · ETA {{ job.eta }}</span
                   ><span v-else-if="job.seconds"> · {{ duration(job.seconds) }} work</span>
                   <span v-if="job.progress">
-                    · {{ Math.floor((100 * job.progress) / PRODUCTION_CYCLE_SECONDS) }}%</span
+                    · {{ Math.floor((100 * job.progress) / cycleSeconds(job.recipeId)) }}%</span
                   >
                 </div>
                 <div v-if="job.issue" class="warning">{{ job.issue }}</div>
@@ -301,7 +301,7 @@ function drop(event: PointerEvent) {
             <div
               v-if="job.progress"
               class="meter"
-              :style="{ width: (100 * job.progress) / PRODUCTION_CYCLE_SECONDS + '%' }"
+              :style="{ width: (100 * job.progress) / cycleSeconds(job.recipeId) + '%' }"
             />
           </article>
         </li>

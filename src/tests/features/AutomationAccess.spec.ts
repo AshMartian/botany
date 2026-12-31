@@ -1,3 +1,4 @@
+import { cycleSeconds } from '@/models/machines/ProcessorQueue';
 import { dispatchFactoryEnergy } from '@/models/machines/FactoryEnergy';
 import { bayForRecipe, emptyBays } from '@/models/machines/FactoryBays';
 import 'fake-indexeddb/auto';
@@ -19,7 +20,6 @@ import {
   productionItem,
   productionItemIds,
   recipeInputs,
-  PRODUCTION_CYCLE_SECONDS,
   PRODUCTION_BLUEPRINTS,
   bufferCapacity,
 } from '@/models/machines/Production';
@@ -107,7 +107,7 @@ it.each(recipes)('runs $name on its supported powered processors', (r) => {
     unit.stock = recipeInputs(r.id);
     unit.recipeId = r.id;
     unit.batches = 1;
-    for (let t = 0; t < PRODUCTION_CYCLE_SECONDS; t++)
+    for (let t = 0; t < cycleSeconds(r.id); t++)
       advanceProduction(state, [site('mill', 'refinery_01')], () => 1, {});
     expect(state.completed[r.id]).toBe(1);
     expect(unit.stock[r.outputItemId]).toBe(r.outputQuantity);
@@ -144,7 +144,7 @@ it.each(recipes)('runs $name on its supported powered processors', (r) => {
       paused: false,
       progress: 0,
     }));
-    for (let i = 0; i < PRODUCTION_CYCLE_SECONDS; i++) {
+    for (let i = 0; i < cycleSeconds(r.id); i++) {
       const energy = dispatchFactoryEnergy(state, [factory, ...solar], {});
       advanceProduction(
         state,
@@ -173,7 +173,7 @@ it.each(recipes)('runs $name on its supported powered processors', (r) => {
     unit.batches = 1;
     unit.recipeId = r.id;
     const sites = [site('processor', type)];
-    for (let i = 0; i < PRODUCTION_CYCLE_SECONDS; i++)
+    for (let i = 0; i < cycleSeconds(r.id); i++)
       advanceProduction(state, sites, () => 1, {}, undefined, undefined, r.level ?? 1);
     if (r.automationOnly && (type !== r.automationOnly || type === 'industrial_factory_01')) {
       expect(state.completed[r.id]).toBeUndefined();

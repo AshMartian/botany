@@ -90,8 +90,8 @@ function replay(cost: Bill) {
     const recipe = recipeFor(step.recipeId);
     for (const [id, amount] of Object.entries(recipeInputs(step.recipeId)))
       spend(id, amount * step.batches);
-    const id = recipe.outputItemId;
-    stock[id] = (stock[id] ?? 0) + recipe.outputQuantity * step.batches;
+    for (const [id, n] of Object.entries(recipeOutputs(recipe)))
+      stock[id] = (stock[id] ?? 0) + n * step.batches;
     batches += step.batches;
   }
   for (const [name, amount] of Object.entries(cost)) spend(materialId(name), amount);
@@ -669,12 +669,18 @@ function reconcileClimateLines(additions: ProductionSite[]) {
     if (recipeId === 'refine_silica_ore' && !batches) continue;
     expect(batches).toBeGreaterThan(0);
     for (const [item, count] of Object.entries(recipeInputs(recipeId, batches))) post(item, -count);
-    post(recipe.outputItemId, recipe.outputQuantity * batches);
+    // Wet lines share the same soil composition, but retain independent residues.
+    if (recipe.inputs.Regolith) {
+      for (const s of additions.filter(s => s.id.startsWith(recipeId + '-')))
+        for (const [item, count] of Object.entries(state.units[s.id]?.produced ?? {}))
+          post(item, count);
+    } else post(recipe.outputItemId, recipe.outputQuantity * batches);
   }
   show('Climate ledger', { mined, paid, batches: state.completed, balance });
   expect(balance).toEqual({
     regolith: 0,
     water: 0,
+    aluminium: 0, lithium: 0,
     iron: 0,
     silicon: 0,
     wire: 0,

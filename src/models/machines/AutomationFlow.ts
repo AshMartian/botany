@@ -1,3 +1,5 @@
+import { recoverSoil } from './RegolithRecovery';
+import { cycleSeconds } from './ProcessorQueue';
 import { automationCapability } from './MachineAutomation';
 import { autoBeltWait, beltItem } from './TransferFlow';
 import { beltSourceAvailable } from './BeltSource';
@@ -22,7 +24,6 @@ import {
   bufferCapacity,
   usedCapacity,
   recipeInputs,
-  PRODUCTION_CYCLE_SECONDS,
   type ProductionState,
   type ProductionSite,
   type ProductionUnit,
@@ -593,8 +594,9 @@ export function automationFlow({
             order.status === 'Batch order complete' ? 'Order complete' : 'No order',
             space + ' items · Select a recipe and save a batch count.'
           );
+        const outputs = recoverSoil(recipe.id, unit?.residue)?.outputs ?? recipeOutputs(recipe);
         if (unit && index !== undefined)
-          for (const id of Object.keys(recipeOutputs(recipe)))
+          for (const id of Object.keys(outputs))
             if (outputPaths(unit, index, id)?.length === 0)
               return blocked(
                 'Output queued',
@@ -688,14 +690,14 @@ export function automationFlow({
         if (
           used -
             inputs.reduce((n, [, q]) => n + q, 0) +
-            Object.values(recipeOutputs(recipe)).reduce((n, q) => n + q, 0) >
+            Object.values(outputs).reduce((n, q) => n + q, 0) >
           capacity
         )
           return blocked('Output full', 'Collect finished stock or connect a conveyor.');
         for (const [resource, q] of inputs)
           if (!unit?.belts?.some((b) => b.to === index && b.item === resource))
             available[resource] -= q;
-        const fraction = order.progress / PRODUCTION_CYCLE_SECONDS;
+        const fraction = order.progress / cycleSeconds(order.recipeId);
         return reading(
           'running',
           item(recipe.outputItemId) + ' · ' + Math.floor(fraction * 100) + '%',

@@ -1,9 +1,9 @@
+import { cycleSeconds } from '@/models/machines/ProcessorQueue';
 import { CraftingRegistry } from '@/models/building/CraftingRecipe';
 import { isWetFallback } from '@/models/machines/Refinery';
 import { automaticRecipes } from '@/models/QuestProgress';
 import type { WorldPoint } from '@/models/machines/Spatial';
 import {
-  PRODUCTION_CYCLE_SECONDS,
   productionItem,
   recipeInputs,
 } from '@/models/machines/Production';
@@ -118,7 +118,7 @@ export function questOrders(veins: Partial<Record<string, WorldPoint>>) {
         unit.status === 'Output buffer full'
           ? 'Take items from the ' + station + ' to clear output space.'
           : 'Keep the ' + station + ' powered until the batch finishes. Then collect the output.';
-      target.progress = [Math.floor(unit.progress), PRODUCTION_CYCLE_SECONDS, 'powered seconds'];
+      target.progress = [Math.floor(unit.progress), cycleSeconds(recipe), 'powered seconds'];
     } else if (rank === 2) {
       const take = inputs
         .map(({ item, load }) => ({ item, n: load - (pack.personal[item] ?? 0) }))
@@ -140,10 +140,10 @@ export function questOrders(veins: Partial<Record<string, WorldPoint>>) {
           ? 'The saved order will continue automatically.'
           : refining
             ? 'Auto starts when loaded. Collect the output after ' +
-              PRODUCTION_CYCLE_SECONDS +
+              cycleSeconds(recipe) +
               ' powered seconds.'
             : 'Save one batch in Orders. It counts after ' +
-              PRODUCTION_CYCLE_SECONDS +
+              cycleSeconds(recipe) +
               ' powered seconds.');
     }
     if (rank === 3 && refining) {

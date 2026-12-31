@@ -75,12 +75,18 @@ test('recover trace metals, install one pylon battery and store grid surplus', a
   await captureUi(page, info, 'mobile.jpg', 85);
   const collect = panel.getByRole('button', { name: 'Collect Lithium' });
   await expect(collect).toBeEnabled({ timeout: 90000 });
-  for (const name of ['Lithium', 'Iron', 'Silicon']) {
+  for (const name of ['Lithium', 'Iron', 'Silicon', 'Aluminium']) {
     await expect(panel.getByRole('button', { name: 'Collect ' + name })).toBeInViewport({
       ratio: 0.99,
     });
   }
+  await expect(panel.locator('[data-saved="lithium"]')).toHaveText('1.2% saved');
+  await expect(panel.locator('[data-saved="silicon"]')).toHaveText('50.9% saved');
   await captureUi(page, info, 'outputs.jpg', 85);
+  await page.setViewportSize({ width: 1366, height: 768 });
+  await captureUi(page, info, 'metals.jpg', 85);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(collect).toBeInViewport();
   await collect.tap();
   await expect(collect).toHaveCount(0);
   await page.keyboard.press('Escape');
@@ -103,10 +109,23 @@ test('recover trace metals, install one pylon battery and store grid surplus', a
     const base = '/src/stores/';
     const p = (await import(base + 'productionStore.ts')).useProductionStore();
     await p.load();
-    return [p.data.units[host].reserveKwh, p.data.units[mill].stock, p.data.units[store].stock];
+    return [
+      p.data.units[host].reserveKwh,
+      p.data.units[mill].stock,
+      p.data.units[store].stock,
+      p.data.units[mill].residue,
+    ];
   }, ids);
+  expect(saved[3]).toMatchObject({ lithium: 5, silicon: 509000 });
   expect(saved[0]).toBeGreaterThan(0);
-  expect(saved[1]).toMatchObject({ iron: 1, silicon: 1, lithium: 0, regolith: 0, water: 0 });
+  expect(saved[1]).toMatchObject({
+    iron: 3,
+    silicon: 4,
+    aluminium: 5,
+    lithium: 0,
+    regolith: 0,
+    water: 0,
+  });
   expect(saved[2].wire ?? 0).toBe(0);
   expect(saved[2].iron ?? 0).toBe(0);
   await page.getByTestId('machine-action-dismantle').filter({ visible: true }).first().tap();

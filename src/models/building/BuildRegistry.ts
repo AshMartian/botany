@@ -64,7 +64,7 @@ function createStarterBlueprints(): IBuildObject[] {
     new BuildObject(
       'refinery_01',
       'Refinery',
-      'Refine ore into Iron or Silicon, or recover Aluminium from Regolith. Add water for Lithium or low-grade Iron and Silicon. Built-in 5 kW RTG · 64 items · 20 seconds per batch.',
+      'Smelt ore or separate four metals from Regolith. Start dry with Aluminium. Add water for higher yields. Built-in 5 kW RTG · 64 items.',
       { Regolith: 5 },
       '',
       Vector3.Zero(),
