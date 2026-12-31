@@ -17,12 +17,7 @@ import { AWAIT_NUTRIENTS, LAB, DOME, MAT, COMPOSTER, GLASSHOUSE } from '../biolo
 import { POWERPACK, powerpackModules } from './Powerpack';
 import { beltKey, isModular } from './FactoryEnergy';
 import { CraftingRegistry, recipeOutputs } from '@/models/building/CraftingRecipe';
-import {
-  wiredSites,
-  beltSpeed,
-  BELT_TRAVEL,
-  type SiteLine,
-} from '@/models/building/SitePlan';
+import { wiredSites, beltSpeed, BELT_TRAVEL, type SiteLine } from '@/models/building/SitePlan';
 import { getItemDisplayName as item } from '@/models/inventory/ItemIconRegistry';
 import { getMachineDemandKw, getMachineGenerationKw, MachineRegistry } from './MachineSDK';
 import {
@@ -189,7 +184,9 @@ export function readRoute(
           gas + ' · ' + (l.status ?? 'Starting'),
           'Supply this gas and leave room at the destination.',
           l.status === 'Destination full' ? l.to : l.from,
-          l.status === 'Waiting for ' + l.item || l.status === 'Waiting for stock' ? l.item : undefined
+          l.status === 'Waiting for ' + l.item || l.status === 'Waiting for stock'
+            ? l.item
+            : undefined
         );
   }
   if (l.kind === 'pipe') {
@@ -249,10 +246,26 @@ export function readRoute(
   }
   const receiverReason = automationCapability(dest.blueprintId).reason(dest, data.units[dest.id]);
   if (receiverReason)
-    return reading('ready', receiverReason, 'Supplies are held at the source until conditions change.');
+    return reading(
+      'ready',
+      receiverReason,
+      'Supplies are held at the source until conditions change.'
+    );
   const from = all.get(l.from);
-  const availability = (from && automationCapability(from.blueprintId).availability(from, data.units[from.id], data, 'source')) ??
-    automationCapability(dest.blueprintId).availability(dest, data.units[dest.id], data, 'destination');
+  const availability =
+    (from &&
+      automationCapability(from.blueprintId).availability(
+        from,
+        data.units[from.id],
+        data,
+        'source'
+      )) ??
+    automationCapability(dest.blueprintId).availability(
+      dest,
+      data.units[dest.id],
+      data,
+      'destination'
+    );
   if (availability) return blocked(availability, 'Check the connected structure.', l.to);
   const payer = isModular(all.get(l.from)) ? l.from : isModular(dest) ? l.to : null;
   if (payer) {
@@ -280,14 +293,17 @@ export function readRoute(
     return reading(
       'ready',
       l.status === 'Moving' ? 'Ready' : l.status || 'Waiting for demand',
-      'Shared route · queue work at a connected receiver.'
+      conveyorWaitDetail(l.status)
     );
   }
   const selectedItem = beltItem(data, l, dest, all.get(l.from));
   const stock = l.auto
     ? Object.entries(data.units[l.from]?.stock ?? {})
         .filter(([id]) => automationCapability(dest.blueprintId).accepts(id))
-        .reduce((sum, [id]) => sum + beltSourceAvailable(all.get(l.from), data.units[l.from], id), 0)
+        .reduce(
+          (sum, [id]) => sum + beltSourceAvailable(all.get(l.from), data.units[l.from], id),
+          0
+        )
     : (data.units[l.from]?.stock[l.item] ?? 0);
   const destSize = data.units[l.to] ? usedCapacity(data.units[l.to]) : 0;
   if (destSize >= bufferCapacity(dest.blueprintId))
@@ -298,7 +314,20 @@ export function readRoute(
     );
   if (l.auto && !selectedItem) {
     const wait = autoBeltWait(data, l, dest, all.get(l.from));
-    return reading('ready', wait.label, wait.detail, l.from);
+    return reading(
+      'ready',
+      wait.label,
+      wait.detail,
+      [
+        'No work queued',
+        'Orders paused',
+        'No demand for this stock',
+        'Inputs supplied',
+        'Inputs en route',
+      ].includes(wait.label)
+        ? l.to
+        : l.from
+    );
   }
   if (!l.auto && stock <= l.reserve) {
     const inbound = incomingFreight(data, disabled, l.from, l.item, l.reserve - stock);
@@ -348,6 +377,18 @@ export function readRoute(
   }
   if (l.status === 'Waiting for priority' || l.status === 'Outlet closed')
     return reading('ready', l.status, 'Adjust split at pickup.', l.from);
+  if (
+    [
+      'Stock reserved for work',
+      'Stock held at pickup',
+      'Inputs en route',
+      'Inputs supplied',
+      'No work queued',
+      'Orders paused',
+      'No demand for this stock',
+    ].includes(l.status ?? '')
+  )
+    return reading('ready', l.status!, conveyorWaitDetail(l.status), l.from);
   if (l.status !== 'Moving')
     return reading(
       'ready',
@@ -387,8 +428,13 @@ export function automationFlow({
     noSupply = generationKw
       ? Object.fromEntries([...generationKw].filter(([, kw]) => !kw).map(([id]) => [id, true]))
       : {},
-    links = wiredSites(sites, { ...disabled, ...noSupply }, lines, (id) =>
-      (data.units[id]?.reserveKwh ?? 0) > 0 && data.recovery?.['building:' + id]?.phase !== 'reserved'
+    links = wiredSites(
+      sites,
+      { ...disabled, ...noSupply },
+      lines,
+      (id) =>
+        (data.units[id]?.reserveKwh ?? 0) > 0 &&
+        data.recovery?.['building:' + id]?.phase !== 'reserved'
     );
   for (const s of conveyorSites(data, { x: 0, z: 0 })) if (!all.has(s.id)) all.set(s.id, s);
   const water = waterSpans(circuits);
@@ -451,14 +497,14 @@ export function automationFlow({
       return blocked('No allocation', 'Check upstream power split and priority.');
     const demand = spec ? getMachineDemandKw(spec) : 0,
       rated = spec ? getMachineGenerationKw(spec) : 0,
-      generation = generationKw?.get(id) ?? (type === METHANE_GENERATOR.host
-        ? methanePowerKw(unit, 1, false) : rated);
+      generation =
+        generationKw?.get(id) ??
+        (type === METHANE_GENERATOR.host ? methanePowerKw(unit, 1, false) : rated);
     if (reserved(id))
       return reading('paused', 'Dismantling', 'Finish or cancel dismantling in the console.');
     if (disabled[id]) return reading('paused', 'Standby', 'Enable this station to resume work.');
     if (type === FARM && data.soy) {
-      if (!data.soy[id]?.planted)
-        return reading('ready', 'Sow soy', 'Open the garden to plant.');
+      if (!data.soy[id]?.planted) return reading('ready', 'Sow soy', 'Open the garden to plant.');
       if (c?.status === 'Pantry full') {
         if (usedCapacity(unit) >= bufferCapacity(type))
           return blocked('Outlet full', 'Collect food or clear the belt.');
@@ -466,7 +512,11 @@ export function automationFlow({
       }
     }
     if (generation)
-      return reading('running', '+' + Number(generation.toFixed(2)) + ' kW', 'Supplying the shared power grid.');
+      return reading(
+        'running',
+        '+' + Number(generation.toFixed(2)) + ' kW',
+        'Supplying the shared power grid.'
+      );
     if (type === METHANE_GENERATOR.host)
       return blocked(methaneStatus(unit), 'Load Methane and Oxygen or connect both gas pipes.');
     if (type === 'solar_array_01')
@@ -479,8 +529,13 @@ export function automationFlow({
       const flow = Math.abs(kw) > 1e-8;
       return reading(
         flow ? 'running' : 'ready',
-        flow ? (kw > 0 ? 'Supplying ' : 'Charging ') + Number(Math.abs(kw).toFixed(2)) + ' kW'
-          : fraction >= 1 ? 'Full' : fraction ? 'Ready' : 'Waiting for surplus',
+        flow
+          ? (kw > 0 ? 'Supplying ' : 'Charging ') + Number(Math.abs(kw).toFixed(2)) + ' kW'
+          : fraction >= 1
+            ? 'Full'
+            : fraction
+              ? 'Ready'
+              : 'Waiting for surplus',
         Math.round(fraction * 100) + '% stored · Wire to a factory for motor backup.',
         undefined,
         fraction
@@ -558,7 +613,8 @@ export function automationFlow({
         return {
           ...blocked(
             'Need 1 Soil',
-            Math.ceil(health * 100) + '% health · Feed by hand or belt.' +
+            Math.ceil(health * 100) +
+              '% health · Feed by hand or belt.' +
               (h.pods ? ' ' + h.pods + ' ripe pods.' : '')
           ),
           progress: health,
@@ -582,7 +638,11 @@ export function automationFlow({
       const detail = h?.pods ? h.pods + ' ripe · ' + status : status;
       const progress = Math.floor((value ?? 0) * 100) + '%' + label;
       if (
-        unfed && h && !h.pods && !h.nutrients && value !== 1 &&
+        unfed &&
+        h &&
+        !h.pods &&
+        !h.nutrients &&
+        value !== 1 &&
         (status === 'Feed soil or water' || status === 'Add soil for plant growth')
       )
         return { ...blocked('Need 1 Soil', progress), progress: value, missing: nutrients() };
@@ -599,12 +659,19 @@ export function automationFlow({
       );
     }
     if (['freezer_01', 'restaurant_01', 'grocery_01'].includes(type)) {
-      if (!unit?.stock.food) return {
-        ...blocked('Need food', 'Load from pack or connect a belt.'),
-        need: { itemId: 'food', quantity: 1 },
-      };
+      if (!unit?.stock.food)
+        return {
+          ...blocked('Need food', 'Load from pack or connect a belt.'),
+          need: { itemId: 'food', quantity: 1 },
+        };
       const cold = type === 'freezer_01';
-      return reading('ready', space + ' food', cold ? 'Stored' : 'Food available', undefined, used / capacity);
+      return reading(
+        'ready',
+        space + ' food',
+        cold ? 'Stored' : 'Food available',
+        undefined,
+        used / capacity
+      );
     }
     if (type === DIGESTER) {
       const stock = unit?.stock ?? {};
@@ -1024,7 +1091,8 @@ export function automationFlow({
     if (demand)
       return reading(
         'ready',
-        Number((growLights?.get(id)?.demandKw ?? demand * (links.has(id) ? 0.9 : 1)).toFixed(2)) + ' kW demand',
+        Number((growLights?.get(id)?.demandKw ?? demand * (links.has(id) ? 0.9 : 1)).toFixed(2)) +
+          ' kW demand',
         'Grid supply ' + Math.round((siteEfficiency?.get(id) ?? efficiency) * 100) + '%'
       );
   }
@@ -1033,4 +1101,36 @@ export function automationFlow({
     if (result) machines.set(site.id, result);
   }
   return { machines, lines: lineReadings, water };
+}
+
+function conveyorWaitDetail(status?: string) {
+  switch (status) {
+    case 'Waiting for stock':
+      return 'Add compatible output to the pickup buffer.';
+    case 'Orders paused':
+      return 'Resume orders at the receiver.';
+    case 'No demand for this stock':
+      return 'Supply the ingredients requested by the receiver.';
+    case 'No work queued':
+      return 'Queue a recipe at a connected receiver.';
+    case 'Inputs supplied':
+      return 'This cargo is already supplied for the next batches.';
+    case 'Inputs en route':
+      return 'The next inputs are already travelling to a receiver.';
+    case 'Stock held at pickup':
+      return 'Lower Keep at the source or add more stock.';
+    case 'Stock reserved for work':
+      return 'Queued work or supply commitments need this stock before overflow.';
+    case 'Destination full':
+      return 'Collect receiver stock or add an output route.';
+    case 'Route busy':
+    case 'Cargo en route':
+      return 'Cargo is using a reserved part of this route.';
+    case 'Waiting for priority':
+      return 'Another outlet is taking its turn.';
+    case 'No compatible output':
+      return 'Choose a receiver that accepts the source products.';
+    default:
+      return 'Check the connected source, receiver and route.';
+  }
 }

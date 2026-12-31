@@ -143,7 +143,7 @@ watch(
       <InfoTooltip
         label="How to split"
         :text="
-          'Drag a slider to set its share. First is served before Normal, then Last. Equal priorities share by percentage. Unused capacity goes to open branches. Set 0% to close an outlet.' +
+          'Drag a slider to set its share. First is served before Normal, then Last. At equal priority, Auto feeds queued work, stock targets, then overflow. Peers share by percentage. Unused capacity goes to open branches. Set 0% to close an outlet.' +
           (first.kind === 'belt'
             ? ' Custom splits share one feed at the fastest available belt speed. Max is the span limit. Other belts and demand can slow delivery.'
             : '')

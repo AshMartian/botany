@@ -1,0 +1,360 @@
+import { expect, it } from 'vitest';
+import type { SiteLine } from '@/models/building/SitePlan';
+import {
+  advanceProduction,
+  newProduction,
+  restoreProduction,
+  unitFor,
+  type ProductionSite,
+} from '@/models/machines/Production';
+import { advanceTransfers } from '@/models/machines/TransferFlow';
+import { automationCapability, FixedAutomation } from '@/models/machines/MachineAutomation';
+import { AutomationRegistry } from '@/models/machines/AutomationSDK';
+import { CraftingRegistry, recipeOutputs } from '@/models/building/CraftingRecipe';
+import { planConveyors } from '@/models/machines/ConveyorRouting';
+
+function factory(shared: boolean, reverse = false, length = 8) {
+  let state = newProduction();
+  const sites: ProductionSite[] = [
+    { id: 'source', blueprintId: 'storage_depot_01', position: { x: 0, y: 0, z: 0 } },
+    { id: 'overflow', blueprintId: 'storage_depot_01', position: { x: 8, y: 0, z: 0 } },
+    { id: 'work', blueprintId: 'replicator_01', position: { x: 8, y: 0, z: 8 } },
+  ];
+  const edge = (from: string, to: string): SiteLine => ({
+    id: from + '-' + to,
+    kind: 'belt',
+    from,
+    to,
+    auto: true,
+    item: 'iron',
+    progress: 0,
+    reserve: 0,
+    fast: false,
+    paused: false,
+    sections: Math.ceil(length / 8),
+    fromPort: 'buffer',
+    toPort: 'buffer',
+    bends: [],
+    surveyLength: length,
+  });
+  if (shared) state.conveyorJunctions = [{ id: 'j', globalPosition: { x: 4, y: 0.29, z: 0 } }];
+  state.lines = shared
+    ? [edge('source', 'j'), edge('j', 'overflow'), edge('j', 'work')]
+    : [edge('source', 'overflow'), edge('source', 'work')];
+  if (reverse) state.lines.reverse();
+  const unit = (id: string) => unitFor(state, id);
+  Object.assign(unit('work'), { recipeId: 'craft_wire', batches: 1 });
+  unit('source').stock = { iron: 2 };
+  return {
+    get state() {
+      return state;
+    },
+    sites,
+    unit,
+    tick(seconds: number) {
+      for (let i = 0; i < seconds; i++)
+        advanceTransfers(state, new Map(sites.map((s) => [s.id, s])), () => 1, 1);
+    },
+    reload() {
+      state = restoreProduction(JSON.parse(JSON.stringify(state)));
+    },
+  };
+}
+
+it.each([false, true])('feeds finite work before storage overflow (shared=%s)', (shared) => {
+  const n = factory(shared);
+  n.tick(50);
+  expect(n.unit('work').stock.iron).toBe(2);
+  expect(n.unit('overflow').stock.iron ?? 0).toBe(0);
+});
+
+it('buffers only current and next scheduled batches, including a recipe change', () => {
+  const n = factory(false),
+    site = n.sites[2],
+    unit = n.unit('work');
+  const capability = automationCapability(site.blueprintId);
+  unit.batches = 100;
+  expect(capability.requested(site, unit, 'iron')).toBe(4);
+  unit.batches = 1;
+  unit.upcoming = [{ recipeId: 'craft_silicon_wafer', batches: 20 }];
+  expect(capability.requested(site, unit, 'iron')).toBe(2);
+  expect(capability.requested(site, unit, 'silicon')).toBeGreaterThan(0);
+  unit.upcoming[0].paused = true;
+  expect(capability.requested(site, unit, 'silicon')).toBe(0);
+});
+
+it.each([false, true])('does not request a nonexistent second batch (shared=%s)', (shared) => {
+  const n = factory(shared);
+  n.unit('source').stock.iron = 10;
+  n.tick(80);
+  n.reload();
+  n.tick(20);
+  expect(n.unit('work').stock.iron).toBe(2);
+  expect(n.unit('overflow').stock.iron).toBe(8);
+  expect(n.state.conveyorParcels ?? []).toHaveLength(0);
+});
+
+it.each([4, 8, 24])('conserves finite stock over %sm spans and reload', (length) => {
+  const n = factory(true, true, length);
+  n.unit('source').stock.iron = 12;
+  n.tick(2);
+  n.reload();
+  n.tick(250);
+  const total =
+    ['source', 'work', 'overflow'].reduce((sum, id) => sum + (n.unit(id).stock.iron ?? 0), 0) +
+    (n.state.conveyorParcels?.length ?? 0);
+  expect(total).toBe(12);
+  expect(n.unit('work').stock.iron).toBe(2);
+  expect(n.unit('overflow').stock.iron).toBe(10);
+});
+
+it('reports missing source stock on an empty shared route', () => {
+  const n = factory(true);
+  n.unit('source').stock = {};
+  const p = planConveyors(n.state, new Map(n.sites.map((s) => [s.id, s])), () => 1, 1);
+  expect(p.meters.get('source-j')?.status).toBe('Waiting for stock');
+});
+
+it.each(
+  [false, true].flatMap((shared) =>
+    [false, true].flatMap((reverse) =>
+      [4, 24].flatMap((length) =>
+        [1, 2, 3, 8].map((quantity) => ({ shared, reverse, length, quantity }))
+      )
+    )
+  )
+)(
+  'conserves and feeds scarce work across $shared/$reverse/$length m/$quantity items',
+  ({ shared, reverse, length, quantity }) => {
+    const n = factory(shared, reverse, length);
+    n.unit('source').stock.iron = quantity;
+    for (let i = 0; i < 220; i++) {
+      n.tick(1);
+      const total =
+        ['source', 'work', 'overflow'].reduce((sum, id) => sum + (n.unit(id).stock.iron ?? 0), 0) +
+        (n.state.conveyorParcels?.length ?? 0);
+      expect(total).toBe(quantity);
+      if (i === 2 || i === 25) n.reload();
+    }
+    expect(n.unit('work').stock.iron).toBe(Math.min(2, quantity));
+    expect(n.unit('overflow').stock.iron ?? 0).toBe(Math.max(0, quantity - 2));
+  }
+);
+
+it.each([false, true])('honors an explicit higher storage priority (shared=%s)', (shared) => {
+  const n = factory(shared);
+  for (const line of n.state.lines ?? [])
+    if (line.to === 'overflow') line.split = { priority: 2, weight: 50 };
+  n.tick(50);
+  expect(n.unit('overflow').stock.iron).toBe(2);
+  expect(n.unit('work').stock.iron ?? 0).toBe(0);
+});
+
+it.each([false, true])(
+  'protects Keep and recovers from a full destination (shared=%s)',
+  (shared) => {
+    const n = factory(shared);
+    n.unit('overflow').stock = { regolith: 240 };
+    n.unit('source').stock.iron = 4;
+    for (const line of n.state.lines ?? []) if (line.from === 'source') line.reserve = 2;
+    n.tick(50);
+    n.reload();
+    expect(n.unit('source').stock.iron).toBe(2);
+    expect(n.unit('work').stock.iron).toBe(2);
+    n.unit('overflow').stock.regolith--;
+    n.unit('source').stock.iron++;
+    n.tick(50);
+    expect(n.unit('overflow').stock.iron).toBe(1);
+    expect(n.unit('source').stock.iron).toBe(2);
+  }
+);
+
+it('waits for late queued work and preserves loaded cargo when a queue changes', () => {
+  const n = factory(true);
+  n.state.lines = n.state.lines?.filter((line) => line.to !== 'overflow');
+  n.unit('work').batches = 0;
+  n.tick(10);
+  expect(n.unit('source').stock.iron).toBe(2);
+  n.unit('work').batches = 1;
+  n.tick(1);
+  expect(n.state.conveyorParcels).toHaveLength(1);
+  n.unit('work').batches = 0;
+  n.tick(20);
+  n.reload();
+  expect(n.state.conveyorParcels).toHaveLength(1);
+  expect(n.unit('source').stock.iron).toBe(1);
+  n.unit('work').batches = 1;
+  n.tick(30);
+  expect(n.unit('work').stock.iron).toBe(2);
+  expect(n.state.conveyorParcels).toHaveLength(0);
+});
+
+it('uses receiver-owned demand policy for an unrecognized structure class', () => {
+  class Work extends FixedAutomation {
+    constructor() {
+      super([], { iron: 2 });
+    }
+  }
+  const blueprint = 'demand-experiment-custom-work';
+  AutomationRegistry.register(blueprint, new Work());
+  try {
+    const n = factory(true);
+    n.sites[2].blueprintId = blueprint;
+    n.tick(50);
+    expect(n.unit('work').stock.iron).toBe(2);
+    expect(n.unit('overflow').stock.iron ?? 0).toBe(0);
+  } finally {
+    AutomationRegistry.unregister(blueprint);
+  }
+});
+
+it.each([false, true])(
+  'operates a silicon refinery and wafer factory in a headless engine simulation (shared=%s)',
+  (shared) => {
+    const n = factory(shared);
+    n.sites[0].blueprintId = 'refinery_01';
+    n.state.lines = n.state.lines?.filter((line) => line.to !== 'overflow');
+    n.unit('source').stock = { silica_ore: 12, regolith: 15, water: 1 };
+    n.unit('source').refinery = { goal: 'silicon', auto: true, allowRegolith: true };
+    Object.assign(n.unit('work'), { recipeId: 'craft_silicon_wafer', batches: 3 });
+    let firstRecipe: string | undefined;
+    for (let i = 0; i < 240; i++) {
+      advanceProduction(n.state, n.sites, () => 1, {});
+      firstRecipe ??= Object.keys(n.state.completed).find(
+        (id) => id.startsWith('refine_') && n.state.completed[id] > 0
+      );
+      if (i === 12 || i === 75) n.reload();
+      expect(n.unit('work').stock.regolith ?? 0).toBe(0);
+      expect(n.unit('work').stock.silica_ore ?? 0).toBe(0);
+      expect(n.unit('work').stock.water ?? 0).toBe(0);
+    }
+    expect(firstRecipe).toBe('refine_silica_ore');
+    expect(n.state.completed.craft_silicon_wafer).toBe(3);
+    const recipe = CraftingRegistry.getById('craft_silicon_wafer')!;
+    expect(n.unit('work').stock.silicon_wafer).toBe(recipeOutputs(recipe).silicon_wafer * 3);
+    expect(n.unit('work').stock.silicon ?? 0).toBe(0);
+    expect(
+      (n.unit('source').stock.silicon ?? 0) + (n.unit('source').produced?.silicon ?? 0)
+    ).toBeGreaterThan(0);
+  }
+);
+
+it.each([false, true])(
+  'gives a newly queued factory fair service without repaying historical idle turns (shared=%s)',
+  (shared) => {
+    const n = factory(shared);
+    n.sites[1].blueprintId = 'replicator_01';
+    const counts = { work: 0, overflow: 0 };
+    const receive = () => {
+      for (const id of ['work', 'overflow'] as const) {
+        counts[id] += n.unit(id).stock.iron ?? 0;
+        n.unit(id).stock.iron = 0;
+      }
+    };
+    n.unit('source').stock.iron = 0;
+    for (let i = 0; i < 12; i++) {
+      n.unit('source').stock.iron++;
+      n.tick(12);
+      receive();
+    }
+    const before = { ...counts };
+    Object.assign(n.unit('overflow'), { recipeId: 'craft_wire', batches: 1 });
+    for (let i = 0; i < 12; i++) {
+      n.unit('source').stock.iron++;
+      n.tick(12);
+      receive();
+      n.reload();
+    }
+    expect(counts.work - before.work).toBe(6);
+    expect(counts.overflow - before.overflow).toBe(6);
+  }
+);
+
+it('keeps a storage-only directed loop finite and conserves goods across reload', () => {
+  const n = factory(false);
+  n.state.lines = n.state.lines?.filter((line) => line.to === 'overflow');
+  const outward = n.state.lines![0];
+  n.state.lines!.push({ ...outward, id: 'return', from: 'overflow', to: 'source' });
+  let transfers = 0;
+  for (let i = 0; i < 80; i++) {
+    const before = n.state.lines!.map((line) => line.progress);
+    n.tick(1);
+    transfers += n.state.lines!.filter((line, index) => before[index] > line.progress).length;
+    expect((n.unit('source').stock.iron ?? 0) + (n.unit('overflow').stock.iron ?? 0)).toBe(2);
+    if (i === 20) n.reload();
+  }
+  // Two intentional opposing overflow routes circulate stock; they do not
+  // represent consumer demand or create an infinite physical storage buffer.
+  expect(transfers).toBeGreaterThan(2);
+});
+
+it.each([false, true])(
+  'does not call a wafer factory supplied when source stock is only Iron (shared=%s)',
+  (shared) => {
+    const n = factory(shared);
+    n.state.lines = n.state.lines?.filter((line) => line.to !== 'overflow');
+    n.unit('work').recipeId = 'craft_silicon_wafer';
+    const read = () =>
+      planConveyors(n.state, new Map(n.sites.map((site) => [site.id, site])), () => 1, 1);
+    if (shared) expect(read().meters.get('source-j')?.status).toBe('No demand for this stock');
+    n.tick(20);
+    expect(n.unit('source').stock.iron).toBe(2);
+    n.unit('source').stock.silicon = 2;
+    n.tick(40);
+    expect(n.unit('work').stock.silicon).toBe(2);
+    expect(n.unit('source').stock.iron).toBe(2);
+  }
+);
+
+it('keeps paused orders distinct from an empty queue and resumes without a second order', () => {
+  const n = factory(true);
+  n.state.lines = n.state.lines?.filter((line) => line.to !== 'overflow');
+  n.unit('work').queueSlot = -1;
+  const read = () =>
+    planConveyors(n.state, new Map(n.sites.map((site) => [site.id, site])), () => 1, 1);
+  expect(read().meters.get('source-j')?.status).toBe('Orders paused');
+  n.tick(20);
+  n.reload();
+  expect(n.unit('source').stock.iron).toBe(2);
+  delete n.unit('work').queueSlot;
+  n.tick(40);
+  expect(n.unit('work').stock.iron).toBe(2);
+});
+
+it.each(['power', 'pause'] as const)(
+  'explains a downstream %s stop on the upstream shared span',
+  (cause) => {
+    const n = factory(true);
+    n.state.lines = n.state.lines?.filter((line) => line.to !== 'overflow');
+    const final = n.state.lines!.find((line) => line.to === 'work')!;
+    if (cause === 'pause') final.paused = true;
+    const p = planConveyors(
+      n.state,
+      new Map(n.sites.map((site) => [site.id, site])),
+      (site) => (cause === 'power' && site.id === 'work' ? 0 : 1),
+      1
+    );
+    const expected = cause === 'power' ? 'Port offline' : 'Paused';
+    expect(p.meters.get('source-j')?.status).toBe(expected);
+    expect(p.meters.get(final.id)?.status).toBe(expected);
+    final.paused = false;
+    n.tick(40);
+    expect(n.unit('work').stock.iron).toBe(2);
+  }
+);
+
+it('does not call uninstalled goal work supplied before its active batch exists', () => {
+  const n = factory(false),
+    receiver = n.sites[2],
+    unit = n.unit('work');
+  unit.batches = 0;
+  unit.goal = {
+    recipeId: 'craft_wire',
+    batches: 1,
+    remaining: 1,
+    routes: [{ from: 'source', to: 'work', item: 'iron', amount: 2 }],
+  };
+  expect(automationCapability(receiver.blueprintId).demandWait(receiver, unit)).toBe(
+    'No demand for this stock'
+  );
+});
