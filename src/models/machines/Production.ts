@@ -13,7 +13,12 @@ import {
 import { prepareProcessor, validAutomation, type RefinerySettings } from './Refinery';
 import { validBorer, type BorerState } from './Borer';
 import { recordEmission, validEmissions, type EmissionLedger } from './EmissionLedger';
-import { BACKHOE_CYCLE_SECONDS, backhoeOrderStamp } from '@/models/terrain/BackhoeWorkPlan';
+import {
+  BACKHOE_CYCLE_SECONDS,
+  backhoeOrderStamp,
+  validBackhoeScoop,
+  type BackhoeScoop,
+} from '@/models/terrain/BackhoeWorkPlan';
 import {
   advanceAtmosphere,
   validAtmosphericLedger,
@@ -171,6 +176,7 @@ export interface ProductionSite {
   rotation?: { x: number; y: number; z: number; w: number };
 }
 export interface ExcavationWorkResult {
+  scoop?: BackhoeScoop;
   itemReady: boolean;
   worked: boolean;
   status: string;
@@ -225,6 +231,7 @@ export interface ProductionUnit extends ServiceVehicle, FreightOrder {
   progress: number;
   status?: string;
   excavationPlan?: { mode: 'quarry' | 'tunnel'; yaw: number; pitch: number };
+  excavationScoop?: BackhoeScoop;
   excavationWorkState?: 'working' | 'blocked' | 'complete';
   excavationWorkKey?: string;
   excavationOrderStamp?: string;
@@ -1043,6 +1050,7 @@ export function advanceProduction(
           if (unit.excavationOrderStamp !== undefined) unit.progress = 0;
           unit.excavationOrderStamp = stamp;
           unit.excavationWorkState = 'working';
+          delete unit.excavationScoop;
         }
       }
       unit.progress += efficiency;
@@ -1066,6 +1074,7 @@ export function advanceProduction(
           unit.progress = 0;
           unit.status = work.status;
           unit.excavationWorkKey = work.key;
+          unit.excavationScoop = work.scoop;
           unit.excavationWorkState =
             work.phase ?? (work.worked || work.itemReady ? 'working' : 'blocked');
           if (!work.itemReady) continue;
@@ -1312,6 +1321,8 @@ export function restoreProduction(value: unknown): ProductionState {
         unit.excavationPlan.pitch > 60)
     )
       throw new Error('Invalid excavation work order.');
+    if (unit.excavationScoop !== undefined && !validBackhoeScoop(unit.excavationScoop))
+      throw new Error('Invalid excavation scoop receipt.');
     if (
       unit.excavationWorkState !== undefined &&
       !['working', 'blocked', 'complete'].includes(unit.excavationWorkState)

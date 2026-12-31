@@ -8,6 +8,7 @@ import {
   TransformNode,
   Vector3,
   type Material,
+  VertexBuffer,
 } from '@babylonjs/core';
 
 export const BACKHOE_BOOM = 5.2;
@@ -56,13 +57,16 @@ export function getBackhoeRig(node: TransformNode): BackhoeRig | undefined {
   return rigs.get(node);
 }
 
-export function poseBackhoe(rig: BackhoeRig, target: Vector3, curl: number) {
+export function poseBackhoe(rig: BackhoeRig, target: Vector3, curl: number, worldPitch?: number) {
   const relative = target.subtract(rig.root.position);
   const angles = backhoeAngles(Math.hypot(relative.x, relative.z), relative.y);
   rig.root.rotation.y = Math.atan2(relative.x, relative.z);
   rig.boom.rotation.x = -angles.boom;
   rig.stick.rotation.x = -angles.elbow;
-  rig.bucket.rotation.x = -0.25 - Math.max(0, Math.min(1, curl)) * 0.9;
+  rig.bucket.rotation.x =
+    worldPitch === undefined
+      ? -0.25 - Math.max(0, Math.min(1, curl)) * 0.9
+      : worldPitch - rig.boom.rotation.x - rig.stick.rotation.x;
   rig.root.computeWorldMatrix(true);
   rig.boom.computeWorldMatrix(true);
   rig.stick.computeWorldMatrix(true);
@@ -107,6 +111,37 @@ export function poseBackhoe(rig: BackhoeRig, target: Vector3, curl: number) {
     target: { x: target.x, y: target.y, z: target.z },
     curl,
   };
+}
+
+const cuttingProfiles = new WeakMap<BackhoeRig, number[]>();
+/** Place the lowest steel edge at the cut floor, rather than burying the wrist.
+ * Only the rigid bucket profile is sampled; decorative soil never changes IK. */
+export function poseBackhoeContact(rig: BackhoeRig, contact: Vector3, curl: number) {
+  let profile = cuttingProfiles.get(rig);
+  if (!profile) {
+    profile = Array.from(
+      (rig.bucket.getChildMeshes(true)[0] as Mesh).getVerticesData(VertexBuffer.PositionKind) ?? []
+    );
+    cuttingProfiles.set(rig, profile);
+  }
+  const pitch = 0.3 - Math.max(0, Math.min(1, curl)) * 1.15;
+  let minY = Infinity,
+    edgeZ = 0;
+  for (let i = 0; i < profile.length; i += 3) {
+    const y = profile[i + 1] * Math.cos(pitch) - profile[i + 2] * Math.sin(pitch);
+    if (y < minY) {
+      minY = y;
+      edgeZ = profile[i + 1] * Math.sin(pitch) + profile[i + 2] * Math.cos(pitch);
+    }
+  }
+  const yaw = Math.atan2(contact.x - rig.root.position.x, contact.z - rig.root.position.z);
+  poseBackhoe(
+    rig,
+    contact.subtract(new Vector3(Math.sin(yaw) * edgeZ, minY, Math.cos(yaw) * edgeZ)),
+    curl,
+    pitch
+  );
+  rig.root.metadata.contact = { x: contact.x, y: contact.y, z: contact.z };
 }
 
 /** Articulated tracked-machine attachment. Moving parts are decorative, not phantom walls. */

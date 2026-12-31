@@ -5,6 +5,7 @@ export default defineConfig({
   timeout: 240000,
   expect: { timeout: 30000 },
   workers: 1,
+  metadata: { uiAudit: true },
   reporter: 'list',
   use: {
     baseURL: process.env.EXCAVATOR_URL || 'http://127.0.0.1:4388',
