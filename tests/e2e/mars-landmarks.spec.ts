@@ -260,3 +260,52 @@ for (const site of [
     );
     await cdp.detach();
   });
+
+test('a fresh single tap works immediately after a pinch without focusing a DOM control', async ({
+  page,
+  context,
+}, info) => {
+  test.skip(!info.project.use.hasTouch, 'Touch cancellation recovery');
+  await page.addInitScript(() =>
+    localStorage.setItem(
+      'playerGlobalPosition',
+      JSON.stringify({
+        position: { x: 2365.311657472 / 18432, z: 3652.97874481664 / 9216 },
+        timestamp: Date.now(),
+      })
+    )
+  );
+  await page.goto('/?quality=low');
+  await page.locator('.play .button').first().click();
+  await ready(page);
+  const cdp = await context.newCDPSession(page);
+  if (process.env.MARS_PAGE_CPU_RATE)
+    await cdp.send('Emulation.setCPUThrottlingRate', {
+      rate: Number(process.env.MARS_PAGE_CPU_RATE),
+    });
+  await page.keyboard.press('m');
+  const globe = page.locator('.planet-canvas'),
+    box = await globe.boundingBox();
+  if (!box) throw Error('Missing globe');
+  const before = await page.locator('.coords').innerText(),
+    x = box.x + box.width / 2,
+    y = box.y + box.height / 2;
+  for (const [i, distance] of [24, 32, 40, 48].entries()) {
+    await cdp.send('Input.dispatchTouchEvent', {
+      type: i ? 'touchMove' : 'touchStart',
+      touchPoints: [
+        { x: x - distance, y, id: 1 },
+        { x: x + distance, y, id: 2 },
+      ],
+    });
+    await page.waitForTimeout(40);
+  }
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  await page.waitForTimeout(700);
+  await expect.poll(() => page.locator('.coords').innerText()).toBe(before);
+  await globe.tap({ position: { x: box.width / 2 + 40, y: box.height / 2 } });
+  await expect.poll(() => page.locator('.coords').innerText()).not.toBe(before);
+  await capture(page, info, 'immediate-fresh-selection');
+  await page.getByRole('button', { name: 'Close atlas', exact: true }).tap();
+  await cdp.detach();
+});
