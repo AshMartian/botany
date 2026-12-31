@@ -219,6 +219,44 @@ echo 'Independent submissions, fast-forward, merge, overlap and conflict protect
   git add index.html
   git commit -qm 'Pending game update'
   if status "$tmp/second"; then exit 1; fi
+  # Unrelated work cannot refresh a configured short stall limit.
+  (
+    export fixture_repo="$repo"
+    printf '%s\n' unrelated > "$home/pending/other-job"
+    sleep() {
+      if [[ -n ${advanced:-} ]]; then
+        touch "$fixture_repo/wait-extended"
+        exit 99
+      fi
+      advanced=1
+      git -C "$fixture_repo" commit --allow-empty -qm 'Unrelated release during wait'
+      SECONDS=21
+    }
+    export -f sleep
+    if (cd "$tmp/second" && TERRAFORM_RELEASE_WAIT_SECONDS=20 bash "$tools/status.sh" --wait); then exit 1; fi
+    test ! -e "$fixture_repo/wait-extended"
+  )
+  # The new default survives the old 25-minute limit without a refresh.
+  (
+    sleep() {
+      if [[ -z ${advanced:-} ]]; then advanced=1; SECONDS=2000
+      else
+        printf '{"dirty":false,"revision":"%s"}\n' "$(git rev-parse main)" > "$response"
+        cp "$response" "$home/current/build-info.json"
+        SECONDS=3700
+      fi
+    }
+    export -f sleep
+    (cd "$tmp/second" && env -u TERRAFORM_RELEASE_WAIT_SECONDS bash "$tools/status.sh" --wait)
+  )
+  echo next > index.html
+  git add index.html
+  git commit -qm 'Next pending game update'
+  for bad_wait in 0 -1 1.5 08 86401 nonsense; do
+    invalid_status=0
+    invalid_output=$(cd "$tmp/second" && TERRAFORM_RELEASE_WAIT_SECONDS=$bad_wait bash "$tools/status.sh" --wait 2>&1) || invalid_status=$?
+    [[ $invalid_status == 2 && $invalid_output == *TERRAFORM_RELEASE_WAIT_SECONDS* ]]
+  done
   # Advance the clock past the original deadline while this tip is queued.
   # Another release advances main, then this one reaches HTTPS on the next tick.
   git -C "$tmp/second" rev-parse HEAD > "$home/pending/other-job"
@@ -235,6 +273,6 @@ echo 'Independent submissions, fast-forward, merge, overlap and conflict protect
     fi
   }
   export -f sleep
-  (cd "$tmp/second" && bash "$tools/status.sh" --wait)
+  (cd "$tmp/second" && TERRAFORM_RELEASE_WAIT_SECONDS=1500 bash "$tools/status.sh" --wait)
 )
 echo 'Verified worktree status during another release and rejection of missing or stale builds.'
