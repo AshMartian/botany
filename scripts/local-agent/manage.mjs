@@ -40,8 +40,10 @@ if (command === 'prepare' || command === 'pack') {
     game: 'http://127.0.0.1:14175/',
     code: 'EWDSSUWB',
     zone: { x: 4256, z: 3744, radius: 64 },
-    modelURL: 'http://127.0.0.1:18881/v1',
-    model: 'terraform-lfm3',
+    modelURL: 'http://127.0.0.1:1235/v1',
+    model: 'lfm3-harbor-hermes-3060',
+    modelHost: 'existing-llama-swap',
+    harness: 'hermes',
   };
   localURL(config.game);
   localURL(config.modelURL);
@@ -87,6 +89,39 @@ if (command === 'prepare' || command === 'pack') {
       zone: config.zone,
     })
   );
+} else if (command === 'doctor') {
+  const config = JSON.parse(await fs.readFile(path.join(data, 'config.json'), 'utf8'));
+  localURL(config.modelURL);
+  try {
+    const response = await fetch(config.modelURL.replace(/\/$/, '') + '/models', {
+      signal: AbortSignal.timeout(5000),
+    });
+    if (!response.ok) throw Error('Shared inference HTTP ' + response.status);
+    const listing = await response.json();
+    const models = (listing.data || []).map((m) => m.id);
+    if (!models.includes(config.model))
+      throw Error('Configured shared model alias is not advertised.');
+    console.log(
+      JSON.stringify({
+        ready: true,
+        endpoint: config.modelURL,
+        model: config.model,
+        modelsManagedExternally: true,
+      })
+    );
+  } catch (error) {
+    console.log(
+      JSON.stringify({
+        ready: false,
+        endpoint: config.modelURL,
+        model: config.model,
+        error: String(error),
+        action:
+          'Restore the existing shared llama-swap service; do not start a substitute host or download models.',
+      })
+    );
+    process.exitCode = 2;
+  }
 } else if (command === 'steer') {
   const goal = JSON.parse(await fs.readFile(path.join(data, 'goal.json'), 'utf8'));
   if (!args.length) throw Error('Give an objective, pause, or resume.');
@@ -204,5 +239,5 @@ if (command === 'prepare' || command === 'pack') {
   );
 } else
   throw Error(
-    'Use prepare, profile [python], call [JSON], steer <objective|pause|resume>, or report.'
+    'Use prepare, pack, doctor, profile [python], state, walk-to x z [seconds], press KEY, inspect ID, checkpoint, call [JSON], steer <objective|pause|resume>, or report.'
   );
