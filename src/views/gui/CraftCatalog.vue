@@ -293,6 +293,7 @@ defineExpose({ reveal, blocked });
       :dismissible="!ingredientPending && !saving"
       :anchor="anchor"
       :dock="dock"
+      :reading="!!ingredient"
       :focus-fallback="focusFallback"
       :label="info?.name || 'Recipe details'"
       :id="'craft-info-' + owner"
