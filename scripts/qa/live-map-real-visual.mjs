@@ -68,6 +68,7 @@ try{
  const surface=page.locator('.surface-survey');await surface.waitFor();
  for(let i=0;i<12&&Number(await surface.getAttribute('data-detail-span'))<64;i++)await page.getByRole('button',{name:'Zoom out on surface'}).click();
  for(let i=0;i<20&&Number(await surface.getAttribute('data-detail-span'))>96;i++)await page.getByRole('button',{name:'Zoom in on surface'}).click();
+ await page.locator('.water-settings > summary').click();
  await page.getByRole('checkbox',{name:'Show potential inundation'}).uncheck();
  await page.waitForFunction(()=>{const s=document.querySelector('.surface-survey');return s?.dataset.mapRefinement==='fine'&&Number(s?.dataset.mapNative)>0},{},{timeout:60000});
  await page.waitForFunction(()=>{const c=document.querySelector('.surface-survey canvas'),d=c?.liveMapSnapshot?.().diagnostics;return d&&d.pending===0&&d.active===0&&d.queued===0},{},{timeout:60000});
@@ -76,7 +77,7 @@ try{
  await page.screenshot({path:path.join(output,'real-surface-base.png')});
  const state=await surface.locator('canvas').evaluate(c=>{const s=c.liveMapSnapshot();return {view:s.view,diagnostics:s.diagnostics,tiles:s.tiles.map(t=>({key:t.key,coverage:t.coverage,heightMin:Math.min(...t.heights),heightMax:Math.max(...t.heights)}))}});
  for(let i=0;i<6&&Number(await surface.getAttribute('data-detail-span'))>20;i++)await page.getByRole('button',{name:'Zoom in on surface'}).click();
- await page.getByRole('button',{name:'Return to player',exact:true}).click();
+ await page.getByRole('button',{name:'Locate player',exact:true}).click();
  await page.waitForFunction(()=>{const c=document.querySelector('.surface-survey canvas'),s=c?.liveMapSnapshot?.();return document.querySelector('.surface-survey')?.dataset.mapRefinement==='fine'&&s&&s.diagnostics.pending===0&&s.diagnostics.active===0&&s.diagnostics.queued===0},{},{timeout:60000});
  await page.waitForTimeout(350);
  await page.screenshot({path:path.join(output,'real-surface-close.png')});

@@ -367,6 +367,7 @@ function clear() {
       :dismissible="!ingredientPending && !queueing"
       :anchor="anchor"
       :dock="dock"
+      :reading="!!ingredient"
       :focus-fallback="focusFallback"
       :label="active?.bp.name ?? 'Structure details'"
       @close="closePopover"
