@@ -65,9 +65,9 @@ teleports or developer mutations after setup. These trials establish feature
 behavior, not fresh-save funding strategy or physical-device performance.
 
 Evidence and logs are retained outside commits under
-`/mnt/sammy/qa/terr-c-autonomous-mine/`; runner captures originate in
-`playtest-results/colony/terr-c-mine-*` and must be preserved there before task
-worktree cleanup. Failed attempts remain part of the record. Runtime source
+`/mnt/sammy/qa/terr-c-autonomous-mine/colony/`; `ARCHIVE_MAP.json` maps the
+original worktree paths. All 22 source acceptance attempts, including failures,
+were preserved before task worktree cleanup. Runtime source
 hashes identify each trial; a fresh run is required after source changes.
 
 Automated coverage includes continuous spiral geometry and correct lower-turn
@@ -88,3 +88,48 @@ Pause placement, irrelevant legacy replacement controls, invalid ramp extension,
 text undo interception, missing paid-footprint preview and late replan blockers.
 The implementation repairs each; final evidence and verdict are recorded before
 the ready submission.
+
+Final independent `game_ui_auditor` verdict: **Pass** for the reviewed planning,
+lift, pause and recovery workflows. It reviewed default/expanded/failure states,
+rendered inventories, source and recorded normal-input outcomes. Root remained
+the only gameplay QA owner.
+
+| Trial | Verified result |
+| --- | --- |
+| `terr-c-mine-desktop-r10` | Pass: paid lift, storage delivery, first autonomous 2.5 m advance, fixed home, pause and reload |
+| `terr-c-mine-ramp-r1` | Pass: actual ramp advance, invalid extension feedback, pause and reload |
+| `terr-c-mine-touch-r4` | Pass: 390×844 trusted touch planning, paid lift, delivery, immediate controls and reload |
+| `terr-c-mine-natural-combined-r1` | Pass: native terrain, complete framed feeder preview matching construction, paid delivery and reload |
+| `terr-c-mine-recovery-touch-r6` | Pass: 13 checks, no page errors; cancel/undo, pinned rejection, recall, exact refund, retirement and reload |
+
+The natural trial's generic end note retained older flat-fixture wording; its
+setup/provenance and lack of a RAW override establish that it used native terrain.
+The shared scenario note now refers to the explicit setup record.
+
+From preopened Manage, Start takes two pointer activations plus one native
+selection, one typed field and Tab. Lift installation takes two activations.
+Pause and Resume take one each. Recovery r6 records 18 activations for the entire
+deliberate correction/test sequence, not the fastest ordinary recovery path.
+Keyboard undo checks and waits are separate. Inspection/navigation is outside
+the first-use planning counter. No measured manual baseline is claimed.
+
+Retirement testing found and repaired a stale preview reading a removed mine.
+Successful retirement clears the presentation state, and render/survey consumers
+also tolerate a retired plan. Legacy replacement budgets remain held until the
+mine plan retires, including when paused at home. Physical shaft receipts survive
+column compaction, so reinstall/replay cannot award spoil again. Return heading
+uses the local terrain frame rather than wrapped geographic axes.
+
+Legacy quarry-loop integration timeouts were increased to 30 seconds for ordinary
+cases and 600 seconds for the 11,000-tick campaign. All test bodies, tick limits,
+payments and conservation assertions are retained; six cases passed, with the
+campaign taking 149 seconds in the successful run after earlier host-load timeouts.
+TypeScript passed, changed-file lint has zero errors, and the combined relevant
+regression run passed 77 tests. Additional focused checks cover the shaft's real
+mesh clearance, 17 mine geometry/custody cases and five durable mine commands.
+The local publisher repeats the complete game suite for the submitted revision.
+
+Residual limits: full-depth campaigns, physical-device performance and world Move
+after disconnecting the dock are not established by these prepared trials. World
+Undo/Redo is not provided by the mine commands. Deep geometry, landing custody,
+finite accounting and interruption behavior have focused automated coverage.

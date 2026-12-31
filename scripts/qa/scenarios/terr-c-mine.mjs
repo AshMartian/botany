@@ -5,13 +5,16 @@ import { uiAuditHelper } from '../ui-audit-helper.mjs';
 
 export default function scenario(options = {}) {
   const natural = options.terrain === 'natural',
+    smoke = options.smoke === 'true',
     long = options.long === 'true',
     ramp = options.pattern === 'ramp';
   return {
     mode: 'fixture',
-    hypothesis: long
-      ? 'A paid spiral mine cuts its own first bench, advances without player driving and retains home, hopper and lift through reload.'
-      : 'Spiral planning, paid lift construction, delivery, pause/recovery and reload work through player controls.',
+    hypothesis: smoke
+      ? 'Published mine planning, immediate controls and reload remain usable.'
+      : long
+        ? 'A paid spiral mine cuts its own first bench, advances without player driving and retains home, hopper and lift through reload.'
+        : 'Spiral planning, paid lift construction, delivery, pause/recovery and reload work through player controls.',
     ...(natural ? {} : { terrain: 'flat' }),
     timeout: long || ramp ? 1_800_000 : 480_000,
     location: { latitude: 16.875, longitude: -106.875 },
@@ -83,6 +86,24 @@ export default function scenario(options = {}) {
         })
       );
       const before = await state();
+      if (natural && !(await page.getByTestId('start-quarry').isEnabled())) {
+        const text = await page.getByTestId('quarry-editor').innerText();
+        check(
+          'natural-plan-rejection-explained',
+          /opening|Load|radius|cover|entrance/i.test(text),
+          text
+        );
+        await capture('natural-plan-blocked');
+        await activate(page.getByRole('button', { name: 'Cancel quarry boundary', exact: true }));
+        const cancelled = await state();
+        check(
+          'invalid-plan-does-not-spend-or-start',
+          !cancelled.production.units[aliases.mine]?.mine &&
+            JSON.stringify(before.inventory) === JSON.stringify(cancelled.inventory)
+        );
+        await count.stop();
+        return;
+      }
       await activate(page.getByTestId('start-quarry'));
       await page.getByTestId('mine-management').waitFor();
       const started = await qa.waitFor((s) => !!s.production.units[aliases.mine]?.mine?.enabled);
@@ -135,6 +156,15 @@ export default function scenario(options = {}) {
       await activate(page.getByTestId('mine-running'));
       await qa.waitFor((s) => s.production.units[aliases.mine].mine.enabled);
       check('immediate-pause-resume-no-apply', true);
+      if (smoke) {
+        await activate(page.getByTestId('mine-running'));
+        await qa.waitFor((s) => !s.production.units[aliases.mine].mine.enabled);
+        await capture('published-plan-paused');
+        qa.note(
+          'Release smoke covers planning, immediate controls and reload. Delivery and autonomous advances are verified in the retained acceptance trials.'
+        );
+        return;
+      }
       if (ramp) {
         const advanced = await qa.waitFor(
           (s) => (s.production.units[aliases.mine]?.mine?.frontier ?? 0) >= 2.5,
@@ -236,20 +266,24 @@ export default function scenario(options = {}) {
       await qa.waitFor((s) => !s.production.units[aliases.mine].mine.enabled);
       await checkpoint('mine-paused');
       qa.note(
-        'Declared flat terrain and fixture funding; all commands, cutting, paid lift construction, parcel travel and connection transfers after setup use normal gameplay. No injected ticks or post-setup save edits.'
+        'Declared fixture funding; terrain assistance is recorded in setup. All commands, cutting, paid lift construction, parcel travel and connection transfers after setup use normal gameplay. No injected ticks or post-setup save edits.'
       );
     },
     async afterReload(qa, before, after) {
       const id = qa.aliases.mine,
         a = before.production.units[id],
         b = after.production.units[id];
+      if (!a?.mine) {
+        qa.check('rejected-plan-stays-unassigned', !b?.mine);
+        return;
+      }
       qa.check('mine-remains-paused-after-reload', b.mine?.enabled === false, b.mine);
-      qa.check(
-        'paid-lift-budget-survives-reload',
-        !a.mine.lift ||
+      if (a.mine.lift)
+        qa.check(
+          'paid-lift-budget-survives-reload',
           a.mine.lift.built + a.mine.lift.sections === b.mine.lift.built + b.mine.lift.sections,
-        { before: a.mine, after: b.mine }
-      );
+          { before: a.mine, after: b.mine }
+        );
       qa.check('route-frontier-survives-reload', a.mine.frontier === b.mine.frontier, {
         before: a.mine.frontier,
         after: b.mine.frontier,

@@ -81,7 +81,7 @@ export default {
     await capture('pinned-recovery-error');
     check('failed-removal-keeps-lift', !!(await state()).production.units[id].mine.lift);
     await activate(page.getByRole('button', { name: 'Dismiss message', exact: true }));
-    await activate(inspector.getByRole('button', { name: 'Drive Terr-C', exact: true }));
+    await activate(inspector.getByTestId('drive-terr-c'));
     await activate(
       page.getByTestId('terr-c-control').getByRole('button', { name: 'Return home', exact: true })
     );
@@ -98,7 +98,8 @@ export default {
       .locator('details')
       .filter({ has: page.locator('summary').filter({ hasText: 'Material lift' }) })
       .first();
-    if (!(await material.getAttribute('open'))) await activate(material.locator('summary').first());
+    if ((await material.getAttribute('open')) === null)
+      await activate(material.locator('summary').first());
     const removal = page.getByTestId('mine-remove-lift');
     if (!(await removal.isVisible()))
       await activate(
@@ -115,6 +116,8 @@ export default {
       packBefore,
       after: metal(removed),
     });
+    await page.waitForTimeout(700);
+    await capture('lift-preview-after-removal');
     await activate(
       page
         .getByTestId('mine-management')
