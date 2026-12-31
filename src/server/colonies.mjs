@@ -11,6 +11,45 @@ const allowed = new Map([
   ['game-terrain', new Set(['terrain-chunks'])],
   ['local', new Set(['state'])],
 ]);
+const colonyKeys = ['terraform-production-v1', 'terraform-construction-payments-v1'];
+// The worker only materializes this player's own pack and private records.
+// Wire keys remain stable across reconnects. A host never accepts a foreign prefix.
+function visibleTo(patch, player) {
+  if (patch.store === 'player-inventories')
+    return colonyKeys.includes(patch.key) || patch.key === player.id;
+  if (patch.store === 'game-json' || patch.store === 'terrain-metadata')
+    return (
+      (patch.store === 'game-json' && patch.key === 'polar-revision-v1') ||
+      (typeof patch.key === 'string' && patch.key.startsWith(player.id + '/'))
+    );
+  return true;
+}
+function workerRecord(patch, player) {
+  if (!visibleTo(patch, player)) return false;
+  if (patch.db === 'game-terrain' && patch.store === 'terrain-metadata')
+    return patch.key === player.id + '/last-shovel';
+  if (patch.db === 'game-inventory' && patch.store === 'game-json') {
+    const key = patch.key.slice(player.id.length + 1);
+    if (key === 'legacy-import-complete-v1') return !patch.delete && patch.value === 'true';
+    return (
+      patch.key === 'polar-revision-v1' ||
+      [
+        'terraform-personal-starship-v1',
+        'terraform-navigation-v1',
+        'terraform-objectives-v1',
+        'terraform-objectives-v1-active',
+        'playerGlobalPosition',
+        'completedLevelsIds',
+        'lastCompletedLevelsId',
+        'inventory-revision:' + player.id,
+        'pending-shovel',
+      ].includes(key) ||
+      key.startsWith('replicator:recipe:') ||
+      key.startsWith('terraform.storage.slots.v1.')
+    );
+  }
+  return allowed.get(patch.db)?.has(patch.store);
+}
 const digest = (token) => createHash('sha256').update(token).digest('hex');
 const secret = () => randomBytes(24).toString('base64url');
 const fail = (message, status = 400) => Object.assign(new Error(message), { status });
@@ -27,6 +66,8 @@ export function createColonies({ filename, now = Date.now, maxPeers = 32 } = {})
     CREATE TABLE IF NOT EXISTS players(room TEXT, token TEXT, id TEXT, name TEXT, PRIMARY KEY(room,token));
     CREATE TABLE IF NOT EXISTS records(room TEXT, database_name TEXT, store_name TEXT, record_key TEXT, value TEXT, PRIMARY KEY(room,database_name,store_name,record_key));
     CREATE TABLE IF NOT EXISTS changes(room TEXT, revision INTEGER, patches TEXT, PRIMARY KEY(room,revision));
+    CREATE TABLE IF NOT EXISTS worker_rooms(room TEXT PRIMARY KEY);
+    CREATE TABLE IF NOT EXISTS worker_receipts(room TEXT, request_id TEXT, player TEXT, revision INTEGER, payload TEXT, PRIMARY KEY(room,request_id));
     CREATE TABLE IF NOT EXISTS receipts(room TEXT, request_id TEXT, player TEXT, revision INTEGER, PRIMARY KEY(room,request_id));`);
   const sql = (query) => db.prepare(query);
   const rooms = new Map();
@@ -76,6 +117,7 @@ export function createColonies({ filename, now = Date.now, maxPeers = 32 } = {})
     if (!rooms.has(code))
       rooms.set(code, {
         code,
+        upgraded: !!sql('SELECT 1 FROM worker_rooms WHERE room=?').get(code),
         peers: new Map(),
         buckets: new Map(),
         writer: null,
@@ -127,30 +169,33 @@ export function createColonies({ filename, now = Date.now, maxPeers = 32 } = {})
         }
     return result;
   }
-  function changes(r, after = 0) {
+  function changes(r, after = 0, player) {
     const row = roomRow.get(r.code);
     if (!Number.isInteger(after) || after < 0 || after > row.revision)
       throw fail('Invalid colony revision.');
-    const rows = journal.all(r.code, after);
+    const filter = (patch) => !r.upgraded || visibleTo(patch, player);
+    const rows = after === 0 ? [] : journal.all(r.code, after);
     if (after === 0 || (row.revision > after && rows[0]?.revision !== after + 1)) {
       return {
         revision: row.revision,
         reset: true,
         patches: recordRows
           .all(r.code)
-          .map((p) => ({ ...p, key: JSON.parse(p.key), value: JSON.parse(p.value) })),
+          .map((p) => ({ ...p, key: JSON.parse(p.key), value: JSON.parse(p.value) }))
+          .filter(filter),
       };
     }
     return {
       revision: row.revision,
       reset: false,
-      patches: rows.flatMap((p) => JSON.parse(p.patches)),
+      patches: rows.flatMap((p) => JSON.parse(p.patches)).filter(filter),
     };
   }
-  function join(code, { token, name = 'Explorer', connection } = {}) {
+  function join(code, { token, name = 'Explorer', connection, workerSaves } = {}) {
     const r = room(code);
     expire(r);
     if (!/^[\w-]{12,80}$/.test(connection ?? '')) throw fail('A client connection is required.');
+    if (r.upgraded && workerSaves !== 2) throw fail('Update the game to join this colony.', 426);
     name = String(name).trim().slice(0, 24) || 'Explorer';
     let player =
       token && sql('SELECT * FROM players WHERE room=? AND token=?').get(code, digest(token));
@@ -164,6 +209,13 @@ export function createColonies({ filename, now = Date.now, maxPeers = 32 } = {})
     const prior = r.peers.get(player.id);
     if (!prior && r.peers.size >= maxPeers)
       throw fail('This colony is full. Try again later.', 409);
+    if (workerSaves === 2 && !r.upgraded) {
+      // A single host owns leases. Drain queued v1 claims before releasing a v1 writer.
+      sql('INSERT INTO worker_rooms VALUES(?)').run(code);
+      r.upgraded = true;
+      for (const waiter of [...r.waiters]) waiter.cancel();
+      for (const old of r.peers.values()) removePeer(r, old);
+    }
     if (prior) removePeer(r, prior);
     const peer = {
       id: player.id,
@@ -186,7 +238,7 @@ export function createColonies({ filename, now = Date.now, maxPeers = 32 } = {})
       region: REGION,
       home: { x: 3744, z: 3744 },
       spawn: { x: 3744 + ((slot % 6) - 2.5) * 2.2, z: 3744 + (Math.floor(slot / 6) - 2.5) * 2.2 },
-      ...changes(r, 0),
+      ...(r.upgraded ? { workerSaves: 2 } : changes(r, 0)),
     };
   }
   function auth(code, token, connection) {
@@ -248,7 +300,8 @@ export function createColonies({ filename, now = Date.now, maxPeers = 32 } = {})
       }
     }
     if (input.ready && input.visible) {
-      if (!r.simulator || r.simulator.id === p.id) r.simulator = { id: p.id, until: now() + 4000 };
+      if (!r.simulator) r.simulator = { id: p.id, until: now() + 4000 };
+      else if (r.simulator.id === p.id) r.simulator.until = now() + 4000;
     } else if (r.simulator?.id === p.id) r.simulator = null;
     if (r.writer?.id === p.id) r.writer.until = Math.min(now() + 15_000, r.writer.hardUntil);
     return {
@@ -263,7 +316,7 @@ export function createColonies({ filename, now = Date.now, maxPeers = 32 } = {})
   }
   function claim(r, p, input) {
     if (r.peers.get(p.id) !== p) throw fail('Reconnect to this colony to continue.', 401);
-    const update = changes(r, input.after ?? 0);
+    const update = changes(r, input.after ?? 0, p);
     const fence = transaction(() => {
       sql('UPDATE rooms SET fence=fence+1 WHERE code=?').run(r.code);
       return roomRow.get(r.code).fence;
@@ -273,6 +326,7 @@ export function createColonies({ filename, now = Date.now, maxPeers = 32 } = {})
       connection: p.connection,
       fence,
       until: now() + 15_000,
+      simulation: input.kind === 'tick' ? r.simulator : null,
       hardUntil: now() + 30_000,
     };
     metrics.leaseClaims++;
@@ -317,12 +371,25 @@ export function createColonies({ filename, now = Date.now, maxPeers = 32 } = {})
       r.waiters.push(waiter);
     });
   }
-  function commit(r, p, input) {
+  function commit(r, p, input, payload) {
     if (!/^[\w-]{12,100}$/.test(input.requestId ?? ''))
       throw fail('A unique command receipt is required.');
+    if (r.upgraded) {
+      const saved = sql('SELECT * FROM worker_receipts WHERE room=? AND request_id=?').get(
+        r.code,
+        input.requestId
+      );
+      if (saved) {
+        if (saved.player !== p.id || saved.payload !== payload)
+          throw fail('Command receipt mismatch.', 409);
+        return { revision: saved.revision, requestId: input.requestId, replay: true };
+      }
+      if (input.region !== REGION) throw fail('Invalid colony region.');
+    }
     const prior = receipt.get(r.code, input.requestId);
     if (prior) {
-      if (prior.player !== p.id) throw fail('Command receipt belongs to another player.', 409);
+      if (r.upgraded || prior.player !== p.id)
+        throw fail('Command receipt belongs to another player.', 409);
       return { revision: prior.revision, replay: true };
     }
     const writer = r.writer;
@@ -331,6 +398,9 @@ export function createColonies({ filename, now = Date.now, maxPeers = 32 } = {})
       writer.id !== p.id ||
       writer.connection !== p.connection ||
       writer.fence !== input.fence ||
+      (r.upgraded &&
+        writer.simulation &&
+        (writer.simulation !== r.simulator || writer.simulation.until <= now())) ||
       writer.until <= now()
     )
       throw fail('Colony write ownership expired. Reconnect and retry.', 409);
@@ -343,7 +413,7 @@ export function createColonies({ filename, now = Date.now, maxPeers = 32 } = {})
     for (const patch of input.patches) {
       if (
         !patch ||
-        !allowed.get(patch.db)?.has(patch.store) ||
+        !(r.upgraded ? workerRecord(patch, p) : allowed.get(patch.db)?.has(patch.store)) ||
         !['string', 'number'].includes(typeof patch.key) ||
         String(patch.key).length > 180
       )
@@ -378,6 +448,16 @@ export function createColonies({ filename, now = Date.now, maxPeers = 32 } = {})
         sql('INSERT INTO changes VALUES(?,?,?)').run(r.code, revision, JSON.stringify(clean));
         sql('DELETE FROM changes WHERE room=? AND revision<?').run(r.code, revision - 256);
       }
+      if (r.upgraded) {
+        sql('INSERT INTO worker_receipts VALUES(?,?,?,?,?)').run(
+          r.code,
+          input.requestId,
+          p.id,
+          revision,
+          payload
+        );
+        return revision;
+      }
       sql('INSERT INTO receipts VALUES(?,?,?,?)').run(r.code, input.requestId, p.id, revision);
       sql(
         'DELETE FROM receipts WHERE room=? AND rowid NOT IN (SELECT rowid FROM receipts WHERE room=? ORDER BY rowid DESC LIMIT 1024)'
@@ -390,7 +470,7 @@ export function createColonies({ filename, now = Date.now, maxPeers = 32 } = {})
     metrics.commitMilliseconds += performance.now() - started;
     if (patches.length)
       for (const peer of r.peers.values()) emit(peer, { type: 'changed', revision });
-    return { revision, replay: false };
+    return { revision, replay: false, ...(r.upgraded ? { requestId: input.requestId } : {}) };
   }
   async function handle(req, res) {
     const url = new URL(req.url, 'http://localhost');
@@ -403,7 +483,7 @@ export function createColonies({ filename, now = Date.now, maxPeers = 32 } = {})
     };
     try {
       if (req.method === 'GET' && url.pathname === '/api/colonies/health') {
-        send(200, { ok: true, protocol: 1, maxPeers, metrics });
+        send(200, { ok: true, protocol: 1, workerSaves: 2, maxPeers, metrics });
         return true;
       }
       const match =
@@ -413,7 +493,8 @@ export function createColonies({ filename, now = Date.now, maxPeers = 32 } = {})
       if (!match) throw fail('Colony endpoint not found.', 404);
       const code = match[1],
         action = match[2];
-      let input = {};
+      let input = {},
+        payload;
       if (req.method === 'POST') {
         const chunks = [];
         let size = 0;
@@ -422,7 +503,9 @@ export function createColonies({ filename, now = Date.now, maxPeers = 32 } = {})
           if (size > 8 * 1024 * 1024) throw fail('Colony request is too large.', 413);
           chunks.push(chunk);
         }
-        input = JSON.parse(Buffer.concat(chunks).toString() || '{}');
+        const body = Buffer.concat(chunks);
+        if (action === 'commit') payload = digest(body);
+        input = JSON.parse(body.toString() || '{}');
       }
       if (!code && req.method === 'POST') {
         send(201, create(input));
@@ -438,11 +521,12 @@ export function createColonies({ filename, now = Date.now, maxPeers = 32 } = {})
         req.headers['x-colony-connection']
       );
       if (action === 'state' && req.method === 'GET')
-        send(200, changes(r, Number(url.searchParams.get('after') ?? 0)));
+        send(200, changes(r, Number(url.searchParams.get('after') ?? 0), p));
       else if (action === 'pulse' && req.method === 'POST') send(200, pulse(r, p, input));
       else if (action === 'begin' && req.method === 'POST')
         send(200, await begin(r, p, input, res));
-      else if (action === 'commit' && req.method === 'POST') send(200, commit(r, p, input));
+      else if (action === 'commit' && req.method === 'POST')
+        send(200, commit(r, p, input, payload));
       else if (action === 'release' && req.method === 'POST') {
         if (r.writer?.id === p.id && r.writer?.fence === input.fence) releaseWriter(r);
         send(200, { ok: true });
@@ -463,8 +547,15 @@ export function createColonies({ filename, now = Date.now, maxPeers = 32 } = {})
         });
       } else throw fail('Unsupported colony request.', 405);
     } catch (error) {
-      if (!res.headersSent) send(error.status ?? 400, { error: error.message });
-      else res.end();
+      // Only explicit protocol failures before SQL commit prove rejection.
+      // I/O, COMMIT and post-commit notification failures are uncertain.
+      if (!res.headersSent) {
+        const status = error.status ?? (error instanceof SyntaxError ? 400 : 500);
+        send(status, {
+          error: status === 500 ? 'Colony service unavailable.' : error.message,
+          ...(error.status ? { rejected: true } : {}),
+        });
+      } else res.end();
     }
     return true;
   }
