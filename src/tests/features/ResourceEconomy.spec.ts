@@ -167,13 +167,14 @@ it('gives the later auger a water-free assembly path and funds the later extract
 it('guides fresh players from field tools to ore, power and finite ice', () => {
   const quests = useQuestStore();
   const core = quests.objectives.filter((q) => !q.optional).map((q) => q.id);
-  expect(core.slice(0, 12)).toEqual([
+  expect(core.slice(0, 13)).toEqual([
     'starter-shovel',
     'gather',
     'replicator',
     'first-wire',
     'refinery',
     'power',
+    'night-power',
     'ore-survey',
     'field-tools',
     'ore-extraction',

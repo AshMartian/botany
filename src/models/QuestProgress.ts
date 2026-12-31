@@ -91,6 +91,7 @@ export function questReward(q: QuestObjective) {
     case 'ore-survey':
       return 2;
     case 'grid-reserve':
+    case 'night-power':
     case 'power':
     case 'ore-extraction':
     case 'ice-access':

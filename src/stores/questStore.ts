@@ -6,6 +6,7 @@ import { useTerraUiStore } from './terraUiStore';
 import { useMaterialStore } from './materialStore';
 import { activeOrder } from '@/models/QuestProgress';
 import { borerObjectives } from './borerObjectives';
+import { nightPower } from './nightPower';
 import { livingObjectives } from './livingObjectives';
 import { useInventoryStore } from './inventoryStore';
 import { activeOreFrame, oreGeographicPoint } from '@/models/terrain/OreCoordinates';
@@ -145,7 +146,7 @@ export const useQuestStore = defineStore('quests', {
           title: 'Craft your first shovel',
           progress: [Math.min(2, buildings.getResourceCount('Iron')), 2, 'Iron'],
           detail:
-            'Pick up 2 loose Iron from the surface, then hand-craft a Survey Shovel. No Replicator, silicon or water needed. Select it on your hotbar to work the ground.',
+            'Mine an Iron rock or pick up loose Iron. Craft a Survey Shovel for 2 Iron, then choose Inventory → Survey Shovel → Wield.',
           recipeId: 'craft_shovel',
           fundingMode: 'field-bootstrap',
           complete:
@@ -158,7 +159,7 @@ export const useQuestStore = defineStore('quests', {
           title: 'Gather your first feedstock',
           progress: [Math.min(3, regolith), 3, 'Regolith'],
           detail:
-            'Equip your Survey Shovel, aim at bare ground a few metres ahead and hold Interact to dig 3 Regolith for Terr-B.',
+            'Aim near your feet until Dig appears. Hold Interact to gather 3 Regolith. Turn to fresh ground when the hole gets too deep.',
           complete: regolith >= 3 || has('replicator_01'),
         },
         {
@@ -173,7 +174,7 @@ export const useQuestStore = defineStore('quests', {
           id: 'first-wire',
           title: 'Craft your first Wire',
           detail:
-            'Chip loose Iron from surface rocks. In Craft, turn 2 Iron into 3 Wire. Keep one Wire for each tool.',
+            'Mine Iron rocks or collect loose Iron. In Craft, turn 2 Iron into 3 Wire. Keep one Wire for each tool.',
           recipeId: 'craft_wire',
           fundingMode: 'field-bootstrap',
           complete:
@@ -223,11 +224,12 @@ export const useQuestStore = defineStore('quests', {
           id: 'power',
           title: 'Build your first wind generator',
           detail:
-            'Collect loose Iron and pale Aluminium, or recover Aluminium from 8 Regolith per unit at the Refinery. Craft Rotor Blades, Wire and an Alternator for a Wind Turbine. Look for a windy pass. Aim for 6 kW or more to run Terr-C. Output varies up to 18 kW.',
+            'Build in a windy pass. Run Auto → Aluminium at the Refinery for turbine parts and Lithium. Craft Rotor Blades, Wire and an Alternator at Terr-B.',
           blueprintId: 'wind_turbine_01',
           fundingMode: 'field-bootstrap',
-          complete: generation > 0,
+          complete: generation > 0 || sites.some(s => s.blueprintId === 'wind_turbine_01' && !data.disabled[s.id]),
         },
+        nightPower(this.completed.includes('night-power')),
         {
           id: 'excavation',
           title: digger ? 'Start the first excavation' : 'Build a Terr-C Excavator',
@@ -692,6 +694,10 @@ export const useQuestStore = defineStore('quests', {
           optional: true,
         });
       }
+      // Keep the lesson and reward in the main path for every colony. If a
+      // save has already advanced past it, don't displace the current task.
+      const catchUp = this.completed.includes('ore-survey') ||
+        this.completed.includes('field-tools') || arrived;
       const coreOrder = [
         'starter-shovel',
         'gather',
@@ -699,6 +705,7 @@ export const useQuestStore = defineStore('quests', {
         'first-wire',
         'refinery',
         'power',
+        ...(!catchUp ? ['night-power'] : []),
         'ore-survey',
         'field-tools',
         'ore-extraction',
@@ -717,6 +724,7 @@ export const useQuestStore = defineStore('quests', {
         'arrival',
         'biology',
         ...living.map((row) => row.id),
+        ...(catchUp ? ['night-power'] : []),
       ];
       const rank = (id: string) => {
         const index = coreOrder.indexOf(id);

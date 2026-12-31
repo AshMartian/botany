@@ -51,10 +51,10 @@ const flow = computed(() => {
 <template>
   <section class="bank" aria-label="Grid battery" data-testid="grid-battery">
     <header>
-      <strong
-        ><WorldBuildIcon name="battery" />
-        {{ stack ? count + ' / ' + POWERPACK.maxModules + ' modules' : 'Grid battery' }}</strong
-      >
+      <h3 tabindex="-1">
+        <WorldBuildIcon name="battery" />
+        {{ stack ? count + ' / ' + POWERPACK.maxModules + ' modules' : 'Grid battery' }}
+      </h3>
       <span v-if="charge === undefined">{{ bank.capacityKwh }} kWh · {{ bank.rateKw }} kW</span>
       <span v-else>{{ flow }}</span>
     </header>
@@ -66,12 +66,13 @@ const flow = computed(() => {
         <span>{{ rate }} kW max</span>
       </header>
     </template>
-    <GridOutlook v-if="stack && machines.isMachineEnabled(id)" :site-id="id" />
+    <GridOutlook v-if="charge !== undefined && machines.isMachineEnabled(id)" :site-id="id" />
     <template v-if="!full && (stack || charge === undefined)">
       <span v-if="!stack">Store spare power to cover grid shortages.</span>
       <ResidentFabCost named :cost="cost" />
       <small v-if="rows.some((r) => r.id === 'lithium' && r.missing)"
-        >Refinery → Lithium · collect into your pack or Storage.</small
+        >No water? Refine 10 Aluminium batches at one Refinery for 1 Lithium. Take it from the
+        buffer.</small
       >
       <button
         type="button"
@@ -101,17 +102,21 @@ const flow = computed(() => {
   border-radius: 8px;
 }
 header,
-strong,
+h3,
 button {
   display: flex;
   align-items: center;
   gap: 6px;
   flex-wrap: wrap;
 }
+h3 {
+  margin: 0;
+  font-size: inherit;
+}
 header {
   justify-content: space-between;
 }
-strong,
+h3,
 header span {
   color: #92f3e0;
 }

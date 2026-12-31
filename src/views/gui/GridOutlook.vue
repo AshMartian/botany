@@ -24,12 +24,13 @@ const night = computed(() =>
   sky.value.daylight ? sky.value.nightSeconds : sky.value.secondsToSunrise
 );
 const reserve = computed(() => machines.gridReserve);
+const load = computed(() => reserve.value.demandKw);
 const risk = computed(() => reserve.value.seconds < night.value);
 const backup = computed(() => {
   const b = reserve.value;
-  if (!machines.powerDispatch.demandKw) return 'No load';
+  if (!load.value) return 'No load';
   if (!b.stored) return 'Empty';
-  if (b.rate < machines.powerDispatch.demandKw) return 'Over ' + b.rate + ' kW limit';
+  if (b.rate < load.value) return 'Over ' + b.rate + ' kW limit';
   return duration(b.seconds);
 });
 </script>
@@ -44,10 +45,15 @@ const backup = computed(() => {
       <span>Grid {{ machines.powerDispatch.generatedKw.toFixed(1) }} kW</span>
       <span>Using {{ machines.powerDispatch.consumedKw.toFixed(1) }} kW</span>
     </div>
+    <div class="conditions" v-if="sky.daylight && Number.isFinite(sky.secondsToSunset)">
+      <span>Sunset in</span><strong>{{ duration(Math.ceil(sky.secondsToSunset)) }}</strong>
+    </div>
     <div v-if="reserve.max" class="outlook-row">
       <div>
         <div class="conditions" :class="{ risk }">
-          <span>Backup only</span>
+          <span
+            >Backup<template v-if="load > 0"> at {{ +load.toFixed(2) }} kW</template></span
+          >
           <strong>{{ backup }}</strong>
         </div>
         <div class="conditions" v-if="Number.isFinite(night) && night > 0">
@@ -58,7 +64,7 @@ const backup = computed(() => {
       </div>
       <InfoTooltip
         label="How long will backup last?"
-        text="All online grid batteries at current demand, with no generation. Wiring can limit delivery. Times are in play minutes."
+        text="Time on batteries at essential demand without generation. Unwired starter machines use internal power. Cables can limit delivery."
       />
     </div>
   </div>

@@ -181,14 +181,14 @@ describe('computePowerGridStats & machineStore', () => {
     expect(fullStats.generatorCount).toBe(2);
     expect(fullStats.consumerCount).toBe(2);
 
-    // Disable wind turbine -> 12 kW gen vs 13 kW demand
-    const brownoutStats = computePowerGridStats(buildings, { wind_1: true });
-    expect(brownoutStats.totalGenerationKw).toBe(12);
-    expect(brownoutStats.totalDemandKw).toBe(13);
-    expect(brownoutStats.netPowerKw).toBe(-1);
-    expect(brownoutStats.efficiency).toBeCloseTo(12 / 13, 5);
-    expect(brownoutStats.generatorCount).toBe(1);
-    expect(brownoutStats.consumerCount).toBe(2);
+    // With 12 kW, protect the 8 kW pump and run the Replicator on its own supply.
+    const fallbackStats = computePowerGridStats(buildings, { wind_1: true });
+    expect(fallbackStats.totalGenerationKw).toBe(12);
+    expect(fallbackStats.totalDemandKw).toBe(8);
+    expect(fallbackStats.netPowerKw).toBe(4);
+    expect(fallbackStats.efficiency).toBe(1);
+    expect(fallbackStats.generatorCount).toBe(1);
+    expect(fallbackStats.consumerCount).toBe(1);
 
     // Demand exceeds generation significantly (12 kW vs 24 kW => 50% efficiency)
     const heavyLoadBuildings: PlacedBuildingData[] = [

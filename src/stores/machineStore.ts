@@ -33,6 +33,7 @@ import {
   getMachineDemandKw,
   getMachineGenerationKw,
   getMachineInternalPowerKw,
+  usesAuxiliarySupply,
 } from '@/models/machines/MachineSDK';
 import { BuildRegistry } from '@/models/building/BuildRegistry';
 import { IInventoryItem } from '@/models/inventory/InventoryItem';
@@ -69,6 +70,7 @@ export function computePowerGridStats(
   let plantInput = 0,
     plantLoad = 0;
   const factories = new Set<string>();
+  const boosts: number[] = [];
   let generatorCount = 0;
   let consumerCount = 0;
 
@@ -103,7 +105,8 @@ export function computePowerGridStats(
       generatorCount += 1;
     }
 
-    if (demandKw > 0) {
+    if (usesAuxiliarySupply(def, wired.has(building.id))) boosts.push(demandKw);
+    else if (demandKw > 0) {
       totalDemandKw += demandKw;
       consumerCount += 1;
     }
@@ -122,6 +125,11 @@ export function computePowerGridStats(
     if (!ports.has(line.from) || !ports.has(line.to)) continue;
     if (factories.has(line.from) || factories.has(line.to)) plantLoad += line.fast ? 2 : 1;
     totalDemandKw += line.fast ? 2 : 1;
+    consumerCount++;
+  }
+  for (const kw of boosts) {
+    if (totalGenerationKw - totalDemandKw < kw) continue;
+    totalDemandKw += kw;
     consumerCount++;
   }
   totalDemandKw = Math.round(totalDemandKw * 1000) / 1000;
@@ -214,7 +222,7 @@ export const useMachineStore = defineStore('machine', {
         useProductionStore().data,
         useBuildingStore().placedBuildings,
         this.powerDispatch.batteryKw,
-        this.powerDispatch.demandKw
+        this.powerDispatch.demandKw - this.powerDispatch.boostKw
       );
     },
     powerGridStats(): PowerGridStats {
@@ -270,6 +278,7 @@ export const useMachineStore = defineStore('machine', {
           return 'grid';
         }
 
+        if (this.powerDispatch.auxiliary.has(buildingId)) return 'auxiliary';
         const stats = this.powerGridStats;
         if (this.powerDispatch?.siteEfficiency?.get(buildingId) === 0) return 'unpowered';
         if (stats.totalGenerationKw > 0) {

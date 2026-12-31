@@ -98,8 +98,9 @@ it('pays for gas production, pipes batches to the flight deck and spends stored 
   const production = useProductionStore(),
     transit = useTransitStore();
   expect(await production.load()).toBe(true);
+  // Start one turbine short. Unwired processors can now run on their own RTGs.
   const gasSites = [
-    ...sites,
+    ...sites.slice(0, -1),
     ...['o', 'h', 'm'].map((id) => ({ ...sites[0], id, blueprintId: 'replicator_01' })),
   ];
   useBuildingStore().placedBuildings = gasSites;

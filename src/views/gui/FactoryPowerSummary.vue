@@ -214,4 +214,24 @@ progress {
 .dashboard .short {
   color: #ffbf72;
 }
+@media (orientation: landscape) and (max-height: 460px) {
+  .dashboard {
+    gap: 3px 6px;
+    padding: 2px;
+  }
+  .dashboard .power-metric {
+    padding: 4px 7px;
+    row-gap: 0;
+  }
+  .dashboard .dashboard-heading {
+    margin-bottom: 0;
+  }
+  .dashboard .battery-charge {
+    gap: 1px 5px;
+  }
+  .dashboard :deep(.outlook) {
+    gap: 0;
+    line-height: 1.3;
+  }
+}
 </style>
