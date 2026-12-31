@@ -132,3 +132,11 @@ Reload assertions:
 Verdict: pass / fail / blocked / untested
 Strategy comparison, repetitions and limits (if applicable):
 ```
+
+## Shared Ashbox colonies
+
+Use the live [Ashbox game](https://ashbox.tailb01c12.ts.net:4175/), choose **Play with friends**, then **Create colony**. The mission menu contains **Copy code**. A person or a second independent QA browser chooses **Join colony** with that code. Save the code and the exact `/build-info.json` revision in the run evidence. Keep each player's persistent browser profile if their pack must resume. A code identifies the world; the private browser credential identifies the player.
+
+Both clients must use the normal gameplay command paths. Declare fixture funding separately; never edit SQLite, localStorage or IndexedDB to simulate a successful shared action. Verify the second browser's structure, finite stock and terrain before reconnecting. Test simultaneous withdrawals of the final item, owner handoff, disconnect/rejoin and a server restart separately. A second tab in the same profile resumes the same player and replaces its connection; use independent contexts for different crew.
+
+`npm run test:shared` checks protocol persistence, fencing and 32 connections. `npm run test:shared:e2e` launches an isolated temporary room service and two real clients through paid construction, contention, terrain and resumption. See [shared colony operation and limits](SHARED_COLONIES.md). An attended QA browser can stay in the same code while the user joins; do not describe a headless test as a permanently autonomous player.
