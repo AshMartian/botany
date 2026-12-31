@@ -4,6 +4,8 @@ import { startRoads } from '@/services/RoadWorks';
 import { startDistrictTransit } from '@/services/DistrictTransit';
 import { startCrew } from '@/services/CrewService';
 import { startBorerView } from '@/services/BorerView';
+import { startArrivalSequence, stopArrivalSequence } from '@/services/ArrivalSequence';
+import { startPersonalStarship } from '@/services/PersonalStarship';
 import { startLandings } from '@/services/LandingService';
 import {
   Color3,
@@ -146,6 +148,9 @@ export default class Game {
         startBorerView(globalThis.scene);
       });
 
+      const personalShip = startPersonalStarship(this.scene!);
+      await startArrivalSequence(this.scene!, personalShip, !savedPosition && !legacyHome);
+      if (this.scene?.isDisposed) return;
       this.startPositionPersistence();
 
       this.scene!.registerBeforeRender(() => {
@@ -541,6 +546,7 @@ export default class Game {
 
   public cleanup(): void {
     console.log('🧹 Cleaning up game instance for HMR...');
+    stopArrivalSequence();
 
     if (this.positionSaveInterval) {
       clearInterval(this.positionSaveInterval);

@@ -1,0 +1,490 @@
+<template>
+  <section
+    v-if="ship.piloting && ship.flight && !app.mapOpen"
+    class="flight-hud no_focus_game"
+    aria-label="Pioneer flight controls"
+    @pointerdown.stop
+    @pointerup.stop
+    @click.stop
+    @wheel.stop
+    @keydown.stop
+  >
+    <div class="flight-readout" aria-label="Surface flight telemetry">
+      <div class="telemetry">
+        <span>RADAR ALT</span><strong>{{ number(ship.altitude, 0) }} <small>m</small></strong>
+      </div>
+      <div class="telemetry">
+        <span>VERTICAL</span
+        ><strong>{{ signed(ship.flight.velocity.y) }} <small>m/s</small></strong>
+      </div>
+      <div class="telemetry">
+        <span>GROUND SPEED</span
+        ><strong>{{ number(horizontalSpeed, 1) }} <small>m/s</small></strong>
+      </div>
+      <div class="telemetry">
+        <span>PROPELLANT</span
+        ><strong :class="{ low: ship.flight.fuel < 0.1 }"
+          >{{ number(ship.flight.fuel * 100, 1) }}<small>%</small></strong
+        >
+      </div>
+    </div>
+    <div class="flight-instruments">
+      <div
+        class="attitude"
+        aria-label="Attitude navball"
+        :title="'Heading ' + heading + ' degrees'"
+      >
+        <svg
+          viewBox="0 0 176 176"
+          role="img"
+          :aria-label="
+            'Heading ' + heading + ' degrees; nose elevation ' + number(elevation, 0) + ' degrees'
+          "
+        >
+          <defs>
+            <clipPath id="pioneer-navball-clip"><circle cx="88" cy="88" r="70" /></clipPath>
+            <radialGradient id="pioneer-navball-shade">
+              <stop offset="55%" stop-color="#071a30" stop-opacity="0" />
+              <stop offset="100%" stop-color="#071a30" stop-opacity="0.64" />
+            </radialGradient>
+          </defs>
+          <circle cx="88" cy="88" r="76" fill="#142d3c" stroke="#668d9b" stroke-width="2" />
+          <g clip-path="url(#pioneer-navball-clip)">
+            <rect x="0" y="0" width="176" height="176" fill="#286794" />
+            <g
+              :transform="`translate(88 88) rotate(${-rollDegrees}) translate(0 ${elevation * 1.5})`"
+            >
+              <rect x="-240" y="0" width="480" height="420" fill="#8c533a" />
+              <path d="M-220 0 H220" stroke="#f2e6c5" stroke-width="2" />
+              <g
+                v-for="pitch in [-90, -60, -30, 30, 60, 90]"
+                :key="pitch"
+                :transform="`translate(0 ${-pitch * 1.5})`"
+              >
+                <path d="M-28 0 H-9 M9 0 H28" stroke="#dcecf1" fill="none" />
+                <text x="33" y="4" fill="#e3f0f7" font-size="10">{{ Math.abs(pitch) }}</text>
+              </g>
+            </g>
+            <circle cx="88" cy="88" r="70" fill="url(#pioneer-navball-shade)" />
+            <g
+              v-if="prograde"
+              :transform="`translate(${prograde.x} ${prograde.y})`"
+              stroke="#c5ff8a"
+              stroke-width="2"
+              fill="none"
+            >
+              <circle r="6" />
+              <path d="M-12 0 H-6 M6 0 H12 M0 -12 V-6" />
+            </g>
+            <g
+              v-if="retrograde"
+              :transform="`translate(${retrograde.x} ${retrograde.y})`"
+              stroke="#d5f58b"
+              stroke-width="2"
+              fill="none"
+            >
+              <circle r="6" />
+              <path d="M-10 -10 L-4 -4 M10 -10 L4 -4 M0 6 V13 M-3 -3 L3 3 M3 -3 L-3 3" />
+            </g>
+          </g>
+          <path
+            d="M58 88 H77 L82 93 H94 L99 88 H118 M88 78 V85"
+            fill="none"
+            stroke="#ffc976"
+            stroke-width="3"
+          />
+          <rect x="64" y="145" width="48" height="23" rx="4" fill="#102331" stroke="#89b0be" />
+          <text x="88" y="161" text-anchor="middle" fill="#e3f0f7" font-size="14">
+            {{ heading }}°
+          </text>
+        </svg>
+      </div>
+      <div class="throttle-control">
+        <label for="pioneer-throttle"
+          >THROTTLE <strong>{{ Math.round(ship.flight.throttle * 100) }}%</strong></label
+        >
+        <input
+          id="pioneer-throttle"
+          aria-label="Engine throttle"
+          type="range"
+          min="0"
+          max="100"
+          step="1"
+          :value="ship.flight.throttle * 100"
+          :disabled="ship.mode !== 'manual'"
+          @input="throttle"
+        />
+        <div class="cut-controls">
+          <button
+            type="button"
+            :disabled="ship.mode !== 'manual'"
+            title="Cut throttle (X)"
+            @click="service()?.setThrottle(0)"
+          >
+            Cut</button
+          ><button
+            type="button"
+            :disabled="ship.mode !== 'manual'"
+            title="Full throttle (Z)"
+            @click="service()?.setThrottle(1)"
+          >
+            Full
+          </button>
+        </div>
+      </div>
+      <div class="flight-command">
+        <div class="flight-actions">
+          <button
+            type="button"
+            :aria-pressed="ship.mode === 'autopilot'"
+            title="Toggle autopilot (T)"
+            @click="service()?.setAutopilot(ship.mode !== 'autopilot')"
+          >
+            Autopilot {{ ship.mode === 'autopilot' ? 'on' : 'off' }}
+          </button>
+          <button
+            type="button"
+            :aria-pressed="ship.sas"
+            title="Stability assist (R)"
+            @click="service()?.setSas(!ship.sas)"
+          >
+            SAS {{ ship.sas ? 'on' : 'off' }}
+          </button>
+          <button
+            type="button"
+            :disabled="ship.landed"
+            title="Land on nearby clear ground (L)"
+            @click="service()?.land()"
+          >
+            Land · 1.2%
+          </button>
+          <button type="button" title="Choose a destination (M)" @click="app.setMapOpen(true)">
+            Atlas
+          </button>
+          <button v-if="ship.landed" type="button" @click="service()?.exit()">Exit ship</button>
+        </div>
+        <div
+          v-if="app.isMobile && app.touchControls"
+          class="flight-pad"
+          role="group"
+          aria-label="Manual attitude controls"
+        >
+          <div v-for="axis in axes" :key="axis.axis" class="axis-pair">
+            <span>{{ axis.label }}</span>
+            <button
+              v-for="direction in [-1, 1]"
+              :key="direction"
+              type="button"
+              :aria-label="axis.names[direction === -1 ? 0 : 1]"
+              :disabled="ship.mode !== 'manual'"
+              @pointerdown.prevent="press($event, axis.axis, direction)"
+              @pointerup.prevent="release(axis.axis)"
+              @pointercancel="release(axis.axis)"
+              @lostpointercapture="release(axis.axis)"
+              @keydown.space.prevent="service()?.setInput({ [axis.axis]: direction })"
+              @keyup.space.prevent="release(axis.axis)"
+              @blur="release(axis.axis)"
+            >
+              {{ axis.icons[direction === -1 ? 0 : 1] }}
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+    <p v-if="ship.error" class="flight-error" role="alert">{{ ship.error }}</p>
+  </section>
+</template>
+<script setup lang="ts">
+import { computed, onBeforeUnmount, watch } from 'vue';
+import { Matrix, Quaternion, Vector3 } from '@babylonjs/core';
+import { rocketThrustDirection } from '@/models/starship/FlightDynamics';
+import { useAppStore } from '@/stores/appStore';
+import { useStarshipStore } from '@/stores/starshipStore';
+import { getPersonalStarship } from '@/services/PersonalStarship';
+const app = useAppStore();
+const ship = useStarshipStore();
+const service = () => getPersonalStarship();
+const number = (value: number, decimals: number) =>
+  Number.isFinite(value) ? value.toFixed(decimals) : '—';
+const signed = (value: number) => (value > 0 ? '+' : '') + number(value, 1);
+const horizontalSpeed = computed(() =>
+  Math.hypot(ship.flight?.velocity.x ?? 0, ship.flight?.velocity.z ?? 0)
+);
+const nose = computed(() => rocketThrustDirection(ship.flight ?? { pitch: 0, yaw: 0 }));
+const heading = computed(() => {
+  const f = ship.flight;
+  const angle =
+    Math.hypot(nose.value.x, nose.value.z) > 0.001
+      ? Math.atan2(nose.value.x, nose.value.z)
+      : (f?.yaw ?? 0);
+  return String(Math.round(((angle * 180) / Math.PI + 360) % 360) % 360).padStart(3, '0');
+});
+const elevation = computed(
+  () => (Math.asin(Math.max(-1, Math.min(1, nose.value.y))) * 180) / Math.PI
+);
+const inverseAttitude = computed(() => {
+  const q = Quaternion.Identity();
+  Quaternion.FromUnitVectorsToRef(
+    Vector3.Up(),
+    new Vector3(nose.value.x, nose.value.y, nose.value.z),
+    q
+  );
+  const orientation = q.multiply(Quaternion.RotationAxis(Vector3.Up(), ship.flight?.roll ?? 0));
+  const matrix = Matrix.Identity();
+  orientation.conjugate().toRotationMatrix(matrix);
+  return matrix;
+});
+const rollDegrees = computed(() => {
+  const up = Vector3.TransformNormal(Vector3.Up(), inverseAttitude.value);
+  return Math.hypot(up.x, up.z) < 0.001
+    ? ((ship.flight?.roll ?? 0) * 180) / Math.PI
+    : (Math.atan2(up.x, -up.z) * 180) / Math.PI;
+});
+function velocityMark(sign: number) {
+  const f = ship.flight;
+  if (!f) return null;
+  const v = new Vector3(f.velocity.x, f.velocity.y, f.velocity.z);
+  if (v.length() < 0.3) return null;
+  const local = Vector3.TransformNormal(v.normalize().scale(sign), inverseAttitude.value);
+  if (local.y < 0) return null;
+  return { x: 88 + local.x * 63, y: 88 + local.z * 63 };
+}
+const prograde = computed(() => velocityMark(1));
+const retrograde = computed(() => velocityMark(-1));
+const axes = [
+  {
+    axis: 'pitch' as const,
+    label: 'Pitch',
+    names: ['Pitch back', 'Pitch forward'],
+    icons: ['↑', '↓'],
+  },
+  { axis: 'yaw' as const, label: 'Yaw', names: ['Yaw left', 'Yaw right'], icons: ['←', '→'] },
+  { axis: 'roll' as const, label: 'Roll', names: ['Roll left', 'Roll right'], icons: ['↶', '↷'] },
+];
+function throttle(event: Event) {
+  service()?.setThrottle(Number((event.target as HTMLInputElement).value) / 100);
+}
+function press(event: PointerEvent, axis: 'pitch' | 'yaw' | 'roll', direction: number) {
+  (event.currentTarget as HTMLElement).setPointerCapture(event.pointerId);
+  service()?.setInput({ [axis]: direction });
+}
+function release(axis: 'pitch' | 'yaw' | 'roll') {
+  service()?.setInput({ [axis]: 0 });
+}
+function reset() {
+  service()?.setInput({ pitch: 0, yaw: 0, roll: 0 });
+}
+watch(() => app.mapOpen, reset);
+onBeforeUnmount(reset);
+</script>
+<style scoped>
+.flight-hud {
+  box-sizing: border-box;
+  text-transform: none;
+  letter-spacing: normal;
+  font-weight: 400;
+  position: fixed;
+  z-index: 130;
+  bottom: max(12px, env(safe-area-inset-bottom));
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(660px, calc(100vw - 24px));
+  padding: 10px 12px;
+  color: #e3f0f7;
+  background: #102331f5;
+  border: 1px solid #668d9b;
+  border-radius: 12px;
+  font:
+    14px/1.25 system-ui,
+    sans-serif;
+  pointer-events: auto;
+  touch-action: none;
+}
+.flight-readout {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 8px;
+}
+.telemetry {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  white-space: nowrap;
+}
+.telemetry > span,
+.throttle-control label {
+  color: #bcd3dc;
+  font-size: 10px;
+  letter-spacing: 0.04em;
+}
+.telemetry strong {
+  font-size: 19px;
+  font-variant-numeric: tabular-nums;
+}
+.telemetry small {
+  font-size: 11px;
+  font-weight: normal;
+}
+.telemetry .low {
+  color: #ffcb83;
+}
+.flight-instruments {
+  display: grid;
+  grid-template-columns: 176px 1fr 230px;
+  align-items: center;
+  gap: 10px;
+}
+.attitude svg {
+  display: block;
+  width: 176px;
+  height: 176px;
+}
+.throttle-control {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+.throttle-control label {
+  display: flex;
+  justify-content: space-between;
+}
+.throttle-control label strong {
+  color: #e3f0f7;
+  font-size: 14px;
+}
+.throttle-control input {
+  width: 100%;
+  height: 44px;
+  margin: 0;
+  accent-color: #89e3e7;
+}
+.cut-controls,
+.flight-actions {
+  display: flex;
+  gap: 6px;
+}
+.flight-command {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.flight-actions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.flight-hud button {
+  min-height: 44px;
+  min-width: 44px;
+  padding: 0 10px;
+  border: 1px solid #486a7c;
+  border-radius: 6px;
+  background: #18394c;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  touch-action: none;
+}
+.flight-hud button[aria-pressed='true'] {
+  background: #24596b;
+  border-color: #89e3e7;
+}
+.flight-hud button:focus-visible,
+.flight-hud input:focus-visible {
+  outline: 2px solid #ffc976;
+  outline-offset: 2px;
+}
+.flight-hud button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.flight-pad {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+}
+.axis-pair {
+  display: grid;
+  grid-template-columns: 44px 44px;
+  gap: 4px;
+}
+.axis-pair > span {
+  grid-column: 1/-1;
+  text-align: center;
+  color: #bcd3dc;
+  font-size: 12px;
+}
+.axis-pair button {
+  font-size: 23px;
+  padding: 0;
+}
+.flight-error {
+  margin: 6px 0 0;
+  color: #ffcb83;
+}
+@media (max-width: 600px) {
+  .flight-hud {
+    bottom: max(8px, env(safe-area-inset-bottom));
+    padding: 8px;
+    width: calc(100vw - 16px);
+  }
+  .flight-instruments {
+    grid-template-columns: 138px minmax(75px, 1fr);
+    gap: 6px 12px;
+  }
+  .attitude svg {
+    width: 138px;
+    height: 138px;
+  }
+  .flight-command {
+    grid-column: 1/-1;
+  }
+  .flight-actions {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    margin-bottom: 8px;
+  }
+  .flight-readout {
+    gap: 4px;
+  }
+  .telemetry > span {
+    font-size: 8px;
+    letter-spacing: 0;
+  }
+  .telemetry strong {
+    font-size: 16px;
+  }
+  .axis-pair {
+    gap: 3px;
+  }
+}
+@media (max-height: 540px) and (min-width: 601px) {
+  .flight-hud {
+    width: min(820px, calc(100vw - 24px));
+    padding: 6px 10px;
+  }
+  .flight-instruments {
+    grid-template-columns: 110px 120px minmax(0, 1fr);
+    gap: 12px;
+  }
+  .attitude svg {
+    width: 110px;
+    height: 110px;
+  }
+  .flight-actions {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .flight-pad {
+    position: static;
+    justify-content: space-evenly;
+  }
+  .axis-pair > span {
+    display: block;
+  }
+  .flight-command {
+    gap: 6px;
+  }
+}
+</style>
