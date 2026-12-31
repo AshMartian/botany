@@ -1,7 +1,7 @@
 import { watch } from 'vue';
 import type { AbstractMesh } from '@babylonjs/core/Meshes/abstractMesh';
 import type { Scene } from '@babylonjs/core/scene';
-import { openDB } from 'idb';
+import { openDB } from '@/services/shared/WorldDatabase';
 import { useTerrainStore, type TerrainChunkData } from '@/stores/terrainStore';
 import { useInventoryStore } from '@/stores/inventoryStore';
 import { getMapRuntimeFrame } from './MapRuntimeFrame';

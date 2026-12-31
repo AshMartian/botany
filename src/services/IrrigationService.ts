@@ -1,6 +1,8 @@
 import { sceneGroundNavigation } from './RoverService';
 import { useBorerStore } from '@/stores/borerStore';
 import { postRenderTask } from './PostRenderTask';
+import { sharedSimulationOwner, withSharedMutation } from './shared/SharedClient';
+import { sharedActive } from './shared/WorldScope';
 import performanceService from './PerformanceService';
 import { startWorksites } from './WorksiteView';
 import { toRaw } from 'vue';
@@ -55,7 +57,7 @@ export function startIrrigation(scene: Scene) {
   const effect = BuildRegistry.getById(SEEDER)?.onPlacedEffect;
   let elapsed = 0;
   let linesPending = false;
-  const scheduleTick = postRenderTask(scene, async () => {
+  const scheduleTick = postRenderTask(scene, () => withSharedMutation(async () => {
     if (!colony.initializeWaterFrame()) return;
     BuildingSpawnService.reconcileLegacyAnchors();
     void useUtilityStore().reconcile();
@@ -121,7 +123,7 @@ export function startIrrigation(scene: Scene) {
     } finally {
       await productionStep;
     }
-  });
+  }, 'tick'));
   scene.onBeforeRenderObservable.add(() => {
     if (linesPending) {
       linesPending = false;
@@ -136,7 +138,8 @@ export function startIrrigation(scene: Scene) {
     forest(toRaw(production.data).biology, WorldManager.getGlobalPlayerPosition(), delta / 1000);
     // Keep at most one second of debt while a previous durable commit settles.
     elapsed = Math.min(1000 + delta, elapsed + delta);
-    // Do not draw irrigation while a crop transaction prevents growth.
-    if (elapsed >= 1000 && !production.busy && scheduleTick()) elapsed -= 1000;
+    const idleSharedColony = sharedActive() && !buildings.placedBuildings.length && !colony.data.settlers;
+    // Leave crop transactions exclusive, and advance shared time on just the leased client.
+    if (elapsed >= 1000 && !production.busy && !idleSharedColony && sharedSimulationOwner() && scheduleTick()) elapsed -= 1000;
   });
 }

@@ -1,3 +1,7 @@
+import './services/shared/WorldScope';
+import { prepareSharedColony, sharedStatus } from './services/shared/SharedClient';
+import { sharedActive } from './services/shared/WorldScope';
+import { sharedActionPlugin } from './services/shared/SharedActions';
 import { createApp } from 'vue';
 import { createPinia } from 'pinia';
 import App from './App.vue';
@@ -53,15 +57,21 @@ const i18n = createI18n({
   messages, // set locale messages
 });
 const pinia = createPinia();
+pinia.use(sharedActionPlugin);
 
 const app = createApp(App).use(i18n).use(pinia);
 const entry = new URL(location.href);
-if (entry.searchParams.get('play') === '1' || consumeNativeResume()) {
-  entry.searchParams.delete('play');
-  history.replaceState(history.state, '', entry);
-  useAppStore(pinia).goToLevelPage('1');
+async function boot() {
+  try { await prepareSharedColony(); } catch (error) { console.warn('Shared colony connection unavailable', error); }
+  if ((sharedActive() && sharedStatus.connection === 'connected') ||
+      (!sharedActive() && (entry.searchParams.get('play') === '1' || consumeNativeResume()))) {
+    entry.searchParams.delete('play');
+    history.replaceState(history.state, '', entry);
+    useAppStore(pinia).goToLevelPage('1');
+  }
+  app.mount('#app');
 }
-app.mount('#app');
+void boot();
 
 // Keep registration relative to the deployed game, including project subpaths.
 if (

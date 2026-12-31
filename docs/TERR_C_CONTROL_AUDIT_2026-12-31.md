@@ -27,6 +27,7 @@ The independent UI audit identified and prompted fixes for repeated replacement/
 - Relevant terrain, production, movement, inspector, quest and tool tests: 145 passed, two pre-existing skips before the final small mobile-quarry retirement/readout guard; that guard has its own focused checks.
 - Real desktop/touch runs verified movement with unchanged home, actual worker excavation and one delivered Regolith, recall, tool/mode switching, blocked/cleared ore approach, immediate installed target and actual Terr-D/Storage assignment. Assignment is not proof of a completed tunnel delivery.
 - Independent game_ui_auditor verdict: **Pass** for the reviewed UI scope. The final eight-case desktop/touch integrated run passed, including both inspector hosts and persisted local work; the High-quality under-cover quarry-drive regression also passed. The later local-main validation and served revision are verified by the release publisher.
+- After integrating the shared-colony release from local main, TypeScript, 32 focused production/persistence/control checks and all eight desktop/touch gameplay cases passed again. The previous Terr-C publisher candidate passed all 3,239 tests before being superseded by its test-budget correction.
 
 Evidence is outside Git at `/mnt/sammy/qa/terr-c-controls/`, including rendered captures with DOM inventories and state/input reports. Fixtures prepare flat RAW terrain, owned machines, surveyed ore or an installed borer; they are not a funded fresh-save progression claim.
 
