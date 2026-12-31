@@ -16,6 +16,8 @@ import { borerTrailLength } from '@/models/machines/BoreFreight';
 import { gameplayCode } from '@/models/playerSelf/GameplayKeyboard';
 import { lookingBack } from '@/services/BorerView';
 
+const props = defineProps<{ embedded?: boolean }>();
+const emit = defineEmits<{ exit: []; layout: [value: { top: number; bottom: number }] }>();
 const cab = useBorerStore(),
   production = useProductionStore();
 const current = computed(() => cab.rig?.trail.at(-1));
@@ -76,6 +78,9 @@ const directionKeys = [
 type Key = (typeof directionKeys)[number];
 const holds = reactive(new Map<string, Key>());
 const root = ref<HTMLDivElement>();
+const instruments = ref<HTMLElement>(),
+  driveFooter = ref<HTMLElement>();
+let layoutObserver: ResizeObserver | undefined;
 let repeat: ReturnType<typeof setInterval> | undefined;
 function held(key: string) {
   return [...holds.values()].some((k) => k[0] === key);
@@ -122,12 +127,21 @@ function command(code: string) {
     return;
   }
   reset();
-  if (code === 'Escape') cab.exit();
+  if (code === 'Escape') props.embedded ? emit('exit') : cab.exit();
   if (code === 'Space') void cab.stop();
   if (code === 'KeyT') void cab.toggleAuto();
 }
 function keys(e: KeyboardEvent) {
-  if (!cab.activeId || e.ctrlKey || e.metaKey || e.altKey) return;
+  if (
+    e.type === 'keydown' &&
+    e.target instanceof Element &&
+    (e.target.closest('input,select,textarea') ||
+      (e.target.closest('[role=tablist]') &&
+        ['ArrowLeft', 'ArrowRight', 'Home', 'End', 'Space', 'Enter'].includes(e.code)) ||
+      (e.code === 'Space' && e.target.closest('button')))
+  )
+    return;
+  if (e.code === 'Tab' || !cab.activeId || e.ctrlKey || e.metaKey || e.altKey) return;
   const code = gameplayCode(e);
   const key = directionKeys.find(([, k]) => 'Key' + k === code);
   e.stopImmediatePropagation();
@@ -154,6 +168,17 @@ function visibility() {
   if (document.hidden) reset();
 }
 onMounted(() => {
+  if (props.embedded) {
+    const layout = () =>
+      emit('layout', {
+        top: (instruments.value?.getBoundingClientRect().height ?? 70) + 12,
+        bottom: (driveFooter.value?.getBoundingClientRect().height ?? 200) + 28,
+      });
+    layoutObserver = new ResizeObserver(layout);
+    if (instruments.value) layoutObserver.observe(instruments.value);
+    if (driveFooter.value) layoutObserver.observe(driveFooter.value);
+    layout();
+  }
   if (document.pointerLockElement) document.exitPointerLock?.();
   lookingBack.value = false;
   window.miniMap?.hide();
@@ -178,29 +203,31 @@ onMounted(() => {
   document.addEventListener('visibilitychange', visibility);
 });
 onBeforeUnmount(() => {
+  layoutObserver?.disconnect();
   window.removeEventListener('keydown', keys, true);
   window.removeEventListener('keyup', up, true);
   window.removeEventListener('blur', reset);
   document.removeEventListener('visibilitychange', visibility);
   reset();
   lookingBack.value = false;
-  window.miniMap?.show();
+  if (!props.embedded) window.miniMap?.show();
 });
 </script>
 <template>
   <section
     ref="root"
     class="cab no_focus_game"
+    :class="{ embedded }"
     data-testid="borer-cab"
     tabindex="-1"
-    aria-label="TBM-1 tunnel borer"
+    aria-label="Tunnel borer"
     @contextmenu.prevent
     @wheel.prevent
   >
-    <header>
+    <header ref="instruments">
       <div class="panel instrument">
         <div class="identity">
-          <strong>TBM-1</strong>
+          <strong>Tunnel borer</strong>
           <span>{{ lookingBack ? 'Rear camera' : cab.rig?.auto ? 'Guided' : 'Manual' }}</span>
         </div>
         <div>
@@ -218,7 +245,9 @@ onBeforeUnmount(() => {
         <button data-testid="borer-camera" @click="command('KeyV')">
           {{ lookingBack ? 'Front' : 'Rear' }} view <kbd>V</kbd>
         </button>
-        <button data-testid="borer-exit" @click="command('Escape')">Exit <kbd>Esc</kbd></button>
+        <button v-if="!embedded" data-testid="borer-exit" @click="command('Escape')">
+          Exit <kbd>Esc</kbd>
+        </button>
       </nav>
     </header>
     <div v-if="target" class="panel guidance" data-testid="borer-aim">
@@ -236,7 +265,7 @@ onBeforeUnmount(() => {
         <span v-else>{{ target.yaw }} · {{ target.pitch }}</span>
       </div>
     </div>
-    <footer>
+    <footer ref="driveFooter">
       <div v-if="cab.rig" class="panel telemetry">
         <span
           >Tunnel <b>{{ tunnelLength }} / {{ BORE_RANGE }} m</b></span
@@ -249,7 +278,7 @@ onBeforeUnmount(() => {
         >
       </div>
       <div class="status panel" data-testid="borer-status">
-        <span>{{ cab.message || cab.rig?.status || 'No machine connected' }}</span>
+        <span v-if="!embedded">{{ cab.message || cab.rig?.status || 'No machine connected' }}</span>
         <small v-if="cab.rig && cab.rig.driven < BORE_TRAINING"
           >Manual cuts to unlock guidance · {{ cab.rig.driven }} / {{ BORE_TRAINING }}</small
         >
@@ -287,6 +316,12 @@ onBeforeUnmount(() => {
   </section>
 </template>
 <style scoped>
+.cab.embedded {
+  position: absolute;
+  z-index: 0;
+  padding-top: 0;
+}
+
 .cab {
   --line: #76adbf66;
   --glass: #081a25ed;
