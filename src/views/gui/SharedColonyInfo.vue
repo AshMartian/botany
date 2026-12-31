@@ -74,6 +74,8 @@ summary {
   cursor: pointer;
 }
 ul {
+  max-height: 112px;
+  overflow-y: auto;
   padding-left: 20px;
   margin: 4px 0;
 }

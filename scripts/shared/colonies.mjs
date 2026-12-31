@@ -80,6 +80,7 @@ export function createColonies({ filename, now = Date.now, maxPeers = 32 } = {})
         buckets: new Map(),
         writer: null,
         simulator: null,
+        waiters: [],
       });
     return rooms.get(code);
   }
@@ -89,13 +90,13 @@ export function createColonies({ filename, now = Date.now, maxPeers = 32 } = {})
     r.peers.delete(peer.id);
     r.buckets.get(peer.cell)?.delete(peer.id);
     if (r.simulator?.id === peer.id) r.simulator = null;
-    if (r.writer?.id === peer.id) r.writer = null;
+    if (r.writer?.id === peer.id) releaseWriter(r);
     for (const other of r.peers.values()) emit(other, { type: 'depart', id: peer.id });
     peer.stream?.end();
   }
   function expire(r) {
     for (const peer of r.peers.values()) if (now() - peer.seen > 15_000) removePeer(r, peer);
-    if (r.writer?.until <= now()) r.writer = null;
+    if (r.writer?.until <= now()) releaseWriter(r);
     if (r.simulator?.until <= now()) r.simulator = null;
   }
   function emit(peer, message) {
@@ -175,6 +176,7 @@ export function createColonies({ filename, now = Date.now, maxPeers = 32 } = {})
       stream: null,
     };
     r.peers.set(peer.id, peer);
+    const slot = parseInt(peer.id.slice(-4), 16) % 32;
     return {
       code,
       name: roomRow.get(code).name,
@@ -183,6 +185,7 @@ export function createColonies({ filename, now = Date.now, maxPeers = 32 } = {})
       connection,
       region: REGION,
       home: { x: 3744, z: 3744 },
+      spawn: { x: 3744 + ((slot % 6) - 2.5) * 2.2, z: 3744 + (Math.floor(slot / 6) - 2.5) * 2.2 },
       ...changes(r, 0),
     };
   }
@@ -247,28 +250,72 @@ export function createColonies({ filename, now = Date.now, maxPeers = 32 } = {})
     if (input.ready && input.visible) {
       if (!r.simulator || r.simulator.id === p.id) r.simulator = { id: p.id, until: now() + 4000 };
     } else if (r.simulator?.id === p.id) r.simulator = null;
-    if (r.writer?.id === p.id) r.writer.until = now() + 15_000;
+    if (r.writer?.id === p.id) r.writer.until = Math.min(now() + 15_000, r.writer.hardUntil);
     return {
       simulator: r.simulator?.id ?? null,
       peers: nearby(r, p).map(publicPeer),
       revision: roomRow.get(r.code).revision,
     };
   }
-  function begin(r, p, input) {
-    if (input.region !== REGION) throw fail('This colony region is not available.');
-    if (input.kind === 'tick' && r.simulator?.id !== p.id)
-      throw fail('Another player is advancing this colony.', 423);
-    if (r.writer) {
-      metrics.conflicts++;
-      throw fail('Another colony action is saving.', 423);
-    }
+  function releaseWriter(r) {
+    r.writer = null;
+    while (!r.writer && r.waiters.length) r.waiters.shift().grant();
+  }
+  function claim(r, p, input) {
+    if (r.peers.get(p.id) !== p) throw fail('Reconnect to this colony to continue.', 401);
+    const update = changes(r, input.after ?? 0);
     const fence = transaction(() => {
       sql('UPDATE rooms SET fence=fence+1 WHERE code=?').run(r.code);
       return roomRow.get(r.code).fence;
     });
-    r.writer = { id: p.id, connection: p.connection, fence, until: now() + 15_000 };
+    r.writer = {
+      id: p.id,
+      connection: p.connection,
+      fence,
+      until: now() + 15_000,
+      hardUntil: now() + 30_000,
+    };
     metrics.leaseClaims++;
-    return { fence, ...changes(r, input.after ?? 0) };
+    return { fence, ...update };
+  }
+  function begin(r, p, input, res) {
+    if (input.region !== REGION) throw fail('This colony region is not available.');
+    if (input.kind === 'tick' && r.simulator?.id !== p.id)
+      throw fail('Another player is advancing this colony.', 423);
+    if (!r.writer) return claim(r, p, input);
+    metrics.conflicts++;
+    if (!input.wait || input.kind === 'tick') throw fail('Another colony action is saving.', 423);
+    if (r.waiters.length >= maxPeers || r.waiters.some((w) => w.player === p.id))
+      throw fail('Another colony action is saving.', 423);
+    // Wait on commit/release events, not repeated polling or an entity loop.
+    return new Promise((resolve, reject) => {
+      const finish = () => {
+        clearTimeout(timer);
+        res.off('close', cancel);
+      };
+      const cancel = () => {
+        const index = r.waiters.indexOf(waiter);
+        if (index < 0) return;
+        r.waiters.splice(index, 1);
+        finish();
+        reject(fail('The colony is busy. Retry your action.', 423));
+      };
+      const waiter = {
+        player: p.id,
+        grant() {
+          finish();
+          try {
+            resolve(claim(r, p, input));
+          } catch (error) {
+            reject(error);
+          }
+        },
+        cancel,
+      };
+      const timer = setTimeout(cancel, 5000);
+      res.once('close', cancel);
+      r.waiters.push(waiter);
+    });
   }
   function commit(r, p, input) {
     if (!/^[\w-]{12,100}$/.test(input.requestId ?? ''))
@@ -337,7 +384,7 @@ export function createColonies({ filename, now = Date.now, maxPeers = 32 } = {})
       ).run(r.code, r.code);
       return revision;
     });
-    r.writer = null;
+    releaseWriter(r);
     metrics.commits++;
     metrics.changedRecords += patches.length;
     metrics.commitMilliseconds += performance.now() - started;
@@ -393,10 +440,11 @@ export function createColonies({ filename, now = Date.now, maxPeers = 32 } = {})
       if (action === 'state' && req.method === 'GET')
         send(200, changes(r, Number(url.searchParams.get('after') ?? 0)));
       else if (action === 'pulse' && req.method === 'POST') send(200, pulse(r, p, input));
-      else if (action === 'begin' && req.method === 'POST') send(200, begin(r, p, input));
+      else if (action === 'begin' && req.method === 'POST')
+        send(200, await begin(r, p, input, res));
       else if (action === 'commit' && req.method === 'POST') send(200, commit(r, p, input));
       else if (action === 'release' && req.method === 'POST') {
-        if (r.writer?.id === p.id && r.writer?.fence === input.fence) r.writer = null;
+        if (r.writer?.id === p.id && r.writer?.fence === input.fence) releaseWriter(r);
         send(200, { ok: true });
       } else if (action === 'leave' && req.method === 'POST') {
         removePeer(r, p);
@@ -424,7 +472,10 @@ export function createColonies({ filename, now = Date.now, maxPeers = 32 } = {})
     handle,
     metrics,
     close() {
-      for (const r of rooms.values()) for (const p of r.peers.values()) p.stream?.end();
+      for (const r of rooms.values()) {
+        for (const waiter of [...r.waiters]) waiter.cancel();
+        for (const p of r.peers.values()) p.stream?.end();
+      }
       db.close();
     },
   };

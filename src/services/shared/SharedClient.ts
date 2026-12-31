@@ -40,8 +40,8 @@ let credential: Credential | null = null,
   ready = false;
 let queue = Promise.resolve(),
   phase: 'open' | 'closing' | '' = '';
-let hydrate: (patches: SharedPatch[], reset: boolean) => Promise<void> = async () => {};
-let flush: () => Promise<void> = async () => {};
+let hydrate: (patches: SharedPatch[], reset: boolean) => Promise<void> = async () => undefined;
+let flush: () => Promise<void> = async () => undefined;
 let pose: () => PeerPose['pose'] | null = () => null;
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 const sessionKey = (code: string) => 'terraform-shared-session-' + code;
@@ -119,7 +119,7 @@ async function apply(update: Update) {
     for (const [name, patches] of grouped) {
       const db = await replicaDatabase(name);
       const tx = db.transaction([...new Set(patches.map((p) => p.store))], 'readwrite');
-      void tx.done.catch(() => {});
+      void tx.done.catch(() => undefined);
       for (const patch of patches) {
         const store = tx.objectStore(patch.store);
         if (patch.delete) void store.delete(patch.key);
@@ -138,14 +138,15 @@ async function apply(update: Update) {
 function enqueue<T>(operation: () => Promise<T>): Promise<T> {
   const result = queue.then(operation);
   queue = result.then(
-    () => {},
-    () => {}
+    () => undefined,
+    () => undefined
   );
   return result;
 }
 async function settle() {
   for (let i = 0; i < 30; i++) {
     await Promise.resolve();
+    if (worldScope.failures.length) throw worldScope.failures[0];
     if (!worldScope.pending.size) return;
     await Promise.allSettled([...worldScope.pending]);
   }
@@ -181,7 +182,7 @@ export function withSharedMutation<T>(
     try {
       for (let attempt = 0; attempt < 100; attempt++) {
         try {
-          lease = await request('begin', { region: 'home', kind, after: revision });
+          lease = await request('begin', { region: 'home', kind, wait: true, after: revision });
           break;
         } catch (error) {
           if ((error as { status?: number }).status !== 423 || kind === 'tick') throw error;
@@ -191,6 +192,7 @@ export function withSharedMutation<T>(
       if (!lease) throw Error('The colony is busy. Retry your action.');
       await apply(lease);
       worldScope.dirty.clear();
+      worldScope.failures = [];
       worldScope.writing = true;
       phase = 'open';
       sharedStatus.connection = 'saving';
@@ -223,11 +225,11 @@ export function withSharedMutation<T>(
       return value;
     } catch (error) {
       if (kind === 'tick' && (error as { status?: number }).status === 423) return undefined as T;
-      if (lease) await request('release', { fence: lease.fence }).catch(() => {});
+      if (lease) await request('release', { fence: lease.fence }).catch(() => undefined);
       worldScope.writing = false;
       await request('state?after=0')
         .then(apply)
-        .catch(() => {});
+        .catch(() => undefined);
       sharedStatus.error = (error as Error).message;
       sharedStatus.connection = 'reconnecting';
       throw error;
@@ -249,7 +251,8 @@ export async function connectColony(code?: string, name = 'Explorer') {
   const result = await response.json();
   if (!response.ok) throw Error(result.error || 'The colony could not be reached.');
   localStorage.setItem(sessionKey(result.code), result.token);
-  return result as Credential & Update & { home: { x: number; z: number } };
+  return result as Credential &
+    Update & { home: { x: number; z: number }; spawn: { x: number; z: number } };
 }
 export async function prepareSharedColony() {
   if (!sharedActive()) return;
@@ -265,7 +268,7 @@ export async function prepareSharedColony() {
     if (!localStorage.getItem('playerGlobalPosition'))
       localStorage.setItem(
         'playerGlobalPosition',
-        JSON.stringify({ position: { x: joined.home.x / 18432, z: joined.home.z / 9216 } })
+        JSON.stringify({ position: { x: joined.spawn.x / 18432, z: joined.spawn.z / 9216 } })
       );
     sharedStatus.connection = 'connected';
     void stream();
@@ -314,7 +317,7 @@ export async function prepareSharedColony() {
     }, 250);
     void pulse();
     window.addEventListener('pagehide', () => {
-      void request('leave', {}).catch(() => {});
+      void request('leave', {}).catch(() => undefined);
     });
   } catch (error) {
     sharedStatus.connection = 'offline';

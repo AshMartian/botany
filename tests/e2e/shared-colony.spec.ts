@@ -66,6 +66,18 @@ async function transfer(
   );
 }
 
+async function terrainHeight(page: Page, cut: { global: { x: number; z: number } }) {
+  return page.evaluate(async ({ global }) => {
+    const path = '/src/models/terrain/WorldManager.ts';
+    const w = window as any,
+      Vector = w.scene.activeCamera.position.constructor;
+    const local = (await import(/* @vite-ignore */ path)).default.toEngine(
+      new Vector(global.x, 0, global.z)
+    );
+    return w.terrainManager.sampleHeightAtEngine(local.x, local.z)?.y;
+  }, cut);
+}
+
 test('two independent players share paid structures, finite stock, terrain and resumed saves', async ({
   browser,
   baseURL,
@@ -135,10 +147,14 @@ test('two independent players share paid structures, finite stock, terrain and r
     await first.keyboard.press('Escape');
     await expect(first.getByRole('heading', { name: 'Shared colony', exact: true })).toBeHidden();
     await second.setViewportSize({ width: 390, height: 844 });
+    const touchMenuInputs = await countUiClicks(second, true);
+    await second.getByRole('button', { name: 'Open navigation', exact: true }).tap();
     await second.getByRole('button', { name: 'Open mission menu', exact: true }).tap();
     await second.locator('[data-testid=shared-colony-info] summary').tap();
     await captureUi(second, info, 'shared-menu-peers-touch');
     await second.getByRole('button', { name: /Resume mission/ }).tap();
+    expect(await touchMenuInputs.count()).toBe(4);
+    await touchMenuInputs.stop();
     await second.setViewportSize({ width: 1280, height: 800 });
     await expect
       .poll(() =>
@@ -222,17 +238,17 @@ test('two independent players share paid structures, finite stock, terrain and r
       const action = collector.getActions(hit)[0];
       if (action?.disabled) throw Error(JSON.stringify({ action, foot, point }));
       await collector.onInteract(hit);
-      return { ...point, before, after: w.terrainManager.sampleHeightAtEngine(point.x, point.z).y };
+      const manager = (await load('/src/models/terrain/WorldManager.ts')).default;
+      const global = manager.toGlobal(new ray.origin.constructor(point.x, 0, point.z));
+      return {
+        ...point,
+        global: { x: global.x, z: global.z },
+        before,
+        after: w.terrainManager.sampleHeightAtEngine(point.x, point.z).y,
+      };
     });
     expect(cut.after).toBeLessThan(cut.before - 0.01);
-    await expect
-      .poll(() =>
-        second.evaluate(
-          ({ x, z }) => (window as any).terrainManager.sampleHeightAtEngine(x, z).y,
-          cut
-        )
-      )
-      .toBeCloseTo(cut.after, 3);
+    await expect.poll(() => terrainHeight(second, cut)).toBeCloseTo(cut.after, 3);
     await captureUi(first, info, 'shared-terrain-first');
     await captureUi(second, info, 'shared-terrain-second');
     await first.close();
@@ -247,12 +263,7 @@ test('two independent players share paid structures, finite stock, terrain and r
     expect((await state(resumed)).sites[0].id).toBe(storage.id);
     expect((await state(resumed)).production.units[storage.id].stock.iron ?? 0).toBe(0);
     expect(iron(await state(resumed)) + iron(await state(second))).toBe(4);
-    expect(
-      await resumed.evaluate(
-        ({ x, z }) => (window as any).terrainManager.sampleHeightAtEngine(x, z).y,
-        cut
-      )
-    ).toBeCloseTo(cut.after, 3);
+    expect(await terrainHeight(resumed, cut)).toBeCloseTo(cut.after, 3);
     await captureUi(resumed, info, 'rejoined-colony');
     await resumed.locator('#canvas').click();
     await expect.poll(() => resumed.evaluate(() => !!document.pointerLockElement)).toBe(true);
@@ -280,9 +291,11 @@ test('two independent players share paid structures, finite stock, terrain and r
     await resumed.setViewportSize({ width: 390, height: 844 });
     await captureUi(resumed, info, 'connection-recovery-touch');
     await resumed.unroute('**/api/colonies/**');
+    const reloaded = resumed.waitForEvent('domcontentloaded');
     await recovery
       .getByRole('button', { name: 'Reconnect', exact: true })
       .click({ noWaitAfter: true });
+    await reloaded;
     await ready(resumed);
     expect((await state(resumed)).player).toBe(player);
     expect((await state(resumed)).sites[0].id).toBe(storage.id);

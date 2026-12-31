@@ -26,7 +26,7 @@ function wrapDatabase(database: IDBPDatabase, name: string): IDBPDatabase {
                 dirtyRecord(name, target.name, key);
               return result;
             });
-            return trackSharedTask(promise);
+            return trackSharedTask(promise, false);
           };
         return typeof fn === 'function' ? fn.bind(target) : fn;
       },
@@ -37,7 +37,7 @@ function wrapDatabase(database: IDBPDatabase, name: string): IDBPDatabase {
         return (...args: any[]) => {
           if (args[1] === 'readwrite') assertSharedWrite();
           const tx = (target.transaction as any)(...args);
-          if (args[1] === 'readwrite') trackSharedTask(tx.done);
+          if (args[1] === 'readwrite') trackSharedTask(tx.done, false);
           return new Proxy(tx, {
             get(transaction, key) {
               if (key === 'objectStore')
@@ -57,7 +57,7 @@ function wrapDatabase(database: IDBPDatabase, name: string): IDBPDatabase {
               dirtyRecord(name, args[0], key);
             return result;
           });
-          return trackSharedTask(promise);
+          return trackSharedTask(promise, false);
         };
       const value = (target as any)[field];
       return typeof value === 'function' ? value.bind(target) : value;

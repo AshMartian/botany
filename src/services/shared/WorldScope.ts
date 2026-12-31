@@ -8,6 +8,7 @@ export const worldScope = {
   booting: true,
   dirty: new Map<string, { db: string; store: string; key: string | number }>(),
   pending: new Set<Promise<unknown>>(),
+  failures: [] as unknown[],
 };
 export const sharedActive = () => !!worldScope.code;
 export const worldDatabaseName = (name: string) =>
@@ -26,10 +27,16 @@ export function assertSharedWrite() {
   if (sharedActive() && !worldScope.writing && !worldScope.booting)
     throw Error('This colony change needs a shared save. Retry when connected.');
 }
-export function trackSharedTask<T>(promise: Promise<T>): Promise<T> {
+export function trackSharedTask<T>(promise: Promise<T>, propagateFailure = true): Promise<T> {
   if (sharedActive() && worldScope.writing) {
     worldScope.pending.add(promise);
-    void promise.finally(() => worldScope.pending.delete(promise)).catch(() => {});
+    void promise.then(
+      () => worldScope.pending.delete(promise),
+      (error) => {
+        worldScope.pending.delete(promise);
+        if (propagateFailure) worldScope.failures.push(error);
+      }
+    );
   }
   return promise;
 }

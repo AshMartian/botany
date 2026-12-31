@@ -182,7 +182,11 @@ test('32 active writers conserve a shared counter through durable localized comm
           const entered = performance.now();
           let lease;
           for (;;) {
-            lease = await h.request(route + '/begin', { region: 'home', after: 0 }, player);
+            lease = await h.request(
+              route + '/begin',
+              { region: 'home', wait: true, after: 0 },
+              player
+            );
             if (lease.status === 200) break;
             assert.equal(lease.status, 423);
             await new Promise((resolve) => setTimeout(resolve, 5 + Math.random() * 15));

@@ -87,6 +87,14 @@ export function startSharedView(scene: Scene) {
     const db = await replicaDatabase('game-inventory');
     const items = await db.get('player-inventories', players.selfPlayerId!);
     inventory.setItems(Array.isArray(items) ? items : []);
+    if (reset || patches.some((p) => p.store === 'polar-deposits')) {
+      const spent: Record<string, number> = {};
+      for (const record of await db.getAll('polar-deposits')) spent[record.key] = record.spent;
+      inventory.polarSpent = spent;
+      inventory.polarReady = true;
+      inventory.lastPolarChange = null;
+      inventory.polarRevision++;
+    }
     production.data = restoreProduction(
       await db.get('player-inventories', 'terraform-production-v1')
     );
@@ -117,6 +125,12 @@ export function startSharedView(scene: Scene) {
     await BuildingSpawnService.spawnPlacedBuildings(scene, buildings);
     const keys = new Set(patches.filter((p) => p.db === 'game-terrain').map((p) => String(p.key)));
     const terrainDb = await replicaDatabase('game-terrain');
+    if (reset) terrain.chunks = {};
+    for (const key of keys) {
+      const data = (await terrainDb.get('terrain-chunks', key)) as TerrainChunkData | undefined;
+      if (data) terrain.chunks[key] = data;
+      else delete terrain.chunks[key];
+    }
     for (const chunk of window.terrainManager?.loadedChunks.values() ?? []) {
       const key = chunk.getPersistenceKey();
       if (!reset && !keys.has(key)) continue;
