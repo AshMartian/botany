@@ -315,7 +315,15 @@ test('two independent players share paid structures, finite stock, terrain and r
     await captureUi(resumed, info, 'connection-recovery-desktop');
     await resumed.setViewportSize({ width: 390, height: 844 });
     await captureUi(resumed, info, 'connection-recovery-touch');
-    await resumed.unroute('**/api/colonies/**');
+    // Restore connectivity when the explicit reload starts; keep automatic pulses blocked.
+    await resumed.route(
+      '**/?colony=*',
+      async (route) => {
+        await resumed.unroute('**/api/colonies/**');
+        await route.continue();
+      },
+      { times: 1 }
+    );
     const reloaded = resumed.waitForEvent('domcontentloaded');
     await recovery
       .getByRole('button', { name: 'Reconnect', exact: true })

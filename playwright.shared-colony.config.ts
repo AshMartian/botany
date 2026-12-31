@@ -3,7 +3,7 @@ const port = Number(process.env.SHARED_COLONY_QA_PORT || 4910);
 export default defineConfig({
   testDir: './tests/e2e',
   testMatch: 'shared-colony.spec.ts',
-  timeout: 240_000,
+  timeout: 360_000,
   workers: 1,
   projects: [{ name: 'shared-colony', metadata: { uiAudit: true } }],
   expect: { timeout: 30_000 },

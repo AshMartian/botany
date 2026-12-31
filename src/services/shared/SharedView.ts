@@ -6,8 +6,7 @@ import {
   Vector3,
   type Scene,
 } from '@babylonjs/core';
-import type { PiniaPluginContext } from 'pinia';
-import { bindSharedView, sharedStatus, withSharedMutation, type SharedPatch } from './SharedClient';
+import { bindSharedView, sharedStatus, type SharedPatch } from './SharedClient';
 import { sharedActive } from './WorldScope';
 import { replicaDatabase } from './WorldDatabase';
 import { useBuildingStore, type PlacedBuildingData } from '@/stores/buildingStore';
@@ -21,59 +20,6 @@ import WorldManager from '@/models/terrain/WorldManager';
 import BuildingSpawnService from '@/services/BuildingSpawnService';
 import TerrainModificationManager from '@/models/terrain/TerrainModificationManager';
 
-const explicit: Record<string, Set<string>> = {
-  inventory: new Set(['equipItem', 'splitStack', 'addSplitStack', 'useItem']),
-  building: new Set([
-    'confirmPlacement',
-    'confirmWorksite',
-    'relocate',
-    'removeBuilding',
-    'craftRecipe',
-    'upgradeStructure',
-    'setFurniturePricing',
-    'refurnish',
-    'remodel',
-    'applyHistory',
-    'completePipeSplice',
-    'finishPipeSplice',
-    'saveFinishedSite',
-    'saveIrrigation',
-    'spreadDomes',
-  ]),
-  terrain: new Set([
-    'mineResourceNode',
-    'updateResourceNode',
-    'ensureAluminium',
-    'updateVertexData',
-    'pinTerrainBase',
-    'updateVerticesBatch',
-    'updateSplatBatch',
-    'clearChunkData',
-  ]),
-  colony: new Set(['ventCoolant', 'earn', 'upgrade', 'setRoute', 'deliver', 'unload', 'dig']),
-  machine: new Set(['feedMoss', 'toggleMachineEnabled', 'executeAction', 'runMachineAction']),
-};
-/** Persistent commands are gated; drafts, camera, selection and getters stay synchronous. */
-export function sharedActionPlugin({ store }: PiniaPluginContext) {
-  if (!sharedActive()) return;
-  const allCommands = ['production', 'sitePlan', 'utility', 'recovery', 'material'].includes(
-    store.$id
-  );
-  for (const name of Object.keys(store)) {
-    const original = (store as any)[name];
-    if (typeof original !== 'function' || name.startsWith('$')) continue;
-    const persistent =
-      explicit[store.$id]?.has(name) ||
-      (allCommands &&
-        /^(configure|set|transfer|toggle|commit|cancel|pause|resume|remove|move|buy|sell|claim|pay|stage|dismantle|collect|dispatch|recycle|refill|repair|request|start|stop|load)/.test(
-          name
-        ));
-    if (!persistent) continue;
-    (store as any)[name] = (...args: unknown[]) => {
-      return withSharedMutation(async () => original.apply(store, args));
-    };
-  }
-}
 export function startSharedView(scene: Scene) {
   if (!sharedActive()) return;
   const buildings = useBuildingStore(),

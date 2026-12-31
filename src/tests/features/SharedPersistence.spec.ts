@@ -74,4 +74,27 @@ describe('shared colony persistence boundary', () => {
     expect([...roundTrip.baseGrid]).toEqual([...value.baseGrid]);
     expect(roundTrip.vertices).toEqual(value.vertices);
   });
+  it('gates durable command stores while preserving synchronous queries and the simulation clock', async () => {
+    const { sharedActionPlugin } = await import('@/services/shared/SharedActions');
+    const fixtures = [
+      { $id: 'production', installBay: () => true, site: () => 'site', tick: () => 'clock' },
+      { $id: 'utilities', extract: () => true, tank: () => 'tank' },
+      { $id: 'materials', withConstructionPayment: () => true, preview: () => 'quote' },
+      { $id: 'sitePlan', insertJunction: () => true, open: () => 'draft' },
+      { $id: 'survey-tool', scan: () => true, cycle: () => 'tool' },
+    ] as const;
+    scope.worldScope.writing = false;
+    for (const store of fixtures) sharedActionPlugin({ store } as any);
+    for (const [store, command, query, value] of [
+      [fixtures[0], 'installBay', 'site', 'site'],
+      [fixtures[1], 'extract', 'tank', 'tank'],
+      [fixtures[2], 'withConstructionPayment', 'preview', 'quote'],
+      [fixtures[3], 'insertJunction', 'open', 'draft'],
+      [fixtures[4], 'scan', 'cycle', 'tool'],
+    ] as const) {
+      expect((store as any)[query]()).toBe(value);
+      await expect((store as any)[command]()).rejects.toThrow('Reconnect');
+    }
+    expect(fixtures[0].tick()).toBe('clock');
+  });
 });

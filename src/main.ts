@@ -1,7 +1,7 @@
 import './services/shared/WorldScope';
 import { prepareSharedColony, sharedStatus } from './services/shared/SharedClient';
 import { sharedActive } from './services/shared/WorldScope';
-import { sharedActionPlugin } from './services/shared/SharedView';
+import { sharedActionPlugin } from './services/shared/SharedActions';
 import { createApp } from 'vue';
 import { createPinia } from 'pinia';
 import App from './App.vue';
