@@ -4,6 +4,8 @@ import {
   restorePassiveExperience,
   residentsWell,
 } from '@/models/PassiveExperience';
+import performanceService from '@/services/PerformanceService';
+import { toRaw } from 'vue';
 import { MAX_TANK_CAPACITY } from '@/models/building/StructureUpgrades';
 import { levelProgress, legacyLevelCredit } from '@/models/ColonyLevels';
 import {
@@ -462,7 +464,15 @@ export const useColonyStore = defineStore('colony', {
   actions: {
     // All writes, including staged transactions, must respect the preview's in-memory store.
     writeSnapshot(snapshot: object) {
-      localStorage.setItem(key, JSON.stringify(snapshot));
+      // Read raw nested records instead of walking every resident/receipt through
+      // Vue's proxy getters. Keep the synchronous acknowledgement: payments and
+      // shortage recovery must still know whether this snapshot really saved.
+      const serialized = performanceService.measure('save.colony.serialize', () =>
+        JSON.stringify(snapshot, (_key, value) =>
+          value && typeof value === 'object' ? toRaw(value) : value
+        )
+      );
+      performanceService.measure('save.colony.write', () => localStorage.setItem(key, serialized));
     },
     waterContext(): SpatialContext {
       const origin = WorldManager.getGlobalPlayerPosition();

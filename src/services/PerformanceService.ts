@@ -239,6 +239,15 @@ export class PerformanceService {
   begin(): number | null {
     return this.enabled ? performance.now() : null;
   }
+  /** Time synchronous CPU work only; never include an IndexedDB wait in a frame zone. */
+  measure<T>(name: string, operation: () => T): T {
+    const start = this.begin();
+    try {
+      return operation();
+    } finally {
+      this.end(name, start);
+    }
+  }
   end(name: string, start: number | null): void {
     if (!this.enabled || start === null) return;
     const elapsed = performance.now() - start;
