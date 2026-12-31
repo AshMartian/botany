@@ -312,6 +312,20 @@ test('actual game preserves radius and unobscured controls through cooldown and 
       })
     ).toBe(true);
     await captureUi(page, info, 'game-' + mode + '.png');
+    if (mode === 'indicator' && touch && page.viewportSize()!.height <= 540) {
+      const xp = page.getByTestId('xp-bar');
+      const jump = page.getByRole('button', { name: 'Jump', exact: true });
+      const move = page.locator('#controller_box_move');
+      const track = await xp.getByRole('progressbar').boundingBox();
+      expect(track?.width).toBe(page.viewportSize()!.width);
+      const bar = (await xp.boundingBox())!;
+      expect(bar.height).toBeGreaterThanOrEqual(44);
+      const stick = (await move.boundingBox())!;
+      expect(stick.x + stick.width).toBeLessThanOrEqual(bar.x);
+      expect(bar.x + bar.width).toBeLessThanOrEqual((await jump.boundingBox())!.x);
+      await jump.tap({ trial: true });
+      await xp.tap({ trial: true });
+    }
     if (mode === 'indicator' && page.viewportSize()?.width === 320) {
       await expect(floating).toContainText('None in pack');
       await expect(floating.locator('.stats')).toBeHidden();
