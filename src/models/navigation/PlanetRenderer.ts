@@ -1203,7 +1203,6 @@ export default class PlanetRenderer {
     if (this.planningLevel === level && this.planningWater === visible) return;
     this.planningLevel = level;
     this.planningWater = visible;
-    if (this.relief && this.reliefSource) this.paintOverview();
     this.invalidateTerrain();
     this.refreshOverview();
   }

@@ -239,7 +239,10 @@ export default class Camera {
     const hit = pickWorldRay(
       this.scene,
       ray,
-      (mesh) => !mesh.isDisposed() && mesh.isEnabled() && mesh.checkCollisions
+      (mesh) =>
+        !mesh.isDisposed() &&
+        mesh.isEnabled() &&
+        (mesh.checkCollisions || mesh.metadata?.pioneerCameraObstacle === true)
     );
     const obstruction = Math.min(
       hit?.hit ? hit.distance : Infinity,

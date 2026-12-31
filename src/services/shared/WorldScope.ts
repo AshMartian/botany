@@ -18,7 +18,13 @@ export const worldDatabaseName = (name: string) =>
 export const sharedStorageKey = (key: string) =>
   /^terraform-(colony|quests?|experience|playtest|guidance)/.test(key);
 const localWorldKey = (key: string) =>
-  sharedStorageKey(key) || ['playerGlobalPosition', 'terraform_together_player_id'].includes(key);
+  sharedStorageKey(key) ||
+  [
+    'playerGlobalPosition',
+    'terraform_together_player_id',
+    'terraform-personal-starship-v1',
+    'terraform-navigation-v1',
+  ].includes(key);
 export function dirtyRecord(db: string, store: string, key: string | number) {
   if (!sharedActive() || worldScope.receiving || !worldScope.writing) return;
   worldScope.dirty.set(JSON.stringify([db, store, key]), { db, store, key });

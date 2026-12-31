@@ -257,7 +257,7 @@ describe('real ore automation and physical delivery', () => {
     };
     mobileTick(4, 1, blocked);
     expect(unit.drill?.travel).toBe(0);
-    expect(unit.status).toMatch(/Clear the tracks/);
+    expect(unit.status).toMatch(/Shaft approach blocked/);
     mobileTick(7);
     expect(unit.drill?.item).toBe(deposit.itemId);
     expect(vein.spent).toBe(48);
