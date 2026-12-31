@@ -164,6 +164,13 @@ test('drives down real CSG approach, parks under cover without moving home and c
   expect(working.unit.excavationScoop?.center.z).toBeGreaterThan(fixture.base.z + 35);
   expect(working.unit.quarryPlan.base).toEqual(fixture.base);
   await captureUi(page, info, 'quarry-lower-work.png');
+  await page.getByRole('tab', { name: 'Manage', exact: true }).click();
+  await page.getByTestId('quarry-boundary').click();
+  await expect(page.getByTestId('quarry-editor')).toBeVisible();
+  const plannedDepth = Number(await page.getByTestId('quarry-estimate').locator('b').first().innerText().then(text => text.replace(/[^0-9.]/g, '')));
+  expect(plannedDepth).toBeGreaterThan(9);
+  await captureUi(page, info, 'quarry-working-depth-estimate.png');
+  await page.keyboard.press('Escape');
   expect(errors).toEqual([]);
   fs.writeFileSync(
     info.outputPath('quarry-drive.json'),
