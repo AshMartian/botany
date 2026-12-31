@@ -8,7 +8,8 @@ export interface FlightVector {
 export interface RocketFlightState {
   position: FlightVector;
   velocity: FlightVector;
-  /** Nose tilt from local vertical, heading clockwise from +Z, and axial bank, in radians. */
+  /** Nose tilt from launch-frame +Y, heading clockwise from +Z, and axial bank.
+   * The fixed launch frame differs from radial up later in an orbit. Radians. */
   pitch: number;
   yaw: number;
   roll: number;
@@ -42,8 +43,9 @@ export function rocketThrustDirection(
   };
 }
 
-/** Local surface flight with inertia and finite attitude torque, not an orbital propagator.
- * Contact with sampled terrain and landing-site clearance belong to the scene adapter.
+/** Configured flight uses central gravity, mass, lift and drag in the fixed launch frame.
+ * Omitting environment retains the legacy constant-gravity exercise for old callers.
+ * Sampled terrain contact and landing-site clearance belong to the scene adapter.
  * Small internal steps keep fuel exhaustion and control damping independent of frame rate.
  */
 export function stepRocketFlight(

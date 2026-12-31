@@ -15,6 +15,7 @@ import { toRaw } from 'vue';
 import { detailSurface } from '@/models/scene/SurfaceMaterials';
 import { registerObjectShadow } from '@/models/scene/ObjectShadows';
 import { defaultLayout } from '@/services/CrewRoute';
+import { localGrowLight } from './GrowLamps';
 import { arrangeHabitat } from './HabitatInterior';
 import { createProceduralBuilding } from './ProceduralBuildingBuilder';
 import { addEntranceAnchor } from '@/models/navigation/EntranceMarkers';
@@ -241,10 +242,11 @@ class Habitats {
       // Separate transparent windows for depth sorting. Opaque surfaces, fixtures
       // and bay furnishings share geometry, material and hardware instance draws.
       const mesh =
-        source.material && source.material.alpha < 1
+        source.material && (source.material.alpha < 1 || source.material.metadata?.growLamp)
           ? source.clone(name, root, true)
           : source.createInstance(name);
       mesh.parent = root;
+      localGrowLight(root, mesh);
       mesh.metadata = { ...source.metadata, ...root.metadata };
       mesh.isVisible = true;
       mesh.checkCollisions = true;

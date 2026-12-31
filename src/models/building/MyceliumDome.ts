@@ -2,7 +2,8 @@ import { bendTrunk, treeLimb } from '../biology/TreeLimb';
 import { lightGrove, type Emitter } from '../biology/GroveLight';
 import { hostTrees, type Arbor } from '../biology/ClimbingVines';
 import { glasshouseFloor, wetBank } from '../biology/ForestFloor';
-import { type TransformNode, Vector3 } from '@babylonjs/core';
+import { registerGrowLight } from './GrowLamps';
+import { type PBRMaterial, type TransformNode, Vector3 } from '@babylonjs/core';
 import alea from 'alea';
 import { Layer } from '../biology/OrganicLayer';
 
@@ -490,7 +491,8 @@ export function buildMyceliumDome(root: TransformNode, prefix: string): void {
   const timber = wood.finish(root, prefix, 'wood');
   const leaves = leaf.finish(root, prefix, 'leaf');
   glass.finish(root, prefix, 'glass');
-  gold.finish(root, prefix, 'gold');
+  const emitters = gold.finish(root, prefix, 'gold').material as PBRMaterial;
+  registerGrowLight(root, emitters);
   sap.finish(root, prefix, 'sap');
-  lightGrove(root, arbors, lamps, [floor, timber, leaves]);
+  lightGrove(root, arbors, lamps, [floor, timber, leaves], emitters);
 }

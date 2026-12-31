@@ -112,3 +112,35 @@ A busy action rejected at begin (HTTP 423) becomes eligible for checkpoint recov
 A checkpoint pauses periodic writes, flushes pending brush and splat batches, settles flight fuel and position, and drains both world and device clients. It repeats the drain if either client acquired more work. A terminal worker or unconfirmed room write requires a fresh load through Reconnect.
 
 The isolated Playwright suite in `playwright.shared-colony.config.ts` exercises two prepared clients, including paid placement, final-stock contention, a rendered shovel hit, simulation handoff, reconnect, dismantling, delayed flight fuel and two dropped refill receipts. Its large-save probe times an 8 MiB terrain reset and a 2 MiB changed batch using real browser workers. These measurements cover paged records and typed grids. An arbitrary prebuilt plain object with hundreds of thousands of keys can still stall during initial key enumeration. The test does not measure device-specific gameplay frame rates. Abrupt termination can forfeit an acknowledged but unused flight debit of up to 0.0012 tank. A normal checkpoint refunds the unused amount.
+
+## Prepared shared endgame tour
+
+An observer in an empty room is not a showcase colony. Create a separate, populated
+world and verify its arrival view with a new browser before sharing the code:
+
+```sh
+node scripts/qa/shared-showcase.mjs --minutes=120
+```
+
+This runs against the public Ashbox release by default; `--url=...` selects another
+compatible host. It creates a new code through the game menu, samples live terrain,
+and declares fixture structures through the authenticated, fenced room API. It
+refuses to append its layout to an occupied room. A normal validated production
+transaction supplies finite inputs, mature biology, residents, roads and a prepared
+breathable atmosphere. It does not edit SQLite or browser storage directly.
+
+After setup, the owner opens the construction drone, returns to ground, walks and
+lets real production run. A second independent visitor joins, checks the same
+building IDs and mature biology, inspects the live 3D view, and reloads. Evidence
+includes screenshots, state checkpoints, served build identity and a `session.json`
+containing the actual code and invite URL. Output directories must be new. Setup or
+acceptance failures are retained as failures; only share the successful session.
+`--minutes=0` closes both test clients after verification. Otherwise the guide stays
+connected for up to the requested duration (maximum one day). The saved colony
+remains joinable afterward; simulation pauses when no client is connected.
+
+The tour has housing, three six-bay factories, mature living domes and glasshouses,
+farms, water reserves, renewable generation and Powerpacks. Arrival is beside the
+central plaza. It demonstrates a prepared endgame appearance and saved cooperative
+world, **not** earned progression, a self-sustaining strategy or a performance
+benchmark. Follow [the playtesting standard](AGENT_PLAYTESTING.md) for those claims.

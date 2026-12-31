@@ -151,13 +151,10 @@ export function createPioneerFlightCamera(
       if (subject)
         Quaternion.FromUnitVectorsToRef(Vector3.Up(), subject.up.normalizeToNew(), rotation);
       const nose = subject?.nose.normalizeToNew() ?? Vector3.Up();
-      const localNose = nose.applyRotationQuaternion(rotation.conjugate());
-      const followHeading =
-        subject && Math.hypot(localNose.x, localNose.z) > 0.01
-          ? Math.atan2(localNose.x, localNose.z)
-          : heading;
+      // Signed pitch can reverse the nose's horizontal projection during braking.
+      // Follow the supplied heading so crossing vertical preserves the chosen side.
       const v = views[mode],
-        a = v.azimuth + (mode === 'Chase' ? followHeading : 0),
+        a = v.azimuth + (mode === 'Chase' ? heading : 0),
         centre = p.add(nose.scale(subject ? PIONEER_CAMERA_FRAME.midpoint : 4));
       const hud = typeof document === 'undefined' ? null : document.querySelector('.flight-hud');
       const rect = canvas?.getBoundingClientRect();

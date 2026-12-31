@@ -195,6 +195,7 @@ export function startPersonalStarship(scene: Scene): PersonalStarship {
   let surfaceLoading = false;
   let lastSnapshotSeconds = 0;
   let periodicSave: Promise<boolean> | undefined;
+  let pendingLand: Promise<boolean> | undefined;
   let nextSurfaceAttempt = 0;
   let surfaceBlocked = false;
   let fineFrameValid = true;
@@ -1643,23 +1644,53 @@ export function startPersonalStarship(scene: Scene): PersonalStarship {
       return true;
     },
     async land() {
-      if (!current() || !state.piloting || !state.flight || state.busy || state.landed)
-        return false;
-      const assessment = landingAssessment(state.flight, environment());
-      if (!assessment.feasible) {
-        state.error = assessment.reason ?? 'Autoland unavailable.';
+      if (!current()) return false;
+      if (pendingLand) return pendingLand;
+      if (!state.piloting || !state.flight) {
+        state.error = 'Board the ship before engaging Autoland.';
         return false;
       }
-      clearManeuver();
-      autoTarget = null;
-      autoDescending = false;
-      state.landingTarget = null;
-      state.landingPhase = 'braking';
-      state.mode = 'autopilot';
-      state.error = '';
-      state.maneuverPhase = 'Retrograde braking · landing reserve in use';
-      if (landingBraked(state.flight, environment())) return chooseBrakedLandingSite();
-      return true;
+      if (state.landed) {
+        state.error = 'The ship is already landed.';
+        return false;
+      }
+      const generation = landingGeneration,
+        checkpoint = periodicSave;
+      // A periodic checkpoint briefly freezes this same flight. Retain one
+      // click behind that known transaction, rather than discarding it as busy.
+      // Other commands are not safely queueable and receive an explicit refusal.
+      pendingLand = (async () => {
+        if (checkpoint && !(await checkpoint)) return false;
+        if (!current() || generation !== landingGeneration) return false;
+        if (!state.piloting || !state.flight || state.landed) return false;
+        if (state.busy) {
+          state.error = 'The ship is completing another command. Try Autoland again shortly.';
+          return false;
+        }
+        if (thrustFailed) {
+          state.error ||= coastWarning;
+          return false;
+        }
+        if (state.mode === 'autopilot' && state.landingPhase) return true;
+        const assessment = landingAssessment(state.flight, environment());
+        if (!assessment.feasible) {
+          state.error = assessment.reason ?? 'Autoland unavailable.';
+          return false;
+        }
+        clearManeuver();
+        autoTarget = null;
+        autoDescending = false;
+        state.landingTarget = null;
+        state.landingPhase = 'braking';
+        state.mode = 'autopilot';
+        state.error = '';
+        state.maneuverPhase = 'Retrograde braking · landing reserve in use';
+        if (landingBraked(state.flight, environment())) return chooseBrakedLandingSite();
+        return true;
+      })().finally(() => {
+        pendingLand = undefined;
+      });
+      return pendingLand;
     },
     async refuel() {
       if (!current()) return false;

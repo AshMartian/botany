@@ -1480,3 +1480,101 @@ it('keeps manual control after cancelling a landing while its braked-site terrai
     r.dispose();
   }
 });
+
+it('retains one valid Autoland command behind a pending periodic flight checkpoint instead of silently dropping the first click', async () => {
+  const r = await runtimeShip();
+  let release!: () => void;
+  try {
+    vi.spyOn(r.engine, 'getDeltaTime').mockReturnValue(250);
+    r.handle.pilot();
+    r.state.flight!.position.y += 180;
+    r.state.landed = false;
+    r.state.flightElapsedSeconds = 4.9;
+    r.state.error =
+      'Flight restored at the saved position and velocity. Engines and autopilot are off.';
+    const write = r.state.write.bind(r.state),
+      calls = vi.spyOn(r.state, 'write').mockImplementationOnce(
+        (...args) =>
+          new Promise<boolean>((resolve) => {
+            release = () => {
+              void write(...args).then(resolve);
+            };
+          })
+      );
+    r.scene.onBeforeRenderObservable.notifyObservers(r.scene);
+    expect(r.state.busy).toBe(true);
+    expect(calls).toHaveBeenCalledOnce();
+    let result: boolean | undefined;
+    const first = r.handle.land().then((value) => {
+        result = value;
+        return value;
+      }),
+      second = r.handle.land();
+    await Promise.resolve();
+    expect(result).toBeUndefined();
+    release();
+    expect(await first).toBe(true);
+    expect(await second).toBe(true);
+    expect(r.state.mode).toBe('autopilot');
+    expect(r.state.landingPhase).toBe('braking');
+    expect(r.state.error).toBe('');
+    expect(calls).toHaveBeenCalledOnce();
+  } finally {
+    r.dispose();
+  }
+});
+
+it.each(['cancel', 'replacement', 'save failure'] as const)(
+  'does not engage a checkpoint-queued landing after %s',
+  async (outcome) => {
+    const r = await runtimeShip();
+    let release!: () => void;
+    try {
+      vi.spyOn(r.engine, 'getDeltaTime').mockReturnValue(250);
+      r.handle.pilot();
+      r.state.flight!.position.y += 180;
+      r.state.landed = false;
+      r.state.flightElapsedSeconds = 4.9;
+      const write = r.state.write.bind(r.state);
+      vi.spyOn(r.state, 'write').mockImplementationOnce(
+        (...args) =>
+          new Promise<boolean>((resolve) => {
+            release = () => {
+              void write(...args).then(resolve);
+            };
+          })
+      );
+      r.scene.onBeforeRenderObservable.notifyObservers(r.scene);
+      expect(r.state.busy).toBe(true);
+      const landing = r.handle.land();
+      if (outcome === 'cancel') await r.handle.setAutopilot(false);
+      if (outcome === 'replacement') vi.stubGlobal('game', { ...window.game });
+      if (outcome === 'save failure') failRecord(STARSHIP_STORAGE_KEY);
+      release();
+      expect(await landing).toBe(false);
+      expect(r.state.mode).toBe('manual');
+      expect(r.state.landingPhase).toBe('');
+      expect(r.state.landingTarget).toBeNull();
+      expect(r.state.fuel).toBe(0.3);
+      if (outcome === 'save failure') expect(r.state.error).toMatch(/could not be saved/);
+    } finally {
+      r.dispose();
+    }
+  }
+);
+
+it('explains an Autoland refusal during a different active ship command', async () => {
+  const r = await runtimeShip();
+  try {
+    r.handle.pilot();
+    r.state.flight!.position.y += 180;
+    r.state.landed = false;
+    r.state.busy = true;
+    expect(await r.handle.land()).toBe(false);
+    expect(r.state.error).toContain('completing another command');
+    expect(r.state.mode).toBe('manual');
+  } finally {
+    r.state.busy = false;
+    r.dispose();
+  }
+});

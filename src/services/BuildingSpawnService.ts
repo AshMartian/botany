@@ -1,3 +1,6 @@
+import { lampKw } from '@/models/machines/GrowLights';
+import { localGrowLight, setGrowLights } from '@/models/building/GrowLamps';
+import { growLightLevel } from '@/stores/growLights';
 import type { RoomOwner } from './saves';
 import { structureUpgrade } from '@/models/building/StructureUpgrades';
 import * as requireTopology from '@/models/terrain/PlanetTopology';
@@ -370,6 +373,7 @@ export default class BuildingSpawnService {
 
       const childMeshes = instanceRoot.getChildMeshes(false);
       for (const mesh of childMeshes) {
+        localGrowLight(instanceRoot, mesh);
         mesh.setEnabled(true);
         mesh.isVisible = true;
         mesh.isPickable = true;
@@ -401,7 +405,16 @@ export default class BuildingSpawnService {
       }
 
       animateBiosphere(instanceRoot, buildingData);
-      if (homePlanters(buildingData).length) {
+      const planters = homePlanters(buildingData);
+      if (lampKw(buildingData.blueprintId)) {
+        const stop = watch(
+          () => growLightLevel(buildingData.id),
+          (level) => setGrowLights(instanceRoot, level),
+          { immediate: true }
+        );
+        instanceRoot.onDisposeObservable.addOnce(stop);
+      }
+      if (planters.length) {
         const production = useProductionStore();
         const plots = () => production.data.biology?.planters?.[buildingData.id];
         mountHomePlanters(instanceRoot, plots);

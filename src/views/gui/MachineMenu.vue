@@ -750,6 +750,8 @@ import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
 import MenuCameraSurface from './MenuCameraSurface.vue';
 import { useDialogFocus } from './useDialogFocus';
 import { storeToRefs } from 'pinia';
+import { lightingReading } from '@/stores/growLights';
+import { lampKw } from '@/models/machines/GrowLights';
 import { MachinePowerMode, useMachineStore } from '@/stores/machineStore';
 import { STORAGE_ACCESS_RADIUS } from '@/models/machines/MaterialAccess';
 import { useMaterialStore } from '@/stores/materialStore';
@@ -1165,6 +1167,10 @@ const machinePowerSummary = computed(() => {
   if (machineGenerationKw.value > 0) {
     const kw = machineStore.powerDispatch.generationKw.get(activeBuildingId.value ?? '') ?? 0;
     return `Generating ${+kw.toFixed(2)} / ${machineGenerationKw.value} kW`;
+  }
+  if (activeBuildingId.value && lampKw(activeBlueprintId.value ?? '')) {
+    const lights = lightingReading(activeBuildingId.value);
+    return lights.label + ' · ' + lights.power + ' supplied';
   }
   if (machineDemandKw.value > 0) {
     return `Draws ${machineDemandKw.value} kW`;

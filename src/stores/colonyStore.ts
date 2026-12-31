@@ -15,7 +15,7 @@ import {
   studyBlock,
 } from '@/models/biology/Biosphere';
 import { restoreShortage, advanceShortage } from '@/models/machines/EssentialServices';
-import { allocateBeds, liveShift, performanceBonus } from '@/services/Residents';
+import { allocateBeds, crewPower, liveShift, performanceBonus } from '@/services/Residents';
 import { defineStore } from 'pinia';
 import {
   FOOD_PER_LITRE,
@@ -187,6 +187,7 @@ function planTick(
   surplus: number,
   production: ProductionState = useProductionStore().data,
   generationKw?: ReadonlyMap<string, number>,
+  siteEfficiency?: ReadonlyMap<string, number>,
   ready: boolean = useProductionStore().ready
 ) {
   const d = draft.data,
@@ -277,7 +278,12 @@ function planTick(
     residents: d.residents,
   });
   const essential: string[] = [];
-  if (d.settlers && efficiency < 1) essential.push('Habitat power');
+  const supplied = crewPower(d.disabled, efficiency, siteEfficiency);
+  if (
+    d.settlers &&
+    (d.residents.length ? d.residents.some((r) => r.home && !supplied(r.home)) : efficiency < 1)
+  )
+    essential.push('Habitat power');
   if (d.settlers > homes.length * 4) essential.push('Enabled housing');
   if (d.settlers) {
     const demand = d.settlers / RATION_SECONDS;
@@ -301,7 +307,7 @@ function planTick(
     }
     if (fed < 1) essential.push('Food');
     if (thirsty > 1e-8) essential.push('Drinking water');
-    const { growers, operators } = liveShift(d, efficiency >= 1, fed, 1 - thirsty / demand);
+    const { growers, operators } = liveShift(d, supplied, fed, 1 - thirsty / demand);
     const labs =
       bio && !studyBlock(bio)
         ? sites.filter((s) => s.blueprintId === LAB && !d.disabled[s.id]).length
@@ -311,7 +317,7 @@ function planTick(
         .slice(0, labs)
         .map((r) => r.id)
     );
-    assignVisits(d, sites, bio, d.disabled, studying, efficiency >= 1);
+    assignVisits(d, sites, bio, d.disabled, studying, supplied);
     // One worker per active circuit. Only credit the extra output that fits.
     farms.sort((a, b) => b - a);
     growers
@@ -399,10 +405,20 @@ export function stageTick(
   efficiency: number,
   surplus: number,
   production?: ProductionState,
-  generationKw?: ReadonlyMap<string, number>
+  generationKw?: ReadonlyMap<string, number>,
+  siteEfficiency?: ReadonlyMap<string, number>
 ) {
   const planned = sites.map((site) => ({ ...site }));
-  const result = planTick(draft, planned, routes, efficiency, surplus, production, generationKw);
+  const result = planTick(
+    draft,
+    planned,
+    routes,
+    efficiency,
+    surplus,
+    production,
+    generationKw,
+    siteEfficiency
+  );
   return Object.assign(
     () => {
       owner.climateReport = result.climate;
@@ -763,7 +779,8 @@ export const useColonyStore = defineStore('colony', {
       routes: Map<string, Circuit>,
       efficiency: number,
       surplus: number,
-      generationKw?: ReadonlyMap<string, number>
+      generationKw?: ReadonlyMap<string, number>,
+      siteEfficiency?: ReadonlyMap<string, number>
     ) {
       if (memoryOnly.has(this)) {
         const result = planTick(
@@ -773,7 +790,8 @@ export const useColonyStore = defineStore('colony', {
           efficiency,
           surplus,
           undefined,
-          generationKw
+          generationKw,
+          siteEfficiency
         );
         this.climateReport = result.climate;
         return result.changed;
@@ -789,7 +807,8 @@ export const useColonyStore = defineStore('colony', {
             efficiency,
             surplus,
             production,
-            generationKw
+            generationKw,
+            siteEfficiency
           );
         },
         undefined,
