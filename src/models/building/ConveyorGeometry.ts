@@ -382,7 +382,20 @@ export function conveyorConflict(
   other: readonly WorldPoint[],
   shared: readonly WorldPoint[] = []
 ) {
+  if (path.length < 2 || other.length < 2) return false;
   const fan = 2 * conveyorLimits.spacing;
+  // A shared socket allows the rails to fan apart only if their outgoing
+  // directions can clear each other within the socket zone. A reversed span
+  // points the same way from both sockets and cannot use this exemption.
+  function direction(p: WorldPoint, deck: readonly WorldPoint[]) {
+    const start = horizontal(p, deck[0]) <= horizontal(p, deck[deck.length - 1]);
+    const q = deck[start ? 1 : deck.length - 2];
+    const scale = fan / (horizontal(p, q) || 1);
+    return { x: (q.x - p.x) * scale, z: (q.z - p.z) * scale };
+  }
+  const forks = shared.filter(
+    (p) => horizontal(direction(p, path), direction(p, other)) >= conveyorLimits.spacing
+  );
   for (let i = 1; i < path.length; i++) {
     let gap = 0;
     for (let j = path === other ? i + 1 : 1; j < other.length; j++) {
@@ -392,11 +405,13 @@ export function conveyorConflict(
         d = other[j];
       if (path === other && gap < fan) {
         gap += horizontal(c, d);
-        continue;
+        // Adjacent chords on a continuous turn share rail space. If the
+        // outside chord shrinks, the path folds back into its own deck.
+        if (horizontal(a, d) + 1e-6 >= Math.max(horizontal(a, c), horizontal(b, d))) continue;
       }
       if (!legsConflict(a, b, c, d)) continue;
       if (
-        shared.some(
+        forks.some(
           (p) =>
             Math.min(horizontal(p, a), horizontal(p, b)) < fan &&
             Math.min(horizontal(p, c), horizontal(p, d)) < fan

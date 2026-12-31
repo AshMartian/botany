@@ -10,6 +10,7 @@ import {
 import { quoteLine, validLine, type SiteLine } from '@/models/building/SitePlan';
 import {
   conveyorAnchors,
+  conveyorLayouts,
   conveyorPath,
   conveyorPorts,
   projectConveyor,
@@ -258,4 +259,54 @@ it('projects the same elevated path for construction and for a 3D pick on the in
   } finally {
     engine.dispose();
   }
+});
+
+it('requires an available survey for nearby belts but ignores unloaded distant spans', () => {
+  const draft = { ...belt, bends: [] };
+  const existing = { ...draft, from: 'c', to: 'd', id: 'crossing' };
+  const partial = { ground: (_x: number, z: number) => (z > 6 ? undefined : 0) };
+  const near = [a, b, site('c', 8, -8), site('d', 8, 8)];
+  expect(quoteLine(draft, near, [existing], '', flat).issue).toMatch(/cross/i);
+  expect(quoteLine(draft, near, [existing], '', partial).issue).toMatch(/survey/i);
+  const distant = [a, b, site('c', 40, -8), site('d', 40, 8)];
+  expect(quoteLine(draft, distant, [existing], '', partial).issue).toBe('');
+});
+
+it('rejects a short reversal and opposing coincident decks even within the shared socket zones', () => {
+  const reverse = {
+    ...belt,
+    bends: [
+      { x: 8, z: 0 },
+      { x: 7.5, z: 0 },
+    ],
+  };
+  expect(quoteLine(reverse, [a, b], [], '', flat).issue).toMatch(/bend|back|between|overlap/i);
+  const draft = { ...belt, bends: [] };
+  const opposite = { ...draft, from: 'b', to: 'a', id: 'back' };
+  expect(quoteLine(draft, [a, site('b', 4.5)], [opposite], '', flat).issue).toMatch(
+    /between|overlap/i
+  );
+  const fork = { ...draft, to: 'c', id: 'fork' };
+  expect(quoteLine(draft, [a, site('b', 4.5), site('c', 0, 4.5)], [fork], '', flat).issue).toBe('');
+});
+
+it('places obstacle posts exactly at rendered feet after an expanded factory wall clip', () => {
+  const factory = { ...a, blueprintId: 'industrial_factory_01', factoryLayout: 1 as const };
+  const sites = [factory, site('b', 24)];
+  const raised = {
+    ...belt,
+    bends: [
+      { x: 10, y: 3, z: 0 },
+      { x: 16, y: 3, z: 0 },
+    ],
+  };
+  const expanded = (id: string) => id === factory.id;
+  const render = conveyorLayouts(sites, [raised], { ...flat, expanded }).get(raised.id);
+  const posts = obstacles(sites, [raised], flat.ground, expanded).filter(
+    (p) => p.id === 'utility:raised' && p.halfX === 0.116
+  );
+  expect(posts.length).toBeGreaterThan(2);
+  expect(posts.map((p) => [p.x, p.z, p.top, p.bottom])).toEqual(
+    render?.feet?.map((p) => [p.x, p.z, p.y, p.ground])
+  );
 });

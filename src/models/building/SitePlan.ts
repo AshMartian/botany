@@ -305,6 +305,16 @@ export function quoteLine(
           to = nodes.get(l.to);
         if (!from || !to) continue;
         const other = conveyorPath(l, from, to, context);
+        if (!other.length && context.ground) {
+          // Missing terrain anywhere on an existing span invalidates its height
+          // survey. Its horizontal footprint is still known. Only a possible
+          // overlap needs both surveys loaded, never a distant offscreen belt.
+          const footprint = conveyorPath(l, from, to, { ...context, ground: undefined });
+          const flatten = (p: Point2) => ({ x: p.x, y: 0, z: p.z });
+          if (conveyorConflict(deck.map(flatten), footprint.map(flatten)))
+            return 'Move closer to survey both belts at the crossing.';
+          continue;
+        }
         const shared = anchors.filter((_, i) => {
           if (i > 0 && i < anchors.length - 1) return false;
           const site = i === 0 ? a : b,

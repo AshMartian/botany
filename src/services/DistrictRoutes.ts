@@ -535,9 +535,10 @@ function reserved(
   ground: Ground,
   plans: RoutePlan[],
   utilities: SiteLine[],
-  roads: Obstacle[]
+  roads: Obstacle[],
+  expanded?: (id: string) => boolean
 ) {
-  const barriers = obstacles(sites, utilities, ground);
+  const barriers = obstacles(sites, utilities, ground, expanded);
   barriers.push(...roads);
   const network: Network = {
     sites,
@@ -561,10 +562,11 @@ export function planRoute(
   plan: RoutePlan,
   plans: RoutePlan[] = [],
   utilities: SiteLine[] = [],
-  roads: Obstacle[] = []
+  roads: Obstacle[] = [],
+  expanded?: (id: string) => boolean
 ): Preview {
   const rest = plans.filter((p) => p && !connects(p, plan.from, plan.to));
-  return manual(reserved(sites, ground, rest, utilities, roads), plan);
+  return manual(reserved(sites, ground, rest, utilities, roads, expanded), plan);
 }
 
 function levels(s: Site) {
@@ -602,10 +604,11 @@ export function districtRoutes(
   ground: Ground,
   plans: RoutePlan[] = [],
   utilities: SiteLine[] = [],
-  roads: Obstacle[] = []
+  roads: Obstacle[] = [],
+  expanded?: (id: string) => boolean
 ) {
   const nodes = sites.filter(district).sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
-  const network = reserved(sites, ground, plans, utilities, roads);
+  const network = reserved(sites, ground, plans, utilities, roads, expanded);
   const result = network.assigned;
   const component = new Map(nodes.map((n) => [n.id, n.id]));
   function merge(a: Site, b: Site) {

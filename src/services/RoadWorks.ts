@@ -46,7 +46,7 @@ function obstructions(state: ProductionState, sites: PlacedBuildingData[]) {
   // Flat power cables can run beneath paving. Pipework and conveyor cargo
   // need their own headroom. Existing district piers can be moved on refit.
   const lines = state.lines?.filter((l) => l.kind !== 'wire');
-  const barriers = obstacles(sites, lines, natural);
+  const barriers = obstacles(sites, lines, natural, (id) => !!state.units[id]?.expanded);
   for (const route of lanes.get(toRaw(window.scene)) ?? []) {
     if (route.levelA === -1) continue;
     barriers.push(...envelopes(route, false));

@@ -84,14 +84,15 @@ function utility(
 export function obstacles(
   sites: readonly PlacedBuildingData[],
   lines: readonly SiteLine[] = [],
-  ground?: Ground
+  ground?: Ground,
+  expanded?: (id: string) => boolean
 ): Obstacle[] {
   const result: Obstacle[] = [];
   for (const site of sites) addStructure(result, site);
   if (lines.length) {
     const endpoints = new Map(sites.map((s) => [s.id, s]));
     const decks = lines.some(explicitConveyor)
-      ? conveyorLayouts(sites, lines, { ground })
+      ? conveyorLayouts(sites, lines, { ground, expanded })
       : undefined;
     for (const line of lines) {
       const deck = decks?.get(line.id);
