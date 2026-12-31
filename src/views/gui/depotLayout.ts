@@ -1,3 +1,4 @@
+import { savedRecord, saveRecord } from '@/services/GameRecords';
 import { computed, ref, watch } from 'vue';
 import { storageGroup, type StorageGroup } from '@/models/machines/StoragePresentation';
 import { BAY_SIZE, PACK_COLUMNS } from './packLayout';
@@ -16,13 +17,17 @@ export function useDepotLayout(
   const arranging = ref(false);
   const picked = ref('');
   const temporary = ref(false);
-  function save(slots: string[]) {
+  let revision = 0;
+  async function save(slots: string[]) {
+    const request = ++revision;
+    const target = key.value;
     order.value = slots;
     try {
-      localStorage.setItem(key.value, JSON.stringify(slots));
+      await saveRecord(target, slots);
+      if (request !== revision || key.value !== target) return;
       temporary.value = false;
     } catch {
-      temporary.value = true;
+      if (request === revision && key.value === target) temporary.value = true;
     }
   }
   watch(
@@ -34,7 +39,7 @@ export function useDepotLayout(
       temporary.value = false;
       let stored: unknown;
       try {
-        stored = JSON.parse(localStorage.getItem(key.value) ?? '[]');
+        stored = savedRecord(key.value) ?? [];
       } catch {
         stored = [];
       }

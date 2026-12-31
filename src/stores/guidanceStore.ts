@@ -1,3 +1,4 @@
+import { savedRecord, updateRecord } from '@/services/GameRecords';
 import { useColonyStore } from './colonyStore';
 import { activeOrder, questReward } from '@/models/QuestProgress';
 import { defineStore } from 'pinia';
@@ -19,7 +20,7 @@ function restore() {
     submittedIds: [] as string[],
   };
   try {
-    const value = JSON.parse(localStorage.getItem(GUIDANCE_STORAGE_KEY) || '{}');
+    const value = savedRecord(GUIDANCE_STORAGE_KEY) ?? {};
     if (!value || typeof value !== 'object' || Array.isArray(value)) return defaults;
     if (value.version !== undefined && value.version !== 1) return defaults;
     return {
@@ -46,6 +47,8 @@ export const useGuidanceStore = defineStore('guidance', {
     journalView: 'detail' as 'detail' | 'list',
     selectedQuestId: null as string | null,
     storageMessage: '',
+    submitting: '',
+    saving: 0,
   }),
   getters: {
     trackedObjective(): QuestObjective | undefined {
@@ -63,23 +66,36 @@ export const useGuidanceStore = defineStore('guidance', {
     },
   },
   actions: {
-    persist() {
+    async persist(
+      field:
+        | 'trackedQuestId'
+        | 'questsVisible'
+        | 'waypointsVisible'
+        | 'entrancesVisible' = 'trackedQuestId'
+    ) {
+      const snapshot = {
+        version: 1,
+        trackedQuestId: this.trackedQuestId,
+        questsVisible: this.questsVisible,
+        waypointsVisible: this.waypointsVisible,
+        entrancesVisible: this.entrancesVisible,
+        submittedIds: this.submittedIds.slice(),
+      };
+      this.saving++;
       try {
-        localStorage.setItem(
-          GUIDANCE_STORAGE_KEY,
-          JSON.stringify({
-            version: 1,
-            trackedQuestId: this.trackedQuestId,
-            questsVisible: this.questsVisible,
-            waypointsVisible: this.waypointsVisible,
-            entrancesVisible: this.entrancesVisible,
-            submittedIds: this.submittedIds,
-          })
-        );
+        await updateRecord<typeof snapshot>(GUIDANCE_STORAGE_KEY, (saved) => ({
+          ...snapshot,
+          ...saved,
+          [field]: snapshot[field],
+          submittedIds: [...new Set([...(saved?.submittedIds ?? []), ...snapshot.submittedIds])],
+        }));
         this.storageMessage = '';
+        return true;
       } catch {
-        this.storageMessage =
-          'Guidance changes are available for this session; browser storage could not save them.';
+        this.storageMessage = 'Could not save guidance. Try again.';
+        return false;
+      } finally {
+        this.saving--;
       }
     },
     openJournal(id?: string, view: 'detail' | 'list' = 'detail') {
@@ -136,43 +152,49 @@ export const useGuidanceStore = defineStore('guidance', {
       const navigation = useNavigationStore();
       if (navigation.waypointQuestId === id) navigation.setWaypoint(null);
     },
-    track(id: string | null): boolean {
+    async track(id: string | null) {
       if (id !== null && !useQuestStore().objectives.some((row) => row.id === id && !row.complete))
         return false;
+      if (this.trackedQuestId === id) return true;
       this.trackedQuestId = id;
-      this.persist();
-      return true;
+      if (await this.persist()) return true;
+      if (this.trackedQuestId === id) this.trackedQuestId = restore().trackedQuestId;
+      return false;
     },
-    setVisibility(kind: GuidanceVisibility, visible: boolean) {
-      if (typeof visible !== 'boolean') return;
-      if (kind === 'quests') this.questsVisible = visible;
-      else if (kind === 'waypoints') this.waypointsVisible = visible;
-      else if (kind === 'entrances') this.entrancesVisible = visible;
-      else return;
-      this.persist();
+    async setVisibility(kind: GuidanceVisibility, visible: boolean) {
+      if (typeof visible !== 'boolean' || !['quests', 'waypoints', 'entrances'].includes(kind))
+        return;
+      const field = `${kind}Visible` as const;
+      if (this[field] === visible) return;
+      this[field] = visible;
+      if (!(await this.persist(field)) && this[field] === visible) this[field] = restore()[field];
     },
-    submit(id: string): boolean {
+    async submit(id: string): Promise<boolean> {
       const quests = useQuestStore();
       const row = quests.objectives.find((q) => q.id === id && q.complete);
-      if (!row || this.submittedIds.includes(id)) return false;
+      if (!row || this.submitting || this.submittedIds.includes(id)) return false;
       const colony = useColonyStore();
       const award = questReward(row);
-      // Save the receipt and XP together, even if preferences cannot be written.
-      if (colony.data.questAwards[id]) return false;
-      if (
-        !colony.savePatch({
-          xp: colony.data.xp + award,
-          questAwards: { ...colony.data.questAwards, [id]: award },
-        })
-      ) {
-        this.storageMessage = 'Could not save XP. Free browser storage and try again.';
-        return false;
+      this.submitting = id;
+      try {
+        const credited = await colony.edit((d) => {
+          if (Object.hasOwn(d.questAwards, id)) return false;
+          d.xp += award;
+          d.questAwards[id] = award;
+        });
+        if (!credited) {
+          if (!colony.data.questAwards[id])
+            this.storageMessage = 'Could not save XP. Free browser storage and try again.';
+          return false;
+        }
+        await quests.remember();
+        this.releaseTracking(id);
+        this.submittedIds.push(id);
+        await this.persist();
+        return true;
+      } finally {
+        this.submitting = '';
       }
-      quests.remember();
-      this.releaseTracking(id);
-      this.submittedIds.push(id);
-      this.persist();
-      return true;
     },
   },
 });

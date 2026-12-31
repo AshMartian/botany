@@ -1,3 +1,4 @@
+import { gameSaves } from '@/services/GameSaves';
 import '@/stores/terrainStore';
 import { beforeEach, expect, it, vi } from 'vitest';
 import { createPinia, setActivePinia } from 'pinia';
@@ -142,7 +143,7 @@ it('retains local submission guards while background transactions are active and
 it('stops motion in standby and keeps supplementary production prose behind a local tooltip', async () => {
   const view = render(ProductionPanel);
   expect(view.getByTestId('production-flow').classList.contains('is-running')).toBe(true);
-  useMachineStore().toggleMachineEnabled(site.id);
+  await useMachineStore().toggleMachineEnabled(site.id);
   await nextTick();
   expect(view.getByTestId('production-flow').classList.contains('is-running')).toBe(false);
   expect(view.queryByText(/Payment and output commit together/)).toBeNull();
@@ -226,6 +227,7 @@ it('remembers explicit choices across views per unit, and yields to a new live o
   await nextTick();
   expect(view.getByLabelText('Automatic recipe').getAttribute('data-value')).toBe('craft_wire');
   await choose(view, 'mix_concrete');
+  await gameSaves().flush();
   view.unmount();
   const station = render(WorldStation, { props: { site } });
   expect(station.getByLabelText('Automatic recipe').getAttribute('data-value')).toBe(
@@ -263,7 +265,7 @@ it('preserves the automatic draft while switching manual work and live queue thr
 
 it('uses configured machine keys and accessible arrow navigation on the canonical building tabs', async () => {
   const { useMachineControlsStore } = await import('@/stores/machineControlsStore');
-  useMachineControlsStore().assign('key', 'F', 'J');
+  await useMachineControlsStore().assign('key', 'F', 'J');
   const view = render(MachineMenu);
   const task = view.getByRole('combobox', { name: 'Building task' });
   const shortcuts = task.getAttribute('aria-keyshortcuts')?.split(' ');

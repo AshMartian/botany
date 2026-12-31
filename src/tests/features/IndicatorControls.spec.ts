@@ -12,22 +12,22 @@ beforeEach(() => {
   setActivePinia(createPinia());
 });
 
-it('persists swaps and disabled shortcuts and ignores movement keys', () => {
+it('persists swaps and disabled shortcuts and ignores movement keys', async () => {
   const controls = useMachineControlsStore();
   expect(controls.lookup('key', 'F')).toBe('F');
   expect(controls.lookup('pad', 'X')).toBe('E');
   expect(controls.lookup('key', 'Q')).toBe('Power');
-  controls.assign('key', 'E', 'F');
+  await controls.assign('key', 'E', 'F');
   expect(controls.lookup('key', 'E')).toBe('F');
-  controls.assign('key', 'E', 'W');
+  await controls.assign('key', 'E', 'W');
   expect(controls.lookup('key', 'F')).toBe('E');
-  controls.assign('key', 'F', '');
-  controls.assign('pad', 'Power', 'RB');
+  await controls.assign('key', 'F', '');
+  await controls.assign('pad', 'Power', 'RB');
   setActivePinia(createPinia());
   const restored = useMachineControlsStore();
   expect(restored.lookup('key', 'E')).toBeUndefined();
   expect(restored.lookup('pad', 'RB')).toBe('Power');
-  restored.reset();
+  await restored.reset();
   expect(restored.lookup('key', 'F')).toBe('F');
   expect(restored.lookup('pad', 'RB')).toBeUndefined();
 });

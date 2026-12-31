@@ -1,3 +1,5 @@
+import { hydrateRecords } from '@/services/GameRecords';
+import { failRecord, freshStorage } from '../persistence/gameStorage';
 import '@/stores/terrainStore';
 import { beforeEach, expect, it, vi } from 'vitest';
 import { createPinia, setActivePinia } from 'pinia';
@@ -6,21 +8,23 @@ import WorldManager from '@/models/terrain/WorldManager';
 import { useColonyStore } from '@/stores/colonyStore';
 import { useBuildingStore } from '@/stores/buildingStore';
 import { useMachineStore } from '@/stores/machineStore';
-import { survey, routeWater } from '@/models/machines/Irrigation';
 import { SurveyMarkerCache } from '@/models/terrain/SurveyMarkerCache';
+
+freshStorage();
 
 beforeEach(() => {
   localStorage.clear();
   setActivePinia(createPinia());
   WorldManager.setGlobalPlayerPosition(new Vector3(100, 0, 200));
 });
-it('pins legacy water cells without changing their stock and retains their address after travel and reload', () => {
+it('pins legacy water cells without changing their stock and retains their address after travel and reload', async () => {
   localStorage.setItem(
     'terraform-colony-v1',
     JSON.stringify({ spent: { '0,0': 7.5 }, stored: { tank: 3 } })
   );
+  await hydrateRecords();
   const colony = useColonyStore();
-  expect(colony.initializeWaterFrame()).toBe(true);
+  expect(await colony.initializeWaterFrame()).toBe(true);
   expect(colony.surveyWater({ x: 0, z: 0 }).left).toBe(4.5);
   const buildings = useBuildingStore();
   for (const [id, blueprintId, x] of [
@@ -44,18 +48,16 @@ it('pins legacy water cells without changing their stock and retains their addre
   const deposit = routes.get('pump')?.depositKey;
   expect(deposit).toBeTruthy();
   const before = colony.data.spent[deposit!] ?? 0;
-  colony.tick(buildings.placedBuildings, routes, 1, 0);
+  await colony.tick(buildings.placedBuildings, routes, 1, 0);
   expect(colony.data.spent[deposit!]).toBeCloseTo(before + 0.1);
   setActivePinia(createPinia());
   expect(useColonyStore().data.spent[deposit!]).toBeCloseTo(before + 0.1);
   expect(useColonyStore().data.stored.tank).toBeCloseTo(3.1);
 });
-it('does not resume water simulation with an uncommitted coordinate migration', () => {
-  const write = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
-    throw new Error('QuotaExceededError');
-  });
+it('does not resume water simulation with an uncommitted coordinate migration', async () => {
+  const write = failRecord();
   try {
-    expect(useColonyStore().initializeWaterFrame()).toBe(false);
+    expect(await useColonyStore().initializeWaterFrame()).toBe(false);
     expect(useColonyStore().data.waterFrame).toBeNull();
   } finally {
     write.mockRestore();
@@ -83,9 +85,7 @@ it('does not change the world origin or start travel when frame persistence fail
   const { default: PlayerSpawner } = await import('@/models/playerOnline/PlayerSpawner');
   const getEngine = vi.fn();
   const spawner = new PlayerSpawner({ getEngine } as never);
-  const write = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
-    throw new Error('QuotaExceededError');
-  });
+  const write = failRecord();
   try {
     expect(await spawner.teleportToVirtualPosition(new Vector3(1000, 0, 2000))).toBe(false);
     expect(getEngine).not.toHaveBeenCalled();
@@ -94,7 +94,7 @@ it('does not change the world origin or start travel when frame persistence fail
     write.mockRestore();
   }
 });
-it('retains depletion and refuses to guess a damaged resource frame', () => {
+it('retains depletion and refuses to guess a damaged resource frame', async () => {
   localStorage.setItem(
     'terraform-colony-v1',
     JSON.stringify({
@@ -102,8 +102,9 @@ it('retains depletion and refuses to guess a damaged resource frame', () => {
       waterFrame: { version: 1, origin: { x: 'broken', z: 200 } },
     })
   );
+  await hydrateRecords();
   const c = useColonyStore();
-  expect(c.initializeWaterFrame()).toBe(false);
+  expect(await c.initializeWaterFrame()).toBe(false);
   expect(c.data.spent['0,0']).toBe(7.5);
   expect(c.data.waterFrame).toBeNull();
   expect(c.data.waterFrameBroken).toBe(true);

@@ -112,7 +112,7 @@ export function mountTerrA(root: AbstractMesh, skeleton: Skeleton, groups: Anima
   const finishes = new Map<string, FoundryFinish>();
   const stop = watch(
     () => ({
-      ...fittedFrame(colony.data, colony.equipment),
+      ...fittedFrame(colony.preview ?? colony.data, colony.equipment),
       gear: {
         hand: gearId(inventory.loadout.hand?.id),
         armor: gearId(inventory.loadout.armor?.id),

@@ -93,7 +93,7 @@ export default class PlayerSpawner {
    * Teleport player to a global position with proper loading
    */
   public async teleportToVirtualPosition(globalPos: Vector3): Promise<boolean> {
-    if (!useColonyStore().initializeWaterFrame()) return false;
+    if (!(await useColonyStore().initializeWaterFrame())) return false;
     const engine = this.scene.getEngine();
 
     try {
@@ -265,8 +265,7 @@ export default class PlayerSpawner {
               }
             }, 100); // Small delay before starting background load
 
-            this.updateGlobalMapPosition(globalPos);
-            this.savePlayerPosition(globalPos);
+            await this.savePlayerPosition(globalPos);
             return true; // Successful placement
           } else {
             // Log failure reason
@@ -302,8 +301,7 @@ export default class PlayerSpawner {
       terrainManager.hasInitialized = false; // Explicitly set to false on failure
 
       // Update and save position even if we used fallback height
-      this.updateGlobalMapPosition(globalPos);
-      this.savePlayerPosition(globalPos);
+      await this.savePlayerPosition(globalPos);
 
       // Enable player controls if not initial spawn (even on failure?)
       if (!isInitialSpawn && window.playerController?.enableControls) {
@@ -350,114 +348,27 @@ export default class PlayerSpawner {
     return chunks.sort((a, b) => a.distance - b.distance).map(({ x, y }) => ({ x, y }));
   }
 
-  /**
-   * Get saved position from localStorage
-   */
   public getSavedPosition(): Vector3 | null {
-    const saved = localStorage.getItem('playerGlobalPosition');
-    if (saved) {
-      try {
-        // Handle both formats - direct coordinates or with position property
-        const parsedData = JSON.parse(saved);
-        let x, z;
-
-        if (
-          parsedData.position &&
-          typeof parsedData.position.x === 'number' &&
-          typeof parsedData.position.z === 'number'
-        ) {
-          // New format with timestamp
-          x = parsedData.position.x;
-          z = parsedData.position.z;
-        } else if (typeof parsedData.x === 'number' && typeof parsedData.z === 'number') {
-          // Old format
-          x = parsedData.x;
-          z = parsedData.z;
-        } else {
-          throw new Error('Invalid saved position format');
-        }
-
-        // Validate coordinates are normalized (0-1 range)
-        if (isNaN(x) || isNaN(z) || x < 0 || x > 1 || z < 0 || z > 1) {
-          console.warn('Invalid saved normalized position coordinates, using defaults');
-          localStorage.removeItem('playerGlobalPosition'); // Clear invalid data
-          return null;
-        }
-
-        // Convert normalized coordinates to virtual world coordinates
-        const virtualX = x * WorldManager.WORLD_WIDTH; // Use WIDTH for X
-        const virtualZ = z * WorldManager.WORLD_HEIGHT; // Use HEIGHT for Z
-
-        console.log(
-          'Loaded saved position:',
-          `Normalized: (${x.toFixed(4)}, ${z.toFixed(4)})`,
-          `Virtual: (${virtualX.toFixed(2)}, ${virtualZ.toFixed(2)})`
-        );
-
-        // Return global position with a default Y (actual Y determined by raycast)
-        return new Vector3(virtualX, 100, virtualZ);
-      } catch (e) {
-        console.warn('Failed to parse saved position, using defaults.', e);
-        localStorage.removeItem('playerGlobalPosition'); // Clear invalid data
-      }
-    }
-    console.log('No valid saved position found, using default spawn.');
-    return null;
+    const saved = usePlayerStore().getPlayerGlobalPosition();
+    return saved
+      ? new Vector3(saved.x * WorldManager.WORLD_WIDTH, 100, saved.z * WorldManager.WORLD_HEIGHT)
+      : null;
   }
 
-  /**
-   * Update global map position (stores normalized 0-1 coordinates)
-   */
   public updateGlobalMapPosition(globalPos: Vector3): void {
-    // Convert global position to normalized globe coordinates (0-1 range)
-    const normalizedX = globalPos.x / WorldManager.WORLD_WIDTH; // Use WIDTH for X
-    const normalizedZ = globalPos.z / WorldManager.WORLD_HEIGHT; // Use HEIGHT for Z
-
-    // Ensure values are within 0-1 range
-    const clampedX = Math.max(0, Math.min(1, normalizedX));
-    const clampedZ = Math.max(0, Math.min(1, normalizedZ));
-
-    const store = usePlayerStore();
-
-    // Store normalized coordinates for global map use
-    store.setPlayerGlobalPosition({
-      x: clampedX,
-      z: clampedZ,
-    });
-
-    if (this.debugMode) {
-      console.log(
-        'Global map position updated:',
-        `Normalized: (${clampedX.toFixed(4)}, ${clampedZ.toFixed(4)})`,
-        `Global: (${globalPos.x.toFixed(2)}, ${globalPos.z.toFixed(2)})`
-      );
-    }
+    void this.savePlayerPosition(globalPos, false).catch((error) =>
+      console.warn('Position save failed', error)
+    );
   }
 
-  /**
-   * Save player position to localStorage (stores normalized 0-1 coordinates)
-   */
-  public savePlayerPosition(globalPos: Vector3): void {
-    const normalizedX = globalPos.x / WorldManager.WORLD_WIDTH; // Use WIDTH for X
-    const normalizedZ = globalPos.z / WorldManager.WORLD_HEIGHT; // Use HEIGHT for Z
-
-    // Ensure values are within 0-1 range
-    const clampedX = Math.max(0, Math.min(1, normalizedX));
-    const clampedZ = Math.max(0, Math.min(1, normalizedZ));
-
-    localStorage.setItem(
-      'playerGlobalPosition',
-      JSON.stringify({
-        position: {
-          x: clampedX,
-          z: clampedZ,
-        },
-        timestamp: Date.now(),
-      })
+  public async savePlayerPosition(globalPos: Vector3, force = true) {
+    await usePlayerStore().setPlayerGlobalPosition(
+      {
+        x: globalPos.x / WorldManager.WORLD_WIDTH,
+        z: globalPos.z / WorldManager.WORLD_HEIGHT,
+      },
+      force
     );
-    if (this.debugMode) {
-      console.log(`Saved position: Normalized (${clampedX.toFixed(4)}, ${clampedZ.toFixed(4)})`);
-    }
   }
 
   /**

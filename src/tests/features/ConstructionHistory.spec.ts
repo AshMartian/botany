@@ -1,3 +1,7 @@
+import { gameSaves } from '@/services/GameSaves';
+import { freshStorage } from '../persistence/gameStorage';
+import { ColonyDraft } from '@/services/ColonySession';
+import { initial } from '@/models/ColonyState';
 import { seedSites } from '@/tests/persistence/gameStorage';
 import { checkCredit } from '@/models/machines/ConstructionHistory';
 import 'fake-indexeddb/auto';
@@ -15,6 +19,8 @@ import { useColonyStore } from '@/stores/colonyStore';
 import { useProductionStore } from '@/stores/productionStore';
 import { newProduction, productionItem, unitFor } from '@/models/machines/Production';
 import { CONSTRUCTION_PAYMENTS_KEY } from '@/models/machines/ConstructionPayment';
+
+freshStorage();
 const { survey } = vi.hoisted(() => ({ survey: vi.fn(() => '') }));
 vi.mock('@/services/BuildingPlacementService', () => ({ historyPlacementIssue: survey }));
 const player = 'history-player';
@@ -283,6 +289,7 @@ test('move, undo, redo and rebuilding with a refund preserve earned experience w
   const colony = useColonyStore();
   await add(10);
   const { id } = await build();
+  await gameSaves().flush();
   expect(colony.data.xp).toBe(2);
   begin({ id, planned: false });
   expect(await b.confirmPlacement(new Vector3(7, 0, 0), turn, flat)).toBe(true);
@@ -291,8 +298,10 @@ test('move, undo, redo and rebuilding with a refund preserve earned experience w
   expect(await b.redoConstruction()).toBeTruthy();
   expect(await b.undoConstruction()).toBeTruthy();
   await build();
+  await gameSaves().flush();
   expect(colony.data.xp).toBe(2);
   await build();
+  await gameSaves().flush();
   expect(colony.data.xp).toBe(4);
   stop();
 });
@@ -367,6 +376,7 @@ test('a higher tier replacement earns only the additional construction XP', asyn
   await add(3);
   await build();
   expect(await b.undoConstruction()).toBeTruthy();
+  await gameSaves().flush();
   expect(colony.data.xp).toBe(2);
   const inv = useInventoryStore();
   for (const [item, n] of Object.entries({ iron: 6, silicon: 3, wire: 4, power_core: 1 }))
@@ -374,23 +384,27 @@ test('a higher tier replacement earns only the additional construction XP', asyn
   b.selectBlueprintToBuild('moxie_01');
   b.setPlacementStatus(true);
   expect(await b.confirmPlacement(position, turn, flat)).toBe(true);
+  await gameSaves().flush();
   expect(colony.data.xp).toBe(4);
   expect(await b.undoConstruction()).toBeTruthy();
   expect(await b.redoConstruction()).toBeTruthy();
+  await gameSaves().flush();
   expect(colony.data.xp).toBe(4);
   expect(colony.data.deliveryRecords['refunded-build-xp']).toBeUndefined();
   stop();
 });
 test('earlier build credits carry through reload and offset only the refunded XP', async () => {
   const colony = useColonyStore();
-  expect(colony.savePatch({ xp: 2, deliveryRecords: { 'refunded-build': 1 } })).toBe(true);
+  expect(await colony.edit(d=>{ d.xp=2; d.deliveryRecords['refunded-build']=1; })).toBe(true);
   await init();
   const stop = startColonyExperience();
   await add(6);
   await build();
+  await gameSaves().flush();
   expect(useColonyStore().data.xp).toBe(2);
   expect(useColonyStore().data.deliveryRecords['refunded-build']).toBeUndefined();
   await build();
+  await gameSaves().flush();
   expect(useColonyStore().data.xp).toBe(4);
   stop();
 });
@@ -462,7 +476,7 @@ test('undo preflight reads only the affected stock and leaves the live draft unt
     storage: [{ source: 'depot', itemId: 'regolith', quantity: 2 }],
   };
   const preview = () =>
-    checkCredit({ production, items: [], polarSpent: {} }, receipt, new Set(['depot']), 10);
+    checkCredit({ production, items: [], colony: new ColonyDraft(initial()), polarSpent: {} }, receipt, new Set(['depot']), 10);
   preview();
   expect(depot.stock.regolith).toBe(4);
   depot.stock.regolith = 100000;

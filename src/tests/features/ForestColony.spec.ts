@@ -1,3 +1,4 @@
+import { freshStorage } from '../persistence/gameStorage';
 import 'fake-indexeddb/auto';
 import { beforeEach, afterEach, expect, it, vi } from 'vitest';
 import { createPinia, setActivePinia } from 'pinia';
@@ -13,6 +14,8 @@ import { visitRoute } from '@/services/DomeVisits';
 import { useColonyStore } from '@/stores/colonyStore';
 import { useProductionStore } from '@/stores/productionStore';
 import { useMachineStore } from '@/stores/machineStore';
+
+freshStorage();
 
 beforeEach(() => {
   localStorage.clear();
@@ -45,7 +48,7 @@ it('grows a connected district from a single belt, including a saved, staffed ga
   await step();
   expect(production.data.biology?.beds.iris.garden?.plots[0]?.crop).toBe('cap');
   // Reload the actual inventory, structures and settlement records mid-tour.
-  colony.save();
+  expect(await colony.save()).toBe(true);
   const first = report();
   buildings.placedBuildings = [];
   colony.$reset();
@@ -169,19 +172,21 @@ it('prioritizes short crops when food is scarce and preserves hand-managed beds'
   expect(h.nutrients).toBe(40);
 });
 
-it('credits a waiting harvest before earlier domes refill the pantry with wild fruit', () => {
+it('credits a waiting harvest before earlier domes refill the pantry with wild fruit', async () => {
   const colony = useColonyStore(),
     production = useProductionStore();
   const b = newBiosphere();
   production.data.biology = b;
   b.beds.first = { ...newHabitat('first'), forest: 1, nutrients: 30 };
   b.beds.last = { ...newHabitat('last'), garden: { plots: [null, null, null], produce: 2 } };
-  colony.data.food = 23.99;
+  await colony.edit((d) => {
+    d.food = 23.99;
+  });
   const sites = ['first', 'last'].map((id, x) => ({
     id,
     blueprintId: DOME,
     position: { x, y: 0, z: 0 },
   }));
-  colony.tick(sites, new Map(), 1, 0);
+  await colony.tick(sites, new Map(), 1, 0);
   expect(colony.data.gardenReceipts.last).toBeCloseTo(0.01);
 });

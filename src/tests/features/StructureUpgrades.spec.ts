@@ -1,3 +1,4 @@
+import { seedColony, freshStorage } from '../persistence/gameStorage';
 import { seedSites } from '@/tests/persistence/gameStorage';
 import 'fake-indexeddb/auto';
 import '@/stores/terrainStore';
@@ -17,6 +18,8 @@ import { routeWater } from '@/models/machines/Irrigation';
 import { structureUpgrade, tankCapacity } from '@/models/building/StructureUpgrades';
 import BuildingSpawnService from '@/services/BuildingSpawnService';
 import { obstacles } from '@/services/DistrictObstacles';
+
+freshStorage();
 const owner = 'tank-upgrade-test';
 const site = (id: string, blueprintId: string, x: number): PlacedBuildingData => ({
   id,
@@ -75,7 +78,7 @@ it('pays once per stage, grows storage faster than volume, and restores the stag
   expect(await buildings.upgradeStructure('tank')).toBe(false);
   const colony = useColonyStore();
   colony.data.stored.tank = 500;
-  colony.save();
+  await seedColony();
   await buildings.saveIrrigation(['tank']);
   await buildings.initializeBuildingStore();
   expect(tankCapacity(buildings.placedBuildings.find((s) => s.id === 'tank'))).toBe(576);

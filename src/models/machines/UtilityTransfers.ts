@@ -25,3 +25,15 @@ export function validWaterCredit(value: unknown): value is WaterCredit {
     ['pending', 'applied', 'refunded'].includes(c.status)
   );
 }
+
+// Browser snapshots include a worker-built index. The fallback is for new
+// hand-authored simulation drafts without a persisted production row.
+export function pendingWater(
+  state: Pick<import('./Production').ProductionState, 'waterCredits' | 'waterSummary'>
+) {
+  if (!state.waterCredits) return [];
+  const credits = state.waterCredits;
+  return state.waterSummary
+    ? state.waterSummary.pending.map((id) => credits[id])
+    : Object.values(credits).filter((credit) => credit.status === 'pending');
+}

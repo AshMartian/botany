@@ -236,8 +236,9 @@ function objectiveStatus(q:QuestObjective) {
 function toggleTrack(q:QuestObjective) {
   guidance.track(guidance.trackedQuestId === q.id ? null : q.id);
 }
-function submit(q:QuestObjective) {
-  if (claimed(q) || !guidance.submit(q.id)) return;
+async function submit(q:QuestObjective) {
+  const target = selected.value?.id;
+  if (claimed(q) || !(await guidance.submit(q.id)) || selected.value?.id !== target) return;
   message.value = q.title + ' · +' + questReward(q) + ' XP';
 }
 function leaveJournal() {
@@ -397,7 +398,7 @@ defineExpose({ dismissInfo });
             </button>
             <button v-else-if="!claimed(objective)" type="button" class="row-action claim"
               :title="'Turn in for '+questReward(objective)+' XP'" :aria-label="'Turn in '+objective.title"
-              @click="submit(objective)"><WorldBuildIcon name="collect"/></button>
+              :disabled="!!guidance.submitting" @click="submit(objective)"><WorldBuildIcon name="collect"/></button>
             <span v-else class="row-action"><WorldBuildIcon name="check"/></span>
           </div>
         </template>
@@ -468,7 +469,7 @@ defineExpose({ dismissInfo });
             @click="toggleTrack(selected)"
           >
             <WorldBuildIcon name="center"/> {{ guidance.trackedQuestId === selected.id ? 'Stop tracking' : 'Track quest' }}</button
-          ><button v-else-if="!claimed(selected)" class="claim" type="button" data-testid="quest-submit" @click="submit(selected)"><WorldBuildIcon name="collect"/>Turn in · +{{questReward(selected)}} XP</button>
+          ><button v-else-if="!claimed(selected)" class="claim" type="button" data-testid="quest-submit" :disabled="!!guidance.submitting" @click="submit(selected)"><WorldBuildIcon name="collect"/>{{ guidance.submitting === selected.id ? 'Saving…' : 'Turn in · +' + questReward(selected) + ' XP' }}</button>
           <button v-if="nextLesson" class="next-step" data-testid="quest-continue" type="button" @click="continueLesson">
             <QuestIcon :id="nextLesson.id"/>Next · {{ nextLesson.title }}
           </button>

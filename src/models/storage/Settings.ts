@@ -1,3 +1,4 @@
+import { savedRecord, updateRecord } from '@/services/GameRecords';
 export interface Field {
   name: string;
   value: any;
@@ -36,21 +37,22 @@ export const Settings = {
 
     return true;
   },
-  setValueByName(name: string, value: any) {
+  async setValueByName(name: string, value: any) {
     this.validateFieldName(name);
-    const fields = this.getFields();
-
-    const settings = fields.map((field: Field) => {
-      if (field.name == name) {
-        field.value = value;
-      }
-
-      return field;
-    });
-
-    localStorage.setItem('settings', JSON.stringify(settings));
-
-    return true;
+    try {
+      await updateRecord<Field[]>('settings', (previous) =>
+        this.fields.map((field) => ({
+          ...field,
+          value:
+            field.name === name
+              ? value
+              : (previous?.find((f) => f.name === field.name)?.value ?? field.value),
+        }))
+      );
+      return true;
+    } catch {
+      return false;
+    }
   },
   getValueByName(name: string) {
     const fields = this.getFields();
@@ -63,19 +65,10 @@ export const Settings = {
     return field.value;
   },
   getFields() {
-    const settingsStorage = localStorage.getItem('settings');
-    if (settingsStorage) {
-      const settings = JSON.parse(String(settingsStorage));
-      return this.fields.map((field) => {
-        const oldField = settings.find((settingField: any) => settingField.name == field.name);
-        if (oldField) {
-          field.value = oldField.value;
-        }
-
-        return field;
-      });
-    }
-
-    return this.fields;
+    const saved = savedRecord<Field[]>('settings');
+    return this.fields.map((field) => ({
+      ...field,
+      value: saved?.find((f) => f.name === field.name)?.value ?? field.value,
+    }));
   },
 };

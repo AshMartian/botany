@@ -1,3 +1,5 @@
+import { hydrateRecords } from '@/services/GameRecords';
+import { seedColony, failRecord, freshStorage } from '../persistence/gameStorage';
 import { planted } from '../seededFields';
 import 'fake-indexeddb/auto';
 import '@/stores/terrainStore';
@@ -39,6 +41,8 @@ import { useColonyStore } from '@/stores/colonyStore';
 import { useBuildingStore } from '@/stores/buildingStore';
 import { useMachineStore } from '@/stores/machineStore';
 import { useProductionStore } from '@/stores/productionStore';
+
+freshStorage();
 
 beforeEach(() => {
   localStorage.clear();
@@ -205,7 +209,7 @@ it('requires multiple districts for final oxygen milestones, capping bonuses and
   expect(advanceAtmosphere(restoreAtmosphere(step.next), input).xp).toBe(0);
 });
 
-it('recovers only covered residents’ water, draws the fullest tank and stops on outages', () => {
+it('recovers only covered residents’ water, draws the fullest tank and stops on outages', async () => {
   const c = useColonyStore(),
     d = c.data;
   const sites = [
@@ -222,20 +226,22 @@ it('recovers only covered residents’ water, draws the fullest tank and stops o
   d.settlers = 5;
   d.stored = { waterA: 1, reserve: 20 };
   d.food = 10;
-  c.tick(sites, new Map(), 1, 0);
+  await seedColony();
+  await c.tick(sites, new Map(), 1, 0);
   expect(c.climateReport?.residentsRecycling).toBe(4);
   expect(c.climateReport?.waterSavedPerMinute).toBeCloseTo(0.72);
   expect(d.stored.reserve).toBeCloseTo(20 - (4 * 0.1 + 1) / 300, 9);
   expect(d.stored.waterA).toBe(1);
   const before = d.stored.reserve;
-  c.tick(sites, new Map(), 0, 0);
+  await c.tick(sites, new Map(), 0, 0);
   expect(c.climateReport?.residentsRecycling).toBe(0);
   expect(d.stored.reserve).toBeCloseTo(before - 5 / 300, 9);
   expect(d.food).toBeCloseTo(10 - 10 / 300, 9);
 });
 
-it('commits air, streaks and rewards atomically and restores legacy saves', () => {
+it('commits air, streaks and rewards atomically and restores legacy saves', async () => {
   localStorage.setItem('terraform-colony-v1', JSON.stringify({ xp: 3 }));
+  await hydrateRecords();
   const c = useColonyStore(),
     d = c.data;
   expect(d.atmosphere).toEqual(newAtmosphere());
@@ -246,20 +252,19 @@ it('commits air, streaks and rewards atomically and restores legacy saves', () =
     { id: 'exchangeB', seconds: 59 },
   ];
   d.stored = { waterA: 2, waterB: 2 };
-  const spy = vi.spyOn(c, 'writeSnapshot').mockImplementationOnce(() => {
-    throw new Error('quota');
-  });
-  c.tick(sites, new Map(), 1, 0);
+  await seedColony();
+  const spy = failRecord();
+  await c.tick(sites, new Map(), 1, 0);
   spy.mockRestore();
   expect(c.climateReport).toBeNull();
   expect(d.atmosphere.oxygen).toBe(AIR.oxygen);
   expect(d.xp).toBe(3);
-  c.tick(sites, new Map(), 1, 0);
+  await c.tick(sites, new Map(), 1, 0);
   expect(d.xp).toBe(13);
   setActivePinia(createPinia());
   const reloaded = useColonyStore();
   expect(reloaded.data.atmosphere).toEqual(d.atmosphere);
-  reloaded.tick(sites, new Map(), 1, 0);
+  await reloaded.tick(sites, new Map(), 1, 0);
   expect(reloaded.data.xp).toBe(13);
 });
 
@@ -287,7 +292,7 @@ it('discards malformed fields without forgetting earned milestones or allowing i
   ).toEqual(air);
 });
 
-it('reserves hand-picked and passive yield before drawing finite water for hydroponics', () => {
+it('reserves hand-picked and passive yield before drawing finite water for hydroponics', async () => {
   const sites = (useBuildingStore().placedBuildings = [
     site('farm', FARM),
     site('tank', TANK, 5),
@@ -309,7 +314,8 @@ it('reserves hand-picked and passive yield before drawing finite water for hydro
   const machines = useMachineStore();
   expect(machines.irrigation.get('farm')?.litresPerMinute).toBe(0);
   expect(d.gardenReceipts.dome).toBeUndefined();
-  colony.tick(sites, machines.irrigation, 1, 0);
+  await seedColony();
+  await colony.tick(sites, machines.irrigation, 1, 0);
   expect(d.food).toBeCloseTo(24);
   expect(d.stored.tank).toBe(2);
   expect(d.gardenReceipts.dome).toBeCloseTo(0.01);
@@ -318,7 +324,8 @@ it('reserves hand-picked and passive yield before drawing finite water for hydro
   expect(machines.irrigation.get('farm')?.litresPerMinute).toBe(0);
   d.food = 23.97;
   expect(machines.irrigation.get('farm')?.litresPerMinute).toBeCloseTo(0.525);
-  colony.tick(sites, machines.irrigation, 1, 0);
+  await seedColony();
+  await colony.tick(sites, machines.irrigation, 1, 0);
   expect(d.food).toBeCloseTo(24);
   expect(d.stored.tank).toBeCloseTo(2 - 0.0175 / 2);
 });
@@ -376,7 +383,7 @@ it('counts only paid methalox launches after hydration, with local exhaust and n
   expect(advanceAtmosphere(rolledBack.next, input).report.vented).toBe(0);
 });
 
-it('unlocks full recovery only at the oxygen network and preserves stock across save and load', () => {
+it('unlocks full recovery only at the oxygen network and preserves stock across save and load', async () => {
   const sites = [
     ...district('A', 0),
     site('trees', GLASSHOUSE, 15),
@@ -392,7 +399,8 @@ it('unlocks full recovery only at the oxygen network and preserves stock across 
   d.settlers = 4;
   d.stored = { waterA: 3, waterB: 3, waterC: 3 };
   d.atmosphere.stations = ['A', 'B', 'C'].map((id) => ({ id: 'exchange' + id, seconds: 59 }));
-  c.tick(sites, new Map(), 1, 0);
+  await seedColony();
+  await c.tick(sites, new Map(), 1, 0);
   expect(d.atmosphere.awards).toBe(1);
   expect(c.climateReport?.residentsCondensing).toBe(0);
   expect(c.climateReport?.residentsRecycling).toBe(4);
@@ -400,7 +408,8 @@ it('unlocks full recovery only at the oxygen network and preserves stock across 
   const before = { ...d.stored };
   d.atmosphere.oxygen += 8700;
   d.atmosphere.co2 -= 8700;
-  c.tick(sites, new Map(), 1, 0);
+  await seedColony();
+  await c.tick(sites, new Map(), 1, 0);
   expect(d.atmosphere.awards).toBe(2);
   expect(c.climateReport?.residentsCondensing).toBe(4);
   expect(c.climateReport?.waterSavedPerMinute).toBeCloseTo(0.8);
@@ -408,7 +417,7 @@ it('unlocks full recovery only at the oxygen network and preserves stock across 
   setActivePinia(createPinia());
   useProductionStore().data.biology = bio;
   const loaded = useColonyStore();
-  for (let i = 0; i < 90; i++) loaded.tick(sites, new Map(), 1, 0);
+  for (let i = 0; i < 90; i++) await loaded.tick(sites, new Map(), 1, 0);
   expect(loaded.data.stored).toEqual(before);
   expect(loaded.data.residents.every((r) => Number.isFinite(r.hydration) && r.hydration > 0)).toBe(
     true
@@ -417,12 +426,14 @@ it('unlocks full recovery only at the oxygen network and preserves stock across 
   expect(loaded.climateReport?.residentsCondensing).toBe(4);
   expect(loaded.data.shortageReasons).toEqual([]);
   loaded.data.disabled.trees = true;
-  loaded.tick(sites, new Map(), 1, 0);
+  await seedColony();
+  await loaded.tick(sites, new Map(), 1, 0);
   expect(loaded.climateReport?.residentsCondensing).toBe(0);
   expect(loaded.climateReport?.residentsRecycling).toBe(4);
   expect(loaded.data.stored.waterB).toBeCloseTo(3 - 0.4 / 300, 9);
   loaded.data.disabled.trees = false;
-  loaded.tick(sites, new Map(), 0, 0);
+  await seedColony();
+  await loaded.tick(sites, new Map(), 0, 0);
   expect(loaded.climateReport?.residentsRecycling).toBe(0);
   expect(loaded.data.stored.waterC).toBeCloseTo(3 - 4 / 300, 9);
 });
@@ -544,7 +555,9 @@ it('vents hand-cut wafers at the player only after paying for the full batch', a
   const location = useMaterialStore().center();
   const reject = vi
     .spyOn(inventory, 'withExclusiveAccess')
-    .mockImplementationOnce(async (_player, operation) => operation(async () => false));
+    .mockImplementationOnce(async (_player, operation) =>
+      operation(async () => false, { editColony: async () => false })
+    );
   expect((await buildings.craftRecipe(recipe, 2)).success).toBe(false);
   reject.mockRestore();
   expect(colony.data.atmosphere).toEqual(newAtmosphere());
@@ -562,7 +575,7 @@ it('vents hand-cut wafers at the player only after paying for the full batch', a
   expect(useColonyStore().data.atmosphere).toEqual(next);
 });
 
-it('applies only completed coolant spends once per machine across pauses, recovery and reload', () => {
+it('applies only completed coolant spends once per machine across pauses, recovery and reload', async () => {
   const sites = [site('shop', 'replicator_01'), site('other', 'replicator_01', 512)];
   const input = setup(sites),
     p = input.production;
@@ -574,10 +587,10 @@ it('applies only completed coolant spends once per machine across pauses, recove
   });
   Object.assign(unitFor(p, 'other'), { recipeId: recipe, stock: { silicon: 2 }, batches: 1 });
   const tick = () => advanceProduction(p, sites, () => 1, {});
-  for (let i = 0; i < PRODUCTION_CYCLE_SECONDS - 1; i++) tick();
+  for (let i = 0; i < PRODUCTION_CYCLE_SECONDS - 1; i++) await tick();
   expect(p.ventedCoolant).toBeUndefined();
   const baseline = advanceAtmosphere(newAtmosphere(), input);
-  tick();
+  await tick();
   expect(p.ventedCoolant).toEqual({ shop: 1 });
   expect(p.units.shop.stock.silicon_wafer).toBe(3);
   input.productionReady = false;
@@ -593,7 +606,7 @@ it('applies only completed coolant spends once per machine across pauses, recove
   expect(paid.next.heat).toBe(baseline.next.heat);
   const restored = restoreAtmosphere(JSON.parse(JSON.stringify(paid.next)));
   expect(advanceAtmosphere(restored, input).report.vented).toBe(baseline.report.vented);
-  for (let i = 0; i < PRODUCTION_CYCLE_SECONDS; i++) tick();
+  for (let i = 0; i < PRODUCTION_CYCLE_SECONDS; i++) await tick();
   input.production = p;
   expect(advanceAtmosphere(restored, input).report.vented).toBeCloseTo(paid.report.vented);
   const dismantled = advanceAtmosphere(restored, { ...input, sites: [] });
@@ -784,7 +797,7 @@ it('requires consecutive safe seconds and three inhabited, sustained districts',
   expect(advanceAtmosphere(ready, input).xp).toBe(100);
 });
 
-it('restores legacy v1 air and commits orbital receipts with the colony snapshot', () => {
+it('restores legacy v1 air and commits orbital receipts with the colony snapshot', async () => {
   const saved = {
     version: 1,
     oxygen: 10000,
@@ -797,19 +810,18 @@ it('restores legacy v1 air and commits orbital receipts with the colony snapshot
     stations: [],
   };
   localStorage.setItem('terraform-colony-v1', JSON.stringify({ atmosphere: saved }));
+  await hydrateRecords();
   const c = useColonyStore();
   expect(c.data.atmosphere).toEqual({ ...newAtmosphere(), ...saved });
   const p = useProductionStore();
   p.ready = true;
   p.data.planetCycles = { terminalA: 1.5, vaultA: 1.25 };
   const sites = equipment('A', 0);
-  const spy = vi.spyOn(c, 'writeSnapshot').mockImplementationOnce(() => {
-    throw new Error('quota');
-  });
-  c.tick(sites, new Map(), 1, 0);
+  const spy = failRecord();
+  await c.tick(sites, new Map(), 1, 0);
   spy.mockRestore();
   expect(c.data.atmosphere.planetReceipts).toEqual({});
-  c.tick(sites, new Map(), 1, 0);
+  await c.tick(sites, new Map(), 1, 0);
   const next = c.data.atmosphere;
   expect(next.imported).toBeCloseTo(1.5 * AIR.importPerSecond);
   expect(next.sequestered).toBeCloseTo(1.25 * AIR.sequestrationPerSecond);
@@ -819,7 +831,7 @@ it('restores legacy v1 air and commits orbital receipts with the colony snapshot
   expect(reloaded.data.atmosphere).toEqual(next);
   useProductionStore().ready = true;
   useProductionStore().data.planetCycles = p.data.planetCycles;
-  reloaded.tick(sites, new Map(), 1, 0);
+  await reloaded.tick(sites, new Map(), 1, 0);
   expect(reloaded.data.atmosphere.imported).toBe(next.imported);
   expect(reloaded.data.atmosphere.sequestered).toBe(next.sequestered);
 });

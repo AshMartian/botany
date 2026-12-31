@@ -59,6 +59,7 @@ export const useAppStore = defineStore('app', {
 
     goToLevelPage(levelId: string) {
       this.pendingLevelId = levelId;
+      this.setWorldLoading(true, '');
       this.currentPage = 'LevelPage';
     },
 

@@ -1,3 +1,4 @@
+import { savedRecord } from '@/services/GameRecords';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createPinia, setActivePinia } from 'pinia';
 import { AbstractEngine, MeshBuilder, NullEngine, Scene, Vector3 } from '@babylonjs/core';
@@ -38,7 +39,7 @@ let terrain: {
 let player: ReturnType<typeof MeshBuilder.CreateBox>;
 
 beforeEach(() => {
-  vi.useFakeTimers();
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
   localStorage.clear();
   setActivePinia(createPinia());
   oldOrigin = WorldManager.getGlobalPlayerPosition();
@@ -114,7 +115,7 @@ describe('Atlas transfer loading registration and cleanup', () => {
     expect(terrain.loadSurroundingChunksAsync).toHaveBeenCalledExactlyOnceWith(grid.x, grid.y);
     expect(terrain.lockForTeleport).toHaveBeenLastCalledWith(false);
     expect(terrain.hasInitialized).toBe(true);
-    expect(JSON.parse(localStorage.getItem('playerGlobalPosition')!).position).toEqual({
+    expect(savedRecord('playerGlobalPosition').position).toEqual({
       x: 500 / WorldManager.WORLD_WIDTH,
       z: 600 / WorldManager.WORLD_HEIGHT,
     });

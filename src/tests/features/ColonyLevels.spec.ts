@@ -1,3 +1,6 @@
+import { gameSaves } from '@/services/GameSaves';
+import { hydrateRecords, savedRecord } from '@/services/GameRecords';
+import { seedColony, failRecord, freshStorage } from '../persistence/gameStorage';
 import 'fake-indexeddb/auto';
 import '@/stores/terrainStore';
 import { createPinia, setActivePinia } from 'pinia';
@@ -9,6 +12,8 @@ import { useColonyStore } from '@/stores/colonyStore';
 import { useGuidanceStore } from '@/stores/guidanceStore';
 import { useQuestStore } from '@/stores/questStore';
 import { journalOrder, activeIds, questReward } from '@/models/QuestProgress';
+
+freshStorage();
 
 beforeEach(() => {
   localStorage.clear();
@@ -32,40 +37,44 @@ it('scales costs from the base and handles large saves without looping per level
     required: 1000,
   });
 });
-it('preserves legacy levels, spent points and progress through spending and reload', () => {
+it('preserves legacy levels, spent points and progress through spending and reload', async () => {
   localStorage.setItem('terraform-colony-v1', JSON.stringify({ xp: 73, upgrades: ['mining'] }));
+  await hydrateRecords();
   const colony = useColonyStore();
   expect(colony.progress).toEqual({ level: 8, current: 28, required: 36 });
   expect(colony.data.xp).toBe(73);
-  colony.upgrade('prospecting');
+  await colony.upgrade('prospecting');
   expect(colony.data.xp).toBe(68);
-  colony.earn(8);
+  await colony.earn(8);
   setActivePinia(createPinia());
   expect(useColonyStore().progress).toEqual({ level: 9, current: 0, required: 43 });
   expect(useColonyStore().data.xp).toBe(76);
 });
-it('turns in once even if the preferences are lost and never credits a failed write', () => {
+it('turns in once even if the preferences are lost and never credits a failed write', async () => {
   const c = useColonyStore(),
     q = useQuestStore(),
     g = useGuidanceStore();
-  expect(g.submit('splice')).toBe(false);
+  expect(await g.submit('splice')).toBe(false);
   q.completed = ['gather'];
-  vi.spyOn(c, 'savePatch').mockReturnValueOnce(false);
-  expect(g.submit('gather')).toBe(false);
+  failRecord();
+  expect(await g.submit('gather')).toBe(false);
   expect(c.data.xp).toBe(0);
-  expect(g.submit('gather')).toBe(true);
-  expect(g.submit('gather')).toBe(false);
+  expect(await g.submit('gather')).toBe(true);
+  expect(await g.submit('gather')).toBe(false);
   expect(c.data.xp).toBe(2);
-  localStorage.removeItem('terraform-guidance-v1');
+  await gameSaves()
+    .database((await import('@/services/GameSaves')).inventorySchema)
+    .deleteJSON('terraform-guidance-v1');
+  await hydrateRecords();
   setActivePinia(createPinia());
   useQuestStore().completed = ['gather'];
-  expect(useGuidanceStore().submit('gather')).toBe(false);
+  expect(await useGuidanceStore().submit('gather')).toBe(false);
   expect(useColonyStore().data.xp).toBe(2);
 });
-it('lists open objectives by activation, then recent completions, then future goals', () => {
+it('lists open objectives by activation, then recent completions, then future goals', async () => {
   const q = useQuestStore();
   q.completed = ['starter-shovel', 'replicator', 'water'];
-  q.remember();
+  await q.remember();
   const active = activeIds(q.objectives, q.next);
   expect(active).toContain('gather');
   expect(active).not.toContain('splice');
@@ -88,45 +97,43 @@ it('untracks a completed quest and its own pin before turn-in without paying XP'
     nav = useNavigationStore();
   const stop = g.watchCompletedTracking();
   try {
-    expect(g.track('gather')).toBe(true);
-    nav.setWaypoint({ x: 2, z: 4 }, 'Quest', 'gather');
+    expect(await g.track('gather')).toBe(true);
+    await nav.setWaypoint({ x: 2, z: 4 }, 'Quest', 'gather');
     q.completed.push('gather');
     await nextTick();
+    await gameSaves().flush();
     expect(g.trackedQuestId).toBeNull();
     expect(g.trackedObjective?.id).toBe('replicator');
-    expect(g.track('gather')).toBe(false);
+    expect(await g.track('gather')).toBe(false);
     expect(nav.waypoint).toBeNull();
     expect(g.submittedIds).toEqual([]);
     expect(useColonyStore().data.xp).toBe(0);
-    expect(
-      JSON.parse(localStorage.getItem('terraform-guidance-v1') || '{}').trackedQuestId
-    ).toBeNull();
+    expect(savedRecord('terraform-guidance-v1').trackedQuestId).toBeNull();
   } finally {
     stop();
   }
 });
 
-it('clears stale tracking after reload even when storage fails and preserves other pins', () => {
+it('clears stale tracking after reload even when storage fails and preserves other pins', async () => {
   localStorage.setItem('terraform-guidance-v1', JSON.stringify({ trackedQuestId: 'gather' }));
   localStorage.setItem('terraform-objectives-v1', JSON.stringify(['gather']));
+  await hydrateRecords();
   const nav = useNavigationStore(),
     g = useGuidanceStore();
-  nav.setWaypoint({ x: 5, z: 9 }, 'Other goal', 'power');
-  const write = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
-    throw new Error('Storage unavailable');
-  });
+  await nav.setWaypoint({ x: 5, z: 9 }, 'Other goal', 'power');
+  const write = failRecord('terraform-guidance-v1');
   try {
     const stop = g.watchCompletedTracking();
     stop();
     expect(g.trackedQuestId).toBeNull();
-    expect(g.storageMessage).toContain('session');
+    await vi.waitFor(() => expect(g.storageMessage).toContain('Could not save'));
     expect(nav.waypointQuestId).toBe('power');
   } finally {
     write.mockRestore();
   }
 });
 
-it('reopens at the oldest active goal or the tracked goal, while explicit links still win', () => {
+it('reopens at the oldest active goal or the tracked goal, while explicit links still win', async () => {
   const q = useQuestStore(),
     g = useGuidanceStore();
   q.completed = ['replicator'];
@@ -138,7 +145,7 @@ it('reopens at the oldest active goal or the tracked goal, while explicit links 
   g.closeJournal();
   g.openJournal();
   expect(g.selectedQuestId).toBe('recycling');
-  g.track('power');
+  await g.track('power');
   g.openJournal('replicator');
   expect(g.selectedQuestId).toBe('replicator');
   g.closeJournal();
@@ -146,38 +153,38 @@ it('reopens at the oldest active goal or the tracked goal, while explicit links 
   expect(g.selectedQuestId).toBe('power');
 });
 
-it('keeps a previously claimed optional reward and pays a new difficult milestone only once', () => {
+it('keeps a previously claimed optional reward and pays a new difficult milestone only once', async () => {
   const c = useColonyStore();
   c.data.xp = 5;
   c.data.questAwards['paid-trade'] = 5;
-  c.save();
+  await seedColony();
   setActivePinia(createPinia());
   const q = useQuestStore(),
     g = useGuidanceStore(),
     restored = useColonyStore();
   q.completed = ['paid-trade', 'borer-kit'];
-  expect(g.submit('paid-trade')).toBe(false);
+  expect(await g.submit('paid-trade')).toBe(false);
   expect(restored.data.xp).toBe(5);
-  expect(g.submit('borer-kit')).toBe(true);
+  expect(await g.submit('borer-kit')).toBe(true);
   expect(restored.data.xp).toBe(25);
-  expect(g.submit('borer-kit')).toBe(false);
+  expect(await g.submit('borer-kit')).toBe(false);
   setActivePinia(createPinia());
   expect(useColonyStore().data.xp).toBe(25);
   expect(useColonyStore().data.questAwards).toMatchObject({ 'paid-trade': 5, 'borer-kit': 20 });
 });
 
-it('atomically saves refundable-work receipts with XP and never credits a failed write', () => {
+it('atomically saves refundable-work receipts with XP and never credits a failed write', async () => {
   const c = useColonyStore();
-  const write = vi.spyOn(c, 'savePatch').mockReturnValueOnce(false);
-  expect(c.creditActivity('factory:a:starter-line', 5, ['factory:a:bay:0'])).toBe(false);
+  const write = failRecord();
+  expect(await c.creditActivity('factory:a:starter-line', 5, ['factory:a:bay:0'])).toBe(false);
   expect(c.data.xp).toBe(0);
   expect(c.data.activityAwards).toEqual({});
   write.mockRestore();
-  expect(c.creditActivity('factory:a:starter-line', 5, ['factory:a:bay:0'])).toBe(true);
+  expect(await c.creditActivity('factory:a:starter-line', 5, ['factory:a:bay:0'])).toBe(true);
   expect(c.data.xp).toBe(5);
   setActivePinia(createPinia());
   const restored = useColonyStore();
-  expect(restored.creditActivity('factory:a:starter-line', 5)).toBe(false);
-  expect(restored.creditActivity('factory:a:bay:0', 3)).toBe(false);
+  expect(await restored.creditActivity('factory:a:starter-line', 5)).toBe(false);
+  expect(await restored.creditActivity('factory:a:bay:0', 3)).toBe(false);
   expect(restored.data.xp).toBe(5);
 });

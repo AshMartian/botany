@@ -34,10 +34,8 @@ export function startIrrigation(scene: Scene) {
   const machines = useMachineStore();
   const colony = useColonyStore();
   const production = useProductionStore();
-  colony.initializeWaterFrame();
-  void production.load().then((ready) => {
-    if (ready) void buildings.recoverPipeSplices();
-  });
+  void colony.initializeWaterFrame();
+  if (production.ready) void buildings.recoverPipeSplices();
   const excavation = startExcavation(scene);
   startOrePresentation(scene);
   startRovers(scene);
@@ -55,70 +53,64 @@ export function startIrrigation(scene: Scene) {
   let elapsed = 0;
   let linesPending = false;
   const scheduleTick = postRenderTask(scene, async () => {
-    if (!colony.initializeWaterFrame()) return;
+    if (!(await colony.initializeWaterFrame())) return;
     BuildingSpawnService.reconcileLegacyAnchors();
     void useUtilityStore().reconcile();
     void useRecoveryStore().reconcile();
-    const routes = machines.irrigation;
-    const productionStep = production.tick(
-      (state) => ({
-        ...colonyNavigation(scene, state, excavation),
-        bore: (id, ledger, rig, power) => useBorerStore().tick(excavation, id, ledger, rig, power),
-        excavate: (site, ledger) => excavation.automateWork(site, ledger, true),
-        mobileDrill: true,
-        mineOre: (site, ledger) => excavation.mineOre(site, ledger, true),
-      }),
-      routes
+    const changed = await performanceService.measure('simulation.colony', () =>
+      production.tick(
+        (state) => ({
+          ...colonyNavigation(scene, state, excavation),
+          bore: (id, ledger, rig, power) =>
+            useBorerStore().tick(excavation, id, ledger, rig, power),
+          excavate: (site, ledger) => excavation.automateWork(site, ledger, true),
+          mobileDrill: true,
+          mineOre: (site, ledger) => excavation.mineOre(site, ledger, true),
+        }),
+        'colony'
+      )
     );
-    try {
-      performanceService.measure('simulation.quests', () => useQuestStore().remember());
-      linesPending = true;
-      const grid = machines.powerGridStats;
-      const changed = performanceService.measure('simulation.colony', () =>
-        colony.tick(buildings.placedBuildings, routes, grid.efficiency, grid.netPowerKw)
-      );
-      for (const site of buildings.placedBuildings) {
-        if (site.blueprintId !== SEEDER) continue;
-        const { x, z } = site.position;
-        if (!effect || !window.terrainManager) continue;
-        // Reconcile newly streamed neighbours without adding another coat on reload.
-        // A primed bed and underground mycelium alone leave bare ground.
-        // Quantize the splat to avoid churning tiles as leaves grow.
-        const fraction = Math.floor(fieldCover(production.data.biology?.stands?.[site.id]) * 8) / 8;
-        if (!fraction) continue;
-        const radius = effect.radius * Math.sqrt(fraction);
-        for (const chunk of window.terrainManager.loadedChunks.values()) {
-          const mesh = chunk.getMesh();
-          if (!mesh?.isVisible || mesh.isDisposed()) continue;
-          const { minimumWorld: min, maximumWorld: max } = mesh.getBoundingInfo().boundingBox;
-          if (x + radius < min.x || x - radius > max.x || z + radius < min.z || z - radius > max.z)
-            continue;
-          chunk.paintSplatAtLocal(
-            x - mesh.position.x,
-            z - mesh.position.z,
-            radius,
-            'moss',
-            (effect.strength ?? 0.9) * Math.sqrt(fraction),
-            'minimum'
-          );
-        }
-      }
-      if (window.terrainManager) {
-        paintRegions(window.terrainManager.loadedChunks.values(), toRaw(production.data).biology);
-        const origin = WorldManager.getGlobalPlayerPosition();
-        paintWild(
-          window.terrainManager.loadedChunks.values(),
-          toRaw(production.data).biology?.wild,
-          origin
+    performanceService.measure('simulation.quests', () => useQuestStore().remember());
+    linesPending = true;
+    for (const site of buildings.placedBuildings) {
+      if (site.blueprintId !== SEEDER) continue;
+      const { x, z } = site.position;
+      if (!effect || !window.terrainManager) continue;
+      // Reconcile newly streamed neighbours without adding another coat on reload.
+      // A primed bed and underground mycelium alone leave bare ground.
+      // Quantize the splat to avoid churning tiles as leaves grow.
+      const fraction = Math.floor(fieldCover(production.data.biology?.stands?.[site.id]) * 8) / 8;
+      if (!fraction) continue;
+      const radius = effect.radius * Math.sqrt(fraction);
+      for (const chunk of window.terrainManager.loadedChunks.values()) {
+        const mesh = chunk.getMesh();
+        if (!mesh?.isVisible || mesh.isDisposed()) continue;
+        const { minimumWorld: min, maximumWorld: max } = mesh.getBoundingInfo().boundingBox;
+        if (x + radius < min.x || x - radius > max.x || z + radius < min.z || z - radius > max.z)
+          continue;
+        chunk.paintSplatAtLocal(
+          x - mesh.position.x,
+          z - mesh.position.z,
+          radius,
+          'moss',
+          (effect.strength ?? 0.9) * Math.sqrt(fraction),
+          'minimum'
         );
       }
-      if (changed.length)
-        void buildings
-          .saveIrrigation(changed)
-          .catch((error) => console.error('Irrigation save failed', error));
-    } finally {
-      await productionStep;
     }
+    if (window.terrainManager) {
+      paintRegions(window.terrainManager.loadedChunks.values(), toRaw(production.data).biology);
+      const origin = WorldManager.getGlobalPlayerPosition();
+      paintWild(
+        window.terrainManager.loadedChunks.values(),
+        toRaw(production.data).biology?.wild,
+        origin
+      );
+    }
+    if (changed.length)
+      await buildings
+        .saveIrrigation(changed)
+        .catch((error) => console.error('Irrigation save failed', error));
   });
   scene.onBeforeRenderObservable.add(() => {
     if (linesPending) {

@@ -63,10 +63,7 @@
           v-for="(color, name) in paints"
           :key="color"
           :aria-pressed="d.paint === color"
-          @click="
-            d.paint = color;
-            colony.save();
-          "
+          @click="d.paint !== color && colony.edit(data => {data.paint = color})"
         >
           <i :style="{ background: color }"></i>{{ name }}
         </button>
@@ -232,10 +229,7 @@
           </button>
           <button
             v-else-if="colony.canRequestAid(id)"
-            @click="
-              flight.enabled = !flight.enabled;
-              colony.save();
-            "
+            @click="toggleRoute(id)"
           >
             {{ flight.enabled ? 'Pause' : 'Resume' }} route
           </button>
@@ -311,7 +305,14 @@ function openQuestJournal() {
 const paidFlight = computed(() => useProductionStore().data.trades?.[id.value]);
 const layout = computed(() => d.layouts[id.value] ?? defaultLayout);
 function saveRooms(value: string) {
-  colony.savePatch({ layouts: { ...d.layouts, [id.value]: value } });
+  if (value!==layout.value) void colony.setSite('layouts',id.value,value);
+}
+function toggleRoute(target:string) {
+  void colony.edit(data => {
+    const route=data.flights[target];
+    if (!route || route.waiting || !colony.canRequestAid(target,data)) return false;
+    route.enabled=!route.enabled;
+  });
 }
 function changeBay(slot: number, event: Event) {
   saveRooms(swapBay(layout.value, slot, Number((event.target as HTMLSelectElement).value)));

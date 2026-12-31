@@ -1,3 +1,4 @@
+import type { ColonyData } from '@/models/ColonyState';
 import { useColonyStore } from '@/stores/colonyStore';
 
 /** Call only after the gameplay action has committed successfully. */
@@ -23,7 +24,24 @@ export function onExperienceGain(listener: ExperienceListener): () => void {
 }
 
 /** Persist an XP gain and, if supplied, its one-time receipt in the same save. */
-export function gainExperience(gain: ExperienceGain): ExperienceResult {
+export async function gainExperience(input: ExperienceGain): Promise<ExperienceResult> {
+  const gain: ExperienceGain = {
+    ...input,
+    ...(input.once && {
+      once: { key: input.once.key, relatedKeys: input.once.relatedKeys?.slice() },
+    }),
+  };
+  let status: ExperienceResult = 'save-failed';
+  const saved = await useColonyStore().edit((data) => {
+    status = planExperience(data, gain);
+    return status === 'awarded';
+  });
+  if (!saved) return (status as ExperienceResult) === 'awarded' ? 'save-failed' : status;
+  notifyExperience(gain);
+  return 'awarded';
+}
+
+export function planExperience(data: ColonyData, gain: ExperienceGain): ExperienceResult {
   const { source, amount, once } = gain;
   if (
     !source.trim() ||
@@ -32,13 +50,22 @@ export function gainExperience(gain: ExperienceGain): ExperienceResult {
     (once && (!once.key.trim() || once.relatedKeys?.some((key) => !key.trim())))
   )
     return 'invalid';
-  const colony = useColonyStore();
-  if (!Number.isSafeInteger(colony.data.xp + amount)) return 'invalid';
-  if (once && colony.data.activityAwards[once.key]) return 'already-awarded';
-  const saved = once
-    ? colony.creditActivity(once.key, amount, [...(once.relatedKeys ?? [])])
-    : colony.savePatch({ xp: colony.data.xp + amount });
-  if (!saved) return 'save-failed';
+  if (!Number.isSafeInteger(data.xp + amount)) return 'invalid';
+  if (once) {
+    if (Object.hasOwn(data.activityAwards, once.key)) return 'already-awarded';
+    for (const key of [once.key, ...(once.relatedKeys ?? [])])
+      Object.defineProperty(data.activityAwards, key, {
+        value: true,
+        enumerable: true,
+        configurable: true,
+        writable: true,
+      });
+  }
+  data.xp += amount;
+  return 'awarded';
+}
+
+export function notifyExperience(gain: ExperienceGain) {
   // A feedback or analytics listener must never invalidate an already committed gain.
   for (const listener of [...listeners]) {
     try {
@@ -47,5 +74,4 @@ export function gainExperience(gain: ExperienceGain): ExperienceResult {
       console.error('XP listener failed', error);
     }
   }
-  return 'awarded';
 }

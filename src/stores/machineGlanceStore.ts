@@ -209,7 +209,13 @@ export const useMachineGlanceStore = defineStore('machineGlance', () => {
       run = internal.value;
     if (!near.value || !fix || pending.value) return;
     if (fix.kind === 'enable') {
-      if (machines.disabledBuildingIds[fix.id]) machines.toggleMachineEnabled(fix.id);
+      pending.value = true;
+      try {
+        const ok = await machines.toggleMachineEnabled(fix.id, true);
+        if (!ok && id === target.value) feedback.value = 'Could not save power change. Try again.';
+      } finally {
+        pending.value = false;
+      }
       return;
     }
     if (fix.kind === 'manage') {
@@ -324,7 +330,13 @@ export const useMachineGlanceStore = defineStore('machineGlance', () => {
     if (!offer || id !== current?.id) return;
     feedback.value = '';
     if (offer.kind === 'enable') {
-      if (machines.disabledBuildingIds[id]) machines.toggleMachineEnabled(id);
+      pending.value = true;
+      try {
+        const ok = await machines.toggleMachineEnabled(id, true);
+        if (!ok && id === target.value) feedback.value = 'Could not save power change. Try again.';
+      } finally {
+        pending.value = false;
+      }
       return;
     }
     pending.value = true;

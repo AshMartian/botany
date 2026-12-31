@@ -1,3 +1,4 @@
+import { resetRecords } from './GameRecords';
 import { createSaveClient, type SaveClient, type SaveSchema, type SaveTransaction } from './saves';
 
 export const inventorySchema: SaveSchema = {
@@ -29,5 +30,6 @@ export function gameSaves() {
 export function setGameSaveClient(replacement: SaveClient | undefined) {
   client?.close();
   client = replacement;
+  resetRecords();
 }
 if (import.meta.hot) import.meta.hot.dispose(() => setGameSaveClient(undefined));

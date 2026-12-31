@@ -1,3 +1,4 @@
+import { savedRecord, saveRecord } from '@/services/GameRecords';
 import { defineStore } from 'pinia';
 import {
   isQualityMode,
@@ -9,7 +10,7 @@ const KEY = 'terraform-performance-v1';
 const detailKey = 'terraform-supersample-v1';
 function detailPreference() {
   try {
-    return localStorage.getItem(detailKey) === '1';
+    return savedRecord(detailKey) === '1';
   } catch {
     return false;
   }
@@ -19,7 +20,7 @@ function preference(): QualityMode {
     const query =
       typeof location === 'undefined' ? null : new URLSearchParams(location.search).get('quality');
     if (isQualityMode(query)) return query;
-    const saved = localStorage.getItem(KEY);
+    const saved = savedRecord(KEY);
     return isQualityMode(saved) ? saved : 'auto';
   } catch {
     return 'auto';
@@ -27,6 +28,8 @@ function preference(): QualityMode {
 }
 export const usePerformanceStore = defineStore('performance', {
   state: () => ({
+    saving: 0,
+    storageMessage: '',
     mode: preference(),
     supersample: detailPreference(),
     panelOpen: false,
@@ -34,21 +37,32 @@ export const usePerformanceStore = defineStore('performance', {
   }),
   getters: { quality: (state) => resolveQuality(state.mode, useAppStore().isMobile) },
   actions: {
-    setSupersample(enabled: boolean) {
+    async setSupersample(enabled: boolean) {
+      if (this.supersample === enabled) return;
       this.supersample = enabled;
+      this.saving++;
       try {
-        localStorage.setItem(detailKey, enabled ? '1' : '0');
+        await saveRecord(detailKey, enabled ? '1' : '0');
+        this.storageMessage = '';
       } catch {
-        /* Session only. */
+        if (this.supersample === enabled) this.supersample = detailPreference();
+        this.storageMessage = 'Could not save quality. Try again.';
+      } finally {
+        this.saving--;
       }
     },
-    setMode(mode: QualityMode) {
-      if (!isQualityMode(mode)) return;
+    async setMode(mode: QualityMode) {
+      if (!isQualityMode(mode) || mode === this.mode) return;
       this.mode = mode;
+      this.saving++;
       try {
-        localStorage.setItem(KEY, mode);
+        await saveRecord(KEY, mode);
+        this.storageMessage = '';
       } catch {
-        /* Play remains available without preferences. */
+        if (this.mode === mode) this.mode = preference();
+        this.storageMessage = 'Could not save quality. Try again.';
+      } finally {
+        this.saving--;
       }
     },
   },

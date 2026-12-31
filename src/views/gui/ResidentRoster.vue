@@ -14,7 +14,7 @@
       <div class="body">
         <div class="line">
           <strong>{{ r.role === 'tend' ? 'Grower' : 'Operator' }}</strong>
-          <button v-if="r.home" @click="change(r)">
+          <button v-if="r.home" :disabled="!!pending" @click="change(r)">
             {{
               peer(r)
                 ? 'Swap jobs with ' + peer(r)?.name
@@ -22,6 +22,9 @@
             }}
           </button>
         </div>
+        <p v-if="pending === r.id || failed === r.id" role="status">
+          {{ pending ? 'Saving…' : 'Job not saved. Try again.' }}
+        </p>
         <div class="meters">
           <label v-for="(title, key) in needs" :key="key"
             >{{ title }} {{ Math.ceil(r[key]) }}%
@@ -61,7 +64,7 @@
   </section>
 </template>
 <script setup lang="ts">
-import { computed } from 'vue';
+import { computed, ref } from 'vue';
 import { useColonyStore } from '@/stores/colonyStore';
 import {
   type Resident,
@@ -86,9 +89,20 @@ const needs = {
 function peer(r: Resident) {
   return people.value.find((p) => p.home === r.home && p.bed === (r.bed ^ 1));
 }
-function change(r: Resident) {
-  swapRole(data.residents, r);
-  colony.save();
+const pending = ref(0),
+  failed = ref(0);
+async function change(r: Resident) {
+  if (pending.value) return;
+  const { id, home, role } = r;
+  failed.value = 0;
+  pending.value = id;
+  const ok = await colony.edit((d) => {
+    const resident = d.residents.find((person) => person.id === id);
+    if (!resident || resident.home !== home || resident.role !== role) return false;
+    swapRole(d.residents, resident);
+  });
+  pending.value = 0;
+  if (!ok) failed.value = id;
 }
 function current(r: Resident) {
   if (!r.home) return 'Displaced';

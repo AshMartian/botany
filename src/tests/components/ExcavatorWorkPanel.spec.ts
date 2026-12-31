@@ -1,3 +1,5 @@
+import { ColonyDraft } from '@/services/ColonySession';
+import { initial } from '@/models/ColonyState';
 import '@/stores/terrainStore';
 import { beforeEach, expect, it, vi } from 'vitest';
 import { createPinia, setActivePinia } from 'pinia';
@@ -192,7 +194,12 @@ it('repairs a stranded order once even when the reachable vein supplies the same
     };
   }
   const write = vi.spyOn(p, 'transact').mockImplementation(async (operation) => {
-    operation({ production: p.data, items: [], polarSpent: {} });
+    operation({
+      production: p.data,
+      items: [],
+      colony: new ColonyDraft(initial()),
+      polarSpent: {},
+    });
     return true;
   });
   const view = render(ExcavatorWorkPanel);

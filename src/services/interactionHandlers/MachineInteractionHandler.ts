@@ -130,6 +130,6 @@ export class IndicatorPowerHandler extends MachineInteractionHandler {
   }
   onInteract(hit: PickingInfo | null, key?: string) {
     if (key === 'POWER' && this.canInteract(hit) && this.getInteractionText(hit)[0])
-      useMachineStore().toggleMachineEnabled(station(hit).buildingId);
+      return useMachineStore().toggleMachineEnabled(station(hit).buildingId);
   }
 }

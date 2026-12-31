@@ -4,7 +4,7 @@ export interface TankLedger {
   id: string;
   capacity?: number;
   stored: Readonly<Record<string, number>>;
-  credits?: Readonly<Record<string, WaterCredit>>;
+  credits?: Readonly<Record<string, WaterCredit>> | readonly WaterCredit[];
   receipts?: Readonly<Record<string, boolean>>;
 }
 /** Available liquid is already committed. Pending refills reserve headroom but

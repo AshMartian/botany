@@ -304,8 +304,9 @@
                 v-model="selectedInlet"
                 label="Water inlet"
                 :options="inletOptions"
-                @change="colony.save()"
+                :busy="inletBusy"
               />
+        <p v-if="inletError" role="alert">{{ inletError }}</p>
               <InfoTooltip
                 label="Irrigation information"
                 :text="`Each span reaches ${HOSE_RANGE} m. Place junctions to extend a line or switch them off to isolate it.`"
@@ -727,7 +728,7 @@ import ResourceItemIcon from './ResourceItemIcon.vue';
 import BiologyPanel from './BiologyPanel.vue';
 import OutdoorStandPanel from './OutdoorStandPanel.vue';
 import WorldBuildIcon from './WorldBuildIcon.vue';
-import IconSelect, { type IconSelectOption, type IconSelectValue } from './IconSelect.vue';
+import IconSelect, { type IconSelectOption } from './IconSelect.vue';
 import BuildingInspector from './BuildingInspector.vue';
 import { useBuildingInspectorStore } from '@/stores/buildingInspectorStore';
 import type { LineKind } from '@/models/building/SitePlan';
@@ -938,14 +939,8 @@ const inlets = computed(() => {
         ' m',
     }));
 });
-const selectedInlet = computed<IconSelectValue>({
-  get: () => colony.data.inlets[activeBuildingId.value ?? ''] ?? '',
-  set: (value) => {
-    if (!activeBuildingId.value) return;
-    if (value) colony.data.inlets[activeBuildingId.value] = String(value);
-    else delete colony.data.inlets[activeBuildingId.value];
-  },
-});
+import { useWaterInlet } from './useWaterInlet';
+const {selected:selectedInlet, busy:inletBusy,error:inletError} = useWaterInlet(()=>activeBuildingId.value);
 const inletOptions = computed<IconSelectOption[]>(() => [
   { value: '', label: 'Automatic · nearest enabled', icon: 'pipe' },
   ...(selectedInlet.value && !inlets.value.some((source) => source.id === selectedInlet.value)

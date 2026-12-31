@@ -1,3 +1,5 @@
+import { hydrateRecords } from '@/services/GameRecords';
+import { seedColony, freshStorage } from '../persistence/gameStorage';
 import 'fake-indexeddb/auto';
 import { openDB } from 'idb';
 import { useInventoryStore } from '@/stores/inventoryStore';
@@ -17,6 +19,8 @@ import {
   routeWater,
 } from '@/models/machines/Irrigation';
 import { useColonyStore, readiness } from '@/stores/colonyStore';
+
+freshStorage();
 const site = (id: string, blueprintId: string, x = 0): Site => ({
   id,
   blueprintId,
@@ -33,7 +37,7 @@ beforeEach(async () => {
   db.close();
   useInventoryStore().items = [];
 });
-test('two wells share a finite deposit and cannot duplicate the last water', () => {
+test('two wells share a finite deposit and cannot duplicate the last water', async () => {
   const c = useColonyStore(),
     d = c.data;
   const sites = [site('p1', EXTRACTOR, -2), site('p2', EXTRACTOR, 2), site('t', TANK, 7)];
@@ -44,12 +48,14 @@ test('two wells share a finite deposit and cannot duplicate the last water', () 
       const cell = survey({ x: x * CELL, z: z * CELL });
       d.spent[cell.key] = cell.capacity;
     }
-  for (let i = 0; i < 120; i++) c.tick(sites, routeWater(sites, {}, 1, d.spent, d.stored), 1, 0);
+  await seedColony();
+  for (let i = 0; i < 120; i++)
+    await c.tick(sites, routeWater(sites, {}, 1, d.spent, d.stored), 1, 0);
   expect(d.stored.t).toBeCloseTo(12);
   expect(survey({ x: -1, z: 0 }, d.spent).left).toBe(0);
   expect(d.stored.t).toBeCloseTo(d.spent['0,0']);
 });
-test('junction cut isolates downstream tank, which supplies a bed until empty', () => {
+test('junction cut isolates downstream tank, which supplies a bed until empty', async () => {
   const c = useColonyStore(),
     d = c.data;
   const sites = [
@@ -58,11 +64,13 @@ test('junction cut isolates downstream tank, which supplies a bed until empty', 
     site('t', TANK, 32),
     site('b', SEEDER, 48),
   ];
-  for (let i = 0; i < 10; i++) c.tick(sites, routeWater(sites, {}, 1, d.spent, d.stored), 1, 0);
+  for (let i = 0; i < 10; i++)
+    await c.tick(sites, routeWater(sites, {}, 1, d.spent, d.stored), 1, 0);
   expect(d.stored.t).toBeCloseTo(2 / 3);
   d.disabled.j = true;
+  await seedColony();
   for (let i = 0; i < 40; i++)
-    c.tick(sites, routeWater(sites, d.disabled, 1, d.spent, d.stored), 1, 0);
+    await c.tick(sites, routeWater(sites, d.disabled, 1, d.spent, d.stored), 1, 0);
   expect(d.stored.t).toBeCloseTo(0);
   expect(sites[3].irrigatedLitres).toBeCloseTo(1);
   expect(Object.values(d.spent).reduce((sum, amount) => sum + amount, 0)).toBeCloseTo(1);
@@ -72,20 +80,20 @@ test('storage stops pumping at capacity and no power stops production', () => {
   expect(routeWater(sites, {}, 1, {}, { t: 96 }).get('p')?.drawn).toBe(0);
   expect(routeWater(sites, {}, 0).get('p')?.drawn).toBe(0);
 });
-test('growth awards XP once and upgrades require a parent', () => {
+test('growth awards XP once and upgrades require a parent', async () => {
   const c = useColonyStore(),
     d = c.data;
   const sites = [site('p', EXTRACTOR), site('b', SEEDER, 4)];
-  for (let i = 0; i < 100; i++) c.tick(sites, routeWater(sites, {}, 1, d.spent), 1, 0);
+  for (let i = 0; i < 100; i++) await c.tick(sites, routeWater(sites, {}, 1, d.spent), 1, 0);
   expect(d.xp).toBe(10);
-  c.earn(10);
-  c.upgrade('pumping');
+  await c.earn(10);
+  await c.upgrade('pumping');
   expect(d.upgrades).toEqual([]);
-  c.upgrade('prospecting');
-  c.upgrade('pumping');
+  await c.upgrade('prospecting');
+  await c.upgrade('pumping');
   expect(d.xp).toBe(0);
 });
-test('flights pause without power, wait for unloading and settlers require services', () => {
+test('flights pause without power, wait for unloading and settlers require services', async () => {
   const c = useColonyStore(),
     d = c.data;
   const sites = [
@@ -95,14 +103,15 @@ test('flights pause without power, wait for unloading and settlers require servi
     site('r', 'commons_01'),
     site('t', TANK),
   ];
-  c.setRoute('l', 'iron');
+  await c.setRoute('l', 'iron');
   d.stored.t = 10;
   d.food = 4;
-  for (let i = 0; i < 60; i++) c.tick(sites, new Map(), 0, 0);
+  await seedColony();
+  for (let i = 0; i < 60; i++) await c.tick(sites, new Map(), 0, 0);
   expect(d.flights.l.elapsed).toBe(0);
   expect(d.settlers).toBe(0);
   expect(readiness(sites, { r: true }, d.stored, d.food, 1).capacity).toBe(0);
-  for (let i = 0; i < 125; i++) c.tick(sites, new Map(), 1, 4);
+  for (let i = 0; i < 125; i++) await c.tick(sites, new Map(), 1, 4);
   expect(d.flights.l.waiting).toBe(4);
   expect(d.settlers).toBe(3);
   expect(d.food).toBeLessThan(4);
@@ -135,8 +144,10 @@ test('a full hold blocks unloading and digging without destroying cargo or charg
   const inv = useInventoryStore();
   inv.maxInventorySize = 0;
   c.data.charge = 120;
-  c.setRoute('pad', 'wire');
+  await seedColony();
+  await c.setRoute('pad', 'wire');
   c.data.flights.pad.waiting = 4;
+  await seedColony();
   await c.unload('pad');
   await c.dig('shaft', 0, 0);
   expect(c.data.flights.pad.waiting).toBe(4);
@@ -148,37 +159,40 @@ test('one shipment clears the runway and exhausts starter aid', async () => {
   const c = useColonyStore();
   const { useInventoryStore } = await import('@/stores/inventoryStore');
   const inv = useInventoryStore();
-  c.setRoute('pad', 'iron');
+  await c.setRoute('pad', 'iron');
   const sites = [site('pad', LANDER)];
-  for (let i = 0; i < 60; i++) c.tick(sites, new Map(), 1, 0);
+  for (let i = 0; i < 60; i++) await c.tick(sites, new Map(), 1, 0);
   await c.unload('pad');
   await c.unload('pad');
   expect(inv.items.find((item) => item.id === 'iron')?.quantity).toBe(4);
   expect(c.equipment.pack.Jets).toBe('');
-  c.tick(sites, new Map(), 1, 0);
+  await c.tick(sites, new Map(), 1, 0);
   expect(c.data.flights.pad.elapsed).toBe(0);
   expect(c.data.aidState).toBe('used');
 });
 
-test('restores a tank holding more than the old 24 L limit', () => {
+test('restores a tank holding more than the old 24 L limit', async () => {
   const colony = useColonyStore();
   colony.data.stored.tank = 80;
-  colony.save();
+  await seedColony();
   setActivePinia(createPinia());
   expect(useColonyStore().data.stored.tank).toBe(80);
 });
 
-test('old saves count installed upgrades and retain arm unlocks after spending XP', () => {
+test('old saves count installed upgrades and retain arm unlocks after spending XP', async () => {
   localStorage.setItem(
     'terraform-colony-v1',
     JSON.stringify({ xp: 5, upgrades: ['prospecting'], paint: '#ff5500' })
   );
+  await hydrateRecords();
+  useColonyStore().$reset();
   const c = useColonyStore();
   expect(c.level).toBe(2);
   expect(c.equipment.left.Scanner).toBe('');
   expect(c.equipment.pack.Jets).toBeTruthy();
   c.data.left = 'Scanner';
-  c.upgrade('mining');
+  await seedColony();
+  await c.upgrade('mining');
   expect(c.data.xp).toBe(0);
   setActivePinia(createPinia());
   const restored = useColonyStore();
@@ -213,9 +227,10 @@ test('failed durable grants preserve waiting cargo and drill charge until a succ
     .spyOn(inventory, 'productionTransaction')
     .mockResolvedValue({ success: false, message: 'Storage failed; retry.' });
   try {
-    colony.setRoute('pad', 'iron');
+    await colony.setRoute('pad', 'iron');
     colony.data.flights.pad.waiting = 4;
     colony.data.charge = 120;
+    await seedColony();
     await colony.unload('pad');
     expect(colony.data.flights.pad.waiting).toBe(4);
     expect(colony.data.landed).toBe(false);

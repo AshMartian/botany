@@ -14,9 +14,13 @@ import {
 } from '@/models/machines/QuarryOrders';
 import type { ProductionNavigation } from '@/models/machines/Production';
 
-export function retireQuarries(ids: string[]) {
-  const machines = useMachineStore();
-  for (const id of ids) if (machines.isMachineEnabled(id)) machines.toggleMachineEnabled(id);
+export function retireQuarries(
+  colony: import('@/services/ColonySession').ColonyDraft,
+  ids: string[]
+) {
+  if (!ids.length) return;
+  for (const id of ids) colony.data.disabled[id] = true;
+  colony.stage();
 }
 
 // Only transient UI state lives here. The actual orders, freight jobs and
@@ -109,13 +113,11 @@ export const useQuarryStore = defineStore('quarries', {
           }, true);
           return false;
         }
-        let retired: string[] = [];
-        const ok = await production.transact(({ production: state }) => {
-          retired = commissionQuarries(state, useBuildingStore().placedBuildings);
+        const ok = await production.transact(({ production: state, colony }) => {
+          retireQuarries(colony, commissionQuarries(state, useBuildingStore().placedBuildings));
           return '';
         }, true);
-        if (ok) retireQuarries(retired);
-        else this.message = 'Excavator saved. Freight will retry on the next production tick.';
+        if (!ok) this.message = 'Excavator saved. Freight will retry on the next production tick.';
         return ok;
       } finally {
         this.dispatching = '';

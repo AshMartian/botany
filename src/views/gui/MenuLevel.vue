@@ -47,9 +47,10 @@
         <WorldBuildIcon name="play" />
         Resume mission
       </button>
-      <button @click="exit">
+      <p v-if="failure" role="alert">Save failed. Check storage and try again.</p>
+      <button @click="exit" :disabled="saving">
         <WorldBuildIcon name="home" />
-        Return to main menu
+        {{ saving ? 'Saving…' : 'Return to main menu' }}
       </button>
     </div>
   </div>
@@ -63,6 +64,10 @@ import SettingsPage from '../SettingsPage.vue';
 import { useAppStore } from '@/stores/appStore';
 import { useGuidanceStore } from '@/stores/guidanceStore';
 import { useBuildingStore } from '@/stores/buildingStore';
+import { checkpoint } from '@/services/MissionCheckpoint';
+const props = defineProps<{ savePosition: () => Promise<void> | void }>();
+const saving = ref(false),
+  failure = ref(false);
 const app = useAppStore();
 const guidance = useGuidanceStore(),
   buildings = useBuildingStore();
@@ -95,7 +100,19 @@ function openJournal(): void {
   buildings.exitBuildMode();
   guidance.openJournal();
 }
-function exit(): void {
+async function exit() {
+  if (saving.value) return;
+  saving.value = true;
+  failure.value = false;
+  try {
+    await checkpoint(props.savePosition);
+  } catch {
+    failure.value = true;
+    return;
+  } finally {
+    saving.value = false;
+  }
+  if (!app.menuOpen) return;
   app.setMenuOpen(false);
   app.goToMainPage();
 }

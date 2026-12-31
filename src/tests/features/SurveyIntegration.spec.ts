@@ -1,3 +1,5 @@
+import { gameSaves } from '@/services/GameSaves';
+import { savedRecord } from '@/services/GameRecords';
 import 'fake-indexeddb/auto';
 import { beforeEach, afterEach, describe, it, expect, vi } from 'vitest';
 import { createPinia, setActivePinia } from 'pinia';
@@ -204,7 +206,7 @@ describe('scanner warmup and atomic discovery integration', () => {
     const tool = useSurveyToolStore(),
       inv = useInventoryStore(),
       beforeItems = clone(inv.items),
-      beforeXP = localStorage.getItem('terraform-colony-v1');
+      beforeXP = savedRecord('terraform-colony-v1');
     tool.preview = scannerFootprint('Nearby', { x: 12, y: 0, z: 12 });
     const pending = tool.scan();
     await vi.advanceTimersByTimeAsync(1550);
@@ -215,7 +217,7 @@ describe('scanner warmup and atomic discovery integration', () => {
     expect(snapshot.surveyEquipment!.history).toHaveLength(1);
     expect(Object.keys(snapshot.surveyEquipment!.waterSignals).length).toBeGreaterThan(0);
     expect(inv.items).toEqual(beforeItems);
-    expect(localStorage.getItem('terraform-colony-v1')).toBe(beforeXP);
+    expect(savedRecord('terraform-colony-v1')).toBe(beforeXP);
     expect(await saved()).toEqual(snapshot);
     vi.useRealTimers();
     setActivePinia(createPinia());
@@ -234,6 +236,7 @@ describe('scanner warmup and atomic discovery integration', () => {
       const first = tool.scan();
       await vi.advanceTimersByTimeAsync(1550);
       expect(await first).toBe(true);
+      await gameSaves().flush();
       expect(colony.data.xp).toBe(3);
       // A separate scout records a distant signal while this scan warms up.
       // It must not be counted as a discovery made by the scanner.
@@ -259,14 +262,17 @@ describe('scanner warmup and atomic discovery integration', () => {
       ).toBe(true);
       await vi.advanceTimersByTimeAsync(1450);
       expect(await repeat).toBe(true);
+      await gameSaves().flush();
       expect(colony.data.xp).toBe(4);
       tool.mode = 'Directional';
       const directional = tool.scan();
       await vi.advanceTimersByTimeAsync(3050);
       expect(await directional).toBe(true);
+      await gameSaves().flush();
       expect(colony.data.xp).toBe(6);
       useInventoryStore().setActiveHotbarSlot(-1);
       expect(await tool.scan()).toBe(false);
+      await gameSaves().flush();
       expect(colony.data.xp).toBe(6);
     } finally {
       stop();

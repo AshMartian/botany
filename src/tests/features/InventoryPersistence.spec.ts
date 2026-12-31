@@ -1,3 +1,4 @@
+import { savedRecord } from '@/services/GameRecords';
 import { describe, test, expect, vi, beforeEach, afterEach } from 'vitest';
 import { setActivePinia, createPinia } from 'pinia';
 import { useInventoryStore } from '@/stores/inventoryStore';
@@ -192,28 +193,28 @@ describe('Game.getPlayerId() persistence', () => {
     window.localStorage.clear();
   });
 
-  test('generates, persists, and reuses guest playerId across refreshes when URL param is absent', () => {
+  test('generates, persists, and reuses guest playerId across refreshes when URL param is absent', async () => {
     const game = new Game();
-    const firstId = game.getPlayerId();
+    const firstId = await game.getPlayerId();
     expect(firstId).toMatch(/^guest_/);
-    expect(window.localStorage.getItem(PLAYER_ID_STORAGE_KEY)).toBe(firstId);
+    expect(savedRecord(PLAYER_ID_STORAGE_KEY)).toBe(firstId);
 
     // Subsequent call (e.g. after page reload) returns the same playerId
-    const secondId = game.getPlayerId();
+    const secondId = await game.getPlayerId();
     expect(secondId).toBe(firstId);
   });
 
-  test('uses URL ?playerId= when provided and persists it to localStorage', () => {
+  test('uses URL ?playerId= when provided and persists it to the worker store', async () => {
     window.history.replaceState({}, '', '/?playerId=mars_pioneer_42');
     const game = new Game();
 
-    const idFromUrl = game.getPlayerId();
+    const idFromUrl = await game.getPlayerId();
     expect(idFromUrl).toBe('mars_pioneer_42');
-    expect(window.localStorage.getItem(PLAYER_ID_STORAGE_KEY)).toBe('mars_pioneer_42');
+    expect(savedRecord(PLAYER_ID_STORAGE_KEY)).toBe('mars_pioneer_42');
 
     // Navigating back without query param still resolves the persisted ID
     window.history.replaceState({}, '', '/');
-    expect(game.getPlayerId()).toBe('mars_pioneer_42');
+    expect(await game.getPlayerId()).toBe('mars_pioneer_42');
   });
 });
 

@@ -19,14 +19,12 @@
       <WaterSurveyOverlay v-if="!isLoading && !boring" />
       <QuestJournal />
       <GameNotifications v-if="!isLoading" :defer="boring || placementActive" />
-      <MenuLevel />
+      <MenuLevel :save-position="savePosition" />
       <PerformancePanel />
       <OrbitalMap v-if="mapOpen" />
       <Settings />
 
-      <div id="loading_overlay" v-if="isLoading">
-        <div id="loading_overlay_text">{{ loadingStatus || $t('message.loading') }}...</div>
-      </div>
+      <SaveLoading v-if="isLoading" :failed="failed" :status="loadingStatus" />
 
       <MobileJoystick v-if="isMobile && !isLoading && !worldBuilding && !boring"></MobileJoystick>
 
@@ -89,34 +87,11 @@
   height: 100dvh;
   overflow: hidden;
 }
-
-#loading_overlay {
-  background: -webkit-gradient(linear, left top, left bottom, from(#035161), to(#010024));
-  background: -webkit-linear-gradient(top, #035161 0, #010024 100%);
-  background: -o-linear-gradient(top, #035161 0, #010024 100%);
-  background: linear-gradient(180deg, #035161 0, #010024 100%);
-  width: 100%;
-  height: 100%;
-  position: absolute;
-  z-index: 1000;
-  top: 0;
-  left: 0;
-}
-
-#loading_overlay_text {
-  position: absolute;
-  top: 50%;
-  left: 0;
-  width: 100%;
-  margin-top: -20px;
-  text-align: center;
-  color: #3dc2ff;
-  font-size: 20px;
-}
 </style>
 
 <script lang="ts">
 import { defineComponent, markRaw } from 'vue';
+import SaveLoading from './gui/SaveLoading.vue';
 import Game from '@/models/Game';
 import FieldSurvey from '@/views/gui/FieldSurvey.vue';
 import WaterSurveyOverlay from '@/views/gui/WaterSurveyOverlay.vue';
@@ -148,18 +123,22 @@ export default defineComponent({
   name: 'game-level',
   methods: {
     savePosition() {
-      this.gameInstance?.saveForUpdate();
+      if (!this.gameInstance) throw Error('Player unavailable.');
+      return this.gameInstance.saveForUpdate();
     },
   },
   // --- Add data property to store the game instance ---
   data() {
     return {
+      disposed: false,
+      failed: false,
       gameInstance: null as Game | null, // Store the instance here
     };
   },
   // --- End data property ---
   mounted(): void {
     this.$nextTick(() => {
+      if (this.disposed) return;
       // --- Safety check for existing global game ---
       if (window.game) {
         console.warn('[LevelPage] Found existing window.game on mount. Attempting cleanup.');
@@ -171,12 +150,19 @@ export default defineComponent({
       // --- Create and store the instance ---
       // Keep Babylon nodes, GPU buffers and hierarchy traversals outside Vue proxies.
       this.gameInstance = markRaw(new Game());
-      this.gameInstance.init();
+      void this.gameInstance.init().catch((error) => {
+        if (this.disposed) return;
+        console.error('Could not initialize game', error);
+        this.failed = true;
+        this.gameInstance?.cleanup();
+        useAppStore().setWorldLoading(true, '');
+      });
       // --- End instance creation/storage ---
     });
   },
   // --- Add unmounted hook for cleanup ---
   unmounted(): void {
+    this.disposed = true;
     console.log('[LevelPage] Unmounting, ensuring game cleanup...');
     // Call cleanup on the specific instance created by this component instance
     this.gameInstance?.cleanup();
@@ -232,6 +218,7 @@ export default defineComponent({
     // Removed 'finish' watcher as 'finish' computed property was removed
   },
   components: {
+    SaveLoading,
     ReleaseNotice,
     BorerCab,
     WorldBuild,

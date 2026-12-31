@@ -1,3 +1,4 @@
+import { updateRecord } from './GameRecords';
 import { invoke, isTauri } from '@tauri-apps/api/core';
 
 export interface NativeUpdate {
@@ -12,13 +13,12 @@ export const checkNativeUpdate = () => invoke<NativeUpdate | null>('native_updat
 export const installNativeUpdate = (version: string) =>
   invoke<void>('native_update_install', { version });
 export const restartNativeUpdate = () => invoke<void>('native_update_restart');
-export function consumeNativeResume(): boolean {
+export async function consumeNativeResume() {
   if (!nativeRuntime) return false;
-  try {
-    const resume = localStorage.getItem('terraform-native-resume') === '1';
-    if (resume) localStorage.removeItem('terraform-native-resume');
-    return resume;
-  } catch {
-    return false;
-  }
+  let resume = false;
+  await updateRecord<string>('terraform-native-resume', (value) => {
+    resume = value === '1';
+    return undefined;
+  });
+  return resume;
 }

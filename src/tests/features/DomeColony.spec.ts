@@ -1,3 +1,4 @@
+import { seedColony, freshStorage } from '../persistence/gameStorage';
 import '@/stores/terrainStore';
 import { beforeEach, expect, it } from 'vitest';
 import { createPinia, setActivePinia } from 'pinia';
@@ -22,6 +23,8 @@ import { visitRoute } from '@/services/DomeVisits';
 import { SOL, restoreResidents } from '@/services/Residents';
 import { NullEngine, Scene, TransformNode, Vector3 } from '@babylonjs/core';
 import { airlock } from '@/models/biology/Airlock';
+
+freshStorage();
 
 const make = (id: string, blueprintId: string, x: number, z = 0) => ({
   id,
@@ -117,7 +120,7 @@ it.each(['soil', 'water'])(
   }
 );
 
-it('walks to the garden, tends and replants, then takes a leisure shift among the trees', () => {
+it('walks to the garden, tends and replants, then takes a leisure shift among the trees', async () => {
   const { state, bio, h } = start();
   h.forest = 1;
   h.nutrients = 100;
@@ -133,46 +136,51 @@ it('walks to the garden, tends and replants, then takes a leisure shift among th
   d.food = 6;
   d.stored.tank = 12;
   d.clock = 47;
-  const tick = () => {
-    colony.tick(sites, new Map(), 1, 0);
+  await seedColony();
+  const tick = async () => {
+    await colony.tick(sites, new Map(), 1, 0);
     advanceBiology(state, sites, () => 1, origin, d);
   };
-  tick();
+  await tick();
   const r = d.residents[0];
   expect(r.dome).toBe(dome.id);
   expect(visitRoute(home, dome, r, 62.5).z).toBeCloseTo(6.22);
   expect(visitRoute(home, dome, r, 70)).toMatchObject({ activity: 1, job: 'tend', floor: 1 });
   expect(visitRoute(home, dome, r, 70).x).toBeCloseTo(23.72);
-  for (let i = 0; i < 21; i++) tick();
+  for (let i = 0; i < 21; i++) await tick();
   expect(h.garden?.produce).toBe(1);
   expect(h.garden?.plots[0]?.growth).toBeLessThan(0.2);
   expect(d.gardenReceipts.plant).toBe(1);
   expect(readiness(sites, {}, {}, 0, 1, bio)).toMatchObject({ jobs: 1, recreation: 6 });
   d.clock = 95;
-  tick();
+  await seedColony();
+  await tick();
   expect(r.dome).toBe(dome.id);
   expect(visitRoute(home, dome, r, 118)).toMatchObject({ job: 'gather', floor: 1, activity: 0 });
   sites.push(make('obstacle', 'storage_depot_01', 10, 8));
   d.clock = SOL - 1;
-  tick();
+  await seedColony();
+  await tick();
   expect(r.dome).toBeUndefined();
 });
 
-it('credits hand-picked food only once and retains overflow when the pantry is full', () => {
+it('credits hand-picked food only once and retains overflow when the pantry is full', async () => {
   const { state, h } = start();
   h.garden = { plots: [null, null, null], produce: 5 };
   useProductionStore().data = state;
   const colony = useColonyStore();
   colony.data.food = 23;
-  colony.tick([dome], new Map(), 1, 0);
+  await seedColony();
+  await colony.tick([dome], new Map(), 1, 0);
   expect(colony.data.gardenReceipts.plant).toBe(1);
   expect(colony.data.food).toBe(24);
   setActivePinia(createPinia());
   useProductionStore().data = state;
   const reloaded = useColonyStore();
   reloaded.data.food = 0;
-  reloaded.tick([dome], new Map(), 1, 0);
-  reloaded.tick([dome], new Map(), 1, 0);
+  await seedColony();
+  await reloaded.tick([dome], new Map(), 1, 0);
+  await reloaded.tick([dome], new Map(), 1, 0);
   expect(reloaded.data.food).toBe(4);
   expect(reloaded.data.gardenReceipts.plant).toBe(5);
 });

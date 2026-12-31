@@ -1,3 +1,12 @@
+import { useColonyStore } from './colonyStore';
+import {
+  publishColony,
+  readColony,
+  stageColony,
+  type ColonyDraft,
+  type OwnedColonyEdit,
+} from '@/services/ColonySession';
+import { notifyExperience, planExperience } from '@/services/Experience';
 import { shovelModes, type ShovelMode } from '@/models/terrain/ShovelBrush';
 import performanceService from '@/services/PerformanceService';
 import {
@@ -40,17 +49,38 @@ export { planInventoryAddition };
 const owners = new WeakSet<object>();
 // All writers of inventory-domain records (including standalone colony
 // commands) enter here. No subsequent writer can pass an unsettled stroke.
-export function withInventoryCommand<T>(operation: () => Promise<T>) {
+interface InventoryCommand {
+  editColony: OwnedColonyEdit;
+}
+export function withInventoryCommand<T>(operation: (command: InventoryCommand) => Promise<T>) {
+  const colony = useColonyStore();
   return gameSaves().withCommand('inventory', async () => {
-    await settleTerrainChange();
-    return operation();
+    await settleTerrainChange(undefined, colony);
+    let open = true;
+    const editColony: OwnedColonyEdit = async (edit) => {
+      if (!open) throw Error('Inventory command ended.');
+      const { saved, accepted } = await getInventoryDB().transaction(async (tx) => {
+        const draft = await readColony(tx);
+        const accepted = edit(draft.data) !== false;
+        if (accepted) draft.stage();
+        const saved = accepted ? await stageColony(tx, draft) : (await readColony(tx)).data;
+        return { saved, accepted };
+      });
+      if (saved) publishColony(colony.data, saved);
+      return accepted;
+    };
+    try {
+      return await operation({ editColony });
+    } finally {
+      open = false;
+    }
   });
 }
-function enqueueInventory<T>(store: object, operation: () => Promise<T>) {
-  return withInventoryCommand(async () => {
+function enqueueInventory<T>(store: object, operation: (command: InventoryCommand) => Promise<T>) {
+  return withInventoryCommand(async (command) => {
     owners.add(store);
     try {
-      return await operation();
+      return await operation(command);
     } finally {
       owners.delete(store);
     }
@@ -77,6 +107,7 @@ export interface InventoryItemWithPosition extends IInventoryItem {
 }
 
 export interface ProductionDraft {
+  colony: ColonyDraft;
   production: ProductionState;
   items: InventoryItemWithPosition[];
   polarSpent: Record<string, number>;
@@ -186,7 +217,7 @@ async function terrainProof() {
 
 // Only under the cross-tab inventory lock. The proof slot can change only
 // while this lock is held. An unknown value or failed read is NOT an abort.
-async function settleTerrainChange(expectedId?: string) {
+async function settleTerrainChange(expectedId?: string, colony = useColonyStore()) {
   const db = getInventoryDB();
   const pending = await db.readJSON<PendingTerrainChange>(TERRAIN_CLAIM, 'pendingShovel');
   if (expectedId && pending?.id !== expectedId) throw Error('Terrain receipt changed.');
@@ -195,7 +226,11 @@ async function settleTerrainChange(expectedId?: string) {
   const committed = proof === pending.id;
   if (!committed && proof !== pending.previousProof)
     throw Error('Unrecognized terrain receipt. Recovery required.');
-  return db.transaction(async (tx) => {
+  const gain =
+    committed && pending.experience
+      ? { ...pending.experience, once: { key: pending.id } }
+      : undefined;
+  const result = await db.transaction(async (tx) => {
     const revision = await tx.readJSON(revisionKey(pending.player));
     if (revision !== pending.revision) throw Error('Inventory changed during terrain recovery.');
     if (!committed) {
@@ -213,9 +248,24 @@ async function settleTerrainChange(expectedId?: string) {
         await store.put(production, PRODUCTION, 'production');
       }
     }
+    let award;
+    if (gain) {
+      const draft = await readColony(tx);
+      const status = planExperience(draft.data, gain);
+      if (status === 'invalid') throw Error('Terrain XP needs recovery.');
+      if (status === 'awarded') {
+        draft.stage();
+        award = await stageColony(tx, draft);
+      }
+    }
     await tx.deleteJSON(TERRAIN_CLAIM);
-    return committed;
+    return award;
   });
+  if (result && gain) {
+    publishColony(colony.data, result);
+    notifyExperience(gain);
+  }
+  return committed;
 }
 
 async function refreshPack(state: InventoryState, player: string) {
@@ -387,6 +437,7 @@ export const useInventoryStore = defineStore('inventory', {
           const ledger = tx.objectStore(POLAR_STORE);
           const polarSpent = await readPolar(ledger);
           const draft: ProductionDraft = {
+            colony: await readColony(tx),
             production:
               (await inventories.get<ProductionState>(PRODUCTION, 'production')) ?? newProduction(),
             items: await readItems(inventories, player, this),
@@ -401,10 +452,22 @@ export const useInventoryStore = defineStore('inventory', {
                 }
               : {}),
           };
-          const message = performanceService.measure('simulation.production', () =>
-            operation(draft)
-          );
+          // Gameplay refusals happen before any staged writes. Return a
+          // result instead of poisoning flush with a rejected worker session.
+          let message: string;
+          try {
+            message = performanceService.measure('simulation.production', () => operation(draft));
+          } catch (error) {
+            if (!(error instanceof Error)) throw error;
+            return { declined: true as const, message: error.message };
+          }
           if (typeof message !== 'string') throw Error('Production plan must be synchronous.');
+          if (
+            !draft.colony.data.landed &&
+            Object.values(draft.production.trades ?? {}).some((order) => order.completed > 0)
+          )
+            draft.colony.stage({ landed: true });
+          const colony = await stageColony(tx, draft.colony);
           await inventories.put(draft.production, PRODUCTION, 'production');
           const pack = await stageItems(tx, player, draft.items);
           if (includeConstruction)
@@ -428,8 +491,17 @@ export const useInventoryStore = defineStore('inventory', {
           // the native commit will write, detached from the planner's input.
           const production = await inventories.get<ProductionState>(PRODUCTION);
           if (!production) throw Error('Missing staged production.');
-          return { message, production, pack, polarSpent: draft.polarSpent };
+          return {
+            declined: false as const,
+            message,
+            production,
+            pack,
+            polarSpent: draft.polarSpent,
+            colony,
+          };
         });
+        if (result.declined) return { success: false, message: result.message };
+        if (result.colony) publishColony(useColonyStore().data, result.colony);
         publishPack(this, result.pack);
         const polarChanged = Object.entries(result.polarSpent).some(
           ([key, spent]) => spent !== (this.polarSpent[key] ?? 0)
@@ -441,13 +513,10 @@ export const useInventoryStore = defineStore('inventory', {
           this.lastPolarChange = null;
         }
         return { success: true, message: result.message, production: result.production };
-      } catch (error) {
+      } catch {
         return {
           success: false,
-          message:
-            error instanceof Error
-              ? error.message
-              : 'Production was not saved. Retry after freeing browser storage.',
+          message: 'Production was not saved. Retry after freeing browser storage.',
         };
       }
     },
@@ -467,23 +536,27 @@ export const useInventoryStore = defineStore('inventory', {
     async withExclusiveProductionAccess<T>(
       playerId: string,
       operation: (
-        commit: (edit: (draft: ProductionDraft) => string) => Promise<ProductionCommitResult>
+        commit: (edit: (draft: ProductionDraft) => string) => Promise<ProductionCommitResult>,
+        owned: InventoryCommand
       ) => Promise<T>
     ): Promise<T> {
-      return enqueueInventory(this, () =>
-        operation((edit) => this.commitProductionDraft(playerId, edit, true))
+      return enqueueInventory(this, (owned) =>
+        operation((edit) => this.commitProductionDraft(playerId, edit, true), owned)
       );
     },
 
     /** Hold payment and compensation in one queue slot; queued pickups run afterward. */
     async withExclusiveAccess<T>(
       playerId: string,
-      operation: (commit: (items: InventoryItemWithPosition[]) => Promise<boolean>) => Promise<T>
+      operation: (
+        commit: (items: InventoryItemWithPosition[]) => Promise<boolean>,
+        owned: InventoryCommand
+      ) => Promise<T>
     ): Promise<T> {
-      return enqueueInventory(this, async () => {
+      return enqueueInventory(this, async (owned) => {
         const resolved = this.resolvePlayerId(playerId);
         const player = resolved.playerId;
-        if (!resolved.ok || !player) return operation(async () => false);
+        if (!resolved.ok || !player) return operation(async () => false, owned);
         const db = getInventoryDB();
         await refreshPack(this, player);
         let open = true;
@@ -498,7 +571,7 @@ export const useInventoryStore = defineStore('inventory', {
               console.warn('Failed to save inventory:', error);
               return false;
             }
-          });
+          }, owned);
         } finally {
           open = false;
         }

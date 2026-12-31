@@ -78,6 +78,7 @@ import {
 } from '@/models/building/CraftingRecipe';
 import {
   useInventoryStore,
+  withInventoryCommand,
   type InventoryItemWithPosition,
   planInventoryAddition,
 } from './inventoryStore';
@@ -1175,7 +1176,7 @@ export const useBuildingStore = defineStore('building', {
         !(await useMaterialStore().stage(totalCost))
       )
         return { success: false, message: useMaterialStore().message };
-      return inventory.withExclusiveAccess(playerId, async (commit) => {
+      return inventory.withExclusiveAccess(playerId, async (commit, {editColony}) => {
         const check = this.canCraftRecipe(recipeId, batches);
         if (!check.ok) return { success: false, message: check.reason ?? 'Cannot craft recipe.' };
         const recipe = this.availableRecipes.find((entry) => entry.id === recipeId);
@@ -1194,7 +1195,7 @@ export const useBuildingStore = defineStore('building', {
               'Could not save crafting. Materials were not charged. Check browser storage and retry.',
           };
         if (cost['Frozen CO2'])
-          useColonyStore().ventCoolant(cost['Frozen CO2'], useMaterialStore().center());
+          await useColonyStore().ventCoolant(cost['Frozen CO2'], useMaterialStore().center(), editColony);
         return { success: true, message: `Crafted ${output.quantity}x ${output.name}.` };
       });
     },
@@ -1424,18 +1425,19 @@ export const useBuildingStore = defineStore('building', {
         )
           return;
         const snapshot = ownSite(building);
-        const saved = await editStructures(async (store) => {
-          const existing = await store.get(id);
-          if (!existing) await store.add(snapshot);
+        const saved = await withInventoryCommand(async ({editColony}) => {
+          const existing = await editStructures(async store => {
+            const previous = await store.get(id);
+            if (!previous) await store.add(snapshot);
+            return previous;
+          });
+          if (!existing && site.layout && validLayout(site.layout)) {
+            const ok = await useColonyStore().setSite('layouts',id,site.layout,editColony);
+            if(!ok) this.placementError='Dome saved with default rooms. Retry the layout in its console.';
+          }
           return existing;
         });
-        if (!saved) {
-          if (site.layout && validLayout(site.layout)) {
-            const colony = useColonyStore();
-            colony.savePatch({ layouts: { ...colony.data.layouts, [id]: site.layout } });
-          }
-          flatten?.();
-        }
+        if (!saved) flatten?.();
         this.retireConstruction(id);
         if (!this.placedBuildings.some((b) => b.id === id)) this.placedBuildings.push(building);
         if (!saved && yieldQty)
@@ -1753,9 +1755,7 @@ export const useBuildingStore = defineStore('building', {
         ) {
           const colony = useColonyStore();
           if (
-            !colony.savePatch({
-              layouts: { ...colony.data.layouts, [building.id]: this.habitatDraft },
-            })
+            !(await colony.setSite('layouts',building.id,this.habitatDraft))
           )
             this.placementError = 'Dome saved with default rooms. Retry the layout in its console.';
         }

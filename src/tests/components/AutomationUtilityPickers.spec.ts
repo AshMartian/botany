@@ -1,3 +1,4 @@
+import { savedRecord } from '@/services/GameRecords';
 import '@/stores/terrainStore';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { createPinia, setActivePinia } from 'pinia';
@@ -96,7 +97,7 @@ it('changes a controller binding only after selection, preserving shortcut swaps
     await fireEvent.keyDown(control, { key: 'ArrowDown' });
     await fireEvent.keyDown(control, { key: 'Escape' });
     expect(assign).not.toHaveBeenCalled();
-    expect(localStorage.getItem('terraform.machine-controls.v1')).toBeNull();
+    expect(savedRecord('terraform.machine-controls.v1')).toBeUndefined();
     expect(JSON.stringify(controls.bindings)).toBe(before);
     await fireEvent.keyDown(control, { key: 'ArrowDown' });
     const search = view.getByRole('searchbox', { name: 'Search Keyboard' });

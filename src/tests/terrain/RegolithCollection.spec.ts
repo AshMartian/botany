@@ -1,3 +1,4 @@
+import { hydrateRecords } from '@/services/GameRecords';
 import { createTestGameClient, TestSavePort } from '@/tests/persistence/testTransport';
 import { observeWrites, savedInventory } from '@/tests/persistence/gameStorage';
 import { gameSaves, inventorySchema, terrainSchema, setGameSaveClient } from '@/services/GameSaves';
@@ -65,6 +66,7 @@ const height = () => mesh.getVerticesData('position')![index(64, 64)];
 const quantity = () => useInventoryStore().getItemById('regolith')?.quantity ?? 0;
 beforeEach(async () => {
   localStorage.clear();
+  await gameSaves().database(inventorySchema).deleteJSON('terraform-colony-v1');
   pinia = createPinia();
   setActivePinia(pinia);
   time += 100_000;
@@ -394,9 +396,9 @@ it('rechecks capacity inside the inventory queue so another pickup cannot create
   const other = planInventoryAddition([], createCraftedItem('shovel'), 1).items;
   const exclusive = pack.withExclusiveAccess.bind(pack);
   vi.spyOn(pack, 'withExclusiveAccess').mockImplementationOnce((id, operation) =>
-    exclusive(id, async (commit) => {
+    exclusive(id, async (commit, owned) => {
       expect(await commit(other)).toBe(true);
-      return operation(commit);
+      return operation(commit, owned);
     })
   );
   const before = Array.from(mesh.getVerticesData('position')!);
@@ -463,6 +465,7 @@ const pendingStroke = () => gameSaves().database(inventorySchema).readJSON('pend
 
 async function reloadPack() {
   setGameSaveClient(createTestGameClient());
+  await hydrateRecords();
   setActivePinia(createPinia());
   usePlayerStore().setPlayerId(player);
   await useInventoryStore().initializeInventory(player);
@@ -550,17 +553,21 @@ it('uses the terrain receipt after a lost commit acknowledgement without undoing
   expect(report).not.toHaveBeenCalled();
   expect(port.closed).toBe(true);
   setGameSaveClient(createTestGameClient());
-  expect(await pendingStroke()).toMatchObject({
+  const operation = await pendingStroke();
+  expect(operation).toMatchObject({
     player,
     experience: { source: 'terrain.regolith', amount: 1 },
   });
   await reloadPack();
   expect(quantity()).toBe(1);
   expect(await pendingStroke()).toBeUndefined();
+  expect(useColonyStore().data.xp).toBe(1);
+  expect(useColonyStore().data.activityAwards[operation!.id]).toBe(true);
   const saved = await useTerrainStore().loadPersistedChunk(WorldManager.persistenceKey('0_0'));
   expect(saved?.vertexData.find(({ x, y }) => x === 64 && y === 64)?.height).toBeCloseTo(9.62);
   await reloadPack();
   expect(quantity()).toBe(1);
+  expect(useColonyStore().data.xp).toBe(1);
 });
 
 it('refuses a stale shovel quote after another page changes the ground', async () => {

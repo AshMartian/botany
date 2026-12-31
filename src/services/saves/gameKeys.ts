@@ -1,0 +1,29 @@
+// Only this allowlist belongs to gameplay. Browser preferences, unrelated
+// applications and internal inventory metadata never enter the importer.
+export const COLONY_KEY = 'terraform-colony-v1';
+
+const keys: Record<string, string> = {
+  [COLONY_KEY]: 'colony',
+  'terraform-performance-v1': 'quality',
+  'terraform-supersample-v1': 'flag',
+  'terraform-native-resume': 'flag',
+  terraform_together_player_id: 'identity',
+  completedLevelsIds: 'levels',
+  lastCompletedLevelsId: 'levels',
+  playerGlobalPosition: 'position',
+  'terraform-navigation-v1': 'navigation',
+  'terraform-guidance-v1': 'guidance',
+  'terraform.machine-controls.v1': 'bindings',
+  'terraform-playtest-v1': 'playtest',
+  'terraform-objectives-v1': 'strings',
+  'terraform-objectives-v1-active': 'strings',
+  'terraform-terr-a-favorites-v1': 'favorites',
+  settings: 'settings',
+};
+
+export function validatorFor(key: string) {
+  if (Object.hasOwn(keys, key)) return keys[key];
+  if (key.startsWith('replicator:recipe:')) return 'recipe';
+  if (key.startsWith('terraform.storage.slots.v1.')) return 'strings';
+}
+export const legacyStrings = new Set(['quality', 'identity', 'flag', 'levels']);

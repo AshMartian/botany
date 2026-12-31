@@ -1,5 +1,6 @@
+import { pendingWater } from '@/models/machines/UtilityTransfers';
 import { v4 as uuid } from 'uuid';
-import type { useColonyStore } from '@/stores/colonyStore';
+import type { ColonyDraft as Colony } from '@/services/ColonySession';
 import { EXTRACTOR, PIPE, TANK, surveyIntakeCells, type Circuit } from './Irrigation';
 import { tankCapacity } from '@/models/building/StructureUpgrades';
 import { REFINERY, refineryIntake } from './Refinery';
@@ -19,7 +20,6 @@ export interface RefineryDraws {
   tanks: string[];
   wells?: { key: string; pump: string; litres?: number }[];
 }
-type Colony = ReturnType<typeof useColonyStore>;
 
 function refund(
   draws: RefineryDraws,
@@ -38,7 +38,7 @@ function refund(
   }
   for (const [i, tankId] of draws.tanks.entries()) {
     const stock = stored[tankId] ?? 0;
-    const held = Object.values(state.waterCredits ?? {})
+    const held = pendingWater(state)
       .filter(
         (x) => x.tankId === tankId && x.status === 'pending' && !colony.data.waterReceipts[x.id]
       )
@@ -47,7 +47,7 @@ function refund(
     // A dismantled or refilled tank has no room. Use the existing retriable bottle delivery.
     else waterOutbox[draws.id + '-' + i] = { tankId, litres: 1 };
   }
-  return colony.savePatch({ stored, spent, waterProduced, waterOutbox, refineryDraws: null });
+  colony.stage({ stored, spent, waterProduced, waterOutbox, refineryDraws: null });
 }
 
 /** Called inside the serialized inventory transaction after belt deliveries.
@@ -64,8 +64,10 @@ export function refineryWater(
   const tanks = new Map(
     sites.filter((s) => s.blueprintId === TANK).map((s) => [s.id, tankCapacity(s)])
   );
-  if (pending && pending.id !== state.refineryReceipt && !refund(pending, colony, state, tanks))
-    return;
+  if (pending) {
+    if (pending.id !== state.refineryReceipt) refund(pending, colony, state, tanks);
+    else colony.stage({ refineryDraws: null });
+  }
 
   // The refinery's final inlet may be connected through any number of water
   // junctions. Trunk pipes are bidirectional, as in the irrigation network.
@@ -215,23 +217,18 @@ export function refineryWater(
               ? { wells: draws.wells }
               : {}),
         };
-        if (
-          !colony.savePatch({
-            ...(pump
-              ? {
-                  spent,
-                  waterProduced: {
-                    ...colony.data.waterProduced,
-                    [pump.id]: (colony.data.waterProduced[pump.id] ?? 0) + 1,
-                  },
-                }
-              : { stored: { ...colony.data.stored, [path.source]: stock - 1 } }),
-            refineryDraws: next,
-          })
-        ) {
-          feed.status = 'Save failed';
-          return;
-        }
+        colony.stage({
+          ...(pump
+            ? {
+                spent,
+                waterProduced: {
+                  ...colony.data.waterProduced,
+                  [pump.id]: (colony.data.waterProduced[pump.id] ?? 0) + 1,
+                },
+              }
+            : { stored: { ...colony.data.stored, [path.source]: stock - 1 } }),
+          refineryDraws: next,
+        });
         draws = next;
         if (pump) unitFor(state, pump.id).waterExtractionCredit = 0;
         state.refineryReceipt = next.id;

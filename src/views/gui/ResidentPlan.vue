@@ -194,10 +194,21 @@ const points = computed<SpatialPoint[]>(() => {
   });
 });
 if (plan.value) selected.value = '';
-function saveLayout(next: string, undo = false) {
+watch(() => props.site.id, () => {
+  notice.value='';
+  undoLayout.value=undefined;
+  selected.value='--';
+});
+async function saveLayout(next: string, undo = false) {
   const current = layout.value;
-  if (next === current) return;
-  if (!colony.savePatch({ layouts: { ...colony.data.layouts, [props.site.id]: next } })) {
+  if (busy.value || next === current) return;
+  const id = props.site.id;
+  busy.value=true;
+  notice.value='Saving…';
+  const ok=await colony.setSite('layouts',id,next);
+  busy.value=false;
+  if (props.site.id!==id) return;
+  if (!ok) {
     notice.value = colony.message;
     return;
   }

@@ -1,3 +1,5 @@
+import { flushPromises } from '@vue/test-utils';
+import { gameSaves } from '@/services/GameSaves';
 import '@/stores/terrainStore';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { createPinia, setActivePinia } from 'pinia';
@@ -167,7 +169,7 @@ it('water inlet commits only chosen sources and preserves automatic routing when
   colony.data.names.tank = 'Cistern';
   useProductionStore().ready = true;
   machines.openMachine('farm', 'hydroponics_01');
-  const save = vi.spyOn(colony, 'save').mockImplementation(() => undefined);
+  const save = vi.spyOn(colony, 'setSite');
   const view = render(MachineMenu, {
     global: { stubs: { ProductionPanel: true, UtilityPanel: true, ColonyPanel: true } },
   });
@@ -178,9 +180,13 @@ it('water inlet commits only chosen sources and preserves automatic routing when
   expect(save).not.toHaveBeenCalled();
   expect(colony.data.inlets.farm).toBeUndefined();
   await choose(view, 'Water inlet', 'tank');
+  await gameSaves().flush();
+  await flushPromises();
   expect(colony.data.inlets.farm).toBe('tank');
   expect(save).toHaveBeenCalledTimes(1);
   await choose(view, 'Water inlet', '');
+  await gameSaves().flush();
+  await flushPromises();
   expect(colony.data.inlets.farm).toBeUndefined();
   expect(save).toHaveBeenCalledTimes(2);
 });
@@ -191,7 +197,7 @@ it('keeps unavailable saved inlets explicit without changing the saved routing c
   buildings.placedBuildings = [site('farm', 'hydroponics_01', 0)];
   colony.data.inlets.farm = 'old-pipe';
   useMachineStore().openMachine('farm', 'hydroponics_01');
-  const save = vi.spyOn(colony, 'save').mockImplementation(() => undefined);
+  const save = vi.spyOn(colony, 'setSite');
   const view = render(MachineMenu, {
     global: { stubs: { ProductionPanel: true, UtilityPanel: true, ColonyPanel: true } },
   });

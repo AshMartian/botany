@@ -66,7 +66,13 @@ function back() {
             >
           </label>
         </fieldset>
-        <p>{{ descriptions[performance.quality] }}</p>
+        <p role="status">
+          {{
+            performance.saving
+              ? 'Saving…'
+              : performance.storageMessage || descriptions[performance.quality]
+          }}
+        </p>
         <label v-if="performance.quality === 'high'" class="detail">
           <input
             type="checkbox"

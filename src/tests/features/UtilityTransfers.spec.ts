@@ -1,3 +1,4 @@
+import { seedColony, failRecord, freshStorage } from '../persistence/gameStorage';
 import 'fake-indexeddb/auto';
 import '@/stores/terrainStore';
 import { beforeEach, expect, it, vi } from 'vitest';
@@ -11,6 +12,8 @@ import { usePlayerStore } from '@/stores/playerStore';
 import { useUtilityStore } from '@/stores/utilityStore';
 import { productionItem } from '@/models/machines/Production';
 import { routeWater } from '@/models/machines/Irrigation';
+
+freshStorage();
 const tank = {
   id: 'tank',
   blueprintId: 'water_tank_01',
@@ -51,9 +54,7 @@ it('converts bottles and utility water with a conserved one-item-per-litre balan
   expect(bottles()).toBe(4);
 });
 it('recovers a paid refill after a local-save failure and reload without duplicating bottles', async () => {
-  const write = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
-    throw new Error('full');
-  });
+  const write = failRecord();
   try {
     expect(await useUtilityStore().transfer('tank', 'fill', 2)).toBe(false);
     expect(bottles()).toBe(3);
@@ -69,20 +70,11 @@ it('recovers a paid refill after a local-save failure and reload without duplica
 it('does not duplicate an outgoing bottle grant if its local receipt cannot be saved', async () => {
   const c = useColonyStore();
   c.data.stored.tank = 3;
-  c.save();
-  const original = Storage.prototype.setItem;
-  let writes = 0;
-  const write = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(function (
-    this: Storage,
-    k,
-    v
-  ) {
-    if (writes++ === 0) return original.call(this, k, v);
-    throw new Error('full');
-  });
+  await seedColony();
+  const write = failRecord('terraform-colony-v1', 1);
   try {
     expect(await useUtilityStore().transfer('tank', 'bottle', 2)).toBe(false);
-    expect(bottles()).toBe(7);
+    expect(bottles()).toBe(5);
   } finally {
     write.mockRestore();
   }
@@ -95,6 +87,7 @@ it('does not duplicate an outgoing bottle grant if its local receipt cannot be s
 it('holds reserved bottles under inventory backpressure and can refund a failed refill once', async () => {
   const c = useColonyStore();
   c.data.stored.tank = 2;
+  await seedColony();
   useInventoryStore().items[0].maxStackSize = 5;
   await useInventoryStore().commitItems('utility', useInventoryStore().items);
   useInventoryStore().maxInventorySize = 0;
@@ -104,9 +97,7 @@ it('holds reserved bottles under inventory backpressure and can refund a failed 
   useInventoryStore().maxInventorySize = 81;
   await useUtilityStore().reconcile();
   expect(bottles()).toBe(6);
-  const write = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
-    throw new Error('full');
-  });
+  const write = failRecord();
   try {
     await useUtilityStore().transfer('tank', 'fill', 2);
   } finally {
@@ -132,7 +123,7 @@ it('keeps the utility gate locked until an outgoing durable delivery finishes', 
     p = useProductionStore(),
     u = useUtilityStore();
   c.data.stored.tank = 2;
-  c.save();
+  await seedColony();
   let release!: () => void;
   const blocked = new Promise<void>((resolve) => {
     release = resolve;

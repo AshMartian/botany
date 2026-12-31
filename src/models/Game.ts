@@ -1,3 +1,7 @@
+import { savedRecord, updateRecord } from '@/services/GameRecords';
+import { gameSaves } from '@/services/GameSaves';
+import { COLONY_KEY } from '@/services/saves/gameKeys';
+import { useProductionStore } from '@/stores/productionStore';
 import { actionMotionSnapshot } from '@/models/common/character/ToolMotion';
 import performanceService from '@/services/PerformanceService';
 import { startRoads } from '@/services/RoadWorks';
@@ -77,23 +81,34 @@ export default class Game {
   private buildingWatcher: WatchStopHandle | null = null;
   private debugKeyListener: ((e: KeyboardEvent) => void) | null = null;
 
-  init() {
+  private disposed = false;
+  async init() {
+    currentGameInstance?.cleanup();
+    // eslint-disable-next-line @typescript-eslint/no-this-alias
+    currentGameInstance = this;
     const appStore = useAppStore();
     appStore.setPlayerSpawned(false);
-    appStore.setWorldLoading(true, 'Initializing scene');
+    appStore.setWorldLoading(true, '');
 
     const store = usePlayerStore();
 
-    const playerId = this.getPlayerId();
+    const playerId = await this.getPlayerId();
+    if (this.disposed) return;
     const skinColor = Color3.Random();
     store.setPlayerId(playerId);
     store.addPlayer(playerId, skinColor);
 
     const inventoryStore = useInventoryStore();
-    inventoryStore.initializeInventory(playerId);
+    await inventoryStore.initializeInventory(playerId);
+    if (this.disposed) return;
 
     const buildingStore = useBuildingStore();
-    const buildingsReady = buildingStore.initializeBuildingStore();
+    await buildingStore.initializeBuildingStore();
+    if (this.disposed) return;
+    if (!(await useProductionStore().load())) throw Error('Production unavailable.');
+    await gameSaves().flush();
+    if (this.disposed) return;
+    appStore.setWorldLoading(true, 'Initializing scene');
 
     globalThis.assetContainers = [];
     const canvas = Canvas.setCanvas();
@@ -120,7 +135,8 @@ export default class Game {
       cleanup: () => this.cleanup(),
     };
 
-    sceneModel.load(async () => {
+    await sceneModel.load(async () => {
+      if (this.disposed) return;
       const playerState = SharedPlayerState.getInstance();
       playerState.setScene(this.scene!);
       new Audio();
@@ -130,14 +146,15 @@ export default class Game {
       // A new landing starts within the survey district, clear of the raster
       // edges. Preserve both saved locations and the legacy unsaved home of
       // players whose local colony predates position persistence.
-      const legacyHome = localStorage.getItem('terraform-colony-v1');
+      const legacyHome = savedRecord(COLONY_KEY);
       const spawnPosition =
         savedPosition || (legacyHome ? new Vector3(30, 0, 30) : new Vector3(3744, 0, 3744));
 
       await this.initializeGameComponents(spawnPosition, async () => {
         const buildingStore = useBuildingStore();
-        await buildingsReady;
+        if (this.disposed) return;
         await BuildingSpawnService.spawnPlacedBuildings(this.scene!, buildingStore);
+        if (this.disposed) return;
         startIrrigation(this.scene!);
         startLandings(this.scene!);
         startDistrictTransit(globalThis.scene);
@@ -146,6 +163,7 @@ export default class Game {
         startBorerView(globalThis.scene);
       });
 
+      if (this.disposed) return;
       this.startPositionPersistence();
 
       this.scene!.registerBeforeRender(() => {
@@ -158,10 +176,6 @@ export default class Game {
         }
       });
     });
-
-    // One module-owned instance allows replacement and cleanup during HMR.
-    // eslint-disable-next-line @typescript-eslint/no-this-alias
-    currentGameInstance = this;
   }
 
   async initializeGameComponents(spawnPosition: Vector3, callback: any) {
@@ -175,88 +189,67 @@ export default class Game {
     new DevMode();
     globalThis.collisions = new Collisions();
 
+    const appStore = useAppStore();
+    appStore.setWorldLoading(true, 'Loading Mars terrain');
+    await TerrainInitService.init(spawnPosition);
+    if (this.disposed) return;
+
+    appStore.setWorldLoading(true, 'Spawning player');
+    await new Promise<void>((resolve) => PlayerSelf.init(resolve));
+    if (this.disposed) return;
+    await PlayerInitService.spawnPlayerAndSetupShadows(this.playerSpawner, spawnPosition);
+    await gameSaves().flush();
+    if (this.disposed) return;
+    await new Promise<void>((resolve) => this.scene?.executeWhenReady(resolve));
+    if (this.disposed) return;
     try {
-      const appStore = useAppStore();
-      appStore.setWorldLoading(true, 'Loading Mars terrain');
-      await TerrainInitService.init(spawnPosition);
-
-      appStore.setWorldLoading(true, 'Spawning player');
-      await new Promise<void>((resolve) => {
-        PlayerSelf.init(async () => {
-          await PlayerInitService.spawnPlayerAndSetupShadows(this.playerSpawner, spawnPosition);
-
-          this.scene?.executeWhenReady(async () => {
-            try {
-              await CrosshairInitService.init();
-            } catch (error) {
-              console.error('Failed to initialize crosshair service:', error);
-            }
-
-            this.buildingPlacementService = new BuildingPlacementService(this.scene!);
-
-            await callback();
-
-            Materials.addCustomMaterial();
-            BlendModes.init();
-            OutLiner.init();
-
-            const buildingStore = useBuildingStore();
-            this.buildingWatcher = watch(
-              () => [...buildingStore.placedBuildings],
-              (newBuildings, oldBuildings) => {
-                if (!oldBuildings) return;
-
-                const newlyAdded = newBuildings.filter(
-                  (newB) => !oldBuildings.some((oldB) => oldB.id === newB.id)
-                );
-
-                if (newlyAdded.length > 0) {
-                  console.log(`[Watcher] Detected ${newlyAdded.length} new buildings to spawn.`);
-                  newlyAdded.forEach((buildingData) => {
-                    BuildingSpawnService.spawnSingleBuilding(
-                      this.scene!,
-                      buildingStore,
-                      buildingData
-                    );
-                  });
-                }
-
-                const removed = oldBuildings.filter(
-                  (oldB) => !newBuildings.some((newB) => newB.id === oldB.id)
-                );
-
-                if (removed.length > 0) {
-                  console.log(`[Watcher] Detected ${removed.length} removed buildings to despawn.`);
-                  removed.forEach((buildingData) => {
-                    BuildingSpawnService.despawnSingleBuilding(this.scene!, buildingData.id);
-                  });
-                }
-              }
-            );
-            new Doors();
-            appStore.setPlayerSpawned(true);
-            appStore.setWorldLoading(false);
-            resolve();
-          });
-        });
-      });
+      await CrosshairInitService.init();
     } catch (error) {
-      console.error('Failed to load initial terrain:', error);
-      const appStore = useAppStore();
-      await new Promise<void>((resolve) => {
-        PlayerSelf.init(async () => {
-          await callback();
-          Materials.addCustomMaterial();
-          BlendModes.init();
-          OutLiner.init();
-          new Doors();
-          appStore.setPlayerSpawned(true);
-          appStore.setWorldLoading(false);
-          resolve();
-        });
-      });
+      console.error('Failed to initialize crosshair service:', error);
     }
 
+    if (this.disposed) return;
+    this.buildingPlacementService = new BuildingPlacementService(this.scene!);
+
+    await callback();
+    if (this.disposed) return;
+
+    Materials.addCustomMaterial();
+    BlendModes.init();
+    OutLiner.init();
+
+    const buildingStore = useBuildingStore();
+    this.buildingWatcher = watch(
+      () => [...buildingStore.placedBuildings],
+      (newBuildings, oldBuildings) => {
+        if (!oldBuildings) return;
+
+        const newlyAdded = newBuildings.filter(
+          (newB) => !oldBuildings.some((oldB) => oldB.id === newB.id)
+        );
+
+        if (newlyAdded.length > 0) {
+          console.log(`[Watcher] Detected ${newlyAdded.length} new buildings to spawn.`);
+          newlyAdded.forEach((buildingData) => {
+            BuildingSpawnService.spawnSingleBuilding(this.scene!, buildingStore, buildingData);
+          });
+        }
+
+        const removed = oldBuildings.filter(
+          (oldB) => !newBuildings.some((newB) => newB.id === oldB.id)
+        );
+
+        if (removed.length > 0) {
+          console.log(`[Watcher] Detected ${removed.length} removed buildings to despawn.`);
+          removed.forEach((buildingData) => {
+            BuildingSpawnService.despawnSingleBuilding(this.scene!, buildingData.id);
+          });
+        }
+      }
+    );
+    new Doors();
+    appStore.setPlayerSpawned(true);
+    appStore.setWorldLoading(false);
     (window as any).__GAME_DEBUG__ = {
       getPerformanceSnapshot: () => performanceService.snapshot(),
       getActionMotion: () => (this.scene ? actionMotionSnapshot(this.scene) : null),
@@ -482,37 +475,14 @@ export default class Game {
     }
   }
 
-  getPlayerId(): string {
-    const queryString = window.location.search;
-    const urlParams = new URLSearchParams(queryString);
-    const urlPlayerId = urlParams.get('playerId')?.trim();
-
-    if (urlPlayerId) {
-      try {
-        window.localStorage?.setItem(PLAYER_ID_STORAGE_KEY, urlPlayerId);
-      } catch (error) {
-        console.warn('Failed to persist playerId to localStorage:', error);
-      }
-      return urlPlayerId;
-    }
-
-    try {
-      const storedPlayerId = window.localStorage?.getItem(PLAYER_ID_STORAGE_KEY)?.trim();
-      if (storedPlayerId) {
-        return storedPlayerId;
-      }
-    } catch (error) {
-      console.warn('Failed to read playerId from localStorage:', error);
-    }
-
-    const generatedPlayerId = 'guest_' + uuidv4();
-    try {
-      window.localStorage?.setItem(PLAYER_ID_STORAGE_KEY, generatedPlayerId);
-    } catch (error) {
-      console.warn('Failed to persist generated playerId to localStorage:', error);
-    }
-
-    return generatedPlayerId;
+  async getPlayerId(): Promise<string> {
+    const requested = new URLSearchParams(window.location.search).get('playerId')?.trim();
+    const player = await updateRecord<string>(
+      PLAYER_ID_STORAGE_KEY,
+      (previous) => requested || previous?.trim() || 'guest_' + uuidv4()
+    );
+    if (!player) throw Error('Missing player identity.');
+    return player;
   }
 
   private startPositionPersistence(): void {
@@ -532,14 +502,17 @@ export default class Game {
     }, 5000);
   }
 
-  saveForUpdate(): void {
+  async saveForUpdate(): Promise<void> {
     const id = usePlayerStore().selfPlayerId;
     const avatar = this.scene?.getMeshByName('playerFoot_' + id);
     if (!avatar) throw new Error('Player is not ready');
-    this.playerSpawner.savePlayerPosition(WorldManager.toGlobal(avatar.position));
+    await this.playerSpawner.savePlayerPosition(WorldManager.toGlobal(avatar.position));
   }
 
   public cleanup(): void {
+    if (this.disposed) return;
+    this.disposed = true;
+    if (currentGameInstance !== this) return;
     console.log('🧹 Cleaning up game instance for HMR...');
 
     if (this.positionSaveInterval) {

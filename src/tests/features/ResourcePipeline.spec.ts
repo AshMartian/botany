@@ -1,3 +1,4 @@
+import { seedColony, freshStorage } from '../persistence/gameStorage';
 import '@/stores/terrainStore';
 import { beforeEach, expect, it } from 'vitest';
 import { createPinia, setActivePinia } from 'pinia';
@@ -7,6 +8,8 @@ import { MachineRegistry } from '@/models/machines/MachineSDK';
 import { recipeInputs } from '@/models/machines/Production';
 import { useColonyStore } from '@/stores/colonyStore';
 import * as resources from '@/models/inventory/items/resources';
+
+freshStorage();
 
 beforeEach(() => {
   localStorage.clear();
@@ -50,14 +53,15 @@ it('provides buildable, powered collection, processing and transport for the ful
     }
   }
 });
-it('uses Terr letters as machine roles, regardless of construction order or legacy serials', () => {
+it('uses Terr letters as machine roles, regardless of construction order or legacy serials', async () => {
   const colony = useColonyStore();
   colony.data.names.old = 'Terr-B';
-  colony.identify('truck', 'hauler_01');
-  colony.identify('old', 'water_tank_01');
-  colony.identify('processor', 'replicator_01');
-  colony.identify('drill', 'excavator_01');
-  colony.identify('service', 'rover_pad_01');
+  await seedColony();
+  await colony.identify('truck', 'hauler_01');
+  await colony.identify('old', 'water_tank_01');
+  await colony.identify('processor', 'replicator_01');
+  await colony.identify('drill', 'excavator_01');
+  await colony.identify('service', 'rover_pad_01');
   expect(colony.data.names.truck).toMatch(/^Terr-D-/);
   expect(colony.data.names.processor).toMatch(/^Terr-B-/);
   expect(colony.data.names.drill).toMatch(/^Terr-C-/);

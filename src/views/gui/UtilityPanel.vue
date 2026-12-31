@@ -115,6 +115,8 @@
   </MachineJobPanel>
 </template>
 <script setup lang="ts">
+import {pendingWater} from '@/models/machines/UtilityTransfers';
+
 import MachineJobPanel from './MachineJobPanel.vue';
 import QuantityControl from './QuantityControl.vue';
 import StockView from './StockView.vue';
@@ -146,7 +148,7 @@ const tank = computed(() =>
     id: site.value?.id ?? '',
     capacity: tankCapacity(site.value),
     stored: colony.data.stored,
-    credits: production.data.waterCredits,
+    credits: pendingWater(production.data),
     receipts: colony.data.waterReceipts,
   })
 );
@@ -219,7 +221,7 @@ function moveWater(shelf: WaterSource,stackId?:string) {
   else void utilities.transfer(site.value.id, shelf === 'pack' ? 'fill' : 'bottle', litres.value);
 }
 const pending = computed(() =>
-  Object.values(production.data.waterCredits ?? {}).filter(
+  pendingWater(production.data).filter(
     (x) => x.status === 'pending' && !colony.data.waterReceipts[x.id]
   )
 );

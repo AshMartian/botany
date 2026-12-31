@@ -11,12 +11,14 @@
                 type="checkbox"
                 @change="saveField(field.name, $event)"
                 :checked="field.value"
+                :disabled="settingsStore.saving"
               />
               {{ field.name }}
             </label>
           </li>
         </ul>
 
+        <p role="status">{{ settingsStore.saving ? 'Saving…' : settingsStore.storageMessage }}</p>
         <div class="button_bar">
           <a @click="close" class="button">Close</a>
         </div>
@@ -53,6 +55,7 @@ export default defineComponent({
 
     return {
       fields,
+      settingsStore,
       settingsOpen,
       saveField,
       close,

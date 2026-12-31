@@ -1,3 +1,5 @@
+import { ColonyDraft } from '@/services/ColonySession';
+import { initial } from '@/models/ColonyState';
 import { BACKHOE_STROKES, backhoeWorkKey } from '@/models/terrain/BackhoeWorkPlan';
 import { computeTerrainSurfaceNormals } from '@/models/terrain/TerrainNormals';
 import 'fake-indexeddb/auto';
@@ -739,7 +741,7 @@ describe('ExcavationService real NullEngine integration', () => {
     vi.spyOn(useInventoryStore(), 'productionTransaction').mockImplementation(
       async (_id, operation) => {
         const production = JSON.parse(before);
-        operation({ production, items: [], polarSpent: {} });
+        operation({ production, items: [], colony: new ColonyDraft(initial()), polarSpent: {} });
         return { success: false, message: 'Simulated disk failure' };
       }
     );

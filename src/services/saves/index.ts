@@ -110,6 +110,9 @@ export class SaveClient {
   private readonly cancelCommands = new Set<(error: Error) => void>();
   private terminal?: Error;
   private failure?: Error;
+  private readonly confirmedAborts = new WeakSet<Error>();
+  private failureRevision = 0;
+  private readonly actions = new Map<Promise<void>, () => void>();
 
   constructor(
     private readonly port: SavePort,
@@ -130,6 +133,7 @@ export class SaveClient {
   close() {
     if (this.terminal) return;
     this.terminal = Error('Save worker unavailable. Reload saved state before continuing.');
+    for (const finish of this.actions.values()) finish();
     this.cancel?.(this.terminal);
     for (const cancel of this.cancelCommands) cancel(this.terminal);
     for (const [id, reply] of this.lockWaiters)
@@ -153,9 +157,14 @@ export class SaveClient {
         clearTimeout(timeout);
         this.waiting = undefined;
         if (this.terminal) reject(this.terminal);
-        else if (reply.kind === 'error')
-          reject(Object.assign(Error(reply.message), { name: reply.name }));
-        else resolve(reply);
+        else if (reply.kind === 'error') {
+          const failure = Object.assign(Error(reply.message), { name: reply.name });
+          // The host only replies with an error after a confirmed rollback.
+          // A lost acknowledgement instead closes this client permanently.
+          if (reply.name === 'AbortError' || reply.name === 'QuotaExceededError')
+            this.confirmedAborts.add(failure);
+          reject(failure);
+        } else resolve(reply);
       };
       try {
         this.port.postMessage(frame);
@@ -240,7 +249,7 @@ export class SaveClient {
       this.tail = result.then(
         () => undefined,
         (error) => {
-          this.failure ??= error instanceof Error ? error : Error('Save failed.');
+          this.recordFailure(error);
         }
       );
       return result;
@@ -294,7 +303,7 @@ export class SaveClient {
     const tail = result.then(
       () => undefined,
       (error) => {
-        this.failure ??= error instanceof Error ? error : Error('Save command failed.');
+        this.recordFailure(error);
       }
     );
     this.lockTails.set(name, tail);
@@ -304,9 +313,49 @@ export class SaveClient {
     return result;
   }
 
+  private recordFailure(error: unknown) {
+    this.failureRevision++;
+    // A recoverable abort must never mask a different kind of failure.
+    if (!this.failure || this.confirmedAborts.has(this.failure))
+      this.failure = error instanceof Error ? error : Error('Save failed.');
+  }
+
+  // Register before an async action starts. Its success hook may enqueue
+  // further writes after the action's own command lock has been released.
+  trackAction() {
+    let finish!: () => void;
+    const pending = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    this.actions.set(pending, finish);
+    return () => {
+      this.actions.delete(pending);
+      finish();
+    };
+  }
+
   async flush() {
-    await Promise.all([this.tail, ...this.lockTails.values()]);
+    while (!this.terminal) {
+      const tail = this.tail;
+      await Promise.all([tail, ...this.lockTails.values(), ...this.actions.keys()]);
+      if (tail === this.tail && !this.lockTails.size && !this.actions.size) break;
+    }
     if (this.terminal || this.failure) throw this.terminal ?? this.failure;
+  }
+
+  // Capture only the exact, confirmed failure observed by a failed checkpoint.
+  // A successful explicit retry may acknowledge it, never a newer failure.
+  checkpointRetry() {
+    const revision = this.failureRevision;
+    return () => {
+      if (
+        !this.terminal &&
+        revision === this.failureRevision &&
+        this.failure &&
+        this.confirmedAborts.has(this.failure)
+      )
+        this.acknowledgeFailure();
+    };
   }
 
   // Consumers may clear a known failure after recovery. A dead worker always

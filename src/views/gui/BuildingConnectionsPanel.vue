@@ -17,7 +17,7 @@ import {
   HOSE_RANGE,
   separation,
 } from '@/models/machines/Irrigation';
-import IconSelect, { type IconSelectOption, type IconSelectValue } from './IconSelect.vue';
+import IconSelect, { type IconSelectOption } from './IconSelect.vue';
 import type { LineKind } from '@/models/building/SitePlan';
 import { buildingConnections } from '@/models/machines/BuildingCapabilities';
 import WorldBuildIcon from './WorldBuildIcon.vue';
@@ -53,13 +53,8 @@ const sources = computed(() =>
       separation(s.position, props.site.position) <= HOSE_RANGE
   )
 );
-const selected = computed<IconSelectValue>({
-  get: () => colony.data.inlets[props.site.id] ?? '',
-  set(value) {
-    if (value) colony.data.inlets[props.site.id] = String(value);
-    else delete colony.data.inlets[props.site.id];
-  },
-});
+import { useWaterInlet } from './useWaterInlet';
+const {selected:selected, busy:inletBusy,error:inletError} = useWaterInlet(()=>props.site.id);
 const options = computed<IconSelectOption[]>(() => [
   { value: '', label: 'Automatic · nearest enabled', icon: 'pipe' },
   ...(selected.value && !sources.value.some((s) => s.id === selected.value)
@@ -120,8 +115,9 @@ function sourceName(id: string) {
           v-model="selected"
           label="Water inlet"
           :options="options"
-          @change="colony.save()"
+          :busy="inletBusy"
         />
+        <p v-if="inletError" role="alert">{{ inletError }}</p>
         <p>Each water span reaches {{ HOSE_RANGE }} m.</p></template
       >
     </section>

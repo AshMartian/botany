@@ -18,7 +18,7 @@ it('expands a solar array into real recipe batches without a circular power depe
   expect(plan.steps.find((step) => step.recipeId === 'craft_solar_cell')?.batches).toBe(2);
   expect(planConstruction('replicator_01', { Regolith: 2 }).gather).toEqual({ Regolith: 1 });
 });
-it('recognizes reordered construction, remembers completed lessons, and does not require optional polar travel', () => {
+it('recognizes reordered construction, remembers completed lessons, and does not require optional polar travel', async () => {
   const buildings = useBuildingStore(),
     quests = useQuestStore();
   expect(quests.next?.id).toBe('starter-shovel');
@@ -29,7 +29,7 @@ it('recognizes reordered construction, remembers completed lessons, and does not
     rotation: { x: 0, y: 0, z: 0, w: 1 },
     placedByPlayerId: 'quest-test',
   });
-  quests.remember();
+  await quests.remember();
   expect(quests.objectives.find((q) => q.id === 'gather')?.complete).toBe(true);
   expect(quests.next?.id).toBe('first-wire');
   buildings.placedBuildings = [];
@@ -174,7 +174,7 @@ it('promotes a depleted-source replacement after the core goals and leaves healt
   expect(quests.next?.id).toBe('replace:regolith-v1:8:8');
   expect(quests.next?.waypoint).toBeDefined();
   const { useMachineStore } = await import('@/stores/machineStore');
-  useMachineStore().toggleMachineEnabled('quarry');
+  await useMachineStore().toggleMachineEnabled('quarry');
   expect(quests.next?.id).toBe('replace:regolith-v1:8:8');
   b.placedBuildings.push(site('new-quarry', 'excavator_01', 124, 100));
   p.data.groundSpent['regolith-v1:10:8'] = 1;
@@ -182,7 +182,7 @@ it('promotes a depleted-source replacement after the core goals and leaves healt
   p.data.units['new-quarry'] = { stock: {}, batches: 0, progress: 0, produced: { regolith: 1 } };
   expect(quests.objectives.find((q) => q.id === 'replace:regolith-v1:8:8')?.complete).toBe(true);
   expect(quests.warnings.some((w) => w.includes('Regolith (paused source):'))).toBe(false);
-  useMachineStore().toggleMachineEnabled('pad');
+  await useMachineStore().toggleMachineEnabled('pad');
   expect(quests.next?.id).toBe('service');
   expect(quests.warnings.some((w) => w.includes('Rover battery low'))).toBe(true);
 });

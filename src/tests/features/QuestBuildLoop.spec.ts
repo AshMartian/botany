@@ -42,7 +42,7 @@ it('guides a funded starter through wire, silicon-free wind parts and a scanner 
     expect(plan.value?.ready?.recipe.id).toBe(id);
     expect(plan.value?.ready?.batches).toBe(n);
     expect((await b.craftRecipe(id, n)).success).toBe(true);
-    q.remember();
+    await q.remember();
   }
   build('replicator_01');
   expect(activeIds(q.objectives, q.next)).toEqual(['first-wire']);
@@ -74,7 +74,7 @@ it('guides a funded starter through wire, silicon-free wind parts and a scanner 
   expect(b.getResourceCount('Wire')).toBe(3);
 });
 
-it('waits for stored water, storage, a finished order and generation before recommending Terr-C', () => {
+it('waits for stored water, storage, a finished order and generation before recommending Terr-C', async () => {
   const q = useQuestStore(),
     c = useColonyStore(),
     p = useProductionStore();
@@ -91,7 +91,7 @@ it('waits for stored water, storage, a finished order and generation before reco
   c.data.stored.tank = 1.9;
   expect(q.next?.id).toBe('water');
   c.data.stored.tank = 2;
-  q.remember();
+  await q.remember();
   expect(q.next?.id).toBe('storage');
   build('storage_depot_01', 'depot');
   unitFor(p.data, 'depot').stock.iron_ore = 4;
@@ -138,7 +138,7 @@ it('skips gathered stock at 300 m, then reopens just the unpaid portion without 
   unitFor(p.data, 'far').stock = { iron: 100, regolith: 20 };
   unitFor(p.data, 'near').stock = { iron: 7, regolith: 20, wire: 6, power_core: 2 };
   expect(q.next?.id).toBe('replicator');
-  q.remember();
+  await q.remember();
   const history = [...q.completed];
   const { plan } = useQuestPlan(
     computed(() => ({
@@ -168,7 +168,7 @@ it('skips gathered stock at 300 m, then reopens just the unpaid portion without 
   expect(plan.value?.gather.Regolith).toBe(20);
   useColonyStore().data.disabled.near = false;
   expect(plan.value?.collections).toEqual([]);
-  q.remember();
+  await q.remember();
   expect(q.completed).toEqual(history);
 });
 

@@ -1,3 +1,5 @@
+import { waterContext } from '@/services/ColonySession';
+import { pendingWater } from '@/models/machines/UtilityTransfers';
 import { tankCapacity } from '@/models/building/StructureUpgrades';
 import { defineStore } from 'pinia';
 import { v4 as generateUUID } from 'uuid';
@@ -24,44 +26,47 @@ export const useUtilityStore = defineStore('utilities', {
       if (!p.ready && !(await p.load()))
         throw new Error(p.message || 'Saved transfers unavailable.');
     },
-    applyCredits(): boolean {
-      const c = useColonyStore(),
-        p = useProductionStore();
+    async applyCredits(): Promise<boolean> {
+      const p = useProductionStore();
+      if (!pendingWater(p.data).length) return false;
       let applied = false;
-      for (const credit of Object.values(p.data.waterCredits ?? {})) {
-        if (credit.status !== 'pending' || c.data.waterReceipts[credit.id]) continue;
-        if (
-          !useBuildingStore().placedBuildings.some(
-            (s) => s.id === credit.tankId && s.blueprintId === TANK
-          )
-        ) {
-          this.message = 'Refill destination missing. Refund its pending bottles.';
-          continue;
+      const ok = await p.transact(({ production, colony }) => {
+        const d = colony.data;
+        for (const credit of pendingWater(production)) {
+          if (credit.status !== 'pending') continue;
+          if (!d.waterReceipts[credit.id]) {
+            const site = useBuildingStore().placedBuildings.find(
+              (s) => s.id === credit.tankId && s.blueprintId === TANK
+            );
+            if (!site) {
+              this.message = 'Refill destination missing. Refund its pending bottles.';
+              continue;
+            }
+            const stored = d.stored[credit.tankId] ?? 0;
+            if (stored + credit.litres > tankCapacity(site) + 1e-8) {
+              this.message = 'Tank full. Drain water or refund the pending refill.';
+              continue;
+            }
+            d.stored[credit.tankId] = stored + credit.litres;
+            d.waterReceipts[credit.id] = true;
+            colony.stage();
+          }
+          credit.status = 'applied';
+          applied = true;
         }
-        const stored = c.data.stored[credit.tankId] ?? 0;
-        if (stored + credit.litres > tankCapacity(this.tank(credit.tankId)) + 1e-8) {
-          this.message = 'Tank full. Drain water or refund the pending refill.';
-          continue;
-        }
-        if (
-          !c.savePatch({
-            stored: { ...c.data.stored, [credit.tankId]: stored + credit.litres },
-            waterReceipts: { ...c.data.waterReceipts, [credit.id]: true },
-          })
-        ) {
-          this.message = c.message;
-          return false;
-        }
-        applied = true;
-      }
-      return applied;
+        return '';
+      }, true);
+      if (!ok) this.message = 'Refill pending. Check storage and retry.';
+      return ok && applied;
     },
     async deliverOutbox(id: string): Promise<boolean> {
-      const c = useColonyStore(),
-        out = c.data.waterOutbox[id];
-      if (!out) return true;
       const p = useProductionStore();
       const success = await p.transact((draft) => {
+        const d = draft.colony.data;
+        const out = d.waterOutbox[id];
+        if (!out) return 'Bottled-water receipt recovered.';
+        delete d.waterOutbox[id];
+        draft.colony.stage({ xp: d.xp + (out.xp ?? 0) });
         const claims = (draft.production.supplyClaims ??= {});
         if (claims['water-out:' + id]) return 'Bottled-water receipt recovered.';
         const plan = planInventoryAddition(
@@ -76,14 +81,7 @@ export const useUtilityStore = defineStore('utilities', {
         return `Received ${out.litres} L bottled water.`;
       });
       this.message = p.message;
-      if (!success) return false;
-      const next = { ...c.data.waterOutbox };
-      delete next[id];
-      if (!c.savePatch({ waterOutbox: next, xp: c.data.xp + (out.xp ?? 0) })) {
-        this.message = c.message;
-        return false;
-      }
-      return true;
+      return success;
     },
     async reconcile(): Promise<void> {
       const c = useColonyStore(),
@@ -92,24 +90,19 @@ export const useUtilityStore = defineStore('utilities', {
       this.busy = true;
       c.busy = true;
       try {
-        this.applyCredits();
+        await this.applyCredits();
         for (const id of Object.keys(c.data.waterOutbox)) await this.deliverOutbox(id);
-        const applied = Object.values(p.data.waterCredits ?? {}).filter(
-          (x) => x.status === 'pending' && c.data.waterReceipts[x.id]
-        );
-        if (applied.length)
-          await p.transact(({ production }) => {
-            for (const credit of applied)
-              if (production.waterCredits?.[credit.id])
-                production.waterCredits[credit.id].status = 'applied';
-            return '';
-          }, true);
       } finally {
         c.busy = false;
         this.busy = false;
       }
     },
-    async transfer(id: string, direction: 'fill' | 'bottle', litres: number, stackId?: string): Promise<boolean> {
+    async transfer(
+      id: string,
+      direction: 'fill' | 'bottle',
+      litres: number,
+      stackId?: string
+    ): Promise<boolean> {
       const c = useColonyStore();
       if (this.busy || c.busy) return false;
       this.busy = true;
@@ -121,17 +114,21 @@ export const useUtilityStore = defineStore('utilities', {
         const p = useProductionStore(),
           token = generateUUID();
         if (direction === 'fill') {
-          const held = Object.values(p.data.waterCredits ?? {})
-            .filter((x) => x.tankId === id && x.status === 'pending' && !c.data.waterReceipts[x.id])
-            .reduce((n, x) => n + x.litres, 0);
-          if ((c.data.stored[id] ?? 0) + held + litres > tankCapacity(this.tank(id)) + 1e-8)
-            throw new Error('Not enough tank capacity. Pending refills reserve space.');
           const success = await p.transact((draft) => {
+            const c = draft.colony;
+            const held = pendingWater(draft.production)
+              .filter(
+                (x) => x.tankId === id && x.status === 'pending' && !c.data.waterReceipts[x.id]
+              )
+              .reduce((n, x) => n + x.litres, 0);
+            if ((c.data.stored[id] ?? 0) + held + litres > tankCapacity(this.tank(id)) + 1e-8)
+              throw new Error('Not enough tank capacity. Pending refills reserve space.');
             if (stackId) {
-              const stack = draft.items.find(i => i.stackId === stackId && i.id === 'water');
-              if (!stack || stack.quantity < litres) throw Error('Choose enough bottles from one stack.');
+              const stack = draft.items.find((i) => i.stackId === stackId && i.id === 'water');
+              if (!stack || stack.quantity < litres)
+                throw Error('Choose enough bottles from one stack.');
               stack.quantity -= litres;
-              draft.items = draft.items.filter(i => i.quantity > 0);
+              draft.items = draft.items.filter((i) => i.quantity > 0);
             } else draft.items = consumeItems(draft.items, { Water: litres });
             (draft.production.waterCredits ??= {})[token] = {
               id: token,
@@ -143,18 +140,19 @@ export const useUtilityStore = defineStore('utilities', {
           });
           this.message = p.message;
           if (!success) return false;
-          this.applyCredits();
+          await this.applyCredits();
           return !!c.data.waterReceipts[token];
         }
-        if ((c.data.stored[id] ?? 0) + 1e-8 < litres)
-          throw new Error('Not enough stored tank water.');
-        if (
-          !c.savePatch({
-            stored: { ...c.data.stored, [id]: Math.max(0, c.data.stored[id] - litres) },
-            waterOutbox: { ...c.data.waterOutbox, [token]: { tankId: id, litres } },
-          })
-        ) {
-          this.message = c.message;
+        const reserved = await c.edit((d) => {
+          if ((d.stored[id] ?? 0) + 1e-8 < litres) {
+            this.message = 'Not enough stored tank water.';
+            return false;
+          }
+          d.stored[id] = Math.max(0, d.stored[id] - litres);
+          d.waterOutbox[token] = { tankId: id, litres };
+        });
+        if (!reserved) {
+          this.message = c.message || this.message;
           return false;
         }
         return await this.deliverOutbox(token);
@@ -173,31 +171,32 @@ export const useUtilityStore = defineStore('utilities', {
       c.busy = true;
       try {
         await this.ready();
-        if (!c.initializeWaterFrame()) throw new Error(c.message);
+        if (!(await c.initializeWaterFrame())) throw new Error(c.message);
         const site = useBuildingStore().placedBuildings.find(
           (s) => s.id === id && s.blueprintId === 'water_extractor_01'
         );
         if (!site) throw new Error('Extractor unavailable.');
-        const cells = surveyIntakeCells(site, c.data.spent, c.waterContext());
-        if (cells.reduce((sum, cell) => sum + cell.left, 0) < 1 - 1e-9)
-          throw new Error('Insufficient ice for a 1 L canister.');
-        const spent = { ...c.data.spent };
-        let remaining = 1;
-        for (const cell of cells) {
-          const amount = Math.min(remaining, cell.left);
-          if (amount <= 1e-9) continue;
-          spent[cell.key] = (spent[cell.key] ?? 0) + amount;
-          remaining -= amount;
-          if (remaining <= 1e-9) break;
-        }
         const token = generateUUID();
-        if (
-          !c.savePatch({
-            spent,
-            waterOutbox: { ...c.data.waterOutbox, [token]: { tankId: id, litres: 1, xp: 1 } },
-          })
-        )
-          throw new Error(c.message);
+        const reserved = await c.edit((d) => {
+          const cells = surveyIntakeCells(site, d.spent, waterContext(d));
+          if (cells.reduce((sum, cell) => sum + cell.left, 0) < 1 - 1e-9) {
+            this.message = 'Insufficient ice for a 1 L canister.';
+            return false;
+          }
+          let remaining = 1;
+          for (const cell of cells) {
+            const amount = Math.min(remaining, cell.left);
+            if (amount <= 1e-9) continue;
+            d.spent[cell.key] = (d.spent[cell.key] ?? 0) + amount;
+            remaining -= amount;
+            if (remaining <= 1e-9) break;
+          }
+          d.waterOutbox[token] = { tankId: id, litres: 1, xp: 1 };
+        });
+        if (!reserved) {
+          this.message = c.message || this.message;
+          return false;
+        }
         return await this.deliverOutbox(token);
       } catch (error) {
         this.message = error instanceof Error ? error.message : String(error);
@@ -217,7 +216,7 @@ export const useUtilityStore = defineStore('utilities', {
         const p = useProductionStore();
         const success = await p.transact((draft) => {
           const credit = draft.production.waterCredits?.[id];
-          if (!credit || credit.status !== 'pending' || c.data.waterReceipts[id])
+          if (!credit || credit.status !== 'pending' || draft.colony.data.waterReceipts[id])
             throw new Error('This refill is already applied or refunded.');
           const plan = planInventoryAddition(
             draft.items,

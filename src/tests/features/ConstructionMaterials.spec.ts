@@ -1,3 +1,5 @@
+import { ColonyDraft } from '@/services/ColonySession';
+import { initial } from '@/models/ColonyState';
 import { expect, it } from 'vitest';
 import {
   canFund,
@@ -21,7 +23,13 @@ const stack = (id: string, q: number, index = 0): InventoryItemWithPosition => (
   position: { type: 'inventory', index },
 });
 function draft(): ProductionDraft {
-  return { production: newProduction(), items: [], polarSpent: {}, constructionPayments: {} };
+  return {
+    production: newProduction(),
+    items: [],
+    colony: new ColonyDraft(initial()),
+    polarSpent: {},
+    constructionPayments: {},
+  };
 }
 const identity = { id: 'paid-building', playerId: 'builder' };
 it('pays directly from storage with a completely full unrelated personal inventory', () => {

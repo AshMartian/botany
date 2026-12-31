@@ -1,3 +1,4 @@
+import { seedColony, freshStorage } from '../persistence/gameStorage';
 import 'fake-indexeddb/auto';
 import '@/stores/terrainStore';
 import { beforeEach, expect, it } from 'vitest';
@@ -38,6 +39,8 @@ import {
 } from '@/models/biology/Biosphere';
 import { trimLivingPort } from '@/models/biology/Ports';
 import BiologyPanel from '@/views/gui/BiologyPanel.vue';
+
+freshStorage();
 
 const site = (id: string, blueprintId: string, x = 0) => ({
   id,
@@ -114,7 +117,7 @@ it('uses one awake resident per powered center and waits for field evidence betw
   expect(saved.biology?.beds.dome).toBeUndefined();
   expect(soilAt(saved.biology, origin).quality).toBe(1);
 });
-it('shares finite waste between reclaimers and grows food in the legacy glasshouse only after soil arrives', () => {
+it('shares finite waste between reclaimers and grows food in the legacy glasshouse only after soil arrives', async () => {
   const p = population(),
     state = newProduction(),
     sites = [site('a', COMPOSTER), site('b', COMPOSTER), site('g', GLASSHOUSE)];
@@ -130,7 +133,8 @@ it('shares finite waste between reclaimers and grows food in the legacy glasshou
   const c = useColonyStore();
   useProductionStore().data = state;
   c.data.names.g = 'Mycelium Forest-023';
-  c.tick(sites, new Map(), 1, 0);
+  await seedColony();
+  await c.tick(sites, new Map(), 1, 0);
   expect(c.data.names.g).toBe('Glasshouse Forest-023');
   expect(c.data.food).toBeGreaterThan(0);
 });
@@ -219,9 +223,11 @@ it('runs from a staffed lab to a field harvest using saved inventory and the on-
   ];
   const machine = useMachineStore();
   machine.disabledBuildingIds.lab = true;
+  await seedColony();
   await production.tick();
   expect(production.data.biology?.research).toBe(0);
   delete machine.disabledBuildingIds.lab;
+  await seedColony();
   for (let i = 0; i < 18; i++) await production.tick();
   expect(production.data.units.lab.stock.mycelium_culture).toBe(1);
   expect(await production.collectCulture('lab', 'dome_spore')).toBe(false);
@@ -254,7 +260,7 @@ it('runs from a staffed lab to a field harvest using saved inventory and the on-
   expect(production.data.biology?.beds[dome].pods).toBe(0);
 });
 
-it('settles loose spores after travel, keeps the pod and grows daughters faster on the patch', () => {
+it('settles loose spores after travel, keeps the pod and grows daughters faster on the patch', async () => {
   const state = newProduction(),
     bio = (state.biology = newBiosphere());
   const mother = site('parent', DOME);
@@ -274,9 +280,9 @@ it('settles loose spores after travel, keeps the pod and grows daughters faster 
   const offset = { x: 100, z: -90 };
   const shifted = { ...mother, position: { x: origin.x - offset.x, z: origin.z - offset.z, y: 0 } };
   const tick = () => advanceBiology(saved, [shifted], () => 1, offset);
-  for (let t = 3; t < sporeFlight; t++) tick();
+  for (let t = 3; t < sporeFlight; t++) await tick();
   expect(soilAt(resumed, first).quality).toBe(0);
-  for (let t = sporeFlight; t < sporeMaturity; t++) tick();
+  for (let t = sporeFlight; t < sporeMaturity; t++) await tick();
   expect(resumed.patches[keys[0]]).toMatchObject({
     x: first.x,
     z: first.z,
@@ -285,7 +291,7 @@ it('settles loose spores after travel, keeps the pod and grows daughters faster 
   });
   expect(splitGround(resumed, first, 10)).toEqual({ soil: 4, regolith: 6 });
   const genes = pickSpore(resumed, 'parent');
-  for (let i = 0; i < 240; i++) tick();
+  for (let i = 0; i < 240; i++) await tick();
   expect(resumed.beds.parent.pods).toBe(3);
   expect(Object.keys(resumed.beds)).toEqual(['parent']);
   expect(Object.keys(resumed.patches).sort()).toEqual(['parent', ...keys].sort());

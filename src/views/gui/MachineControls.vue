@@ -36,6 +36,7 @@ defineEmits<{ (event: 'back'): void }>();
         :key="device"
         :label="device === 'key' ? 'Keyboard' : 'Gamepad'"
         :aria-label="titles[id] + ' ' + (device === 'key' ? 'key' : 'gamepad')"
+        :busy="!!controls.saving"
         :model-value="controls.bindings[device][id]"
         :options="options(device)"
         @change="controls.assign(device, id, String($event))"
@@ -47,10 +48,16 @@ defineEmits<{ (event: 'back'): void }>();
     </p>
     <p role="status">
       {{ controls.connected ? 'Gamepad connected' : 'Press a controller button to connect' }} ·
-      {{ controls.saved ? 'Saved on this device' : 'Changes last until reload' }}
+      {{
+        controls.saving
+          ? 'Saving…'
+          : controls.saved
+            ? 'Saved on this device'
+            : 'Not saved. Try again.'
+      }}
     </p>
     <div class="buttons">
-      <button @click="controls.reset()">Restore defaults</button
+      <button :disabled="!!controls.saving" @click="controls.reset()">Restore defaults</button
       ><button @click="$emit('back')">Done</button>
     </div>
   </section>

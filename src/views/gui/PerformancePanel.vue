@@ -47,6 +47,9 @@
         Low reduces pixels, terrain range and effects. Quality changes start a fresh capture.
         Terrain detail and saved edits are preserved.
       </p>
+      <p v-if="store.saving || store.storageMessage" role="status">
+        {{ store.saving ? 'Saving…' : store.storageMessage }}
+      </p>
       <div class="actions">
         <button @click="toggle">{{ store.recording ? 'Stop capture' : 'Start capture' }}</button
         ><button @click="download" :disabled="!snapshot.summary.samples">Download report</button>

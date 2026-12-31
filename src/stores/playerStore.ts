@@ -1,3 +1,4 @@
+import { savedRecord, saveRecord } from '@/services/GameRecords';
 // src/stores/playerStore.ts
 import performanceService from '@/services/PerformanceService';
 import type { DeliveryRow } from '@/models/machines/WorksiteDelivery';
@@ -412,11 +413,10 @@ export const usePlayerStore = defineStore('player', {
     },
 
     // Set player global position
-    setPlayerGlobalPosition(position: { x: number; z: number }): void {
+    async setPlayerGlobalPosition(position: { x: number; z: number }, force = false) {
       // Validate position data before processing
-      if (isNaN(position.x) || isNaN(position.z)) {
-        console.error('Invalid position data:', position);
-        return;
+      if (!Number.isFinite(position.x) || !Number.isFinite(position.z)) {
+        throw Error('Cannot save an invalid position.');
       }
 
       // Ensure position is normalized between 0-1
@@ -431,58 +431,18 @@ export const usePlayerStore = defineStore('player', {
         Math.abs(this.globalPosition.x - normalizedPosition.x) > 0.001 ||
         Math.abs(this.globalPosition.z - normalizedPosition.z) > 0.001;
 
-      if (hasChanged) {
+      if (hasChanged || force) {
+        const saveData = { position: normalizedPosition, timestamp: Date.now() };
+        await performanceService.measure('save.position', () =>
+          saveRecord('playerGlobalPosition', saveData)
+        );
         this.globalPosition = normalizedPosition;
-
-        // Save to localStorage with timestamp
-        const saveData = {
-          position: normalizedPosition,
-          timestamp: Date.now(),
-        };
-
-        try {
-          performanceService.measure('save.position', () =>
-            localStorage.setItem('playerGlobalPosition', JSON.stringify(saveData))
-          );
-        } catch (e) {
-          console.warn('Failed to save player position to localStorage:', e);
-        }
       }
     },
 
-    // Get player global position
     getPlayerGlobalPosition(): { x: number; z: number } | undefined {
-      // Try to load from localStorage if not in state
-      if (!this.globalPosition) {
-        const saved = localStorage.getItem('playerGlobalPosition');
-        if (saved) {
-          try {
-            const saveData = JSON.parse(saved);
-            // Handle both new format with timestamp and old format
-            this.globalPosition = saveData.position || saveData;
-
-            // Add null check before accessing properties
-            if (!this.globalPosition) {
-              console.warn('Invalid saved position format');
-              return undefined;
-            }
-
-            // Validate coordinates are in 0-1 range
-            if (
-              this.globalPosition.x < 0 ||
-              this.globalPosition.x > 1 ||
-              this.globalPosition.z < 0 ||
-              this.globalPosition.z > 1
-            ) {
-              console.warn('Invalid saved position, using defaults');
-              this.globalPosition = { x: 0.5, z: 0.5 };
-            }
-          } catch (e) {
-            console.warn('Failed to parse saved position', e);
-          }
-        }
-      }
-      return this.globalPosition;
+      const saved = savedRecord('playerGlobalPosition');
+      return this.globalPosition ?? saved?.position ?? saved;
     },
 
     // Inventory integration methods

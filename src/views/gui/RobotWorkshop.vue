@@ -1,7 +1,12 @@
 <template>
   <section class="workshop" @change="commit">
     <nav aria-label="Workshop tools">
-      <button class="quick" :title="'Save as ' + suggested" @click="saveFavorite(true)">
+      <button
+        :disabled="savingFavorite"
+        class="quick"
+        :title="'Save as ' + suggested"
+        @click="saveFavorite(true)"
+      >
         <WorldBuildIcon name="star" />
         Favorite
       </button>
@@ -293,7 +298,7 @@
       </div>
     </section>
     <Teleport defer to="#workshop-feedback">
-      <p role="status" class="feedback">{{ status }}</p>
+      <p role="status" class="feedback">{{ pending || savingFavorite ? 'Saving…' : status }}</p>
     </Teleport>
   </section>
 </template>
@@ -337,8 +342,10 @@ import {
   type Frame,
 } from '@/models/common/character/Workshop';
 import { useColonyStore } from '@/stores/colonyStore';
-const store = useColonyStore(),
-  d = store.data;
+import { savedRecord, updateRecord } from '@/services/GameRecords';
+const store = useColonyStore();
+store.preview = fittedFrame(store.data, store.equipment);
+const d = store.preview;
 const machine = useMachineStore();
 const terra = useTerraUiStore();
 if (machine.workshop && terra.workshopCamera) Object.assign(machine.workshop, terra.workshopCamera);
@@ -358,6 +365,7 @@ watch(
   { flush: 'sync', immediate: true }
 );
 onBeforeUnmount(() => {
+  if (store.preview === d) store.preview = null;
   if (!app.mapOpen) window.miniMap?.show();
   clearTimeout(feedbackTimer);
 });
@@ -638,19 +646,38 @@ function matches(frame: Frame) {
 }
 function commit() {
   if (matches(current)) return;
-  history.value.push(current);
+  const previous = current;
+  history.value.push(previous);
   if (history.value.length > 25) history.value.shift();
   current = fittedFrame(d, store.equipment);
   status.value = '';
-  store.save();
+  void saveFrame(previous, current);
 }
 function undo() {
   const previous = history.value.pop();
   if (!previous) return;
+  const before = current;
   current = previous;
   Object.assign(d, previous);
-  store.save();
-  status.value = 'Last design change undone.';
+  void saveFrame(before, current, true);
+}
+const pending = ref(0);
+async function saveFrame(before: Frame, next: Frame, undo = false) {
+  const changed = (Object.keys(next) as (keyof Frame)[]).filter((key) => before[key] !== next[key]);
+  pending.value++;
+  const ok = await store.edit((data) => {
+    for (const key of changed) Reflect.set(data, key, next[key]);
+  });
+  pending.value--;
+  if (!ok) {
+    for (const key of changed)
+      if (d[key] === next[key]) {
+        Reflect.set(d, key, store.data[key]);
+        Reflect.set(current, key, store.data[key]);
+      }
+    history.value = [];
+    status.value = 'Design not saved. Try again.';
+  } else if (undo) status.value = 'Last design change undone.';
 }
 function apply(frame: Frame) {
   Object.assign(d, frame);
@@ -671,7 +698,7 @@ const duplicate = computed(() =>
   favorites.value.find((item) => item.name.toLowerCase() === name.value.trim().toLowerCase())
 );
 try {
-  const saved = JSON.parse(localStorage.getItem(favoriteKey) ?? '[]');
+  const saved = savedRecord<Favorite[]>(favoriteKey) ?? [];
   const allModules = equipment(Infinity, true, true, true);
   for (const entry of saved) {
     try {
@@ -684,25 +711,32 @@ try {
 } catch {
   status.value = 'Could not read saved favorites.';
 }
-function persist(next: Favorite[]) {
+const savingFavorite = ref(false);
+async function persist(title: string, frame?: Frame) {
+  if (savingFavorite.value) return false;
+  savingFavorite.value = true;
   try {
-    localStorage.setItem(favoriteKey, JSON.stringify(next));
-    favorites.value = next;
+    favorites.value = (await updateRecord<Favorite[]>(favoriteKey, (saved = []) => {
+      const others = saved.filter((item) => item.name.toLowerCase() !== title.toLowerCase());
+      return frame ? [{ name: title, frame }, ...others] : others;
+    }))!;
     return true;
   } catch {
     status.value = 'Could not save favorites. Check browser storage.';
     return false;
+  } finally {
+    savingFavorite.value = false;
   }
 }
-function saveFavorite(quick: boolean) {
+async function saveFavorite(quick: boolean) {
   const title = quick ? suggested.value : name.value.trim() || suggested.value;
   const existing = quick ? undefined : duplicate.value;
   if (existing && !window.confirm('Replace “' + existing.name + '” with the current design?'))
     return;
-  const others = favorites.value.filter((item) => item !== existing);
-  if (persist([{ name: title, frame: fittedFrame(d, store.equipment) }, ...others])) {
+  const input = name.value;
+  if (await persist(title, fittedFrame(d, store.equipment))) {
     status.value = 'Saved ' + title + ' to Favorites.';
-    if (!quick) {
+    if (!quick && input === name.value) {
       nameInput.value?.blur();
       name.value = '';
       nextTick(() => jump(savedSection.value));
@@ -717,11 +751,8 @@ function loadFavorite(item: Favorite) {
     '.' +
     (matches(item.frame) ? '' : ' Locked modules use standard parts.');
 }
-function removeFavorite(item: Favorite) {
-  if (
-    window.confirm('Remove “' + item.name + '” from Favorites?') &&
-    persist(favorites.value.filter((f) => f.name !== item.name))
-  ) {
+async function removeFavorite(item: Favorite) {
+  if (window.confirm('Remove “' + item.name + '” from Favorites?') && (await persist(item.name))) {
     status.value = 'Removed ' + item.name + ' from Favorites.';
   }
 }

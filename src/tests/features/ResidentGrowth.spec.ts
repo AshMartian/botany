@@ -1,3 +1,4 @@
+import { seedColony, freshStorage } from '../persistence/gameStorage';
 import { beforeEach, expect, test } from 'vitest';
 import { createPinia, setActivePinia } from 'pinia';
 import { computePowerGridStats } from '@/stores/machineStore';
@@ -13,6 +14,8 @@ import {
   type Site,
 } from '@/models/machines/Irrigation';
 import { allocateBeds, restoreResidents, swapRole } from '@/services/Residents';
+
+freshStorage();
 
 beforeEach(() => {
   localStorage.clear();
@@ -74,7 +77,7 @@ function district() {
   expect(grid).toMatchObject({ totalDemandKw: 1252, totalGenerationKw: 1260, efficiency: 1 });
   const colony = useColonyStore();
   const d = colony.data;
-  const tick = () => {
+  const tick = async () => {
     const routes = routeWater(
       sites,
       d.disabled,
@@ -84,11 +87,11 @@ function district() {
       1,
       d.food < pantryCapacity(sites)
     );
-    colony.tick(sites, routes, grid.efficiency, grid.netPowerKw);
+    await colony.tick(sites, routes, grid.efficiency, grid.netPowerKw);
   };
   return { sites, d, tick };
 }
-test('the 208th resident arrives on a functioning water network and survives reload', () => {
+test('the 208th resident arrives on a functioning water network and survives reload', async () => {
   const { sites, d, tick } = district();
   d.settlers = 207;
   d.food = pantryCapacity(sites);
@@ -101,8 +104,9 @@ test('the 208th resident arrives on a functioning water network and survives rel
     water: 432,
     food: 264,
   });
+  await seedColony();
   for (let t = 0; t < 30; t++) {
-    tick();
+    await tick();
     expect(d.settlers).toBe(t === 29 ? 208 : 207);
   }
   expect(Object.values(d.spent).reduce((a, b) => a + b, 0)).toBeGreaterThan(29);
@@ -124,7 +128,7 @@ test('the 208th resident arrives on a functioning water network and survives rel
 
 // Full campaign timings are opt-in to keep the normal suite fast.
 if (import.meta.env.VITE_GROWTH_STRESS === '1') {
-  test('supports all 208 consecutive arrivals with replacement ice fields', () => {
+  test('supports all 208 consecutive arrivals with replacement ice fields', async () => {
     const { sites, d, tick } = district();
     const tanks = sites.filter((s) => s.blueprintId === TANK);
     const pumps = sites.filter((s) => s.blueprintId === EXTRACTOR);
@@ -141,7 +145,7 @@ if (import.meta.env.VITE_GROWTH_STRESS === '1') {
           if (wells[i]) pump.position = wells[i];
         });
       }
-      tick();
+      await tick();
     }
     expect(d.settlers).toBe(208);
     expect(d.shortage.evacuated).toBe(0);

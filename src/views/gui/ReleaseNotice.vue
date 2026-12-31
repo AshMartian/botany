@@ -3,7 +3,9 @@ import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import { isGameplayInputBlocked } from '@/models/playerSelf/ControllerJoystick';
 import { useAppStore } from '@/stores/appStore';
 import { useBuildingStore } from '@/stores/buildingStore';
-import { useColonyStore } from '@/stores/colonyStore';
+import { checkpoint } from '@/services/MissionCheckpoint';
+import { saveRecord } from '@/services/GameRecords';
+import { gameSaves } from '@/services/GameSaves';
 import { usePerformanceStore } from '@/stores/performanceStore';
 import {
   nativeRuntime,
@@ -13,7 +15,7 @@ import {
   restartNativeUpdate,
 } from '@/services/NativeUpdates';
 
-const props = defineProps<{ savePosition: () => void }>();
+const props = defineProps<{ savePosition: () => void | Promise<void> }>();
 const running = import.meta.env.VUE_APP_RELEASE;
 const app = useAppStore();
 const buildings = useBuildingStore();
@@ -52,12 +54,11 @@ async function check(apply = false) {
       installed.value = update?.installed ?? false;
       message.value = '';
       if (!apply || !update || !available.value || document.hidden) return;
-      const checkpoint = () => {
-        props.savePosition();
-        if (!useColonyStore().savePatch({})) throw new Error('save');
-      };
+      clearTimeout(timeout);
+      message.value = 'Saving…';
       try {
-        checkpoint();
+        await checkpoint(props.savePosition);
+        if (request.signal.aborted || disposed || !available.value || document.hidden) return;
       } catch {
         failure.value = true;
         message.value = 'Save failed';
@@ -81,8 +82,11 @@ async function check(apply = false) {
         return;
       }
       try {
-        checkpoint();
-        localStorage.setItem('terraform-native-resume', '1');
+        await checkpoint(props.savePosition);
+        if (request.signal.aborted || disposed || !available.value || document.hidden) return;
+        await saveRecord('terraform-native-resume', '1');
+        await gameSaves().flush();
+        if (disposed || request.signal.aborted || !available.value || document.hidden) return;
       } catch {
         failure.value = true;
         message.value = 'Save failed';
@@ -105,8 +109,10 @@ async function check(apply = false) {
     if (!apply || !offer.value || !available.value || document.hidden) return;
     // The player explicitly chose to reload. Never navigate on a timer or focus event.
     try {
-      props.savePosition();
-      if (!useColonyStore().savePatch({})) throw new Error();
+      clearTimeout(timeout);
+      message.value = 'Saving…';
+      await checkpoint(props.savePosition);
+      if (request.signal.aborted || disposed || !available.value || document.hidden) return;
     } catch {
       failure.value = true;
       message.value = 'Save failed';

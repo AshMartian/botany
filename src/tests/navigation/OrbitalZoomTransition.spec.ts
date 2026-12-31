@@ -76,7 +76,18 @@ vi.mock('@/models/navigation/PlanetRenderer', () => ({
 let reduced = false;
 let holdImages = false;
 beforeEach(() => {
-  vi.useFakeTimers();
+  vi.useFakeTimers({
+    toFake: [
+      'setTimeout',
+      'clearTimeout',
+      'setInterval',
+      'clearInterval',
+      'requestAnimationFrame',
+      'cancelAnimationFrame',
+      'Date',
+      'performance',
+    ],
+  });
   localStorage.clear();
   setActivePinia(createPinia());
   WorldManager.setGlobalPlayerPosition(new Vector3(30, 0, 30));
@@ -133,7 +144,7 @@ afterEach(() => {
 });
 
 test('zoom crossfade keeps both canvases alive and preserves the destination and waypoint', async () => {
-  useNavigationStore().setWaypoint({ x: 200, z: 300 });
+  await useNavigationStore().setWaypoint({ x: 200, z: 300 });
   const view = render(OrbitalMap);
   expect(view.queryByRole('button', { name: '01 · Planet' })).toBeNull();
   expect(view.queryByRole('button', { name: '02 · Surface survey' })).toBeNull();

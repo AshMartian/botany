@@ -1,6 +1,6 @@
 import { createApp } from 'vue';
 import { createPinia } from 'pinia';
-import { initial, useColonyStore } from '@/stores/colonyStore';
+import { initial, useColonyStore, useMemoryColony } from '@/stores/colonyStore';
 import { FARM, TANK, LANDER, type Site, type Circuit } from '@/models/machines/Irrigation';
 import ResidentRoster from '@/views/gui/ResidentRoster.vue';
 import { allocateBeds, solTime } from '@/services/Residents';
@@ -10,7 +10,7 @@ export function shiftPreview() {
   const pinia = createPinia();
   pinia.state.value.colony = { data: initial(), scan: false, busy: false, message: '', aim: null };
   const colony = useColonyStore(pinia);
-  colony.writeSnapshot = () => undefined;
+  useMemoryColony(colony);
   const d = colony.data;
   const sites: Site[] = ['habitat_dome_01', TANK, FARM, LANDER].map((blueprintId) => ({
     id: blueprintId,

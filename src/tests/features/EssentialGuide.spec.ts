@@ -80,7 +80,7 @@ it('prioritizes essential replacement over an earlier ore replacement and an unc
   expect(q.next?.id).toBe('service');
   expect(q.objectives.filter((row) => !row.optional)).toHaveLength(37);
 });
-it('offers existing water and food goals as transient recovery guidance after their lessons were remembered', () => {
+it('offers existing water and food goals as transient recovery guidance after their lessons were remembered', async () => {
   const c = useColonyStore(),
     q = useQuestStore();
   q.completed = ['water', 'food'];
@@ -89,7 +89,7 @@ it('offers existing water and food goals as transient recovery guidance after th
   expect(q.next).toMatchObject({ id: 'water', title: 'Restore drinking water', complete: false });
   c.data.shortageReasons = ['Food'];
   expect(q.next).toMatchObject({ id: 'food', title: 'Restore food supply', complete: false });
-  q.remember();
+  await q.remember();
   expect(q.completed).toEqual(['water', 'food']);
   expect(q.objectives.find((row) => row.id === 'food')?.complete).toBe(true);
   expect(q.objectives.filter((row) => !row.optional)).toHaveLength(37);
@@ -154,14 +154,14 @@ it('keeps live shortage reasons/countdown in the composite HUD without duplicati
   expect(view.getByRole('alert').textContent).toContain('Evacuation in 00:21');
   expect((view.queryByTestId('field-survey')?.textContent ?? '')).not.toContain('Next:');
   // Presentation hiding cannot suppress a live essential-services emergency.
-  guidance.setVisibility('quests', false);
-  guidance.setVisibility('waypoints', false);
-  guidance.setVisibility('entrances', false);
+  await guidance.setVisibility('quests', false);
+  await guidance.setVisibility('waypoints', false);
+  await guidance.setVisibility('entrances', false);
   c.data.shortage.remaining = 1;
   await nextTick();
   expect(view.getByRole('alert').textContent).toContain('00:01');
   c.data.shortage.active = false;
-  guidance.setVisibility('quests', true);
+  await guidance.setVisibility('quests', true);
   await nextTick();
   expect(view.queryByRole('alert')).toBeNull();
   expect(view.getByTestId('guidance-hud').textContent).toContain('Craft your first shovel');

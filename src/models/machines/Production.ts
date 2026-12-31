@@ -287,6 +287,8 @@ export interface ProductionState {
   flightDeck?: { fuel: number; dispatch: boolean; flights: number; lastFlight?: string };
   supplyClaims?: Record<string, boolean>;
   waterCredits?: Record<string, WaterCredit>;
+  // Derived by the worker on every read and write. Never authoritative.
+  waterSummary?: { pending: string[]; applied: boolean };
   refineryReceipt?: string;
   trades?: Record<string, TradeOrder>;
   recovery?: Record<string, RecoveryClaim>;

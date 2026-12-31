@@ -1,4 +1,4 @@
-import { seedSites } from '@/tests/persistence/gameStorage';
+import { freshStorage, seedSites } from '@/tests/persistence/gameStorage';
 import 'fake-indexeddb/auto';
 import '@/stores/terrainStore';
 import { Vector3 } from '@babylonjs/core';
@@ -21,6 +21,7 @@ import { useMachineStore } from '@/stores/machineStore';
 import { useQuarryStore } from '@/stores/quarryStore';
 import { quarryReplacement } from '@/stores/quarryDeployment';
 
+freshStorage();
 const player = 'replacement-pilot';
 let strokes = 0;
 const ground: ProductionNavigation = {
@@ -128,12 +129,12 @@ it('proves the first delivery, then scouts, pays for and serves the next site un
     p.groundSpent[secondCell] = 358;
     return '';
   });
-  useMachineStore().toggleMachineEnabled('pad');
+  await useMachineStore().toggleMachineEnabled('pad');
   await advance(120);
   expect(data().groundSpent[secondCell]).toBe(360);
   expect(order().hold).toContain('Service Depot');
   expect(quarryReplacement(second.id)).toBeUndefined();
-  useMachineStore().toggleMachineEnabled('pad');
+  await useMachineStore().toggleMachineEnabled('pad');
   await advance(70, () => !!quarryReplacement(second.id));
   const third = required(quarryReplacement(second.id));
   expect(third, order().hold).toBeDefined();

@@ -1,3 +1,4 @@
+import { savedRecord } from '@/services/GameRecords';
 import { useMaterialStore } from '@/stores/materialStore';
 import '@/stores/terrainStore';
 import { beforeEach, afterEach, expect, it, vi } from 'vitest';
@@ -55,13 +56,13 @@ it('keeps a single recoverable journal control when all guidance layers are hidd
 
 it('hides a waypoint presentation without deleting its destination and clears only on explicit action', async () => {
   const navigation = useNavigationStore();
-  navigation.setWaypoint({ x: 3100, z: 4700 }, 'Remote habitat', 'arrival');
+  await navigation.setWaypoint({ x: 3100, z: 4700 }, 'Remote habitat', 'arrival');
   const view = render(GuidanceHud);
-  const saved = localStorage.getItem('terraform-navigation-v1');
+  const saved = savedRecord('terraform-navigation-v1');
   expect(view.getByTestId('guidance-waypoint').textContent).toContain('Remote habitat');
   await fireEvent.click(view.getByTestId('toggle-waypoints'));
   expect(view.queryByTestId('guidance-waypoint')).toBeNull();
-  expect(localStorage.getItem('terraform-navigation-v1')).toBe(saved);
+  expect(savedRecord('terraform-navigation-v1')).toBe(saved);
   await fireEvent.click(view.getByTestId('toggle-waypoints'));
   await fireEvent.click(view.getByRole('button', { name: /Remote habitat/ }));
   expect(useAppStore().mapOpen).toBe(true);
@@ -119,7 +120,7 @@ it('accepts an iPad keyboard key when the physical code is unavailable', async (
 it('shows only current title/progress and a separate quest-list icon on mobile', async () => {
   useAppStore().isMobile = true;
   const navigation = useNavigationStore();
-  navigation.setWaypoint({ x: 3100, z: 4700 }, 'Home');
+  await navigation.setWaypoint({ x: 3100, z: 4700 }, 'Home');
   const view = render(GuidanceHud);
   expect(view.queryByTestId('toggle-quest-hud')).toBeNull();
   expect(view.getAllByTestId('tracked-quest')).toHaveLength(1);
@@ -135,7 +136,7 @@ it('shows only current title/progress and a separate quest-list icon on mobile',
   guidance.closeJournal(); await nextTick();
   await fireEvent.click(view.getByRole('button', { name: 'Open quest list' }));
   expect(guidance.journalView).toBe('list');
-  guidance.closeJournal(); guidance.setVisibility('quests', false); await nextTick();
+  guidance.closeJournal(); await guidance.setVisibility('quests', false); await nextTick();
   expect(view.queryByTestId('tracked-quest')).toBeNull();
   expect(view.queryByTestId('toggle-quest-hud')).toBeNull();
   expect(view.getByTestId('open-quest-journal')).toBeTruthy();
@@ -155,7 +156,7 @@ it('measures waypoint distance from the current main raster body coordinates', a
   const {default:SharedPlayerState}=await import('@/models/playerOnline/SharedPlayerState');
   const {Vector3}=await import('@babylonjs/core');
   vi.spyOn(SharedPlayerState.getInstance(),'getVirtualPosition').mockReturnValue(new Vector3(3000,0,3997));
-  useNavigationStore().setWaypoint({x:3004,z:4000},'Nearby site');
+  await useNavigationStore().setWaypoint({x:3004,z:4000},'Nearby site');
   const view=render(GuidanceHud);
   await nextTick();
   expect(view.getByTestId('guidance-waypoint').textContent).toContain('5 m');

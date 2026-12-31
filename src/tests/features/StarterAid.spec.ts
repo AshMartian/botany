@@ -1,10 +1,14 @@
+import { hydrateRecords } from '@/services/GameRecords';
+import { seedColony, failRecord, freshStorage } from '../persistence/gameStorage';
 import 'fake-indexeddb/auto';
-import { beforeEach, expect, it, vi } from 'vitest';
+import { beforeEach, expect, it } from 'vitest';
 import { createPinia, setActivePinia } from 'pinia';
 import { openDB } from 'idb';
 import { useColonyStore } from '@/stores/colonyStore';
 import { useInventoryStore } from '@/stores/inventoryStore';
 import { usePlayerStore } from '@/stores/playerStore';
+
+freshStorage();
 const key = 'terraform-colony-v1';
 beforeEach(async () => {
   localStorage.clear();
@@ -21,30 +25,28 @@ beforeEach(async () => {
 const pad = (id: string) => ({ id, blueprintId: 'landing_pad_01', position: { x: 0, y: 0, z: 0 } });
 it('provides one four-unit starter shipment across multiple pads and reloads', async () => {
   const c = useColonyStore();
-  c.setRoute('one', 'iron');
-  c.setRoute('two', 'wire');
+  await c.setRoute('one', 'iron');
+  await c.setRoute('two', 'wire');
   expect(c.data.flights.two).toBeUndefined();
-  for (let i = 0; i < 60; i++) c.tick([pad('one'), pad('two')], new Map(), 1, 0);
+  for (let i = 0; i < 60; i++) await c.tick([pad('one'), pad('two')], new Map(), 1, 0);
   await c.unload('one');
   await c.unload('one');
   expect(useInventoryStore().items.find((i) => i.id === 'iron')?.quantity).toBe(4);
-  for (let i = 0; i < 180; i++) c.tick([pad('one')], new Map(), 1, 0);
+  for (let i = 0; i < 180; i++) await c.tick([pad('one')], new Map(), 1, 0);
   expect(c.data.flights.one.waiting).toBe(0);
   expect(c.data.flights.one.elapsed).toBe(0);
-  c.save();
+  await seedColony();
   setActivePinia(createPinia());
   const restored = useColonyStore();
-  restored.setRoute('new', 'wire');
+  await restored.setRoute('new', 'wire');
   expect(restored.data.flights.new).toBeUndefined();
 });
 it('atomically remembers a cargo claim when the colony receipt cannot be saved', async () => {
   const c = useColonyStore();
-  c.setRoute('one', 'iron');
+  await c.setRoute('one', 'iron');
   c.data.flights.one.waiting = 4;
-  c.save();
-  const set = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
-    throw new Error('disk full');
-  });
+  await seedColony();
+  const set = failRecord();
   try {
     await c.unload('one');
   } finally {
@@ -64,6 +66,7 @@ it('preserves legacy landed cargo once per pad without enabling another free fli
     key,
     JSON.stringify({ flights: { old: { item: 'wire', waiting: 4, enabled: true, elapsed: 0 } } })
   );
+  await hydrateRecords();
   setActivePinia(createPinia());
   usePlayerStore().setPlayerId('aid-test');
   await useInventoryStore().initializeInventory('aid-test');
@@ -71,13 +74,14 @@ it('preserves legacy landed cargo once per pad without enabling another free fli
   expect(c.data.flights.old.waiting).toBe(4);
   await c.unload('old');
   expect(useInventoryStore().items.find((i) => i.id === 'wire')?.quantity).toBe(4);
-  c.setRoute('new', 'iron');
+  await c.setRoute('new', 'iron');
   expect(c.data.flights.new).toBeUndefined();
 });
 it('retains the shipment when the inventory cannot fit the complete load', async () => {
   const c = useColonyStore();
-  c.setRoute('one', 'iron');
+  await c.setRoute('one', 'iron');
   c.data.flights.one.waiting = 4;
+  await seedColony();
   useInventoryStore().maxInventorySize = 0;
   await c.unload('one');
   expect(c.data.flights.one.waiting).toBe(4);
@@ -86,21 +90,19 @@ it('retains the shipment when the inventory cannot fit the complete load', async
   expect(c.data.flights.one.waiting).toBe(0);
 });
 
-it('does not reserve or launch aid when the request cannot be saved', () => {
+it('does not reserve or launch aid when the request cannot be saved', async () => {
   const c = useColonyStore();
-  const write = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
-    throw new Error('disk full');
-  });
+  const write = failRecord();
   try {
-    c.setRoute('pad', 'iron');
+    await c.setRoute('pad', 'iron');
     expect(c.data.aidState).toBe('available');
     expect(c.data.flights.pad).toBeUndefined();
-    expect(c.message).toMatch(/not saved/);
+    expect(c.message).toMatch(/save failed/);
   } finally {
     write.mockRestore();
   }
 });
-it('allows only the lowest stable legacy flight to finish, even after reload', () => {
+it('allows only the lowest stable legacy flight to finish, even after reload', async () => {
   localStorage.setItem(
     key,
     JSON.stringify({
@@ -110,14 +112,15 @@ it('allows only the lowest stable legacy flight to finish, even after reload', (
       },
     })
   );
+  await hydrateRecords();
   setActivePinia(createPinia());
   const c = useColonyStore();
   expect(c.data.aidPadId).toBe('a');
   expect(c.data.flights.z.enabled).toBe(false);
-  c.save();
+  await seedColony();
   setActivePinia(createPinia());
   const restored = useColonyStore();
-  for (let i = 0; i < 60; i++) restored.tick([pad('a'), pad('z')], new Map(), 1, 0);
+  for (let i = 0; i < 60; i++) await restored.tick([pad('a'), pad('z')], new Map(), 1, 0);
   expect(restored.data.flights.a.waiting).toBe(4);
   expect(restored.data.flights.z.waiting).toBe(0);
   expect(restored.data.aidState).toBe('used');

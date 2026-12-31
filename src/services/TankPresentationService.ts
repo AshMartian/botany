@@ -1,3 +1,4 @@
+import { pendingWater } from '@/models/machines/UtilityTransfers';
 import { tankCapacity } from '@/models/building/StructureUpgrades';
 import { toRaw } from 'vue';
 import { gaugeInstances } from './GaugeInstances';
@@ -105,7 +106,7 @@ export function startTankPresentation(scene: Scene) {
         id: site.id,
         capacity: tankCapacity(site),
         stored: colony.data.stored,
-        credits: production.data.waterCredits,
+        credits: pendingWater(production.data),
         receipts: colony.data.waterReceipts,
       });
       const signature = JSON.stringify(snapshot);

@@ -82,8 +82,9 @@ it('shows MOXIE air and oxygen identity, vented CO and no water-loading promise'
 it('preserves stock, progress and ledger when pausing and resuming through the shared control', async () => {
   const production = useProductionStore(),
     machines = useMachineStore();
-  vi.spyOn(machines, 'toggleMachineEnabled').mockImplementation((id) => {
+  vi.spyOn(machines, 'toggleMachineEnabled').mockImplementation(async (id) => {
     machines.disabledBuildingIds[id] = !machines.disabledBuildingIds[id];
+    return true;
   });
   const before = JSON.stringify(production.data.units[site.id]);
   const view = panel();

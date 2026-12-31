@@ -1,3 +1,5 @@
+import { pendingWater } from '@/models/machines/UtilityTransfers';
+import { savedRecord, saveRecord, updateRecord } from '@/services/GameRecords';
 import { useTerraUiStore } from './terraUiStore';
 import { useMaterialStore } from './materialStore';
 import { activeOrder } from '@/models/QuestProgress';
@@ -43,7 +45,7 @@ export interface QuestObjective {
 }
 function restore(key = KEY): string[] {
   try {
-    const ids = JSON.parse(localStorage.getItem(key) || '[]');
+    const ids = savedRecord(key) ?? [];
     return Array.isArray(ids) ? ids.filter((id): id is string => typeof id === 'string') : [];
   } catch {
     return [];
@@ -462,9 +464,11 @@ export const useQuestStore = defineStore('quests', {
             'Optional: melt real Water Ice in Terr-B or bottle extracted subsurface water, then refill a tank through its console at one item per litre. A paid, applied refill completes this lesson; pending or refunded transfers do not.',
           blueprintId: 'water_tank_01',
           inspectId: first('water_tank_01'),
-          complete: Object.values(production.data.waterCredits ?? {}).some(
-            (credit) => credit.status === 'applied' || !!data.waterReceipts[credit.id]
-          ),
+          complete:
+            !!production.data.waterSummary?.applied ||
+            pendingWater(production.data).some(
+              (credit) => credit.status === 'applied' || !!data.waterReceipts[credit.id]
+            ),
         },
         {
           id: 'paid-trade',
@@ -848,14 +852,14 @@ export const useQuestStore = defineStore('quests', {
     },
   },
   actions: {
-    remember() {
+    async remember() {
       const ordered = activeOrder(this.objectives, this.next, this.activated);
       if (ordered.join() !== this.activated.join()) {
-        this.activated = ordered;
         try {
-          localStorage.setItem(KEY + '-active', JSON.stringify(ordered));
+          await saveRecord(KEY + '-active', ordered);
+          this.activated = ordered;
         } catch {
-          // Session order remains available.
+          return false;
         }
       }
       const completed = [
@@ -865,11 +869,13 @@ export const useQuestStore = defineStore('quests', {
         ]),
       ];
       if (completed.length === this.completed.length) return;
-      this.completed = completed;
       try {
-        localStorage.setItem(KEY, JSON.stringify(completed));
+        this.completed = (await updateRecord<string[]>(KEY, (saved = []) => [
+          ...new Set([...saved, ...completed]),
+        ]))!;
+        return true;
       } catch {
-        /* Presentation checkpoints do not block gameplay. */
+        return false;
       }
     },
     openTarget(objective: Pick<QuestObjective, 'inspectId' | 'blueprintId'> | QuestObjective) {

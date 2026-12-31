@@ -1,3 +1,5 @@
+import { gameSaves } from '@/services/GameSaves';
+import { seedColony, freshStorage } from '../persistence/gameStorage';
 import { Tool } from '@/models/inventory/Tool';
 import 'fake-indexeddb/auto';
 import '@/stores/terrainStore';
@@ -17,6 +19,8 @@ import { allocateBeds } from '@/services/Residents';
 import { LAB, MAT, DOME, advanceBiology } from '@/models/biology/Biosphere';
 import { waypointBearing } from '@/models/navigation/AtlasCoordinates';
 import WorldManager from '@/models/terrain/WorldManager';
+
+freshStorage();
 
 beforeEach(() => {
   localStorage.clear();
@@ -58,10 +62,10 @@ it('follows real staff, samples, plant growth and research gates and recovers a 
     )
     .map((r) => r.id);
   expect(q.next?.blueprintId).toBe(LAB);
-  const run = (ticks: number) => {
+  const run = async (ticks: number) => {
     for (let i = 0; i < ticks; i++)
       advanceBiology(p.data, b.placedBuildings, () => 1, { x: 0, z: 0 }, c.data);
-    q.remember();
+    await q.remember();
   };
   b.placedBuildings.push(site('lab', LAB, 35));
   expect(q.next?.progress).toEqual([0, 18, 'research']);
@@ -102,14 +106,17 @@ it('credits commits only, including a real blueprint delivery and no repeated re
   b.selectBlueprintToBuild('replicator_01');
   b.setPlacementStatus(true);
   expect(await b.confirmPlacement(new Vector3(10, 0, 0), Quaternion.Identity())).toBe(true);
+  await gameSaves().flush();
   expect(c.data.xp).toBe(2);
   await add('iron', 2);
   expect((await b.craftRecipe('craft_wire')).success).toBe(true);
   expect((await b.craftRecipe('craft_wire')).success).toBe(false);
+  await gameSaves().flush();
   expect(c.data.xp).toBe(3);
   b.placedBuildings.push(site('storage', 'storage_depot_01', 20));
   for (const direction of ['deposit', 'withdraw', 'deposit'] as const) {
     expect(await p.transfer('storage', 'wire', 1, direction), p.message).toBe(true);
+    await gameSaves().flush();
     expect(c.data.xp).toBe(4);
   }
   const order = (id: string) => ({
@@ -124,20 +131,24 @@ it('credits commits only, including a real blueprint delivery and no repeated re
   });
   expect(await p.supplyWorksite('site_one', order('site_one')), p.message).toBe(true);
   expect(await p.deliverWorksite('site_one', true)).toBe(false);
+  await gameSaves().flush();
   expect(c.data.xp).toBe(4);
   await add('regolith', 3);
   expect(await p.deliverWorksite('site_one', true), p.message).toBe(true);
+  await gameSaves().flush();
   expect(c.data.xp).toBe(5);
   expect(await p.cancelWorksite('site_one')).toBe(true);
   const second = order('site_two');
   expect(await p.supplyWorksite('site_two', second)).toBe(true);
   expect(await p.deliverWorksite('site_two', true)).toBe(true);
+  await gameSaves().flush();
   expect(c.data.xp).toBe(5);
   await b.saveFinishedSite(second.building, undefined, 0);
+  await gameSaves().flush();
   expect(c.data.xp).toBe(7);
   stop();
-  c.earn(3);
-  c.upgrade('mining');
+  await c.earn(3);
+  await c.upgrade('mining');
   setActivePinia(createPinia());
   const saved = useColonyStore();
   expect(saved.data.xp).toBe(5);
@@ -151,7 +162,7 @@ it('gives the short heading across the planet seam relative to the camera', () =
   expect(waypointBearing(from, to, { x: 0, z: 1 }).radians).toBeCloseTo(Math.PI / 2);
 });
 
-it('recovers a spent reserve before landing and advances from the actual first arrival', () => {
+it('recovers a spent reserve before landing and advances from the actual first arrival', async () => {
   const q = useQuestStore(),
     c = useColonyStore(),
     b = useBuildingStore();
@@ -179,18 +190,21 @@ it('recovers a spent reserve before landing and advances from the actual first a
   }
   expect(q.next?.blueprintId).toBe('solar_array_01');
   for (let n = 0; n < 3; n++) b.placedBuildings.push(site('solar' + n, 'solar_array_01', 10 * n));
-  q.remember();
-  const tick = () => c.tick(b.placedBuildings, new Map(), 1, 4);
-  tick();
+  await q.remember();
+  await seedColony();
+  const tick = async () => await c.tick(b.placedBuildings, new Map(), 1, 4);
+  await tick();
   expect(q.next?.progress).toEqual([1, 30, 'seconds']);
   c.data.stored.tank = 0;
-  tick();
+  await seedColony();
+  await tick();
   expect(q.next?.id).toBe('services');
   expect(q.next?.inspectId).toBe('tank');
   c.data.stored.tank = 10;
-  for (let t = 0; t < 29; t++) tick();
+  await seedColony();
+  for (let t = 0; t < 29; t++) await tick();
   expect(q.next?.progress).toEqual([29, 30, 'seconds']);
-  tick();
+  await tick();
   expect(c.data.settlers).toBe(1);
   expect(q.next?.id).toBe('biology');
 });
@@ -208,14 +222,21 @@ it('credits each committed crafting batch equally and never rewards a rejected o
   const stopEvents = onExperienceGain((gain) => events.push(gain));
   try {
     await inv.addItem(player, productionItem('iron', 4));
-    expect((await b.craftRecipe('craft_wire', 2)).success).toBe(true);
+    const crafting = b.craftRecipe('craft_wire', 2);
+    // A checkpoint immediately after dispatch must include the XP action
+    // hook, even though it cannot run until crafting has committed.
+    await gameSaves().flush();
+    expect((await crafting).success).toBe(true);
     expect(c.data.xp).toBe(2);
     expect((await b.craftRecipe('craft_wire', 1)).success).toBe(false);
+    await gameSaves().flush();
     expect(c.data.xp).toBe(2);
     expect(events).toEqual([{ source: 'craft.batch', amount: 2 }]);
     await inv.addItem(player, productionItem('iron', 2));
     expect((await b.craftRecipe('craft_wire')).success).toBe(true);
+    await gameSaves().flush();
     expect(c.data.xp).toBe(3);
+    await Promise.resolve();
     expect(events).toEqual([
       { source: 'craft.batch', amount: 2 },
       { source: 'craft.batch', amount: 1 },

@@ -111,7 +111,7 @@ import {
   normalizedMaterialCost,
   materialId,
 } from '@/models/machines/MaterialAccess';
-import { useColonyStore } from './colonyStore';
+import { useColonyStore, stageTick } from './colonyStore';
 import { distantPad, servesDepot } from '@/models/machines/TradeRoutes';
 import { newTrade, tradeOffer, type Shipment } from '@/models/machines/Trade';
 import {
@@ -127,7 +127,7 @@ import { defineStore } from 'pinia';
 import { useInventoryStore, planInventoryAddition, type ProductionDraft } from './inventoryStore';
 import { useBuildingStore } from './buildingStore';
 import { usePlayerStore } from './playerStore';
-import { useMachineStore } from './machineStore';
+import { useMachineStore, computePowerGridStats, routeIrrigation } from './machineStore';
 import { CraftingRegistry, recipeFitsProcessor } from '@/models/building/CraftingRecipe';
 import {
   advanceProduction,
@@ -243,11 +243,6 @@ export const useProductionStore = defineStore('production', {
         );
         if (result.success && result.production) {
           this.data = result.production;
-          // A completed funded delivery also earns the permanent cargo unlock.
-          if (Object.values(this.data.trades ?? {}).some((order) => order.completed > 0)) {
-            const colony = useColonyStore();
-            if (!colony.data.landed) colony.savePatch({ landed: true });
-          }
         }
         if (!quiet || !result.success) this.message = result.message;
         return result.success;
@@ -1077,7 +1072,11 @@ export const useProductionStore = defineStore('production', {
         const selected = recipe;
         if (batches && isRefineryRecipe(recipeId) && site.blueprintId !== 'industrial_factory_01')
           throw Error('Choose Iron, Silicon or Aluminium at a Refinery.');
-        if (batches && (selected?.poweredOnly || selected?.requiresFactory) && !isRefineryRecipe(recipeId))
+        if (
+          batches &&
+          (selected?.poweredOnly || selected?.requiresFactory) &&
+          !isRefineryRecipe(recipeId)
+        )
           throw Error('Requires a powered industrial factory bay.');
         const retired = CraftingRegistry.getById(recipeId)?.retired;
         if (batches && retired) throw Error(retired);
@@ -1356,15 +1355,18 @@ export const useProductionStore = defineStore('production', {
     },
     async tick(
       navigation?: (state: ProductionState) => ProductionNavigation,
-      irrigation?: ReadonlyMap<string, Circuit>
-    ): Promise<void> {
-      if (!this.ready || this.busy) return;
+      irrigation?: ReadonlyMap<string, Circuit> | 'colony'
+    ): Promise<string[]> {
+      if (!this.ready || this.busy) return [];
+      let publishTick: ReturnType<typeof stageTick> | undefined;
       const colony = useColonyStore();
       const sites = useBuildingStore().placedBuildings;
       if (
-        !sites.some((site) =>
-          (PRODUCTION_BLUEPRINTS as readonly string[]).includes(site.blueprintId) ||
-          !!AutomationRegistry.get(site.blueprintId)
+        irrigation !== 'colony' &&
+        !sites.some(
+          (site) =>
+            (PRODUCTION_BLUEPRINTS as readonly string[]).includes(site.blueprintId) ||
+            !!AutomationRegistry.get(site.blueprintId)
         ) &&
         !Object.keys(this.data.biology?.stands ?? {}).length &&
         !this.data.biology?.forest &&
@@ -1376,15 +1378,15 @@ export const useProductionStore = defineStore('production', {
         !this.data.surveyEquipment &&
         !colony.data.refineryDraws
       )
-        return;
+        return [];
       const machines = useMachineStore();
       let dispatchId: string | undefined;
       let ground: ProductionNavigation | undefined;
-      let retired: string[] = [];
       const session = operator.value;
       const advanced = await this.transact((draft) => {
+        const colony = draft.colony;
         const state = draft.production;
-        retired = commissionQuarries(state, sites);
+        retireQuarries(colony, commissionQuarries(state, sites));
         ground = navigation?.(state);
         const driving = pilotedExcavator.value;
         if (ground && driving) ground = { ...ground, drivingId: driving };
@@ -1417,10 +1419,24 @@ export const useProductionStore = defineStore('production', {
           sites.some((s) => s.factoryLayout === 1) ||
           hasGridBattery(draft.production) ||
           regulatedPower(draft.production.lines)
-            ? dispatchFactoryEnergy(draft.production, sites, machines.disabledBuildingIds)
+            ? dispatchFactoryEnergy(draft.production, sites, colony.data.disabled)
             : undefined;
-        const efficiency = energy?.gridEfficiency ?? machines.powerGridStats.efficiency;
-        const basePower = productionPower(machines.disabledBuildingIds, efficiency, energy);
+        const grid = computePowerGridStats(
+          sites,
+          colony.data.disabled,
+          undefined,
+          state.lines,
+          state
+        );
+        const efficiency = energy?.gridEfficiency ?? grid.efficiency;
+        const routes = routeIrrigation(
+          state.lines ?? [],
+          efficiency,
+          energy?.siteEfficiency,
+          colony,
+          state
+        );
+        const basePower = productionPower(colony.data.disabled, efficiency, energy);
         const foot =
           globalThis.scene?.getMeshByName('playerFoot_' + usePlayerStore().selfPlayerId)
             ?.position ?? null;
@@ -1431,15 +1447,18 @@ export const useProductionStore = defineStore('production', {
           basePower,
           foot
         );
-        advanceFieldScouts(draft.production, draft.items, useColonyStore(), foot);
+        advanceFieldScouts(draft.production, draft.items, colony, foot);
         advanceProduction(
           draft.production,
           sites,
-          (site) => driving === site.id || !machines.isMachineEnabled(site.id) ? 0 : Math.max(0, basePower(site) - (charge.get(site.id) ?? 0) / 5),
+          (site) =>
+            driving === site.id || colony.data.disabled[site.id]
+              ? 0
+              : Math.max(0, basePower(site) - (charge.get(site.id) ?? 0) / 5),
           draft.polarSpent,
           ground,
-          useColonyStore().flightTime,
-          useColonyStore().level,
+          colony.flightTime,
+          colony.level,
           efficiency,
           energy,
           colony.data,
@@ -1448,27 +1467,28 @@ export const useProductionStore = defineStore('production', {
             sites,
             colony,
             basePower,
-            irrigation ?? machines.irrigation
+            irrigation && irrigation !== 'colony' ? irrigation : routes
           ),
           (id) => atClimateTarget(colony.data.atmosphere, id)
         );
         if (ground && state.quarries)
           dispatchId = advanceQuarryOrders(state, {
             sites: toRaw(sites),
-            disabled: held
-              ? { ...machines.disabledBuildingIds, [held]: true }
-              : machines.disabledBuildingIds,
+            disabled: held ? { ...colony.data.disabled, [held]: true } : colony.data.disabled,
             powered: efficiency > 0,
             navigation: ground,
           });
+        // A live second uses one owned view for power, irrigation, the
+        // refinery reservation, colony debits and production receipts.
+        if (irrigation === 'colony') {
+          let surplus = grid.netPowerKw;
+          for (const kw of energy?.batteryKw?.values() ?? []) surplus += kw;
+          publishTick = stageTick(colony, sites, routes, efficiency, surplus, state);
+        }
+        if (colony.data.refineryDraws?.id === state.refineryReceipt && colony.data.refineryDraws)
+          colony.stage({ refineryDraws: null });
         return '';
       }, true);
-      if (
-        advanced &&
-        colony.data.refineryDraws &&
-        colony.data.refineryDraws.id === this.data.refineryReceipt
-      )
-        colony.savePatch({ refineryDraws: null });
       if (session?.shot && session === operator.value && ground?.control) {
         const unit = this.data.units[session.id];
         const result = ground.control.result;
@@ -1487,11 +1507,14 @@ export const useProductionStore = defineStore('production', {
               : { status: 'Stroke not saved · try again' },
           };
       }
-      if (advanced && retired.length) retireQuarries(retired);
+      const changed = advanced && publishTick ? publishTick() : [];
+      if (!advanced && irrigation === 'colony')
+        colony.message = 'Colony save failed. Clock paused. Check storage and retry.';
       if (advanced && dispatchId && ground)
         await useQuarryStore().dispatch(dispatchId, true, ground);
       if (advanced && this.data.biology)
         await useBuildingStore().spreadDomes((id) => machines.isMachineEnabled(id));
+      return changed;
     },
   },
 });

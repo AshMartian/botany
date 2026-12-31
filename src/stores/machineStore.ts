@@ -1,3 +1,5 @@
+import { ColonyDraft } from '@/services/ColonySession';
+import {pendingWater} from '@/models/machines/UtilityTransfers';
 import { wiredSites, type SiteLine } from '@/models/building/SitePlan';
 import { planResourceConsumption } from '@/models/inventory/ResourceCost';
 import { SEEDER, MATURE_LITRES } from '@/models/machines/Irrigation';
@@ -43,7 +45,6 @@ export interface MachineState {
   activeBlueprintId: string | null;
   isOpen: boolean;
   workshop: { yaw: number; pitch: number; zoom: number } | null;
-  disabledBuildingIds: Record<string, boolean>;
   lastActionMessage: string | null;
 }
 
@@ -141,11 +142,11 @@ export const useMachineStore = defineStore('machine', {
     activeBlueprintId: null,
     isOpen: false,
     workshop: null,
-    disabledBuildingIds: useColonyStore().data.disabled,
     lastActionMessage: null,
   }),
 
   getters: {
+    disabledBuildingIds: () => useColonyStore().data.disabled,
     activeDefinition(state): MachineDefinition | null {
       if (!state.activeBlueprintId) {
         return null;
@@ -190,7 +191,7 @@ export const useMachineStore = defineStore('machine', {
       const buildingStore = useBuildingStore();
       const stats = computePowerGridStats(
         buildingStore.placedBuildings,
-        state.disabledBuildingIds,
+        this.disabledBuildingIds,
         MachineRegistry,
         useProductionStore().data.lines,
         useProductionStore().data
@@ -207,12 +208,12 @@ export const useMachineStore = defineStore('machine', {
     },
 
     isMachineEnabled(state): (buildingId: string) => boolean {
-      return (buildingId: string) => !state.disabledBuildingIds[buildingId];
+      return (buildingId: string) => !this.disabledBuildingIds[buildingId];
     },
 
     getMachinePowerMode(state): (buildingId: string, blueprintId?: string) => MachinePowerMode {
       return (buildingId: string, blueprintId?: string): MachinePowerMode => {
-        if (state.disabledBuildingIds[buildingId]) {
+        if (this.disabledBuildingIds[buildingId]) {
           return 'standby';
         }
 
@@ -282,7 +283,7 @@ export const useMachineStore = defineStore('machine', {
       const buildings = useBuildingStore();
       const player = usePlayerStore().currentPlayerId;
       if (!player) return false;
-      return inventory.withExclusiveAccess(player, async (commit) => {
+      return inventory.withExclusiveAccess(player, async (commit, {editColony}) => {
         const site = buildings.placedBuildings.find((b) => b.id === id && b.blueprintId === SEEDER);
         const eligible = () =>
           site &&
@@ -312,8 +313,7 @@ export const useMachineStore = defineStore('machine', {
         }
         if (initial + delivered >= MATURE_LITRES) {
           const colony = useColonyStore();
-          colony.data.green = true;
-          colony.earn(10);
+          await colony.edit(d => { d.green=true; d.xp+=10; },editColony);
         }
         inventory.stroke = performance.now();
         return true;
@@ -358,13 +358,11 @@ export const useMachineStore = defineStore('machine', {
       this.lastActionMessage = null;
     },
 
-    toggleMachineEnabled(buildingId: string) {
-      if (this.disabledBuildingIds[buildingId]) {
-        delete this.disabledBuildingIds[buildingId];
-      } else {
-        this.disabledBuildingIds[buildingId] = true;
-      }
-      useColonyStore().save();
+    toggleMachineEnabled(buildingId: string, enabled?:boolean) {
+      return useColonyStore().edit(d => {
+        if (enabled ?? d.disabled[buildingId]) delete d.disabled[buildingId];
+        else d.disabled[buildingId] = true;
+      });
     },
 
     async executeAction(actionId: string): Promise<string> {
@@ -403,7 +401,7 @@ export const useMachineStore = defineStore('machine', {
       }
 
       if (actionId === 'toggle-power') {
-        this.toggleMachineEnabled(buildingId);
+        if(!(await this.toggleMachineEnabled(buildingId))) return 'Power change not saved. Try again.';
         const isNowEnabled = this.isMachineEnabled(buildingId);
         const message = `${def.title} ${isNowEnabled ? 'powered online' : 'switched to standby'}.`;
         this.lastActionMessage = message;
@@ -446,13 +444,11 @@ export const useMachineStore = defineStore('machine', {
             const accepted = await inventoryStore.addItem(playerId, item);
             return accepted === item.quantity;
           },
-          togglePower: () => {
-            this.toggleMachineEnabled(buildingId);
-          },
+          togglePower: () => this.toggleMachineEnabled(buildingId),
           dismantle: async () => {
             const buildingStore = useBuildingStore();
             await buildingStore.removeBuilding(buildingId);
-            delete this.disabledBuildingIds[buildingId];
+            await useColonyStore().remove(buildingId);
             this.closeMachine();
           },
         };
@@ -472,20 +468,22 @@ export const useMachineStore = defineStore('machine', {
 export function routeIrrigation(
   lines: readonly SiteLine[],
   grid: number,
-  siteEfficiency?: ReadonlyMap<string, number>
+  siteEfficiency?: ReadonlyMap<string, number>,
+    colony = new ColonyDraft(useColonyStore().data),
+    production = useProductionStore().data
 ) {
-  const d = useColonyStore().data;
+  const d = colony.data;
   return routeWater(
     useBuildingStore().placedBuildings,
-    useMachineStore().disabledBuildingIds,
+    d.disabled,
     grid,
     d.spent,
     d.stored,
     d.upgrades.includes('pumping') ? 1.25 : 1,
-    planPantry(useBuildingStore().placedBuildings, d, grid, useProductionStore().data.biology).remaining,
+    planPantry(useBuildingStore().placedBuildings, d, grid, production.biology).remaining,
     d.inlets,
-    useColonyStore().waterContext(),
-    Object.values(useProductionStore().data.waterCredits ?? {})
+    colony.waterContext(),
+    pendingWater(production)
       .filter((x) => x.status === 'pending' && !d.waterReceipts[x.id])
       .reduce(
         (held, x) => {
@@ -494,7 +492,7 @@ export function routeIrrigation(
         },
         {} as Record<string, number>
       ),
-    useColonyStore().mossRate,
+    colony.activeCore === 'Nursery' ? 2.5 : 2,
     lines,
     siteEfficiency
   );

@@ -115,8 +115,11 @@
             ><button @click="openSurvey">Inspect surface ↗</button>
           </div>
           <button class="primary-action" @click="setWaypoint">
-            {{ waypointSet ? 'Waypoint saved ✓' : 'Set waypoint' }}
+            {{ navigation.saving ? 'Saving…' : waypointSet ? 'Waypoint saved ✓' : 'Set waypoint' }}
           </button>
+          <small v-if="navigation.storageMessage" role="alert">{{
+            navigation.storageMessage
+          }}</small>
         </section>
         <section>
           <div class="section-label">02 / FUTURE WATER</div>

@@ -46,7 +46,7 @@ vi.mock('@/stores/machineStore', () => ({
   useMachineStore: () => ({ closeMachine: mocks.closeMachine }),
 }));
 vi.mock('@/stores/colonyStore', () => ({
-  useColonyStore: () => ({ data: { xp:0,questAwards:{} }, savePatch:()=>true, waterContext: () => ({ engineOrigin: mocks.origin }) }),
+  useColonyStore: () => ({ data: { xp:0,questAwards:{} }, edit:async()=>true, waterContext: () => ({ engineOrigin: mocks.origin }) }),
 }));
 vi.mock('@/stores/navigationStore', () => ({
   useNavigationStore: () => ({ setWaypoint: mocks.setWaypoint }),
@@ -378,7 +378,7 @@ it('tracks a selected quest and submits only an already complete milestone witho
   expect(guidance.trackedQuestId).toBeNull();
   await fireEvent.click(view.getByTestId('quest-row-gather'));
   await fireEvent.click(view.getByTestId('quest-submit'));
-  expect(guidance.submittedIds).toEqual(['gather']);
+  await vi.waitFor(()=>expect(guidance.submittedIds).toEqual(['gather']));
   expect(mocks.quests.remember).toHaveBeenCalledOnce();
   expect(view.queryByTestId('quest-submit')).toBeNull();
   expect(view.getByTestId('quest-detail').textContent).toContain('Turned in');

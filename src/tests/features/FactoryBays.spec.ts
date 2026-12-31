@@ -1,3 +1,5 @@
+import { gameSaves } from '@/services/GameSaves';
+import { freshStorage } from '../persistence/gameStorage';
 import 'fake-indexeddb/auto';
 import '@/stores/terrainStore';
 import { expect, it } from 'vitest';
@@ -779,6 +781,7 @@ it('rejects duplicate legs and corrupted routing or delivered counts', () => {
   }
 });
 
+freshStorage();
 it('credits a refundable bay once even after removal and a fresh store reload', async () => {
   localStorage.clear();
   const { p, player } = await setup();
@@ -788,6 +791,7 @@ it('credits a refundable bay once even after removal and a fresh store reload', 
   });
   const stop = startColonyExperience();
   expect(await p.installBay('a', 0, 'mill')).toBe(true);
+  await gameSaves().flush();
   expect(useColonyStore().data.xp).toBe(3);
   expect(await p.removeBay('a', 0)).toBe(true);
   stop();
@@ -803,13 +807,17 @@ it('credits a refundable bay once even after removal and a fresh store reload', 
   expect(await restored.load()).toBe(true);
   const stopReloaded = startColonyExperience();
   try {
+    await gameSaves().flush();
     expect(useColonyStore().data.xp).toBe(3);
     expect(await restored.installBay('a', 0, 'mill'), restored.message).toBe(true);
+    await gameSaves().flush();
     expect(useColonyStore().data.xp).toBe(3);
     expect(await restored.installBay('a', 0, 'mill')).toBe(false);
+    await gameSaves().flush();
     expect(useColonyStore().data.xp).toBe(3);
     expect(await restored.removeBay('a', 0)).toBe(true);
     expect(await restored.installBay('a', 1, 'mill'), restored.message).toBe(true);
+    await gameSaves().flush();
     expect(useColonyStore().data.xp).toBe(3);
   } finally {
     stopReloaded();
@@ -828,6 +836,7 @@ it('credits a refundable starter line once and marks its constituent bays', asyn
   const stop = startColonyExperience();
   try {
     expect(await p.buildStarterLine('a', 'wire'), p.message).toBe(true);
+    await gameSaves().flush();
     expect(useColonyStore().data.xp).toBe(5);
     const clear = async () => {
       const unit = p.data.units.a;
@@ -841,11 +850,14 @@ it('credits a refundable starter line once and marks its constituent bays', asyn
     };
     await clear();
     expect(await p.installBay('a', 0, 'mill'), p.message).toBe(true);
+    await gameSaves().flush();
     expect(useColonyStore().data.xp).toBe(5);
     expect(await p.removeBay('a', 0)).toBe(true);
     expect(await p.buildStarterLine('a', 'wire'), p.message).toBe(true);
+    await gameSaves().flush();
     expect(useColonyStore().data.xp).toBe(5);
     setActivePinia(createPinia());
+    await gameSaves().flush();
     expect(useColonyStore().data.xp).toBe(5);
     expect(Object.values(useColonyStore().data.activityAwards)).toHaveLength(3);
   } finally {

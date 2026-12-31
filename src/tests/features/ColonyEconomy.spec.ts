@@ -1,3 +1,5 @@
+import { useMemoryColony } from '@/stores/colonyStore';
+import { validateColony } from '@/models/ColonyState';
 import 'fake-indexeddb/auto';
 import { planted } from '../seededFields';
 import '@/stores/terrainStore';
@@ -39,6 +41,7 @@ import { computePowerGridStats } from '@/stores/machineStore';
 beforeEach(() => {
   localStorage.clear();
   setActivePinia(createPinia());
+  useMemoryColony(useColonyStore());
 });
 
 type Bill = Record<string, number>;
@@ -544,8 +547,7 @@ function reload(snapshot: string) {
   const colony = useColonyStore(),
     machines = useProductionStore();
   const saved = JSON.parse(snapshot);
-  colony.writeSnapshot(saved.colony);
-  colony.$reset();
+  colony.data = validateColony(saved.colony);
   machines.data = restoreProduction(saved.production);
   machines.ready = true;
   expect(colony.data.atmosphere).toEqual(saved.colony.atmosphere);

@@ -1,3 +1,4 @@
+import { savedRecord, saveRecord } from '@/services/GameRecords';
 import { defineStore } from 'pinia';
 
 // These are the logical interaction IDs used by CrosshairService and touch.
@@ -17,7 +18,7 @@ const defaults = (): Bindings => ({
 const storageKey = 'terraform.machine-controls.v1';
 function load(): Bindings {
   try {
-    const saved = JSON.parse(localStorage.getItem(storageKey) ?? 'null');
+    const saved = savedRecord(storageKey);
     for (const d of ['key', 'pad'] as const) {
       const used = new Set<string>();
       for (const id of commands) {
@@ -27,32 +28,40 @@ function load(): Bindings {
         used.add(value);
       }
     }
-    return saved;
+    return { key: { ...saved.key }, pad: { ...saved.pad } };
   } catch {
     return defaults();
   }
 }
 export const useMachineControlsStore = defineStore('machine-controls', {
-  state: () => ({ bindings: load(), connected: false, saved: true }),
+  state: () => ({ bindings: load(), connected: false, saved: true, saving: 0 }),
   actions: {
     assign(device: Device, id: Command, value: string) {
       if (value !== '' && !choices[device].includes(value)) return;
       const row = this.bindings[device];
+      if (row[id] === value) return;
       const swap = commands.find((k) => k !== id && value && row[k] === value);
       if (swap) row[swap] = row[id];
       row[id] = value;
-      this.persist();
+      return this.persist();
     },
     reset() {
       this.bindings = defaults();
-      this.persist();
+      return this.persist();
     },
-    persist() {
+    async persist() {
+      this.saving++;
       try {
-        localStorage.setItem(storageKey, JSON.stringify(this.bindings));
+        await saveRecord(storageKey, {
+          key: { ...this.bindings.key },
+          pad: { ...this.bindings.pad },
+        });
         this.saved = true;
       } catch {
+        if (this.saving === 1) this.bindings = load();
         this.saved = false;
+      } finally {
+        this.saving--;
       }
     },
     lookup(device: Device, value: string) {

@@ -69,7 +69,7 @@ export interface MachineActionContext {
   isPowered: boolean;
   powerGrid: PowerGridStats;
   grantItem: (item: IInventoryItem) => Promise<boolean>;
-  togglePower: () => void;
+  togglePower: () => Promise<boolean>;
   dismantle: () => Promise<void>;
 }
 

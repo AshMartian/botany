@@ -1,3 +1,6 @@
+import { validateColony, restoreLegacyColony } from '@/models/ColonyState';
+import { isQualityMode } from '@/models/performance/QualityProfiles';
+import { restorePlaytest } from '@/models/machines/OnboardingMetrics';
 import { copyPlan } from '@/models/building/FloorPlan';
 import { domeItems } from '@/models/building/DomeFurniture';
 import type { PlacedBuildingData } from '@/stores/buildingStore';
@@ -49,7 +52,75 @@ function polar(value: unknown) {
   return record;
 }
 
+function check(ok: boolean, value: unknown) {
+  if (!ok) throw Error('Invalid game save.');
+  return value;
+}
+const record = (v: unknown) => !!v && typeof v === 'object' && !Array.isArray(v);
+const strings = (v: unknown) => Array.isArray(v) && v.every((item) => typeof item === 'string');
+
 export const gameValidators: Validators = {
+  colony: validateColony,
+  legacyColony: (v) => validateColony(restoreLegacyColony(v)),
+  quality: (v) => check(isQualityMode(v), v),
+  flag: (v) => check(v === '1' || v === '0', v),
+  identity: (v) => check(typeof v === 'string' && !!v.trim(), v),
+  levels: (v) => check(typeof v === 'string', v),
+  strings: (v) => check(strings(v), v),
+  playtest: (v) => check(!!restorePlaytest(v), v),
+  position(v: any) {
+    const point = v?.position ?? v;
+    return check(
+      [point?.x, point?.z].every((n) => Number.isFinite(n) && n >= 0 && n <= 1),
+      v
+    );
+  },
+  navigation(v: any) {
+    return check(
+      record(v) &&
+        (!v.waypoint || (Number.isFinite(v.waypoint.x) && Number.isFinite(v.waypoint.z))) &&
+        (v.planningWaterLevel === undefined || Number.isFinite(v.planningWaterLevel)),
+      v
+    );
+  },
+  guidance(v: any) {
+    return check(
+      record(v) &&
+        (v.version === undefined || v.version === 1) &&
+        (!v.submittedIds || strings(v.submittedIds)) &&
+        ['questsVisible', 'waypointsVisible', 'entrancesVisible'].every(
+          (k) => !(k in v) || typeof v[k] === 'boolean'
+        ),
+      v
+    );
+  },
+  bindings(v: any) {
+    return check(
+      record(v) &&
+        ['key', 'pad'].every((device) =>
+          ['F', 'E', 'Power'].every((k) => typeof v[device]?.[k] === 'string')
+        ),
+      v
+    );
+  },
+  recipe(v: any) {
+    return check(
+      typeof v?.recipe === 'string' && (v.live === undefined || typeof v.live === 'string'),
+      v
+    );
+  },
+  favorites: (v) =>
+    check(
+      Array.isArray(v) && v.every((item) => typeof item?.name === 'string' && record(item.frame)),
+      v
+    ),
+  settings: (v) =>
+    check(
+      Array.isArray(v) &&
+        v.every((item) => typeof item?.name === 'string' && typeof item.value === 'boolean'),
+      v
+    ),
+
   inventory,
   pendingShovel(value) {
     const claim = value as Record<string, unknown>;
@@ -86,7 +157,16 @@ export const gameValidators: Validators = {
   },
   production(value) {
     if (value === undefined) throw Error('Missing production draft.');
-    return restoreProduction(value);
+    const state = restoreProduction(value);
+    delete state.waterSummary;
+    if (state.waterCredits) {
+      const credits = Object.values(state.waterCredits);
+      state.waterSummary = {
+        pending: credits.filter((c) => c.status === 'pending').map((c) => c.id),
+        applied: credits.some((c) => c.status === 'applied'),
+      };
+    }
+    return state;
   },
   constructionPayments(value) {
     if (value === undefined) throw Error('Missing construction journal.');

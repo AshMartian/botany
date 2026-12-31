@@ -9,20 +9,32 @@ const label = computed(() => colony.data.names[props.siteId] || props.fallback);
 // name can arrive after the inspector has mounted.
 const draft = ref<string>();
 const error = ref('');
+const saving = ref(false);
+let revision = 0;
 function discard() {
+  revision++;
+  saving.value = false;
   draft.value = undefined;
   error.value = '';
 }
 watch(() => props.siteId, discard);
-function save() {
-  if (draft.value === undefined) return;
+async function save() {
+  if (draft.value === undefined || saving.value) return;
   const name = draft.value.trim();
   if (name === label.value) return discard();
   if (!name) {
     error.value = 'Enter a name or press Escape to restore it.';
     return;
   }
-  if (colony.savePatch({ names: { ...colony.data.names, [props.siteId]: name } })) discard();
+  const site = props.siteId,
+    text = draft.value,
+    request = ++revision;
+  saving.value = true;
+  const ok = await colony.setSite('names', site, name);
+  if (request !== revision || props.siteId !== site) return;
+  saving.value = false;
+  if (draft.value !== text) return;
+  if (ok) discard();
   else error.value = 'Could not save. Check device storage and press Enter to retry.';
 }
 </script>
@@ -35,6 +47,7 @@ function save() {
         data-edit-building-name
         maxlength="36"
         autocomplete="off"
+        :aria-busy="saving"
         :aria-invalid="!!error"
         @input="
           draft = ($event.target as HTMLInputElement).value;
@@ -44,6 +57,7 @@ function save() {
         @keydown.esc.stop.prevent="discard"
       />
     </label>
+    <span v-if="saving" role="status">Saving…</span>
     <span v-if="error" role="alert">{{ error }}</span>
   </form>
 </template>

@@ -1,3 +1,5 @@
+import { ColonyDraft } from '@/services/ColonySession';
+import { initial } from '@/models/ColonyState';
 import { Tool } from '@/models/inventory/Tool';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createPinia, setActivePinia } from 'pinia';
@@ -62,6 +64,7 @@ describe('manual excavation interaction safeguards', () => {
           operation({
             production: production.data,
             items: action === 'transfer' ? [] : [...inv.items],
+            colony: new ColonyDraft(initial()),
             polarSpent: {},
           })
         ).toThrow(/Field Auger/);
@@ -80,6 +83,7 @@ describe('manual excavation interaction safeguards', () => {
       const draft = {
         production: JSON.parse(JSON.stringify(production.data)),
         items: [...inventory.items],
+        colony: new ColonyDraft(initial()),
         polarSpent: {},
       };
       production.message = operation(draft);
@@ -136,6 +140,7 @@ describe('manual excavation interaction safeguards', () => {
           excavation: { ...newExcavation(), manualReadyAt: 10001000 },
         },
         items: [...useInventoryStore().items],
+        colony: new ColonyDraft(initial()),
         polarSpent: {},
       };
       expect(() => operation(draft)).toThrow(/cooling/);
@@ -193,6 +198,7 @@ describe('manual excavation interaction safeguards', () => {
       operation({
         production: JSON.parse(JSON.stringify(production.data)),
         items: [...useInventoryStore().items],
+        colony: new ColonyDraft(initial()),
         polarSpent: {},
       });
       return false;

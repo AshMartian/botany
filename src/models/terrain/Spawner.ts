@@ -6,7 +6,6 @@ import {
   type TerrainExperience,
 } from '@/stores/inventoryStore';
 import type { IInventoryItem } from '@/models/inventory/InventoryItem';
-import { gainExperience } from '@/services/Experience';
 import type { ReportResourceChange } from '@/services/ActionFeedback';
 
 /**
@@ -138,8 +137,7 @@ export abstract class Spawner {
       });
       if (!result) return false;
       complete = true;
-      const { item, experience, node } = result;
-      gainExperience(experience);
+      const { item, node } = result;
       if (!mesh.isDisposed()) {
         this.onCollected?.(mesh, node, hitPoint);
         if (node.mined) this.disposeMesh(mesh);

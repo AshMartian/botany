@@ -174,7 +174,7 @@ export class VolumetricExcavationHandler implements InteractionHandler {
       if (success) {
         this.cooling = cooling;
         if (accepted.length) report?.(accepted);
-        if (earned > 0) gainExperience({ source: 'terrain.excavation', amount: earned });
+        if (earned > 0) await gainExperience({ source: 'terrain.excavation', amount: earned });
       }
     } finally {
       this.pending = false;

@@ -1,3 +1,4 @@
+import { seedColony } from '../persistence/gameStorage';
 import 'fake-indexeddb/auto';
 import '@/stores/terrainStore';
 import { expect, it } from 'vitest';
@@ -235,11 +236,12 @@ it('requires a paid multi-stage factory build, persists belt cargo, then release
   expect(activeJobs()).toEqual(['borer-auto']);
   dock.borer.strokes++;
   expect(activeJobs()).toEqual(['borer-freight']);
+  await seedColony();
   const guidance = useGuidanceStore();
-  expect(guidance.submit('borer-freight')).toBe(false);
+  expect(await guidance.submit('borer-freight')).toBe(false);
   dock.borer.delivered = 1;
-  expect(guidance.submit('borer-freight')).toBe(true);
-  expect(guidance.submit('borer-freight')).toBe(false);
+  expect(await guidance.submit('borer-freight')).toBe(true);
+  expect(await guidance.submit('borer-freight')).toBe(false);
   delete dock.borer;
   expect(chapter().every((q) => q.complete)).toBe(true);
 });

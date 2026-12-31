@@ -1,3 +1,4 @@
+import { pendingWater } from '@/models/machines/UtilityTransfers';
 import type { PlacedBuildingData } from '@/stores/buildingStore';
 import type { InventoryItemWithPosition, ProductionDraft } from '@/stores/inventoryStore';
 import type { ConstructionPaymentReceipt } from './ConstructionPayment';
@@ -117,7 +118,12 @@ export function checkCredit(
     production.recovery ??= {};
     production.recovery[key] = { ...claim, kit: { ...claim.kit } };
   }
-  credit({ production, items: draft.items, polarSpent: {} }, receipt, sources, capacity);
+  credit(
+    { colony: draft.colony, production, items: draft.items, polarSpent: {} },
+    receipt,
+    sources,
+    capacity
+  );
 }
 
 export function planIssue(state: ProductionState, request?: BuildFreight) {
@@ -132,7 +138,7 @@ export function buildUndoIssue(state: ProductionState, id: string) {
     return 'Disconnect lines before undoing construction.';
   if (
     state.buildFreight?.some((d) => d.area.includes(id)) ||
-    Object.values(state.waterCredits ?? {}).some((w) => w.tankId === id && w.status === 'pending')
+    pendingWater(state).some((w) => w.tankId === id && w.status === 'pending')
   )
     return 'Finish the active supply operation first.';
   const blocked = goalRemovalBlock(state, id);

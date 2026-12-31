@@ -26,13 +26,13 @@ import { useBuildingStore, PlacedBuildingData } from '@/stores/buildingStore';
 import { useInventoryStore } from '@/stores/inventoryStore';
 import { newProduction, restoreProduction } from '@/models/machines/Production';
 import { usePlayerStore } from '@/stores/playerStore';
-import { useColonyStore, Cargo, Skill, readiness } from '@/stores/colonyStore';
+import { ColonyDraft } from '@/services/ColonySession';
+import { useMemoryColony, useColonyStore, Cargo, Skill, readiness } from '@/stores/colonyStore';
 import { useMachineStore } from '@/stores/machineStore';
 import { getBlueprintIcon, FALLBACK_ITEM_ICON } from '@/models/inventory/ItemIconRegistry';
 
 const DEFAULT_FOOTPRINT_RADIUS = 2.0;
 const BUILDING_CLEARANCE_MARGIN = 0.25;
-const COLONY_STORAGE_KEY = 'terraform-colony-v1';
 
 export type FindingSeverity = 'error' | 'warning' | 'info';
 
@@ -115,26 +115,6 @@ export interface SimScenario {
   description: string;
   tags?: string[];
   run: (sim: ColonySimulator) => Promise<void> | void;
-}
-
-function ensureStorageShim(): void {
-  if (typeof globalThis.localStorage !== 'undefined') return;
-  const map = new Map<string, string>();
-  Object.defineProperty(globalThis, 'localStorage', {
-    configurable: true,
-    value: {
-      getItem: (k: string) => map.get(k) ?? null,
-      setItem: (k: string, v: string) => {
-        map.set(k, String(v));
-      },
-      removeItem: (k: string) => {
-        map.delete(k);
-      },
-      clear: () => {
-        map.clear();
-      },
-    },
-  });
 }
 
 function summarizeInventory(
@@ -280,11 +260,10 @@ export class ColonySimulator {
   private recordedCodes = new Set<string>();
 
   constructor(playerId = 'sim_player') {
-    ensureStorageShim();
-    localStorage.removeItem(COLONY_STORAGE_KEY);
     this.pinia = createPinia();
     setActivePinia(this.pinia);
     this.playerId = playerId;
+    useMemoryColony(this.colony);
 
     const playerStore = usePlayerStore();
     playerStore.setPlayerId(playerId);
@@ -295,6 +274,7 @@ export class ColonySimulator {
     let production = newProduction();
     this.inventory.productionTransaction = async (_playerId, operation) => {
       const draft = {
+        colony: new ColonyDraft(JSON.parse(JSON.stringify(this.colony.data))),
         production: JSON.parse(JSON.stringify(production)),
         items: JSON.parse(JSON.stringify(this.inventory.items)),
         polarSpent: { ...this.inventory.polarSpent },
@@ -302,6 +282,7 @@ export class ColonySimulator {
       try {
         const message = operation(draft);
         restoreProduction(draft.production);
+        if (draft.colony.dirty) Object.assign(this.colony.data, draft.colony.data);
         this.inventory.items = draft.items;
         this.inventory.polarSpent = draft.polarSpent;
         production = draft.production;

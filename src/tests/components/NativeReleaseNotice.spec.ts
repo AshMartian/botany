@@ -1,3 +1,6 @@
+import { gameSaves, inventorySchema } from '@/services/GameSaves';
+import { savedRecord } from '@/services/GameRecords';
+import { failRecord, freshStorage } from '../persistence/gameStorage';
 import '@/stores/terrainStore';
 import '@testing-library/jest-dom/vitest';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -21,6 +24,7 @@ vi.mock('@/services/NativeUpdates', () => ({
   installNativeUpdate: api.install,
   restartNativeUpdate: api.restart,
 }));
+freshStorage();
 let save: ReturnType<typeof vi.fn>;
 beforeEach(() => {
   setActivePinia(createPinia());
@@ -68,15 +72,15 @@ it('saves before downloading and again before restarting; duplicate clicks canno
   await fireEvent.click(view.getByRole('button', { name: 'Update' }));
   await flushPromises();
   expect(save).toHaveBeenCalledTimes(1);
-  expect(api.install).toHaveBeenCalledOnce();
+  await vi.waitFor(() => expect(api.install).toHaveBeenCalledOnce());
   expect(view.getByRole('status')).toHaveTextContent('Downloading update');
   expect(view.getByRole('button', { name: 'Dismiss update' })).toBeDisabled();
   expect(view.getByRole('button', { name: 'Updating…' })).toBeDisabled();
   finish();
   await flushPromises();
   expect(save).toHaveBeenCalledTimes(2);
-  expect(api.restart).toHaveBeenCalledOnce();
-  expect(localStorage.getItem('terraform-native-resume')).toBe('1');
+  await vi.waitFor(() => expect(api.restart).toHaveBeenCalledOnce());
+  expect(savedRecord('terraform-native-resume')).toBe('1');
 });
 
 it('leaves the old session running on a failed download and preserves a restartable install on save failure', async () => {
@@ -85,25 +89,25 @@ it('leaves the old session running on a failed download and preserves a restarta
   await flushPromises();
   await fireEvent.click(view.getByRole('button', { name: 'Update' }));
   await flushPromises();
-  expect(view.getByRole('status')).toHaveTextContent('Update failed');
+  await vi.waitFor(() => expect(view.getByRole('status')).toHaveTextContent('Update failed'));
   expect(api.restart).not.toHaveBeenCalled();
   save.mockClear();
   save
-    .mockImplementationOnce(() => {})
+    .mockImplementationOnce(() => undefined)
     .mockImplementationOnce(() => {
       throw Error('quota');
     });
   await fireEvent.click(view.getByRole('button', { name: 'Update' }));
   await flushPromises();
-  expect(view.getByRole('status')).toHaveTextContent('Save failed');
+  await vi.waitFor(() => expect(view.getByRole('status')).toHaveTextContent('Save failed'));
   expect(view.getByRole('button', { name: 'Restart' })).toBeEnabled();
   expect(api.restart).not.toHaveBeenCalled();
-  expect(localStorage.getItem('terraform-native-resume')).toBeNull();
+  expect(savedRecord('terraform-native-resume')).toBeUndefined();
   api.check.mockResolvedValue({ version: '0.0.3', installed: true });
   await fireEvent.click(view.getByRole('button', { name: 'Restart' }));
   await flushPromises();
   expect(api.install).toHaveBeenCalledTimes(2);
-  expect(api.restart).toHaveBeenCalledOnce();
+  await vi.waitFor(() => expect(api.restart).toHaveBeenCalledOnce());
 });
 
 it('keeps the downloaded update pending if the player opens a menu while it downloads', async () => {
@@ -118,6 +122,7 @@ it('keeps the downloaded update pending if the player opens a menu while it down
   await flushPromises();
   await fireEvent.click(view.getByRole('button', { name: 'Update' }));
   await flushPromises();
+  await vi.waitFor(() => expect(api.install).toHaveBeenCalledOnce());
   useAppStore().menuOpen = true;
   finish();
   await flushPromises();
@@ -147,10 +152,37 @@ it('does not restart after leaving the mission during a download', async () => {
   await flushPromises();
   await fireEvent.click(view.getByRole('button', { name: 'Update' }));
   await flushPromises();
+  await vi.waitFor(() => expect(api.install).toHaveBeenCalledOnce());
   view.unmount();
   finish();
   await flushPromises();
   expect(save).toHaveBeenCalledTimes(1);
   expect(api.restart).not.toHaveBeenCalled();
-  expect(localStorage.getItem('terraform-native-resume')).toBeNull();
+  expect(savedRecord('terraform-native-resume')).toBeUndefined();
+});
+
+it('defers install through an unrelated active save and allows an explicit retry after a quota abort', async () => {
+  const view = render(ReleaseNotice, { props: { savePosition: save } });
+  const update = await view.findByRole('button', { name: 'Update' });
+  const quota = failRecord();
+  await fireEvent.click(update);
+  await vi.waitFor(() => expect(view.getByRole('status')).toHaveTextContent('Save failed'));
+  expect(api.install).not.toHaveBeenCalled();
+  quota.mockRestore();
+  let release!: () => void;
+  const blocked = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const active = gameSaves().withCommand('hold-checkpoint', () => blocked);
+  try {
+    await fireEvent.click(update);
+    await vi.waitFor(() => expect(save).toHaveBeenCalledTimes(2));
+    await gameSaves().database(inventorySchema).readJSON('terraform-colony-v1');
+    expect(api.install).not.toHaveBeenCalled();
+  } finally {
+    release();
+    await active;
+  }
+  await vi.waitFor(() => expect(api.restart).toHaveBeenCalledOnce());
+  expect(api.install).toHaveBeenCalledOnce();
 });

@@ -1,23 +1,20 @@
+import { savedRecord, saveRecord, updateRecord } from '@/services/GameRecords';
 export const Level = {
-  saveCompletedLevel(levelId: number | string) {
-    if (!this.checkCompletedLevelId(levelId)) {
-      const levelsIds = this.getCompletedLevelsIds();
-      levelsIds.push(String(levelId));
-
-      localStorage.setItem('completedLevelsIds', levelsIds.join(','));
-    }
-
-    this.setLastCompletedLevelId(String(levelId));
+  async saveCompletedLevel(levelId: number | string) {
+    await updateRecord<string>('completedLevelsIds', (current) =>
+      [...new Set([...(current?.split(',') ?? []), String(levelId)])].join(',')
+    );
+    await this.setLastCompletedLevelId(String(levelId));
   },
   getCompletedLevelsIds() {
-    const completedLevels = localStorage.getItem('completedLevelsIds');
+    const completedLevels = savedRecord<string>('completedLevelsIds');
     return completedLevels ? completedLevels.split(',') : [];
   },
   getLastCompletedLevelId() {
-    return Number(localStorage.getItem('lastCompletedLevelsId'));
+    return Number(savedRecord<string>('lastCompletedLevelsId') ?? 0);
   },
   setLastCompletedLevelId(levelId: string) {
-    return localStorage.setItem('lastCompletedLevelsId', levelId);
+    return saveRecord('lastCompletedLevelsId', levelId);
   },
   checkCompletedLevelId(levelId: number | string) {
     const ids = this.getCompletedLevelsIds();

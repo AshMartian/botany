@@ -1,3 +1,4 @@
+import { savedRecord, saveRecord } from '@/services/GameRecords';
 import { CraftingRegistry } from '@/models/building/CraftingRecipe';
 import { recipeInputs, type ProductionUnit } from '@/models/machines/Production';
 import { useInventoryStore } from '@/stores/inventoryStore';
@@ -10,12 +11,13 @@ function key(site: Site) {
   return 'replicator:recipe:' + JSON.stringify([useInventoryStore().currentPlayerId, site.id]);
 }
 
-export function rememberRecipe(site: Site, live: string | undefined, recipe: string) {
+export async function rememberRecipe(site: Site, live: string | undefined, recipe: string) {
   if (site.blueprintId !== 'replicator_01') return;
   try {
-    localStorage.setItem(key(site), JSON.stringify({ live, recipe }));
+    await saveRecord(key(site),{live,recipe});
+    return true;
   } catch {
-    // Private browsing can disable storage. The picker still works for this visit.
+    return false;
   }
 }
 
@@ -33,7 +35,7 @@ export function initialRecipe(site: Site, unit?: ProductionUnit): string {
     (r) => !r.poweredOnly && !r.requiresFactory && (r.level ?? 1) <= level
   );
   try {
-    const last = JSON.parse(localStorage.getItem(key(site)) ?? 'null');
+    const last = savedRecord(key(site));
     // A different order may have arrived from the construction queue since the last visit.
     if (last && last.live === unit?.recipeId && recipes.some((r) => r.id === last.recipe))
       return last.recipe;

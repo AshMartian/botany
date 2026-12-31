@@ -1,7 +1,8 @@
+import { seedColony, failRecord, freshStorage } from '../persistence/gameStorage';
 import 'fake-indexeddb/auto';
 import '@/stores/terrainStore';
 import { createPinia, setActivePinia } from 'pinia';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import {
   advancePassiveExperience,
   factoryRewardUnits,
@@ -15,6 +16,8 @@ import type { Resident } from '@/services/Residents';
 import { useColonyStore } from '@/stores/colonyStore';
 import { useProductionStore } from '@/stores/productionStore';
 import { newProduction, restoreProduction } from '@/models/machines/Production';
+
+freshStorage();
 
 const resident = (id: number, value = 60): Resident => ({
   id,
@@ -110,7 +113,7 @@ describe('passive experience', () => {
       restoreProduction({ ...newProduction(), factoryExperienceUnits: 12 }).factoryExperienceUnits
     ).toBe(12);
   });
-  it('persists the reward and cursor together and does not award a failed save twice', () => {
+  it('persists the reward and cursor together and does not award a failed save twice', async () => {
     const colony = useColonyStore(),
       production = useProductionStore();
     production.ready = true;
@@ -121,13 +124,12 @@ describe('passive experience', () => {
       factoryCursor: 0,
       factoryUnits: 0,
     };
-    vi.spyOn(colony, 'writeSnapshot').mockImplementationOnce(() => {
-      throw new Error('full');
-    });
-    colony.tick([], new Map(), 0, 0);
+  await seedColony();
+    failRecord();
+    await colony.tick([], new Map(), 0, 0);
     expect(colony.data.xp).toBe(0);
     expect(colony.data.passiveExperience.factoryCursor).toBe(0);
-    colony.tick([], new Map(), 0, 0);
+    await colony.tick([], new Map(), 0, 0);
     expect(colony.data.xp).toBe(1);
     expect(colony.data.passiveExperience.factoryCursor).toBe(5);
     setActivePinia(createPinia());

@@ -314,7 +314,8 @@ test('lost native terrain acknowledgement leaves exactly one durable vent grant 
   expect(owner.report).not.toHaveBeenCalled();
   expect(useColonyStore().data.xp).toBe(0);
   setGameSaveClient(createTestGameClient());
-  expect(await claim()).toMatchObject({
+  const pending = await claim();
+  expect(pending).toMatchObject({
     player,
     experience: { source: 'terrain.water', amount: 1 },
   });
@@ -322,6 +323,8 @@ test('lost native terrain acknowledgement leaves exactly one durable vent grant 
   expect(await next.collect()).toBe(false);
   expect(await durableWater()).toEqual({ inventory: 5, remaining: 0, mined: true });
   expect(await claim()).toBeUndefined();
+  expect(useColonyStore().data.xp).toBe(1);
+  expect(useColonyStore().data.activityAwards[pending!.id]).toBe(true);
 });
 
 test('a conflicting depletion between inventory and terrain commits reverses the grant', async () => {

@@ -1,3 +1,4 @@
+import { gameSaves } from './GameSaves';
 import { gainExperience } from '@/services/Experience';
 import { useBuildingStore } from '@/stores/buildingStore';
 import { useColonyStore } from '@/stores/colonyStore';
@@ -31,18 +32,29 @@ export function startColonyExperience() {
   // refunded points, so replacing a tier 1 site with tier 3 earns the difference.
   function constructionCredit(blueprintId: string, action: 'build' | 'undo' | 'redo') {
     const reward = buildingExperience(BuildRegistry.getById(blueprintId));
-    const records = { ...colony.data.deliveryRecords };
-    // Older saves counted refunds at the original flat rate of two points.
-    const credit = records['refunded-build-xp'] ?? 2 * (records['refunded-build'] ?? 0);
-    delete records['refunded-build'];
-    const remaining = action === 'undo' ? credit + reward : Math.max(0, credit - reward);
-    if (remaining) records['refunded-build-xp'] = remaining;
-    else delete records['refunded-build-xp'];
-    const points = action === 'build' ? Math.max(0, reward - credit) : 0;
-    colony.savePatch({ deliveryRecords: records, xp: colony.data.xp + points });
+    return colony.edit((d) => {
+      const records = d.deliveryRecords;
+      // Older saves counted refunds at the original flat rate of two points.
+      const credit = records['refunded-build-xp'] ?? 2 * (records['refunded-build'] ?? 0);
+      delete records['refunded-build'];
+      const remaining = action === 'undo' ? credit + reward : Math.max(0, credit - reward);
+      if (remaining) records['refunded-build-xp'] = remaining;
+      else delete records['refunded-build-xp'];
+      const points = action === 'build' ? Math.max(0, reward - credit) : 0;
+      d.xp += points;
+    });
+  }
+  // Register synchronously with Pinia, before any lock, animation or I/O.
+  // Pinia calls after hooks synchronously. Their writes are queued before
+  // the waiting flush can resume.
+  function track(after: (cb: () => void) => void, onError: (cb: () => void) => void) {
+    const finish = gameSaves().trackAction();
+    after(finish);
+    onError(finish);
   }
   const stops = [
-    buildings.$onAction(({ name, args, after }) => {
+    buildings.$onAction(({ name, args, after, onError }) => {
+      track(after, onError);
       if (name === 'confirmPlacement' && !buildings.worldBuild?.moving) {
         const blueprint = buildings.selectedBlueprintId ?? '';
         after((ok) => {
@@ -73,13 +85,15 @@ export function startColonyExperience() {
           });
       }
     }, true),
-    useSitePlanStore().$onAction(({ name, args, after }) => {
+    useSitePlanStore().$onAction(({ name, args, after, onError }) => {
+      track(after, onError);
       if (name === 'commitLine' && !args[1])
         after((ok) => {
           if (ok) earn('site.line', lineExperience(args[0].kind));
         });
     }, true),
-    useSurveyToolStore().$onAction(({ name, after }) => {
+    useSurveyToolStore().$onAction(({ name, after, onError }) => {
+      track(after, onError);
       if (name === 'scan') {
         const survey = useSurveyToolStore(),
           mode = survey.mode;
@@ -91,7 +105,8 @@ export function startColonyExperience() {
           if (ok) earn('survey.launch');
         });
     }, true),
-    production.$onAction(({ name, args, after }) => {
+    production.$onAction(({ name, args, after, onError }) => {
+      track(after, onError);
       if (name === 'deliverWorksite') {
         const id = args[0];
         const order = workAt(production.data, id);

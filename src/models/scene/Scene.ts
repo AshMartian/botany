@@ -68,7 +68,7 @@ export default class GameScene {
     }
   }
 
-  async load(callbackLoad: () => void) {
+  async load(callbackLoad: () => void | Promise<void>) {
     const resize = () => this.engine.resize();
     window.addEventListener('resize', resize);
     const canvas = this.engine.getRenderingCanvas();
@@ -87,7 +87,7 @@ export default class GameScene {
     // But we'll keep the option to load a map for other levels
     // if (storeVuex.state.levelId === 1) {
     try {
-      callbackLoad();
+      const ready = callbackLoad();
       const divFps = document.getElementById('fps_counter') as HTMLElement | null;
       this.optimize();
 
@@ -102,8 +102,10 @@ export default class GameScene {
           }
         }
       });
+      await ready;
     } catch (e) {
       console.error(e);
+      throw e;
     }
     // }
     // If we wanted to have a static map for other levels, we could uncomment the following code

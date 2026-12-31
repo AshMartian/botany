@@ -1,6 +1,6 @@
 // src/stores/settingsStore.ts
 import { defineStore } from 'pinia';
-import { Field, Settings as SettingsLocalStorage } from '@/models/storage/Settings';
+import { Field, Settings as SettingsRecords } from '@/models/storage/Settings';
 
 export interface Settings {
   speed: number;
@@ -17,13 +17,17 @@ export interface Settings {
 
 interface SettingsState {
   fields: Array<Field>;
+  saving: boolean;
+  storageMessage: string;
   open: boolean;
   settings: Settings;
 }
 
 export const useSettingsStore = defineStore('settings', {
   state: (): SettingsState => ({
-    fields: SettingsLocalStorage.getFields(),
+    fields: SettingsRecords.getFields(),
+    saving: false,
+    storageMessage: '',
     open: false,
     settings: {
       speed: 0.06,
@@ -72,15 +76,16 @@ export const useSettingsStore = defineStore('settings', {
     },
 
     // Update a setting field value
-    setSettingFieldValue(payload: { name: string; value: any }) {
-      if (SettingsLocalStorage.validateFieldName(payload.name)) {
-        SettingsLocalStorage.setValueByName(payload.name, payload.value);
-
-        // Update field in state
-        const field = this.fields.find((field) => field.name === payload.name);
-        if (field) {
-          field.value = payload.value;
-        }
+    async setSettingFieldValue(payload: { name: string; value: boolean }) {
+      if (this.saving || !SettingsRecords.validateFieldName(payload.name)) return;
+      this.saving = true;
+      try {
+        const ok = await SettingsRecords.setValueByName(payload.name, payload.value);
+        this.fields = SettingsRecords.getFields();
+        this.storageMessage = ok ? '' : 'Could not save settings. Try again.';
+        return ok;
+      } finally {
+        this.saving = false;
       }
     },
 
@@ -91,7 +96,7 @@ export const useSettingsStore = defineStore('settings', {
 
     // Refresh settings from storage
     refreshSettings() {
-      this.fields = SettingsLocalStorage.getFields();
+      this.fields = SettingsRecords.getFields();
     },
   },
 });

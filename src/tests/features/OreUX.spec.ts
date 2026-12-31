@@ -121,7 +121,7 @@ it('represents both raw ore types as minerals in the shared available-storage pr
   expect(view.used).toBe(23);
   expect(view.groups.map((g) => g.quantity)).toEqual([20, 0, 3]);
 });
-it('promotes survey and recovery to core lessons, keeps two ore automation projects optional, accepts actual recovery and haul receipts, and requires both real refinery batches', () => {
+it('promotes survey and recovery to core lessons, keeps two ore automation projects optional, accepts actual recovery and haul receipts, and requires both real refinery batches', async () => {
   const p = useProductionStore(),
     q = useQuestStore();
   p.data.ore = newOreState();
@@ -154,7 +154,7 @@ it('promotes survey and recovery to core lessons, keeps two ore automation proje
   expect(lesson('ore-refining')).toBe(false);
   p.data.completed.refine_silica_ore = 1;
   expect(lesson('ore-refining')).toBe(true);
-  q.remember();
+  await q.remember();
   p.data.ore = newOreState();
   p.data.completed = {};
   expect(

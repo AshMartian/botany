@@ -45,3 +45,29 @@ export async function seedSites(sites: PlacedBuildingData[]) {
       for (const site of sites) await tx.objectStore('placed-structures').put(site);
     });
 }
+
+// Explicitly seed artificial simulation state. Production checkpoints never
+// stream an unguarded live snapshot into another tab's colony.
+export async function seedColony() {
+  const { useColonyStore } = await import('@/stores/colonyStore');
+  const colony = useColonyStore();
+  if (
+    !(await colony.edit((data) => {
+      Object.assign(data, colony.data);
+    }))
+  )
+    throw Error(colony.message);
+}
+
+export function failRecord(key = 'terraform-colony-v1', skip = 0) {
+  const put = IDBObjectStore.prototype.put;
+  return vi.spyOn(IDBObjectStore.prototype, 'put').mockImplementation(function (
+    this: IDBObjectStore,
+    value,
+    id
+  ) {
+    if (this.name === 'game-json' && id === key && skip-- === 0)
+      throw new DOMException('Full', 'QuotaExceededError');
+    return put.call(this, value, id);
+  });
+}

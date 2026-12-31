@@ -1,9 +1,9 @@
+import { savedRecord, updateRecord } from '@/services/GameRecords';
+import { gameSaves, inventorySchema } from '@/services/GameSaves';
 import { defineStore } from 'pinia';
-import performanceService from '@/services/PerformanceService';
 import { v4 as generateUUID } from 'uuid';
 import {
   newPlaytest,
-  restorePlaytest,
   samplePlaytest,
   recordObservation,
   type PlaytestRecord,
@@ -13,15 +13,12 @@ import { useBuildingStore } from './buildingStore';
 import { useColonyStore } from './colonyStore';
 import { useAppStore } from './appStore';
 const KEY = 'terraform-playtest-v1';
-function read(): PlaytestRecord | null {
-  try {
-    return restorePlaytest(JSON.parse(localStorage.getItem(KEY) ?? 'null'));
-  } catch {
-    return null;
-  }
-}
 export const usePlaytestStore = defineStore('playtest', {
-  state: () => ({ record: read(), previousReason: '', storageMessage: '' }),
+  state: () => ({
+    record: savedRecord<PlaytestRecord>(KEY) ?? null,
+    previousReason: '',
+    storageMessage: '',
+  }),
   actions: {
     start() {
       const baseline = useQuestStore()
@@ -34,17 +31,35 @@ export const usePlaytestStore = defineStore('playtest', {
         baseline
       );
       this.previousReason = '';
-      this.persist();
+      const { id, started, controlMode } = this.record;
+      return this.persist(() => newPlaytest(id, started, controlMode, baseline), true);
     },
-    persist() {
+    async persist(edit?: (record: PlaytestRecord) => void | PlaytestRecord, replace = false) {
+      const record = this.record;
+      if (!record) return false;
+      const { id, feedback } = record;
       try {
-        performanceService.measure('save.playtest', () =>
-          localStorage.setItem(KEY, JSON.stringify(this.record))
-        );
+        const next = await updateRecord<PlaytestRecord>(KEY, (previous) => {
+          if (!replace && previous?.id !== id) return previous;
+          const value =
+            previous ?? newPlaytest(id, record.started, record.controlMode, record.baseline);
+          if (edit) return edit(value) ?? value;
+          value.feedback = feedback;
+          return value;
+        });
+        if (this.record?.id !== id) return false;
+        if (!next || next.id !== id) {
+          this.storageMessage = 'Another measurement is active. Start a new one to continue.';
+          return false;
+        }
+        // Preserve unsent text being typed while a sample was committing.
+        this.record = { ...next, feedback: this.record.feedback };
         this.storageMessage = '';
+        return true;
       } catch {
-        this.storageMessage =
-          'Local playtest storage unavailable; the current record can still be exported.';
+        if (this.record?.id === id)
+          this.storageMessage = 'Could not save this measurement. Check storage and try again.';
+        return false;
       }
     },
     tick(seconds: number, active: boolean) {
@@ -58,28 +73,36 @@ export const usePlaytestStore = defineStore('playtest', {
           : c.data.shortage.active
             ? 'Essential shortage: ' + c.data.shortageReasons.join(', ')
             : '');
-      samplePlaytest(
-        this.record!,
-        seconds,
-        active,
-        useQuestStore()
-          .objectives.filter((q) => q.complete)
-          .map((q) => q.id),
-        reason,
-        this.previousReason
-      );
+      const completed = useQuestStore()
+        .objectives.filter((q) => q.complete)
+        .map((q) => q.id);
+      const previous = this.previousReason;
       this.previousReason = active ? reason : '';
-      this.persist();
+      return this.persist((record) =>
+        samplePlaytest(record, seconds, active, completed, reason, previous)
+      );
     },
     note(kind: string, name: string) {
       if (!this.record) this.start();
-      recordObservation(this.record!, kind, name);
-      this.persist();
+      return this.persist((record) => recordObservation(record, kind, name));
     },
-    download() {
-      if (!this.record) this.start();
-      this.persist();
-      const blob = new Blob([JSON.stringify(this.record, null, 2)], { type: 'application/json' }),
+    async download() {
+      if (!this.record) await this.start();
+      const id = this.record?.id;
+      if (!id || !(await this.persist())) return;
+      let encoded: string | undefined;
+      try {
+        encoded = await gameSaves()
+          .database(inventorySchema)
+          .transaction(async (tx) => {
+            const current = await tx.readJSON<PlaytestRecord>(KEY, 'playtest');
+            if (current?.id === id) return tx.objectStore('game-json').get<string>(KEY);
+          });
+      } catch {
+        this.storageMessage = 'Could not export this measurement. Try again.';
+      }
+      if (!encoded || this.record?.id !== id) return;
+      const blob = new Blob([encoded], { type: 'application/json' }),
         url = URL.createObjectURL(blob),
         a = document.createElement('a');
       a.href = url;

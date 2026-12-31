@@ -52,6 +52,12 @@ export async function forestColony(regolith = 32) {
   d.settlers = 2;
   d.food = 4;
   d.stored.tank = 24;
+  if (
+    !(await colony.edit((data) => {
+      Object.assign(data, d);
+    }))
+  )
+    throw Error(colony.message);
   const belt: SiteLine = {
     id: 'feed',
     from: 'soil',
@@ -81,7 +87,13 @@ export async function forestColony(regolith = 32) {
     const sites = buildings.placedBuildings;
     const count = sites.length;
     const grid = machines.powerGridStats;
-    colony.tick(buildings.placedBuildings, machines.irrigation, grid.efficiency, grid.netPowerKw);
+    await colony.tick(
+      buildings.placedBuildings,
+      machines.irrigation,
+      grid.efficiency,
+      grid.netPowerKw
+    );
+    if (colony.message) throw Error(colony.message);
     await production.tick();
     if (production.message) throw Error(production.message);
     return sites.length > count ? sites[sites.length - 1] : undefined;

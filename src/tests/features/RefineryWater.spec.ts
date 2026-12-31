@@ -1,3 +1,7 @@
+import { hydrateRecords } from '@/services/GameRecords';
+import { failRecord, freshStorage, seedColony } from '../persistence/gameStorage';
+import { restoreLegacyColony } from '@/models/ColonyState';
+import { ColonyDraft } from '@/services/ColonySession';
 import 'fake-indexeddb/auto';
 import '@/stores/terrainStore';
 import { beforeEach, expect, it, vi } from 'vitest';
@@ -23,6 +27,8 @@ import { CELL, survey } from '@/models/machines/Irrigation';
 import { useSitePlanStore } from '@/stores/sitePlanStore';
 import { quoteLine } from '@/models/building/SitePlan';
 import type { SiteLine } from '@/models/building/SitePlan';
+
+freshStorage();
 
 const player = 'water-test';
 const tank = {
@@ -67,7 +73,9 @@ beforeEach(async () => {
   db.close();
   useInventoryStore().items = [];
   await useProductionStore().load();
-  useColonyStore().savePatch({ stored: { tank: 2.5 } });
+  await useColonyStore().edit((data) => {
+    Object.assign(data, { stored: { tank: 2.5 } });
+  });
 });
 async function seed(edit?: (unit: ProductionUnit, line: SiteLine) => void) {
   const p = useProductionStore();
@@ -93,7 +101,7 @@ function lineSignal() {
 }
 
 it('makes wire from a water-fed regolith refinery and an automatic conveyor', () => {
-  const colony = useColonyStore();
+  const colony = new ColonyDraft(useColonyStore().data);
   const pump = {
     ...tank,
     id: 'pump',
@@ -156,7 +164,7 @@ it('makes wire from a water-fed regolith refinery and an automatic conveyor', ()
   );
 });
 it('feeds a refinery from a powered extractor through a junction and refunds an interrupted draw', () => {
-  const c = useColonyStore();
+  const c = new ColonyDraft(useColonyStore().data);
   const pump = {
     ...tank,
     id: 'pump',
@@ -182,7 +190,7 @@ it('feeds a refinery from a powered extractor through a junction and refunds an 
   expect(Object.values(c.data.spent).reduce((a, b) => a + b, 0)).toBe(1);
   expect(c.data.refineryDraws?.wells).toHaveLength(1);
   setActivePinia(createPinia());
-  const recovered = useColonyStore();
+  const recovered = new ColonyDraft(restoreLegacyColony(c.data));
   expect(recovered.data.refineryDraws?.wells).toHaveLength(1);
   state.refineryReceipt = undefined;
   refineryWater(state, network, recovered, () => 1);
@@ -190,7 +198,7 @@ it('feeds a refinery from a powered extractor through a junction and refunds an 
   expect(recovered.data.refineryDraws).toBeNull();
 });
 it('combines fractional water from touching cells and refunds each lens after an interrupted draw', () => {
-  const c = useColonyStore();
+  const c = new ColonyDraft(useColonyStore().data);
   const pump = {
     ...tank,
     id: 'pump',
@@ -211,7 +219,7 @@ it('combines fractional water from touching cells and refunds each lens after an
     }
   spent['0,0'] -= 0.6;
   spent['1,0'] -= 0.4;
-  expect(c.savePatch({ spent })).toBe(true);
+  c.stage({ spent });
   for (let i = 0; i < 10; i++) refineryWater(state, [pump, plant], c, () => 1)?.(plant, unit);
   expect(unit.stock.water).toBe(1);
   expect(c.data.refineryDraws?.wells).toHaveLength(2);
@@ -221,7 +229,7 @@ it('combines fractional water from touching cells and refunds each lens after an
   expect(c.data.spent['1,0']).toBeCloseTo(spent['1,0']);
 });
 it('does not build extractor throughput when the path is closed, unpowered, or already allocated', () => {
-  const c = useColonyStore();
+  const c = new ColonyDraft(useColonyStore().data);
   const pump = {
     ...tank,
     id: 'pump',
@@ -254,7 +262,7 @@ it('does not build extractor throughput when the path is closed, unpowered, or a
   expect(state.units.pump?.waterExtractionCredit ?? 0).toBe(0);
 });
 it('shares one extractor credit across refineries and retains it after a failed water save', () => {
-  const c = useColonyStore();
+  const c = new ColonyDraft(useColonyStore().data);
   const pump = {
     ...tank,
     id: 'pump',
@@ -275,8 +283,12 @@ it('shares one extractor credit across refineries and retains it after a failed 
   }
   for (let i = 0; i < 10; i++) refineryWater(state, [pump, a, b], c, () => 1);
   state = restoreProduction(JSON.parse(JSON.stringify(state)));
-  const fail = vi.spyOn(c, 'savePatch').mockReturnValueOnce(false);
-  refineryWater(state, [pump, a, b], c, () => 1)?.(a, unitFor(state, a.id));
+  const fail = vi.spyOn(c, 'stage').mockImplementationOnce(() => {
+    throw Error('Abort');
+  });
+  expect(() => refineryWater(state, [pump, a, b], c, () => 1)?.(a, unitFor(state, a.id))).toThrow(
+    'Abort'
+  );
   expect(unitFor(state, pump.id).waterExtractionCredit).toBe(1);
   expect(unitFor(state, a.id).stock.water ?? 0).toBe(0);
   fail.mockRestore();
@@ -288,10 +300,8 @@ it('shares one extractor credit across refineries and retains it after a failed 
   expect(Object.values(c.data.spent).reduce((x, y) => x + y, 0)).toBe(1);
 });
 it('refunds an interrupted refinery draw into the actual upgraded tank capacity', () => {
-  const c = useColonyStore();
-  expect(
-    c.savePatch({ stored: { tank: 200 }, refineryDraws: { id: 'pending', tanks: ['tank'] } })
-  ).toBe(true);
+  const c = new ColonyDraft(useColonyStore().data);
+  c.stage({ stored: { tank: 200 }, refineryDraws: { id: 'pending', tanks: ['tank'] } });
   refineryWater(newProduction(), [{ ...tank, upgradeLevel: 2 }, sites[1]], c);
   expect(c.data.stored.tank).toBe(201);
   expect(c.data.waterOutbox).toEqual({});
@@ -394,6 +404,7 @@ it.each(['paused', 'closed', 'disabled'] as const)(
       })
     ).toBe(true);
     if (reason === 'disabled') useColonyStore().data.disabled.junction = true;
+    await seedColony();
     await p.tick();
     expect(p.data.units.plant.stock.water).toBeUndefined();
     expect(useColonyStore().data.stored.tank).toBe(2.5);
@@ -417,28 +428,30 @@ it.each<[string, (u: ProductionUnit, l: SiteLine) => void]>([
   ['plant paused', () => (useColonyStore().data.disabled.plant = true)],
 ])('leaves stored water alone when %s', async (_, edit) => {
   await seed(edit);
+  await seedColony();
   await useProductionStore().tick();
   expect(useProductionStore().data.units.plant.stock.water).toBeUndefined();
   expect(useColonyStore().data.stored.tank).toBe(2.5);
 });
-it('never credits unsaved water and recovers a failed acknowledgement once after reload', async () => {
+it('aborts a failed refinery debit and production receipt together, then commits both on retry', async () => {
   await seed();
   const c = useColonyStore(),
     p = useProductionStore();
-  const save = vi.spyOn(c, 'savePatch').mockReturnValueOnce(false);
-  await p.tick();
+  const save = failRecord();
+  await p.tick(undefined, 'colony');
+  expect(c.data.clock).toBe(0);
   expect(p.data.units.plant.stock.water).toBeUndefined();
   expect(c.data.stored.tank).toBe(2.5);
   save.mockRestore();
-  const original = c.savePatch;
-  const ack = vi
-    .spyOn(c, 'savePatch')
-    .mockImplementation((fields) => (fields.refineryDraws === null ? false : original(fields)));
-  await p.tick();
-  ack.mockRestore();
-  expect(c.data.refineryDraws?.id).toEqual(p.data.refineryReceipt);
+  await hydrateRecords();
   await load();
-  await useProductionStore().tick();
+  expect(useProductionStore().data.units.plant.stock.water).toBeUndefined();
+  expect(useColonyStore().data.stored.tank).toBe(2.5);
+  await useProductionStore().tick(undefined, 'colony');
+  expect(useProductionStore().data.refineryReceipt).toBeTruthy();
+  await hydrateRecords();
+  await load();
+  await useProductionStore().tick(undefined, 'colony');
   expect(useProductionStore().data.units.plant.stock.water).toBe(1);
   expect(useColonyStore().data.stored.tank).toBe(1.5);
   expect(useColonyStore().data.refineryDraws).toBeNull();
@@ -446,13 +459,13 @@ it('never credits unsaved water and recovers a failed acknowledgement once after
 it('recovers an interrupted unpaid draw to the source even after dismantling the refinery', async () => {
   await seed();
   const c = useColonyStore();
-  const original = c.savePatch;
-  const fail = vi.spyOn(c, 'savePatch').mockImplementationOnce((fields) => {
-    original(fields);
-    throw Error('Transaction aborted before production write');
-  });
-  await useProductionStore().tick();
-  fail.mockRestore();
+  // An interrupted two-phase debit from a pre-worker save.
+  expect(
+    await c.edit((d) => {
+      d.stored.tank = 1.5;
+      d.refineryDraws = { id: 'legacy', tanks: ['tank'] };
+    })
+  ).toBe(true);
   expect(c.data.stored.tank).toBe(1.5);
   expect(c.data.refineryDraws?.tanks).toEqual(['tank']);
   await load();
@@ -463,7 +476,9 @@ it('recovers an interrupted unpaid draw to the source even after dismantling the
   expect(useProductionStore().data.units.plant.stock.water).toBeUndefined();
 });
 it('recovers to the existing bottle outbox if the tank no longer exists', async () => {
-  useColonyStore().savePatch({ refineryDraws: { id: 'recovered', tanks: ['lost'] } });
+  await useColonyStore().edit((data) => {
+    Object.assign(data, { refineryDraws: { id: 'recovered', tanks: ['lost'] } });
+  });
   await useProductionStore().tick();
   await useUtilityStore().reconcile();
   await useUtilityStore().reconcile();
@@ -490,7 +505,11 @@ it('never duplicates the last litre when two refineries draw from one tank', asy
   const p = useProductionStore();
   const second = { ...sites[1], id: 'plant-2', position: { x: 0, y: 0, z: 8 } };
   useBuildingStore().placedBuildings = [...sites, second];
-  expect(useColonyStore().savePatch({ stored: { tank: 1 } })).toBe(true);
+  expect(
+    await useColonyStore().edit((data) => {
+      Object.assign(data, { stored: { tank: 1 } });
+    })
+  ).toBe(true);
   expect(
     await p.transact(({ production }) => {
       production.lines = [pipe(), { ...pipe(), id: 'feed-2', to: second.id }];
@@ -534,7 +553,11 @@ it('fills a tank from an extractor and automatically feeds the connected refiner
   useBuildingStore().placedBuildings = network;
   const colony = useColonyStore(),
     production = useProductionStore();
-  expect(colony.savePatch({ stored: { tank: 0 }, spent: {} })).toBe(true);
+  expect(
+    await colony.edit((data) => {
+      Object.assign(data, { stored: { tank: 0 }, spent: {} });
+    })
+  ).toBe(true);
   expect(
     await production.transact(({ production: draft }) => {
       draft.lines = [{ ...pipe(), id: 'inlet', from: 'pump', to: 'tank' }, pipe()];
@@ -557,7 +580,7 @@ it('fills a tank from an extractor and automatically feeds the connected refiner
       2,
       production.data.lines
     );
-    colony.tick(network, routes, 1, 0);
+    await colony.tick(network, routes, 1, 0);
     await production.tick();
   }
   expect(production.data.units.plant.stock.water).toBe(1);
@@ -574,7 +597,11 @@ it('meters three litres for lithium across reload without draining a reserve or 
     u.stock = { regolith: 45, iron: 17 };
     line.reserve = 1;
   });
-  expect(useColonyStore().savePatch({ stored: { tank: 4 } })).toBe(true);
+  expect(
+    await useColonyStore().edit((data) => {
+      Object.assign(data, { stored: { tank: 4 } });
+    })
+  ).toBe(true);
   for (let i = 0; i < 4; i++) await useProductionStore().tick();
   expect(useProductionStore().data.units.plant.stock.water).toBe(2);
   expect(useColonyStore().data.stored.tank).toBe(2);

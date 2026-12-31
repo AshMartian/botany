@@ -1,3 +1,4 @@
+import { freshStorage } from '../persistence/gameStorage';
 import 'fake-indexeddb/auto';
 import { refineMaterials } from './refineMaterials';
 import { beforeEach, expect, it } from 'vitest';
@@ -24,6 +25,8 @@ import { usePlayerStore } from '@/stores/playerStore';
 import { useColonyStore } from '@/stores/colonyStore';
 import { useQuestStore } from '@/stores/questStore';
 import { useProductionStore } from '@/stores/productionStore';
+
+freshStorage();
 
 let serial = 0;
 beforeEach(() => {
@@ -248,7 +251,7 @@ it('pays for a later auger and ore-funded solar materials without starter water 
   expect(b.getResourceCount('Silicon')).toBe(0);
   expect((await b.craftRecipe('craft_wire')).success).toBe(true);
   expect((await b.craftRecipe('assemble_field_auger')).success).toBe(false);
-  useColonyStore().earn(22);
+  await useColonyStore().earn(22);
   expect((await b.craftRecipe('assemble_field_auger')).success).toBe(true);
   expect(b.getResourceCount('Iron')).toBe(0);
   expect(b.getResourceCount('Regolith')).toBe(0);

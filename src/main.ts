@@ -1,4 +1,6 @@
-import { createApp } from 'vue';
+import { createApp, h, ref } from 'vue';
+import SaveLoading from './views/gui/SaveLoading.vue';
+import { hydrateRecords } from './services/GameRecords';
 import { createPinia } from 'pinia';
 import App from './App.vue';
 import { useAppStore } from './stores/appStore';
@@ -54,14 +56,32 @@ const i18n = createI18n({
 });
 const pinia = createPinia();
 
-const app = createApp(App).use(i18n).use(pinia);
-const entry = new URL(location.href);
-if (entry.searchParams.get('play') === '1' || consumeNativeResume()) {
-  entry.searchParams.delete('play');
-  history.replaceState(history.state, '', entry);
-  useAppStore(pinia).goToLevelPage('1');
+const ready = ref(false),
+  failed = ref(false);
+createApp({
+  render: () => (ready.value ? h(App) : h(SaveLoading, { failed: failed.value })),
+})
+  .use(i18n)
+  .use(pinia)
+  .mount('#app');
+
+async function boot() {
+  try {
+    await hydrateRecords();
+    const resume = await consumeNativeResume();
+    const entry = new URL(location.href);
+    if (entry.searchParams.get('play') === '1' || resume) {
+      entry.searchParams.delete('play');
+      history.replaceState(history.state, '', entry);
+      useAppStore(pinia).goToLevelPage('1');
+    }
+    ready.value = true;
+  } catch (error) {
+    console.error('Could not hydrate saved game', error);
+    failed.value = true;
+  }
 }
-app.mount('#app');
+void boot();
 
 // Keep registration relative to the deployed game, including project subpaths.
 if (

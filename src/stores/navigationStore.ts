@@ -1,3 +1,4 @@
+import { savedRecord, updateRecord } from '@/services/GameRecords';
 import { defineStore } from 'pinia';
 import { clampPoint, type MapPoint } from '@/models/navigation/AtlasCoordinates';
 
@@ -9,7 +10,7 @@ function read(): {
   waypointQuestId: string | null;
 } {
   try {
-    const data = JSON.parse(localStorage.getItem(KEY) ?? '{}');
+    const data = savedRecord(KEY) ?? {};
     return {
       waypoint:
         Number.isFinite(data.waypoint?.x) && Number.isFinite(data.waypoint?.z)
@@ -35,21 +36,38 @@ function read(): {
   }
 }
 export const useNavigationStore = defineStore('navigation', {
-  state: read,
+  state: () => ({ ...read(), request: 0, saving: false, storageMessage: '' }),
   actions: {
-    persist() {
+    async persist(change: 'water' | 'waypoint') {
+      const point = this.waypoint ? { ...this.waypoint } : null;
+      const snapshot = {
+        waypoint: point,
+        planningWaterLevel: this.planningWaterLevel,
+        waypointLabel: this.waypointLabel,
+        waypointQuestId: this.waypointQuestId,
+      };
+      const request = ++this.request;
+      this.saving = true;
       try {
-        localStorage.setItem(
-          KEY,
-          JSON.stringify({
-            waypoint: this.waypoint,
-            planningWaterLevel: this.planningWaterLevel,
-            waypointLabel: this.waypointLabel,
-            waypointQuestId: this.waypointQuestId,
-          })
-        );
+        await updateRecord<typeof snapshot>(KEY, (previous) => {
+          if (!previous) return snapshot;
+          if (change === 'water')
+            return { ...previous, planningWaterLevel: snapshot.planningWaterLevel };
+          return {
+            ...snapshot,
+            planningWaterLevel: previous.planningWaterLevel ?? snapshot.planningWaterLevel,
+          };
+        });
+        if (request === this.request) this.storageMessage = '';
+        return true;
       } catch {
-        /* Navigation remains available without storage. */
+        if (request === this.request) {
+          Object.assign(this, read());
+          this.storageMessage = 'Could not save map changes. Try again.';
+        }
+        return false;
+      } finally {
+        if (request === this.request) this.saving = false;
       }
     },
     setWaypoint(point: MapPoint | null, label = 'Waypoint', questId?: string) {
@@ -57,12 +75,12 @@ export const useNavigationStore = defineStore('navigation', {
       this.waypointLabel =
         point && typeof label === 'string' ? label.trim().slice(0, 100) || 'Waypoint' : 'Waypoint';
       this.waypointQuestId = point && typeof questId === 'string' ? questId.slice(0, 240) : null;
-      this.persist();
+      return this.persist('waypoint');
     },
     setWaterLevel(level: number) {
       if (!Number.isFinite(level)) return;
       this.planningWaterLevel = Math.max(0, Math.min(512, level));
-      this.persist();
+      return this.persist('water');
     },
   },
 });

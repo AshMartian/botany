@@ -1,3 +1,5 @@
+import { ColonyDraft } from '@/services/ColonySession';
+import { initial } from '@/models/ColonyState';
 import { expect, it } from 'vitest';
 import { stageMaterials, localStorageSites } from '@/models/machines/MaterialAccess';
 import { newProduction, unitFor } from '@/models/machines/Production';
@@ -11,7 +13,7 @@ const zone = {
 function draft(): ProductionDraft {
   const production = newProduction();
   unitFor(production, 'zone').stock = { iron: 3, regolith: 10 };
-  return { production, items: [], polarSpent: {} };
+  return { production, items: [], colony: new ColonyDraft(initial()), polarSpent: {} };
 }
 it('stages the complete funded order once and never counts distant or machine buffers', () => {
   const d = draft();

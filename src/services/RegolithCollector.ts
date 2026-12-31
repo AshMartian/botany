@@ -15,7 +15,6 @@ import { collectionMotion } from '@/models/common/character/ActionMotion';
 import { showBrush, kickSoil } from './ToolPreview';
 import { useExcavationToolStore } from '@/stores/excavationToolStore';
 import { planResourceConsumption, hasRequiredResources } from '@/models/inventory/ResourceCost';
-import { gainExperience } from '@/services/Experience';
 // src/services/RegolithCollector.ts
 import { PickingInfo, Scene } from '@babylonjs/core';
 import { InteractionHandler } from '@/services/CrosshairService';
@@ -330,7 +329,6 @@ class RegolithCollector implements InteractionHandler {
       if (!done) return;
       if (cost)
         report?.([{ itemId: cost < 0 ? scoop.id : 'regolith', delta: cost < 0 ? 1 : -cost }]);
-      if (cost < 0) gainExperience({ source: 'terrain.regolith', amount: 1 });
       kickSoil(hit);
       this.lastCollectionTime = mode ? Date.now() : startedAt;
     } catch (error) {

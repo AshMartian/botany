@@ -1,3 +1,5 @@
+import { flushPromises } from '@vue/test-utils';
+import { gameSaves } from '@/services/GameSaves';
 import 'fake-indexeddb/auto';
 import '@/stores/terrainStore';
 import '@testing-library/jest-dom';
@@ -117,7 +119,7 @@ it('takes ready output from a full order panel without opening the belt route ed
 });
 it('tracks late site labels, commits only once on submit then blur, cancels and supports retry', async () => {
   const colony = useColonyStore();
-  const commit = vi.spyOn(colony, 'savePatch');
+  const commit = vi.spyOn(colony, 'setSite');
   const view = render(MachineIdentity, { props: { siteId: site.id, fallback: 'Replicator' } });
   const input = view.getByLabelText('Building name');
   const form = input.closest('form');
@@ -129,20 +131,28 @@ it('tracks late site labels, commits only once on submit then blur, cancels and 
   await fireEvent.update(input, '  West mine  ');
   await fireEvent.submit(form);
   await fireEvent.blur(input);
+  await gameSaves().flush();
+  await flushPromises();
   expect(commit).toHaveBeenCalledTimes(1);
   expect(colony.data.names[site.id]).toBe('West mine');
   await fireEvent.update(input, 'Wrong name');
   await fireEvent.keyDown(input, { key: 'Escape' });
   await fireEvent.blur(input);
+  await gameSaves().flush();
+  await flushPromises();
   expect(input).toHaveValue('West mine');
   expect(commit).toHaveBeenCalledTimes(1);
-  commit.mockReturnValueOnce(false);
+  commit.mockResolvedValueOnce(false);
   await fireEvent.update(input, 'East mine');
   await fireEvent.blur(input);
+  await gameSaves().flush();
+  await flushPromises();
   expect(view.getByRole('alert')).toBeVisible();
   expect(input).toHaveValue('East mine');
   expect(colony.data.names[site.id]).toBe('West mine');
   await fireEvent.submit(form);
+  await gameSaves().flush();
+  await flushPromises();
   expect(colony.data.names[site.id]).toBe('East mine');
   expect(view.queryByRole('alert')).toBeNull();
 });

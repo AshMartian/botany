@@ -1,3 +1,4 @@
+import { pendingWater } from '@/models/machines/UtilityTransfers';
 import { goalRemovalBlock } from '@/models/machines/ProductionGoals';
 import { dependsOn } from '@/models/machines/Worksite';
 import { defineStore } from 'pinia';
@@ -178,7 +179,7 @@ export const useRecoveryStore = defineStore('recovery', {
       if (c.flights[id]?.waiting || (c.aidState === 'reserved' && c.aidPadId === id))
         return 'Finish the aid shipment first.';
       if (
-        Object.values(state.waterCredits ?? {}).some(
+        pendingWater(state).some(
           (x) => x.tankId === id && x.status === 'pending' && !c.waterReceipts[x.id]
         )
       )
@@ -353,7 +354,7 @@ export const useRecoveryStore = defineStore('recovery', {
           : 'Dismantled. No whole parts recovered.';
       });
       if (success) {
-        useColonyStore().remove(pending.buildingId);
+        await useColonyStore().remove(pending.buildingId);
         const machine = useMachineStore();
         delete machine.disabledBuildingIds[pending.buildingId];
         if (machine.activeBuildingId === pending.buildingId) machine.closeMachine();
