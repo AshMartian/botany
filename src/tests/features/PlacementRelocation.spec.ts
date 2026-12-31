@@ -60,6 +60,17 @@ afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
+it('fits a no-earthworks pipe junction between nearby outdoor replicators without overlapping them', () => {
+  const buildings = useBuildingStore();
+  buildings.placedBuildings = [site('left', -2.25, 6), site('right', 2.25, 6)];
+  const validate = (placement as any).validatePosition.bind(placement);
+  const junction = BuildRegistry.getById('pipe_joint_01')!;
+  expect(validate(junction, new Vector3(0, 0, 6))).toBe(true);
+  expect(validate(junction, new Vector3(0.3, 0, 6))).toBe(false);
+  // Earthworking machines retain the terrain-vertex margin.
+  buildings.placedBuildings = [site('left', 0, 6)];
+  expect(validate(design, new Vector3(3.5, 0, 6))).toBe(false);
+});
 it('places a pipe fitting without earthworks in an excavated sector but still protects its support', () => {
   const buildings = useBuildingStore(),
     production = useProductionStore();

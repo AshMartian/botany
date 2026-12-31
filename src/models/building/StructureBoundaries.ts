@@ -90,7 +90,11 @@ export function* structureConflicts(
     if (site.id === foundationId) continue;
     const other = siteBoundary(site, state, origin);
     // Ground-level modules must leave one terrain vertex between earthworks.
-    const clearance = foundationId || (completing && other.mobile) ? 0.25 : terrainSpacing;
+    // Compact pipe junctions sit directly on the ground without earthworks.
+    const clearance =
+      candidate.blueprintId === 'pipe_joint_01' || foundationId || (completing && other.mobile)
+        ? 0.25
+        : terrainSpacing;
     const minDistance = candidate.radius + other.radius + clearance;
     const dx = position.x - other.position.x;
     const dz = position.z - other.position.z;
