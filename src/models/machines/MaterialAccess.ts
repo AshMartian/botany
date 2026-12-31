@@ -3,7 +3,7 @@ import type { ProductionDraft, InventoryItemWithPosition } from '@/stores/invent
 import { planInventoryAddition } from '@/models/inventory/InventoryAddition';
 import {
   productionItem,
-  productionItemIds,
+  findProductionItemId,
   bufferCapacity,
   unitFor,
   type ProductionSite,
@@ -22,11 +22,7 @@ export function storageDistance(a: Point2, b: Point2, origin: Point2): number {
   return distance ? distance(a, b, origin) : Math.hypot(a.x - b.x, a.z - b.z);
 }
 export function materialId(name: string): string {
-  const id = productionItemIds().find(
-    (id) =>
-      id.toLowerCase() === name.toLowerCase() ||
-      productionItem(id).name.toLowerCase() === name.toLowerCase()
-  );
+  const id = findProductionItemId(name);
   if (!id) throw new Error('Unsupported material: ' + name);
   return id;
 }
@@ -114,13 +110,16 @@ export function consumeItems(
   return result;
 }
 
-export function normalizedMaterialCost(cost: Record<string, number>): Record<string, number> {
+export function normalizedMaterialCost(
+  cost: Record<string, number>,
+  resolveId: (name: string) => string = materialId
+): Record<string, number> {
   const result: Record<string, number> = {};
   for (const [name, quantity] of Object.entries(cost)) {
     if (!Number.isSafeInteger(quantity) || quantity < 0)
       throw new Error('Invalid construction cost.');
     if (!quantity) continue;
-    const id = materialId(name);
+    const id = resolveId(name);
     result[id] = (result[id] ?? 0) + quantity;
     if (!Number.isSafeInteger(result[id])) throw new Error('Invalid construction cost.');
   }

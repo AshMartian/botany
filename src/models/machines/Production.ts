@@ -368,11 +368,25 @@ export function productionItemIds(): string[] {
     'frozen_co2',
   ])];
 }
-export function productionItem(id: string, quantity = 1): IInventoryItem {
+function serializeProductionItem(id: string, quantity: number): IInventoryItem {
   if (id === 'water_ice') return new WaterIce(quantity).serialize();
   if (id === 'frozen_co2') return new FrozenCO2(quantity).serialize();
-  if (!productionItemIds().includes(id)) throw new Error('Unsupported production item.');
   return createCraftedItem(id as CraftableItemId, quantity);
+}
+
+export function productionItem(id: string, quantity = 1): IInventoryItem {
+  if (id !== 'water_ice' && id !== 'frozen_co2' && !productionItemIds().includes(id))
+    throw new Error('Unsupported production item.');
+  return serializeProductionItem(id, quantity);
+}
+
+/** Resolve against one current catalog, without rediscovering all recipe
+ * outputs for every name inspected. Never cache across recipe registration. */
+export function findProductionItemId(name: string): string | undefined {
+  const lower = name.toLowerCase();
+  return productionItemIds().find(
+    (id) => id.toLowerCase() === lower || serializeProductionItem(id, 1).name.toLowerCase() === lower
+  );
 }
 export { stockSize, usedCapacity, bufferCapacity } from './FactoryFlow';
 export function unitFor(state: ProductionState, id: string): ProductionUnit {

@@ -15,6 +15,7 @@ import {
 import { createBuildingModel } from '@/models/building/BuildingModel';
 import type { IBuildObject, ProceduralBuildingPreset } from '@/models/building/BuildObject';
 import { detailModel, setSurfaceQuality } from '@/models/scene/SurfaceMaterials';
+import { performanceService } from './PerformanceService';
 
 // The same lighting, camera fit and render budget apply to catalog pieces and buildings.
 export type PreviewModel = (scene: Scene) => TransformNode | Promise<TransformNode>;
@@ -151,7 +152,8 @@ class Exhibit {
     this.rim.intensity = 2.4;
     model(blueprint, scene)
       .then((root) => {
-        if (root && !scene.isDisposed) this.bounds = measure(root);
+        if (root && !scene.isDisposed)
+          this.bounds = performanceService.measure('build.gallery.fit', () => measure(root));
       })
       .catch(() => {
         if (!scene.isDisposed) this.fail();
@@ -264,6 +266,14 @@ class Gallery {
     if (!this.frame && this.cards.size) this.frame = requestAnimationFrame(this.tick);
   };
   private tick = (now: number) => {
+    const started = performanceService.begin();
+    try {
+      this.drawFrame(now);
+    } finally {
+      performanceService.end('build.gallery', started);
+    }
+  };
+  private drawFrame(now: number) {
     this.frame = 0;
     const start = performance.now();
     const interval = this.cards.size > 3 ? 70 : 38;
@@ -301,7 +311,7 @@ class Gallery {
       }
     }
     if (pending) this.request();
-  };
+  }
   add(card: HTMLCanvasElement, blueprint: ExhibitSource) {
     if (card.dataset.preview !== 'ready') card.dataset.preview = 'loading';
     const entry = { blueprint, width: card.width, height: card.height };
