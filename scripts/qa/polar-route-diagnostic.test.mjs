@@ -1,16 +1,30 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { readFile } from 'node:fs/promises';
-import ts from 'typescript';
+import { fileURLToPath } from 'node:url';
+import { build } from 'vite';
 import { readPolarRouteDiagnostic } from './polar-route-diagnostic.mjs';
 
-const source = await readFile(
-  new URL('../../src/models/machines/GroundNavigation.ts', import.meta.url),
-  'utf8'
-);
-const code = ts.transpileModule(source, {
-  compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext },
-}).outputText;
+// Navigation now imports the road network. Bundle its real dependency graph;
+// transpiling only the entry leaves relative imports unresolved in a data URL.
+const bundle = await build({
+  configFile: false,
+  logLevel: 'silent',
+  resolve: { alias: { '@': fileURLToPath(new URL('../../src', import.meta.url)) } },
+  build: {
+    write: false,
+    minify: false,
+    lib: {
+      entry: fileURLToPath(
+        new URL('../../src/models/machines/GroundNavigation.ts', import.meta.url)
+      ),
+      formats: ['es'],
+    },
+  },
+});
+const code = [bundle]
+  .flat()
+  .flatMap((result) => result.output)
+  .find((file) => file.type === 'chunk' && file.isEntry).code;
 const navigation = await import(
   'data:text/javascript;base64,' + Buffer.from(code).toString('base64')
 );
