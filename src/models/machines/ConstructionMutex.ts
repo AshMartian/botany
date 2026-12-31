@@ -1,5 +1,6 @@
 import { openDB, deleteDB, type IDBPDatabase } from 'idb';
 import { v4 as uuid } from 'uuid';
+import { withSharedMutation } from '@/services/shared/SharedClient';
 
 /** Separate from game-inventory: no resource database version/schema change. */
 export const CONSTRUCTION_MUTEX_DB = 'terraform-construction-mutex-v1';
@@ -58,6 +59,9 @@ export async function withConstructionMutex<T>(
   playerId: string,
   operation: () => Promise<T>
 ): Promise<T> {
+  return withSharedMutation(() => localConstructionMutex(playerId,operation));
+}
+async function localConstructionMutex<T>(playerId: string, operation: () => Promise<T>): Promise<T> {
   if (!globalThis.indexedDB) throw new Error('Construction storage locking is unavailable.');
   const registry = await openDB(CONSTRUCTION_MUTEX_DB, 1, {
     upgrade(database) {

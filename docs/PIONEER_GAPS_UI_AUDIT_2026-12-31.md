@@ -81,7 +81,7 @@ Reviewed the working diff in pioneer-acceptance-gaps and artifacts under playtes
 
 ## Limitations and final view
 
-- Original remote flight passed flight and reload but failed its later stair check. Corrected stair fixtures retested that exact difficult site both ways. No uninterrupted rerun of all remote-flight steps on final physics revision was supplied.
+- The original remote flight failed its later stair check. Corrected fixtures retested that exact site both ways, and the final combined-source remote-04 run passed all 22 checks end to end.
 - Physical tablet hardware, portrait camera cycling, pinch zoom, controller operation and arbitrary approach angles remain unverified. Pinch has focused automated coverage, separate from live visual acceptance.
 - Funded-10 passed fresh gathering, crafting, paid 30%→40% refuel, reload and rejection of spent-ingredient replay. Prepared flight/walking fixtures are distinct.
 - No building command or history behavior was introduced; existing structure-persistence checks passed.
@@ -90,3 +90,9 @@ Reviewed the working diff in pioneer-acceptance-gaps and artifacts under playtes
 **First view.** Keep ship above instruments, current View beside Atlas, and Camera/Skip at scripted-flight edges. Keep tracking optional. On foot, restore ordinary movement and contextual ship panel. Keep planning-water details behind the existing disclosure. No additional controls or confirmation steps are warranted.
 
 Reviewer: independent Astra game_ui_auditor; root recorded this report from the read-only review.
+
+## Combined-source addendum
+
+**Pass.** After merging local main a15875af, pioneer-remote-04 passed all 22 checks in one uninterrupted prepared solo run. Rendered captures confirm camera cycling, paid remote flight, visible rollout, restored walking, reload and stairs. Frames 27–28 retain terrain and horizon during reverse approach and descent; the robot reached 2.07 m above the ship origin and returned beyond 7.56 m. Close shoulder framing remains minor polish.
+
+The merge review also found and corrected a save boundary: personal ship and navigation records now stay separate between solo and different rooms, without broadcasting either record. All five SharedPersistence tests passed within 37 combined tests. Live multiplayer behavior was not exercised by the solo run. Existing visual inventories, interaction counts and device-coverage limitations still apply. No new blockers.
