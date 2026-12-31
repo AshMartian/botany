@@ -1,3 +1,4 @@
+import { POWERPACK } from '../machines/Powerpack';
 import { PLANET_INDUSTRY, industryPurpose } from '../machines/PlanetIndustry';
 import { REGOLITH_CELL_CAPACITY } from '@/models/machines/ResourceBudgets';
 // src/models/building/BuildRegistry.ts
@@ -298,6 +299,22 @@ function createStarterBlueprints(): IBuildObject[] {
         proceduralPreset: 'wind_turbine',
         footprintRadius: 2.0,
         powerOutputKw: 18,
+      }
+    ),
+    new BuildObject(
+      POWERPACK.host,
+      'Powerpack',
+      'Store spare grid power and cover shortages automatically. Stack up to four 120 kWh modules.',
+      { ...POWERPACK.cost },
+      '',
+      Vector3.Zero(),
+      {
+        category: 'colony',
+        tier: 1,
+        tags: ['Power', 'Storage', 'Batteries', 'Battery', 'Lithium'],
+        proceduralPreset: 'powerpack',
+        powerRelayRadius: 24,
+        footprintRadius: 1.9,
       }
     ),
     new BuildObject(

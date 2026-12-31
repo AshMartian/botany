@@ -5,6 +5,7 @@ import Camera from '@/models/playerSelf/Camera';
 import ControllerJoystick, { CameraDrag } from '@/models/playerSelf/ControllerJoystick';
 import { usePlayerStore } from '@/stores/playerStore';
 import { useAppStore } from '@/stores/appStore';
+import { useBuildingStore } from '@/stores/buildingStore';
 import { useMachineStore } from '@/stores/machineStore';
 
 let scene: Scene, camera: Camera, look: HTMLElement, stick: HTMLElement;
@@ -116,4 +117,62 @@ it('clamps both directions and uses workshop zoom independently', () => {
   camera.zoomByRatio(100);
   expect(useMachineStore().workshop?.zoom).toBe(2);
   expect(camera.zoomFactor).toBe(0.7);
+});
+
+it('keeps movement and gameplay taps blocked while the inspector backdrop can look around', () => {
+  const player = usePlayerStore();
+  const rotate = vi.spyOn(player, 'setRotate');
+  useMachineStore().openMachine('test', 'replicator_01');
+  const menu = { tap: vi.fn(), droneOrbit: vi.fn() };
+  const backdrop = new CameraDrag(stick, undefined, undefined, menu);
+  try {
+    input.setForward({ distance: 45, angle: { degree: 90 } });
+    finger('pointerdown', 1, 30);
+    finger('pointermove', 1, 80);
+    finger('pointerup', 1, 80);
+    expect(player.selfPlayer?.move.forward.isMoving).toBe(false);
+    expect(rotate).not.toHaveBeenCalled();
+    finger('pointerdown', 2, 100, stick);
+    finger('pointermove', 2, 130, stick);
+    finger('pointermove', 2, 100, stick);
+    finger('pointerup', 2, 100, stick);
+    expect(rotate).toHaveBeenCalledTimes(2);
+    expect(menu.tap).not.toHaveBeenCalled();
+    expect(menu.droneOrbit).not.toHaveBeenCalled();
+    expect(tap).not.toHaveBeenCalled();
+  } finally {
+    backdrop.dispose();
+  }
+});
+
+it('keeps the craft backdrop on the drone and forgets cancelled and disposed gestures', () => {
+  const b = useBuildingStore();
+  b.worldBuild = { focusId: '' };
+  b.isBuildModeActive = true;
+  const menu = { tap: vi.fn(), droneOrbit: vi.fn() };
+  const backdrop = new CameraDrag(stick, undefined, undefined, menu);
+  try {
+    finger('pointerdown', 1, 20, stick);
+    finger('pointerup', 1, 20, stick);
+    expect(menu.tap).toHaveBeenCalledOnce();
+    finger('pointerdown', 2, 100, stick);
+    finger('pointermove', 2, 140, stick);
+    finger('pointercancel', 2, 140, stick);
+    finger('pointermove', 2, 180, stick);
+    finger('pointerdown', 3, 100, stick);
+    window.dispatchEvent(new Event('blur'));
+    finger('pointerup', 3, 100, stick);
+    useAppStore().mapOpen = true;
+    finger('pointerdown', 4, 100, stick);
+    finger('pointermove', 4, 120, stick);
+    useAppStore().mapOpen = false;
+    finger('pointerdown', 5, 100, stick);
+  } finally {
+    backdrop.dispose();
+  }
+  finger('pointermove', 5, 120, stick);
+  expect(menu.droneOrbit).toHaveBeenCalledTimes(1);
+  expect(menu.droneOrbit).toHaveBeenCalledWith(40, 0);
+  expect(menu.tap).toHaveBeenCalledOnce();
+  expect(usePlayerStore().selfPlayer?.move.rotate.y).toBe(0);
 });

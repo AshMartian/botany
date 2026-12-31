@@ -1,3 +1,5 @@
+import { watch } from 'vue';
+import { useSurveyVisibility } from './SurveyVisibility';
 import {
   Color3,
   Mesh,
@@ -92,8 +94,16 @@ export class OrePresentationService {
   private signature = '';
   private revision = 0;
   private elapsed = 1;
+  private survey = useSurveyVisibility();
+  private stopSurvey: () => void;
   private observer;
   constructor(private scene: Scene) {
+    this.stopSurvey = watch(this.survey.deposits, (shown) => {
+      // Drop pickable flags on the same UI update as the contours. Re-acquire
+      // the correct live terrain on the next frame when the scanner returns.
+      if (!shown) this.clearBeacons();
+      else this.elapsed = 1;
+    });
     this.observer = scene.onBeforeRenderObservable.add(() => {
       this.elapsed += scene.getEngine().getDeltaTime() / 1000;
       if (this.elapsed < 0.25) return;
@@ -167,7 +177,7 @@ export class OrePresentationService {
       this.meshRevisions.set(mesh, key);
     }
     const liveBeacons = new Set<string>();
-    for (const deposit of active) {
+    for (const deposit of this.survey.deposits.value ? active : []) {
       if (Math.hypot(deposit.center.x - focus.x, deposit.center.z - focus.z) > 96) continue;
       const hit = pickWorldRay(
         this.scene,
@@ -255,10 +265,14 @@ export class OrePresentationService {
         this.contents.delete(id);
       }
   }
-  dispose() {
-    if (this.observer) this.scene.onBeforeRenderObservable.remove(this.observer);
+  private clearBeacons() {
     for (const root of this.beacons.values()) root.dispose();
     this.beacons.clear();
+  }
+  dispose() {
+    this.stopSurvey();
+    if (this.observer) this.scene.onBeforeRenderObservable.remove(this.observer);
+    this.clearBeacons();
     for (const entry of this.contents.values()) entry.root.dispose();
     this.contents.clear();
     started.delete(this.scene);

@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+ <defs>
+  <linearGradient id="shell" x2="1" y2=".6"><stop stop-color="#b6ccdc"/><stop offset=".38" stop-color="#7896aa"/><stop offset="1" stop-color="#40576c"/></linearGradient>
+  <linearGradient id="light" x2=".2" y2="1"><stop stop-color="#d6fff0"/><stop offset="1" stop-color="#48dfc4"/></linearGradient>
+ </defs>
+ <path fill="#101c2b" stroke="#172738" stroke-width="4" stroke-linejoin="round" d="m4 20 21-10 35 7v30L39 58 4 50z"/>
+ <path fill="url(#shell)" d="m5 22 34 7v27L5 49z"/>
+ <path fill="#32465a" d="m39 29 20-10v27L39 56z"/>
+ <path fill="#d8e4ef" d="m5 20 20-10 34 7-20 10z"/>
+ <path stroke="#51667d" stroke-width="2" d="m18 19 12-6m-5 8 12-6m-5 8 12-6"/>
+ <path fill="#ff8544" stroke="#853d23" stroke-width="1.5" d="M10 17v-6l7-3 7 1v6l-7 3z"/>
+ <path fill="#304554" d="M40 15V9l7-3 7 1v6l-7 3z"/>
+ <path fill="#102335" d="m10 26 24 5v20l-24-5z"/>
+ <path fill="url(#light)" d="m25 29-11 10 7 1-2 8 11-11-7-1z"/>
+ <path stroke="#68f8ce" stroke-width="3.5" d="m44 31 11-5m-11 12 11-5m-11 12 11-5"/>
+</svg>

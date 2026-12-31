@@ -36,7 +36,7 @@ export const BUILD_STAGES = [
 ] as const;
 const stages = [
   ['replicator_01', 'refinery_01'],
-  ['wind_turbine_01', 'solar_array_01', 'power_pylon_01'],
+  ['wind_turbine_01', 'solar_array_01', 'power_pylon_01', 'powerpack_01'],
   ['water_extractor_01', 'water_tank_01', 'storage_depot_01', 'pipe_joint_01'],
   ['excavator_01', 'hauler_01', 'rover_pad_01', 'polar_harvester_01'],
   ['terrain_pad_01', 'habitat_dome_01', 'hydroponics_01', 'commons_01', 'landing_pad_01'],
@@ -56,6 +56,7 @@ const stages = [
 const firstTools =
   'Hand-craft a Survey Shovel from 2 loose Iron. After Terr-B, craft Wire and a Portable Scanner; the Field Auger unlocks at level 3.';
 const hints: Record<string, string> = {
+  powerpack_01: 'Recover Lithium at the Refinery. Craft 12 Batteries at a Replicator, then place a Powerpack. Stack modules to expand it.',
   replicator_01: firstTools,
   refinery_01:
     'Load 2 ore for one metal, or use Regolith to recover four metals together. Dry Aluminium needs no water.',
@@ -124,6 +125,7 @@ const recipeGroups = [
   [
     'recover_aluminium',
     'craft_alternator',
+    'craft_battery',
     'craft_rotor_blade',
     'craft_silicon_wafer',
     'craft_solar_cell',

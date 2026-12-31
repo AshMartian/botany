@@ -1,3 +1,4 @@
+import { syncPowerpack } from './PowerpackModel';
 import { printArmFor } from './ProductionRig';
 import { modularTower } from './ModularTower';
 import type { Lineage } from '../biology/Biosphere';
@@ -77,6 +78,8 @@ export async function createBuildingModel(
     root.metadata = { modelSource: 'procedural' };
   }
 
+  if (type === 'powerpack' && blueprint.previewPowerpackModules && prefix.startsWith('ghost_'))
+    syncPowerpack(root, { powerpackModules: blueprint.previewPowerpackModules });
   if (type === 'replicator') printArmFor(root);
   const materials = new Set<Material>();
   let bottom = Infinity;
