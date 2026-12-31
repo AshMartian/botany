@@ -14,7 +14,14 @@ test('drives down real CSG approach, deploys under cover and cuts outward beyond
   await page.route('https://ashmartian.com/mars/patch_*.raw', (r) =>
     r.fulfill({ body: raw, contentType: 'application/octet-stream' })
   );
-  await page.goto('/?quality=low');
+  await page.goto(
+    '/?quality=' +
+      (info.project.name === 'high-desktop'
+        ? 'high'
+        : info.project.name === 'balanced-desktop'
+          ? 'balanced'
+          : 'low')
+  );
   await page.getByRole('button', { name: /^play/i }).first().click();
   await ready(page);
   const fixture = await page.evaluate(async () => {
@@ -58,25 +65,33 @@ test('drives down real CSG approach, deploys under cover and cuts outward beyond
     machines.toggleMachineEnabled(id);
     const service = (await mod('services/ExcavationService')).excavationService(window.scene);
     // Labeled engineering setup: preworked graded CSG columns, no inventory rewards.
+    const prepared = JSON.parse(JSON.stringify(production.data));
+    for (let z = 4.5; z <= 39; z += 1.5)
+      for (const x of [-3, -1.5, 0, 1.5, 3]) {
+        const floor = y - (z - 3.3) * 0.3,
+          top = z <= 33 ? y + 0.65 : y - 1.25;
+        const center = { x: base.x + x, y: (floor + top) / 2, z: base.z + z };
+        const axis = { x: 0, y: (top - floor) / 2, z: 0 };
+        const column = { quarryColumn: true as const, floorSlope: { x: 0, z: -0.3 } };
+        const cutId = 'fixture:' + x + ':' + z;
+        await service.prepareCut(prepared, center, 1.2, cutId, { manual: false, axis, column });
+        const cut = service.cut(
+          prepared,
+          { x: base.x + x, y: (floor + top) / 2, z: base.z + z },
+          1.2,
+          false,
+          'fixture:' + x + ':' + z,
+          { x: 0, y: (top - floor) / 2, z: 0 },
+          false,
+          false,
+          { quarryColumn: true, floorSlope: { x: 0, z: -0.3 } }
+        );
+        prepared.excavation = cut.state;
+        prepared.ore = cut.ore;
+      }
     await production.transact(({ production: state }: any) => {
-      for (let z = 4.5; z <= 39; z += 1.5)
-        for (const x of [-3, -1.5, 0, 1.5, 3]) {
-          const floor = y - (z - 3.3) * 0.3,
-            top = z <= 33 ? y + 0.65 : y - 1.25;
-          const cut = service.cut(
-            state,
-            { x: base.x + x, y: (floor + top) / 2, z: base.z + z },
-            1.2,
-            false,
-            'fixture:' + x + ':' + z,
-            { x: 0, y: (top - floor) / 2, z: 0 },
-            false,
-            false,
-            { quarryColumn: true, floorSlope: { x: 0, z: -0.3 } }
-          );
-          state.excavation = cut.state;
-          state.ore = cut.ore;
-        }
+      state.excavation = prepared.excavation;
+      state.ore = prepared.ore;
       state.units[id].stock = {};
       state.units[id].progress = 0;
       return 'Engineering ramp prepared';
@@ -103,6 +118,7 @@ test('drives down real CSG approach, deploys under cover and cuts outward beyond
         removed: state.excavation.removedVolume,
         camera: { name: window.scene.activeCamera!.name, y: window.scene.activeCamera!.position.y },
         spent: { ...state.groundSpent },
+        worker: structuredClone(window.scene.metadata.excavationWorker),
       };
     }, fixture.id);
   const start = await read();
@@ -134,6 +150,8 @@ test('drives down real CSG approach, deploys under cover and cuts outward beyond
     .poll(async () => (await read()).removed, { timeout: 45000 })
     .toBeGreaterThan(deployed.removed + 0.01);
   const working = await read();
+  expect(working.worker.completed).toBeGreaterThan(deployed.worker.completed);
+  expect(working.worker.failed).toBe(0);
   expect(working.unit.excavationScoop?.center.z).toBeGreaterThan(fixture.base.z + 35);
   expect(working.unit.quarryPlan.base).toEqual(fixture.base);
   await captureUi(page, info, 'quarry-lower-work.png');

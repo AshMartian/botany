@@ -14,7 +14,14 @@ test('plans a quarry in Manage, keeps cancel/failure safe, and resumes real terr
   await page.route('https://ashmartian.com/mars/patch_*.raw', (route) =>
     route.fulfill({ body: raw, contentType: 'application/octet-stream' })
   );
-  await page.goto('/?quality=' + (info.project.name.includes('desktop') ? 'balanced' : 'low'));
+  await page.goto(
+    '/?quality=' +
+      (info.project.name === 'high-desktop'
+        ? 'high'
+        : info.project.name === 'balanced-desktop'
+          ? 'balanced'
+          : 'low')
+  );
   const click = async (locator: ReturnType<typeof page.getByRole>) => {
     if (info.project.use.hasTouch) await locator.tap();
     else await locator.click();
@@ -253,6 +260,9 @@ test('plans a quarry in Manage, keeps cancel/failure safe, and resumes real terr
   const after = await snapshot();
   expect(after.excavation.removedVolume).toBeGreaterThan(saved.excavation?.removedVolume ?? 0);
   await captureUi(page, info, 'quarry-working.png');
+  expect(
+    await page.evaluate(() => window.scene.metadata.excavationWorker.completed)
+  ).toBeGreaterThan(0);
   expect(errors).toEqual([]);
   fs.writeFileSync(
     info.outputPath('quarry-actions.json'),

@@ -132,7 +132,9 @@ const savedPlan = computed(() => unit.value?.excavationPlan);
 const rubbleCredit = computed(() =>
   site.value
     ? (production.data.excavation?.autoRemainder?.[
-        unit.value?.quarryPlan && unit.value.excavationResourceKey
+        unit.value?.quarryPlan &&
+        unit.value.excavationPlan?.mode !== 'tunnel' &&
+        unit.value.excavationResourceKey
           ? 'quarry:' + unit.value.excavationResourceKey
           : rubbleWorkKey(excavationSitePoint(site.value), activeOreFrame())
       ] ?? 0)

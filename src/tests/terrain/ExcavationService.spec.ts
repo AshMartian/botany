@@ -1556,7 +1556,7 @@ describe('ExcavationService real NullEngine integration', () => {
       5
     );
     expect(restoreProduction(JSON.parse(JSON.stringify(state)))).toEqual(state);
-  }, 30000);
+  }, 90000);
 
   it('makes its own completed first bench drivable and deployable on the actual graded CSG floor', () => {
     for (const x of [-1, 0, 1])

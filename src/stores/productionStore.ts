@@ -398,6 +398,7 @@ export const useProductionStore = defineStore('production', {
         unit.progress = 0;
         unit.excavationWorkState = 'working';
         delete unit.excavationScoop;
+        delete unit.excavationResourceKey;
         delete unit.excavationWorkKey;
         delete unit.excavationOrderStamp;
         unit.status = 'Planned quarry · preparing workface';

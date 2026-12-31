@@ -52,7 +52,7 @@ export function excavatorWorkEligible(
             unit.status ?? ''
           ))
       ) &&
-      (!!unit.quarryPlan ||
+      ((!!unit.quarryPlan && unit.excavationPlan?.mode !== 'tunnel') ||
         groundDeposit(
           site,
           production.groundSpent,
