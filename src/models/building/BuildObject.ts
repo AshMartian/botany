@@ -1,6 +1,6 @@
 import type { FloorPlan } from '@/models/building/FloorPlan';
 // src/models/building/BuildObject.ts
-import { Vector3 } from '@babylonjs/core';
+import { Vector3 } from '@babylonjs/core/Maths/math.vector';
 import type { FoundationFootprint } from './FoundationFootprint';
 
 export type BuildCategory = 'colony' | 'terrain' | 'terraforming' | 'vehicles';

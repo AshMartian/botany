@@ -1,31 +1,18 @@
+import { TestSavePort } from '@/tests/persistence/testTransport';
+import { SaveClient } from '@/services/saves';
+import { gameValidators } from '@/services/saves/gameValidators';
+import { setGameSaveClient } from '@/services/GameSaves';
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { createPinia, setActivePinia } from 'pinia';
 
-const mockDbStorage = new Map<string, unknown>();
-
-vi.mock('idb', () => ({
-  openDB: vi.fn(async () => ({
-    put: async (_storeName: string, value: unknown, key: string) => {
-      // Enforce structuredClone to catch Vue reactive proxies (DataCloneError)
-      const cloned = structuredClone(value);
-      mockDbStorage.set(key, cloned);
-      return key;
-    },
-    get: async (_storeName: string, key: string) => {
-      const value = mockDbStorage.get(key);
-      return value === undefined ? undefined : structuredClone(value);
-    },
-    delete: async (_storeName: string, key: string) => {
-      mockDbStorage.delete(key);
-    },
-  })),
-}));
+import { freshStorage } from '@/tests/persistence/gameStorage';
+import { openDB } from 'idb';
+freshStorage();
 
 import { useTerrainStore } from '@/stores/terrainStore';
 
 describe('TerrainPersistence', () => {
   beforeEach(() => {
-    mockDbStorage.clear();
     setActivePinia(createPinia());
   });
 
@@ -39,7 +26,9 @@ describe('TerrainPersistence', () => {
     ]);
 
     expect(store.hasChunk('0_0')).toBe(true);
-    expect(mockDbStorage.has('0_0')).toBe(true);
+    const db = await openDB('game-terrain');
+    expect(await db.get('terrain-chunks', '0_0')).toBeDefined();
+    db.close();
 
     // Update one existing vertex and add a new one to verify reactive proxy stripping on re-save
     await store.updateVerticesBatch('0_0', [
@@ -121,4 +110,60 @@ describe('TerrainPersistence', () => {
       { idx: 205, r: 255, g: 64 },
     ]);
   });
+});
+
+it('keeps in-flight vertices and native elevations stable during a later edit', async () => {
+  setActivePinia(createPinia());
+  const terrain = useTerrainStore();
+  const port = new TestSavePort(gameValidators);
+  const send = port.postMessage.bind(port);
+  let resume!: () => void, entered!: () => void;
+  const started = new Promise<void>((resolve) => {
+    entered = resolve;
+  });
+  let held = false;
+  port.postMessage = (frame) => {
+    if (!held && frame.kind === 'input' && !frame.chunk.last) {
+      held = true;
+      resume = () => send(frame);
+      entered();
+    } else send(frame);
+  };
+  setGameSaveClient(new SaveClient(port));
+  const heights: number[] = [];
+  const native = IDBObjectStore.prototype.put;
+  vi.spyOn(IDBObjectStore.prototype, 'put').mockImplementation(function (
+    this: IDBObjectStore,
+    value,
+    key
+  ) {
+    if (this.name === 'terrain-chunks')
+      heights.push(value.vertexData.at(-1).height, value.baseGrid.at(-1));
+    return native.call(this, value, key);
+  });
+  const grid = new Float32Array(128 * 128).fill(1);
+  const first = terrain.updateVerticesBatch(
+    '1_1',
+    Array.from({ length: 512 }, (_, i) => ({
+      x: i % 128,
+      y: Math.floor(i / 128),
+      properties: { height: 3 },
+    })),
+    grid
+  );
+  await started;
+  grid.fill(2);
+  const second = terrain.updateVerticesBatch(
+    '1_1',
+    [{ x: 127, y: 3, properties: { height: 9 } }],
+    grid
+  );
+  try {
+    await vi.waitFor(() => expect(terrain.chunks['1_1'].vertexData.at(-1)?.height).toBe(9));
+  } finally {
+    resume();
+  }
+  await Promise.all([first, second]);
+  expect(heights).toEqual([3, 1, 9, 2]);
+  expect(grid.byteLength).toBe(128 * 128 * 4);
 });

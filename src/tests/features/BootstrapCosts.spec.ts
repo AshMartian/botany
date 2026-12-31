@@ -2,15 +2,8 @@ import { describe, expect, it, vi } from 'vitest';
 import { BASELINE_SCENARIOS, ColonySimulator } from '@/simulation';
 import { BuildRegistry } from '@/models/building/BuildRegistry';
 
-vi.mock('idb', () => ({
-  openDB: vi.fn().mockResolvedValue({
-    get: vi.fn().mockResolvedValue([]),
-    getAll: vi.fn().mockResolvedValue([]),
-    put: vi.fn().mockResolvedValue(undefined),
-    delete: vi.fn().mockResolvedValue(undefined),
-    close: vi.fn(),
-  }),
-}));
+import { freshStorage } from '@/tests/persistence/gameStorage';
+freshStorage();
 
 describe('playable bootstrap progression', () => {
   it('pays the live cost for every building, including both turbines, and reaches a staffed colony', async () => {

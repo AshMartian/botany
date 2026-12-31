@@ -10,25 +10,18 @@ import { IronSpawner } from '@/models/terrain/spawners/IronSpawner';
 import { WaterSpawner } from '@/models/terrain/spawners/WaterSpawner';
 import type { ReportResourceChange } from '@/services/ActionFeedback';
 
-const { fault, saved } = vi.hoisted(() => ({
-  fault: { inventory: false },
-  saved: new Map<string, unknown>(),
-}));
-vi.mock('idb', () => ({
-  openDB: vi.fn(async (database: string) => ({
-    put: async (_store: string, value: unknown, key: string) => {
-      if (database === 'game-inventory' && fault.inventory) throw new Error('QuotaExceededError');
-      saved.set(`${database}:${key}`, structuredClone(value));
-    },
-    get: async (_store: string, key: string) => saved.get(`${database}:${key}`),
-  })),
-}));
+import { freshStorage, savedInventory, observeWrites } from '@/tests/persistence/gameStorage';
+freshStorage();
+
+const fault = { inventory: false };
 let engine: NullEngine;
 let scene: Scene;
 beforeEach(() => {
   localStorage.clear();
   setActivePinia(createPinia());
-  saved.clear();
+  observeWrites((name) => {
+    if (name === 'game-inventory' && fault.inventory) throw Error('QuotaExceededError');
+  });
   fault.inventory = false;
   vi.spyOn(Math, 'random').mockReturnValue(0);
   engine = new NullEngine();
@@ -128,7 +121,7 @@ for (const spec of cases) {
     expect(useInventoryStore().items.reduce((sum, item) => sum + item.quantity, 0)).toBe(
       spec.units
     );
-    const persisted = saved.get('game-inventory:resource-collector') as { quantity: number }[];
+    const persisted = (await savedInventory('resource-collector')) as { quantity: number }[];
     expect(persisted.reduce((sum, item) => sum + item.quantity, 0)).toBe(spec.units);
   });
 }
@@ -141,9 +134,9 @@ test('water collection with room for only part of the grant preserves inventory 
   const { node, mesh, collect } = fixture(cases[2]);
   expect(await collect()).toBe(false);
   expect(inventory.items[0].quantity).toBe(18);
-  expect(
-    (saved.get('game-inventory:resource-collector') as { quantity: number }[])[0].quantity
-  ).toBe(18);
+  expect(((await savedInventory('resource-collector')) as { quantity: number }[])[0].quantity).toBe(
+    18
+  );
   expect(node.quantity).toBe(5);
   expect(node.mined).toBe(false);
   expect(mesh.isDisposed()).toBe(false);

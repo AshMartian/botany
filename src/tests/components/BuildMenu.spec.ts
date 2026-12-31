@@ -10,14 +10,8 @@ import { BUILD_CATEGORIES } from '@/models/building/BuildRegistry';
 import { Regolith } from '@/models/inventory/items';
 import { productionItem } from '@/models/machines/Production';
 
-vi.mock('idb', () => ({
-  openDB: vi.fn().mockResolvedValue({
-    get: vi.fn().mockResolvedValue([]),
-    getAll: vi.fn().mockResolvedValue([]),
-    put: vi.fn().mockResolvedValue(undefined),
-    delete: vi.fn().mockResolvedValue(undefined),
-  }),
-}));
+import { freshStorage } from '@/tests/persistence/gameStorage';
+freshStorage();
 
 function makeRegolithStack(quantity: number, index = 0): InventoryItemWithPosition {
   const base = new Regolith(quantity).serialize();

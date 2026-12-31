@@ -66,7 +66,7 @@ it('persists a refit on just the selected deck and restores it on Undo', async (
   vi.stubGlobal('scene', scene);
   scene.activeCamera = new FreeCamera('drone', new Vector3(0, 30, 0), scene);
   const { ui, hit, site } = setup(true);
-  const db = await openDB('game-buildings', 1, {
+  const db = await openDB('game-buildings', 2, {
     upgrade(db) {
       db.createObjectStore('placed-structures', { keyPath: 'id' });
     },

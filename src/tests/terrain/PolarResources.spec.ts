@@ -27,7 +27,7 @@ beforeEach(async () => {
   setActivePinia(createPinia());
   const store = useInventoryStore();
   await store.initializeInventory(player);
-  const db = await openDB('game-inventory', 3);
+  const db = await openDB('game-inventory', 4);
   await db.clear('polar-deposits');
   await db.delete('player-inventories', player);
   db.close();
@@ -41,6 +41,7 @@ describe('finite polar extraction and durable inventory grants', () => {
     setActivePinia(createPinia());
     const store = useInventoryStore();
     await store.initializeInventory('legacy-player');
+    await expect(openDB('game-inventory', 3)).rejects.toMatchObject({ name: 'VersionError' });
     expect(store.items.find((item) => item.id === 'iron')?.quantity).toBe(3);
   });
 
@@ -90,7 +91,7 @@ describe('finite polar extraction and durable inventory grants', () => {
     const result = await store.harvestPolar(player, north, 'water_ice');
     expect(result.added).toBe(0);
     expect(store.items).toHaveLength(0);
-    const db = await openDB('game-inventory', 3);
+    const db = await openDB('game-inventory', 4);
     expect(await db.get('player-inventories', player)).toBeUndefined();
     expect(await db.get('polar-deposits', polarDepositAt(north, 'water_ice').key)).toBeUndefined();
     db.close();

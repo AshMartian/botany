@@ -1,5 +1,5 @@
 import TerrainModificationManager from '@/models/terrain/TerrainModificationManager';
-import 'fake-indexeddb/auto';
+import { freshStorage } from '@/tests/persistence/gameStorage';
 import '@/stores/terrainStore';
 import { Color3, FreeCamera, NullEngine, Scene, Vector3 } from '@babylonjs/core';
 import { createPinia, setActivePinia } from 'pinia';
@@ -13,6 +13,7 @@ import { useInventoryStore } from '@/stores/inventoryStore';
 import { useMachineStore } from '@/stores/machineStore';
 import { usePlayerStore } from '@/stores/playerStore';
 
+freshStorage();
 const user = 'drone-pilot';
 beforeEach(() => {
   setActivePinia(createPinia());

@@ -35,3 +35,22 @@ export class TestSavePort implements SavePort {
 export function createTestSaveClient(validators: Validators = {}) {
   return new SaveClient(new TestSavePort(validators));
 }
+
+// Load the simulation graph only in tests that actually start a save.
+export function createTestGameClient() {
+  const validators: Validators = {};
+  const port = new TestSavePort(validators);
+  const send = port.postMessage.bind(port);
+  let loaded: Promise<void> | undefined;
+  port.postMessage = (frame) => {
+    if (frame.kind === 'acquire' || frame.kind === 'release') return send(frame);
+    loaded ??= import('@/services/saves/gameValidators').then(({ gameValidators }) => {
+      Object.assign(validators, gameValidators);
+    });
+    void loaded.then(
+      () => send(frame),
+      () => port.onerror?.(new ErrorEvent('error'))
+    );
+  };
+  return new SaveClient(port);
+}

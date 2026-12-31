@@ -160,8 +160,9 @@ export class SaveSession {
         );
       }
       case 'getAll':
+        return this.validate(await this.all(store, false), command.validator);
       case 'getAllKeys':
-        return this.all(store, command.op === 'getAllKeys');
+        return this.all(store, true);
       case 'delete':
       case 'deleteJSON':
         this.writes.push({ op: 'delete', store, key: saveKey(command.key) });

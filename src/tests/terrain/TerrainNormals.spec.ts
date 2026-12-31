@@ -10,9 +10,8 @@ import {
 } from '@/models/terrain/TerrainNormals';
 import TerrainModificationManager from '@/models/terrain/TerrainModificationManager';
 
-vi.mock('idb', () => ({
-  openDB: vi.fn(async () => ({ get: async () => undefined, put: async () => undefined })),
-}));
+import { freshStorage } from '@/tests/persistence/gameStorage';
+freshStorage();
 
 afterEach(() => vi.useRealTimers());
 

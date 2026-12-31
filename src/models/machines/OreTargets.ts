@@ -1,4 +1,4 @@
-import { Vector3 } from '@babylonjs/core';
+import { Vector3 } from '@babylonjs/core/Maths/math.vector';
 import WorldManager from '@/models/terrain/WorldManager';
 import { oreToEngine } from '@/models/terrain/OreCoordinates';
 import type { OreItemId, OreState } from '@/models/terrain/UndergroundOre';

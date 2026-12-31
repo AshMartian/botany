@@ -6,43 +6,24 @@ import { useBuildingStore } from '@/stores/buildingStore';
 import { usePlayerStore } from '@/stores/playerStore';
 import { createCraftedItem } from '@/models/building';
 
-const state = vi.hoisted(() => ({
-  data: new Map<string, any>(),
-  failBuilding: false,
-  failInventory: false,
-  failRefund: false,
-  gate: null as null | { entered: () => void; wait: Promise<void> },
-}));
-vi.mock('idb', () => ({
-  openDB: vi.fn(async (name: string) => ({
-    put: async (_store: string, value: any, key?: string) => {
-      if (name === 'game-inventory' && state.gate) {
-        const gate = state.gate;
-        state.gate = null;
-        gate.entered();
-        await gate.wait;
-      }
-      if (name === 'game-buildings' && state.failBuilding && state.failRefund)
-        state.failInventory = true;
-      if (
-        (name === 'game-buildings' && state.failBuilding) ||
-        (name === 'game-inventory' && state.failInventory)
-      )
-        throw new Error('QuotaExceededError');
-      state.data.set(`${name}:${key ?? value.id}`, structuredClone(value));
-    },
-    get: async (_store: string, key: string) => state.data.get(`${name}:${key}`),
-    getAll: async () => [],
-    delete: async () => undefined,
-    close: vi.fn(),
-  })),
-}));
+import { freshStorage, savedInventory, observeWrites } from '@/tests/persistence/gameStorage';
+freshStorage();
+
+import { SaveSession } from '@/services/saves/session';
+const state = { failBuilding: false, failInventory: false, failRefund: false };
 const playerId = 'inventory-concurrency';
 beforeEach(async () => {
   setActivePinia(createPinia());
-  state.data.clear();
+  observeWrites((name) => {
+    if (name === 'game-buildings' && state.failBuilding && state.failRefund)
+      state.failInventory = true;
+    if (
+      (name === 'game-buildings' && state.failBuilding) ||
+      (name === 'game-inventory' && state.failInventory)
+    )
+      throw new Error('QuotaExceededError');
+  });
   state.failBuilding = state.failInventory = state.failRefund = false;
-  state.gate = null;
   usePlayerStore().setPlayerId(playerId);
   await useInventoryStore().addItem(playerId, createCraftedItem('regolith', 8));
 });
@@ -55,7 +36,19 @@ function holdNextInventoryWrite() {
   const started = new Promise<void>((resolve) => {
     entered = resolve;
   });
-  state.gate = { entered, wait };
+  const execute = SaveSession.prototype.execute;
+  const spy = vi.spyOn(SaveSession.prototype, 'execute').mockImplementation(async function (
+    this: SaveSession,
+    command
+  ) {
+    const result = await execute.call(this, command);
+    if (command.op === 'put' && command.store === 'player-inventories') {
+      spy.mockRestore();
+      entered();
+      await wait;
+    }
+    return result;
+  });
   return { started, release };
 }
 function beginPlacement() {
@@ -72,8 +65,10 @@ function quantity(items: any[], id: string) {
     .filter((item) => item.id.toLowerCase() === id)
     .reduce((sum, item) => sum + item.quantity, 0);
 }
-function saved() {
-  return state.data.get(`game-inventory:${playerId}`) as any[];
+async function saved() {
+  const result = await savedInventory(playerId);
+  if (!result) throw Error('Missing inventory save.');
+  return result;
 }
 
 test('pickup queued during placement payment survives in memory and storage', async () => {
@@ -87,9 +82,9 @@ test('pickup queued during placement payment survives in memory and storage', as
   expect(await placement).toBe(true);
   await pickup;
   expect(quantity(inventory.items, 'iron')).toBe(2);
-  expect(quantity(saved(), 'iron')).toBe(2);
+  expect(quantity(await saved(), 'iron')).toBe(2);
   expect(quantity(inventory.items, 'regolith')).toBe(5);
-  expect(quantity(saved(), 'regolith')).toBe(5);
+  expect(quantity(await saved(), 'regolith')).toBe(5);
 });
 
 test('overlapping crafts pay for every output or reject the stale purchase', async () => {
@@ -109,8 +104,8 @@ test('overlapping crafts pay for every output or reject the stale purchase', asy
   expect(outputs).toBeGreaterThanOrEqual(1);
   expect(quantity(inventory.items, 'wire')).toBe(outputs * 3);
   expect(quantity(inventory.items, 'iron')).toBe(4 - outputs * 2);
-  expect(quantity(saved(), 'wire')).toBe(outputs * 3);
-  expect(quantity(saved(), 'iron')).toBe(4 - outputs * 2);
+  expect(quantity(await saved(), 'wire')).toBe(outputs * 3);
+  expect(quantity(await saved(), 'iron')).toBe(4 - outputs * 2);
 });
 
 test('refund recovery preserves a later pickup and moved stack before retrying placement', async () => {
@@ -127,12 +122,12 @@ test('refund recovery preserves a later pickup and moved stack before retrying p
   expect(await place(build)).toBe(true);
   expect(build.pendingPlacementRefund).toBeNull();
   expect(quantity(inventory.items, 'regolith')).toBe(7);
-  expect(quantity(saved(), 'regolith')).toBe(7);
+  expect(quantity(await saved(), 'regolith')).toBe(7);
   expect(inventory.items.find((item) => item.stackId === stack.stackId)?.position).toEqual({
     type: 'hotbar',
     index: 3,
   });
-  expect(saved().find((item) => item.stackId === stack.stackId)?.position).toEqual({
+  expect((await saved()).find((item) => item.stackId === stack.stackId)?.position).toEqual({
     type: 'hotbar',
     index: 3,
   });
@@ -145,7 +140,7 @@ test('batch crafting pays and commits the complete order atomically', async () =
   expect((await build.craftRecipe('craft_wire', 5)).success).toBe(true);
   expect(quantity(inv.items, 'wire')).toBe(15);
   expect(quantity(inv.items, 'iron')).toBe(0);
-  expect(quantity(saved(), 'wire')).toBe(15);
+  expect(quantity(await saved(), 'wire')).toBe(15);
 });
 test('rejects insufficient or invalid batch orders without partial payment', async () => {
   const inv = useInventoryStore(),

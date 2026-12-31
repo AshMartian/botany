@@ -22,7 +22,7 @@ beforeEach(async () => {
   usePlayerStore().setPlayerId(player);
   await useInventoryStore().initializeInventory(player);
   spawner = new AluminiumSpawner(scene);
-  const db = await openDB('game-terrain', 1, {
+  const db = await openDB('game-terrain', 2, {
     upgrade(db) {
       db.createObjectStore('terrain-chunks');
     },

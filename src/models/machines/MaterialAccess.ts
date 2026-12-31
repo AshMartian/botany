@@ -1,6 +1,6 @@
 import { planResourceConsumption } from '@/models/inventory/ResourceCost';
-import type { ProductionDraft } from '@/stores/inventoryStore';
-import { planInventoryAddition, type InventoryItemWithPosition } from '@/stores/inventoryStore';
+import type { ProductionDraft, InventoryItemWithPosition } from '@/stores/inventoryStore';
+import { planInventoryAddition } from '@/models/inventory/InventoryAddition';
 import {
   productionItem,
   productionItemIds,

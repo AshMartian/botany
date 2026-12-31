@@ -1,11 +1,10 @@
 import 'fake-indexeddb/auto';
 import { beforeEach, expect, it, vi } from 'vitest';
 import { openDB } from 'idb';
-import {
-  withConstructionMutex,
-  CONSTRUCTION_MUTEX_DB,
-  CONSTRUCTION_OWNER_PREFIX,
-} from '@/models/machines/ConstructionMutex';
+import { withConstructionMutex } from '@/models/machines/ConstructionMutex';
+const CONSTRUCTION_MUTEX_DB = 'terraform-save-mutex-v1';
+const CONSTRUCTION_OWNER_PREFIX = 'terraform-save-owner-v1-';
+const key = 'terraform-save:command:construction';
 beforeEach(async () => {
   vi.restoreAllMocks();
   const db = await openDB(CONSTRUCTION_MUTEX_DB, 1, {
@@ -78,21 +77,21 @@ it('failed release retains a stale owner record and closes liveness only after w
   });
   expect(await withConstructionMutex('a', async () => 42)).toBe(42);
   const registry = await openDB(CONSTRUCTION_MUTEX_DB);
-  expect(await registry.get('owners', 'world')).toBeTruthy();
+  expect(await registry.get('owners', key)).toBeTruthy();
   registry.close();
   vi.restoreAllMocks();
   expect(await withConstructionMutex('b', async () => 43)).toBe(43);
   const after = await openDB(CONSTRUCTION_MUTEX_DB);
-  expect(await after.get('owners', 'world')).toBeUndefined();
+  expect(await after.get('owners', key)).toBeUndefined();
   after.close();
 });
 it('reclaims a dead context through native closed-connection proof, not elapsed wall time', async () => {
-  const token = 'dead-context',
+  const token = crypto.randomUUID(),
     database = CONSTRUCTION_OWNER_PREFIX + token;
   const lifetime = await openDB(database, 1);
   lifetime.close();
   const registry = await openDB(CONSTRUCTION_MUTEX_DB);
-  await registry.put('owners', { token, database, playerId: 'same-player' }, 'world');
+  await registry.put('owners', token, key);
   registry.close();
   expect(await withConstructionMutex('same-player', async () => true)).toBe(true);
 });

@@ -1,7 +1,7 @@
 import { geologyGeographic, type GeologyRecord, registerPoint } from './GeologyRegistration';
 import { viewPoint } from './GeologyView';
 import { unprojectTerrain } from './PlanetTopology';
-import { Vector3 } from '@babylonjs/core';
+import { Vector3 } from '@babylonjs/core/Maths/math.vector';
 import WorldManager from './WorldManager';
 import type { VolumePoint } from './VolumeTypes';
 

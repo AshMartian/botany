@@ -6,13 +6,8 @@ import '@testing-library/jest-dom';
 import { v4 as generateUUID } from 'uuid';
 import { useInventoryStore, InventoryItemWithPosition } from '@/stores/inventoryStore';
 
-// Mock IndexedDB
-vi.mock('idb', () => ({
-  openDB: vi.fn().mockResolvedValue({
-    get: vi.fn().mockResolvedValue([]),
-    put: vi.fn().mockResolvedValue(undefined),
-  }),
-}));
+import { freshStorage } from '@/tests/persistence/gameStorage';
+freshStorage();
 
 describe('Stack Splitting Functionality', () => {
   let inventoryStore: ReturnType<typeof useInventoryStore>;

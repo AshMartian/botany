@@ -4,7 +4,7 @@ import { openSchema, SaveSession } from './session';
 import { chunks, SnapshotReader } from './snapshot';
 import type { Command, ReplyFrame, RequestFrame, Validators } from './protocol';
 
-// A dedicated worker serves one client with one request in flight. Tests
+// A dedicated worker serves one client with one database request in flight. Tests
 // inject a port around this same host to exercise the actual storage protocol.
 export class SaveHost {
   private reader = new SnapshotReader();
@@ -13,6 +13,7 @@ export class SaveHost {
   private release?: () => Promise<void>;
   private db?: IDBPDatabase;
   private closed = false;
+  private readonly locks = new Map<string, () => Promise<void>>();
 
   constructor(
     private readonly post: (reply: ReplyFrame) => void,
@@ -29,7 +30,9 @@ export class SaveHost {
 
   async close() {
     this.closed = true;
-    await this.end();
+    const releases = [...this.locks.values()];
+    this.locks.clear();
+    await Promise.all([this.end(), ...releases.map((release) => release())]);
   }
 
   fail() {
@@ -63,6 +66,32 @@ export class SaveHost {
   async receive(frame: RequestFrame) {
     const { id } = frame;
     if (this.closed) return;
+    // These frames can arrive during a session. Never touch its reader,
+    // output or staged writes when acquiring or releasing a command lock.
+    if (frame.kind === 'acquire') {
+      const { name } = frame;
+      let release;
+      try {
+        if (!name || name.length > 128 || this.locks.has(name))
+          throw Error('Invalid command lock.');
+        release = await acquire('command:' + name, () => this.fail());
+      } catch (error) {
+        this.post({ id, kind: 'error', name: 'LockError', message: String(error).slice(0, 2048) });
+        return;
+      }
+      if (this.closed) return release();
+      this.locks.set(name, release);
+      this.post({ id, kind: 'acquired' });
+      return;
+    }
+    if (frame.kind === 'release') {
+      const release = this.locks.get(frame.name);
+      if (!release) throw Error('Missing command lock.');
+      this.locks.delete(frame.name);
+      await release();
+      this.post({ id, kind: 'released' });
+      return;
+    }
     let committed = false;
     try {
       if (frame.kind === 'abort') {

@@ -8,11 +8,8 @@ import { usePlayerStore } from '@/stores/playerStore';
 import { useMaterialStore } from '@/stores/materialStore';
 import { productionItem } from '@/models/machines/Production';
 vi.mock('@/views/gui/BlueprintTurntable.vue', () => ({ default: { template: '<span />' } }));
-vi.mock('idb', () => ({
-  openDB: vi
-    .fn()
-    .mockResolvedValue({ get: vi.fn(), getAll: vi.fn().mockResolvedValue([]), put: vi.fn() }),
-}));
+import { freshStorage } from '@/tests/persistence/gameStorage';
+freshStorage();
 beforeEach(() => {
   setActivePinia(createPinia());
   usePlayerStore().setPlayerId('unfunded-market');

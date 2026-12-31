@@ -1,6 +1,6 @@
 // src/models/building/objects/Replicator.ts
 import { BuildObject, IBuildObject } from '../BuildObject';
-import { Vector3 } from '@babylonjs/core';
+import { Vector3 } from '@babylonjs/core/Maths/math.vector';
 
 export class Replicator extends BuildObject implements IBuildObject {
   constructor() {

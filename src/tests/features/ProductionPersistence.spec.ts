@@ -79,9 +79,18 @@ it('retains nested reactive action data through the compatibility conversion', a
 it('does not publish a draft or retry a failed storage write as a proxy conversion', async () => {
   const inventory = useInventoryStore();
   await inventory.addItem(player, new Regolith(3));
-  const put = vi.spyOn(IDBObjectStore.prototype, 'put');
-  put.mockImplementationOnce(() => {
-    throw new DOMException('Full', 'QuotaExceededError');
+  const nativePut = IDBObjectStore.prototype.put;
+  let attempts = 0;
+  const put = vi.spyOn(IDBObjectStore.prototype, 'put').mockImplementation(function (
+    this: IDBObjectStore,
+    value,
+    key
+  ) {
+    if (this.name === 'player-inventories') {
+      attempts++;
+      throw new DOMException('Full', 'QuotaExceededError');
+    }
+    return nativePut.call(this, value, key);
   });
   try {
     const result = await inventory.productionTransaction(player, (draft) => {
@@ -90,7 +99,7 @@ it('does not publish a draft or retry a failed storage write as a proxy conversi
       return '';
     });
     expect(result.success).toBe(false);
-    expect(put).toHaveBeenCalledOnce();
+    expect(attempts).toBe(1);
     expect(inventory.items[0].quantity).toBe(3);
   } finally {
     put.mockRestore();
@@ -166,5 +175,17 @@ it('rejects malformed machine telemetry before it reaches the quest and machine 
   );
   const result = await useInventoryStore().productionTransaction(player, () => '');
   expect(result.success).toBe(false);
+  db.close();
+});
+
+it('publishes the normalized staged production record after native completion', async () => {
+  const result = await useInventoryStore().productionTransaction(player, (draft) => {
+    draft.production.quarries = {} as never;
+    return '';
+  });
+  expect(result.success).toBe(true);
+  expect(result.production).not.toHaveProperty('quarries');
+  const db = await openDB('game-inventory');
+  expect(await db.get('player-inventories', 'terraform-production-v1')).toEqual(result.production);
   db.close();
 });

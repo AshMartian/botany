@@ -1,7 +1,7 @@
 import { PLANET_INDUSTRY, industryPurpose } from '../machines/PlanetIndustry';
 import { REGOLITH_CELL_CAPACITY } from '@/models/machines/ResourceBudgets';
 // src/models/building/BuildRegistry.ts
-import { Vector3 } from '@babylonjs/core';
+import { Vector3 } from '@babylonjs/core/Maths/math.vector';
 import { BuildCategory, BuildObject, IBuildObject } from './BuildObject';
 import { Replicator } from './objects/Replicator';
 

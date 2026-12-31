@@ -5,33 +5,20 @@ import { useInventoryStore } from '@/stores/inventoryStore';
 import { useBuildingStore } from '@/stores/buildingStore';
 import { usePlayerStore } from '@/stores/playerStore';
 import { createCraftedItem } from '@/models/building';
-const { writes, data, fault } = vi.hoisted(() => ({
-  writes: vi.fn(),
-  data: new Map<string, unknown>(),
-  fault: { inventory: false, building: false, refund: false },
-}));
-vi.mock('idb', () => ({
-  openDB: vi.fn(async (name: string) => ({
-    put: async (store: string, value: any, key?: string) => {
-      writes(name, store, value);
-      if (name === 'game-buildings' && fault.building && fault.refund) fault.inventory = true;
-      if (
-        (name === 'game-inventory' && fault.inventory) ||
-        (name === 'game-buildings' && fault.building)
-      )
-        throw new Error('QuotaExceededError');
-      data.set(`${name}:${key ?? value.id}`, structuredClone(value));
-    },
-    get: async (_store: string, key: string) => data.get(`${name}:${key}`),
-    getAll: async () => [],
-    delete: async () => undefined,
-    close: vi.fn(),
-  })),
-}));
+import { freshStorage, savedInventory, observeWrites } from '@/tests/persistence/gameStorage';
+freshStorage();
+
+const fault = { inventory: false, building: false, refund: false };
 beforeEach(async () => {
   setActivePinia(createPinia());
-  data.clear();
-  writes.mockClear();
+  observeWrites((name) => {
+    if (name === 'game-buildings' && fault.building && fault.refund) fault.inventory = true;
+    if (
+      (name === 'game-inventory' && fault.inventory) ||
+      (name === 'game-buildings' && fault.building)
+    )
+      throw Error('QuotaExceededError');
+  });
   fault.inventory = false;
   fault.building = false;
   fault.refund = false;
@@ -58,7 +45,7 @@ test('failed structure write refunds materials, leaves the terrain unchanged and
   expect(await place(build, flatten)).toBe(false);
   expect(build.placedBuildings).toHaveLength(0);
   expect(build.getResourceCount('Regolith')).toBe(5);
-  expect((data.get('game-inventory:durable') as any[])[0].quantity).toBe(5);
+  expect((await savedInventory('durable'))?.[0].quantity).toBe(5);
   expect(flatten).not.toHaveBeenCalled();
   expect(build.isPlacing).toBe(true);
   expect(build.placementError).toBeTruthy();
@@ -93,12 +80,27 @@ test('a failed refund must recover before a retry can charge materials again', a
   fault.refund = true;
   expect(await place(build)).toBe(false);
   expect(build.pendingPlacementRefund).not.toBeNull();
-  expect(build.getResourceCount('Regolith')).toBe(5);
-  expect(build.placementError).toContain('Keep the game open');
+  expect(build.getResourceCount('Regolith')).toBe(2);
+  expect(build.placementError).toContain('durable material recovery claim');
   fault.inventory = false;
   fault.building = false;
   fault.refund = false;
   expect(await place(build)).toBe(true);
   expect(build.getResourceCount('Regolith')).toBe(2);
   expect(build.pendingPlacementRefund).toBeNull();
+});
+
+test('restores an interrupted pack-only refund exactly once on reload', async () => {
+  const build = begin();
+  fault.building = fault.refund = true;
+  expect(await place(build)).toBe(false);
+  expect((await savedInventory('durable'))?.[0].quantity).toBe(2);
+  fault.building = fault.refund = fault.inventory = false;
+  for (let i = 0; i < 2; i++) {
+    setActivePinia(createPinia());
+    usePlayerStore().setPlayerId('durable');
+    await useBuildingStore().initializeBuildingStore();
+    expect(useBuildingStore().getResourceCount('Regolith')).toBe(5);
+    expect(await useInventoryStore().readConstructionPayments()).toEqual({});
+  }
 });

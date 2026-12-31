@@ -2,7 +2,6 @@ import { shovelModes, type ShovelMode } from '@/models/terrain/ShovelBrush';
 import performanceService from '@/services/PerformanceService';
 import {
   CONSTRUCTION_PAYMENTS_KEY,
-  restoreConstructionPayments,
   type ConstructionPayments,
 } from '@/models/machines/ConstructionPayment';
 // src/stores/inventoryStore.ts
@@ -10,11 +9,12 @@ import { equipment, gearId, type EquipmentSlot } from '@/models/inventory/Equipm
 import { SurveyScout } from '@/models/inventory/SurveyScout';
 import { Tool } from '@/models/inventory/Tool';
 import { defineStore } from 'pinia';
-import { toRaw } from 'vue';
-import { restoreProduction, type ProductionState } from '@/models/machines/Production';
+import { newProduction, type ProductionState } from '@/models/machines/Production';
 import { packedClaimId } from '@/models/machines/Recovery';
+import { planInventoryAddition } from '@/models/inventory/InventoryAddition';
 import { IInventoryItem } from '@/models/inventory/InventoryItem';
-import { openDB, IDBPDatabase, type IDBPTransaction } from 'idb';
+import { gameSaves, inventorySchema } from '@/services/GameSaves';
+import type { SaveObjectStore, SaveTransaction } from '@/services/saves';
 import { v4 as generateUUID } from 'uuid';
 import * as items from '@/models/inventory/items';
 import {
@@ -28,28 +28,25 @@ import {
   type PolarResource,
 } from '@/models/terrain/PolarBiome';
 
-// Serialize inventory writes so a late snapshot cannot erase a pickup or another purchase.
-const mutationQueues = new WeakMap<object, Promise<void>>();
-const mutationVersions = new WeakMap<object, number>();
-function markMutation(store: object): void {
-  mutationVersions.set(store, (mutationVersions.get(store) ?? 0) + 1);
-}
-function enqueueInventory<T>(store: object, operation: () => Promise<T>): Promise<T> {
-  const previous = mutationQueues.get(store) ?? Promise.resolve();
-  const result = previous.then(operation);
-  mutationQueues.set(
-    store,
-    result.then(
-      () => undefined,
-      () => undefined
-    )
-  );
-  return result;
-}
+export { planInventoryAddition };
 
-// Database configuration
-const DB_NAME = 'game-inventory';
-const DB_VERSION = 3;
+// The worker holds a world-wide command lock, including external persistence
+// and any compensating transaction. Production and polar deposits are shared.
+const owners = new WeakSet<object>();
+function enqueueInventory<T>(store: object, operation: () => Promise<T>) {
+  return gameSaves().withCommand('inventory', async () => {
+    owners.add(store);
+    try {
+      return await operation();
+    } finally {
+      owners.delete(store);
+    }
+  });
+}
+function getInventoryDB() {
+  return gameSaves().database(inventorySchema);
+}
+const PRODUCTION = 'terraform-production-v1';
 const STORE_NAME = 'player-inventories';
 const POLAR_STORE = 'polar-deposits';
 
@@ -64,49 +61,6 @@ export interface InventoryItemWithPosition extends IInventoryItem {
   equipped?: boolean;
   stackId: string; // Unique ID for each stack in the inventory
   position: ItemPosition;
-}
-
-/** Prepare bounded stacks without mutating the live inventory or claiming unaccepted units. */
-export function planInventoryAddition(
-  current: InventoryItemWithPosition[],
-  item: IInventoryItem,
-  capacity: number
-): { items: InventoryItemWithPosition[]; added: number } {
-  const next = current.map((entry) => ({ ...entry, position: { ...entry.position } }));
-  if (!Number.isFinite(item.quantity) || item.quantity <= 0) return { items: next, added: 0 };
-  const requested = Math.floor(item.quantity);
-  let remaining = requested;
-  const limit =
-    item.stackable && Number.isFinite(item.maxStackSize)
-      ? Math.max(1, Math.floor(item.maxStackSize))
-      : 1;
-  if (item.stackable)
-    for (const entry of next) {
-      if (entry.id !== item.id || !entry.stackable || remaining <= 0) continue;
-      const take = Math.max(0, Math.min(remaining, entry.maxStackSize - entry.quantity));
-      entry.quantity += take;
-      remaining -= take;
-    }
-  while (remaining > 0) {
-    const occupied = new Set(
-      next
-        .filter((entry) => entry.position.type === 'inventory')
-        .map((entry) => entry.position.index)
-    );
-    let index = 0;
-    while (occupied.has(index) && index < capacity) index++;
-    if (index >= capacity) break;
-    const quantity = Math.min(remaining, limit);
-    next.push({
-      ...item,
-      ...(item.flower ? { flower: { ...item.flower } } : {}),
-      quantity,
-      stackId: generateUUID(),
-      position: { type: 'inventory', index },
-    });
-    remaining -= quantity;
-  }
-  return { items: next, added: requested - remaining };
 }
 
 export interface ProductionDraft {
@@ -141,102 +95,84 @@ interface InventoryState {
   polarMessage: string;
 }
 
-let inventoryDbPromise: Promise<IDBPDatabase> | null = null;
-const inFlightInitByStore = new WeakMap<object, { playerId: string; promise: Promise<void> }>();
-
-function getInventoryDB(): Promise<IDBPDatabase> {
-  if (!inventoryDbPromise) {
-    inventoryDbPromise = openDB(DB_NAME, DB_VERSION, {
-      upgrade(db) {
-        if (!db.objectStoreNames.contains(STORE_NAME)) {
-          db.createObjectStore(STORE_NAME);
-        }
-        if (!db.objectStoreNames.contains(POLAR_STORE)) db.createObjectStore(POLAR_STORE);
+// The pack contains bounded stacks. Detach the small mutable fields before
+// queueing a caller-owned item or staging a plan that shares live stacks.
+function ownItem<T extends IInventoryItem>(item: T): T {
+  const flower = item.flower;
+  return {
+    ...item,
+    ...(item.lineage && { lineage: { ...item.lineage } }),
+    ...(flower && {
+      flower: {
+        ...flower,
+        ...(flower.kinds && { kinds: [...flower.kinds] }),
+        ...(flower.art && {
+          art: Object.fromEntries(
+            Object.entries(flower.art).map(([key, value]) => [key, { ...value }])
+          ),
+        }),
       },
-    }).catch((err) => {
-      inventoryDbPromise = null;
-      throw err;
-    });
-  }
-  return inventoryDbPromise;
+    }),
+  };
+}
+function ownStacks(items: InventoryItemWithPosition[]) {
+  return items.map((item) => ({ ...ownItem(item), position: { ...item.position } }));
 }
 
-/**
- * Unwrap Vue reactive proxies and produce plain structured-cloneable objects
- * so IndexedDB never fails with DataCloneError.
- */
-function toPlainInventoryItems(items: InventoryItemWithPosition[]): InventoryItemWithPosition[] {
-  const rawItems = toRaw(items);
-  return rawItems.map((item) => {
-    const rawItem = toRaw(item);
-    const rawPosition = rawItem.position
-      ? toRaw(rawItem.position)
-      : { type: 'inventory' as const, index: 0 };
-
-    return JSON.parse(
-      JSON.stringify({
-        ...rawItem,
-        position: {
-          type: rawPosition.type === 'hotbar' ? 'hotbar' : 'inventory',
-          index: Number(rawPosition.index ?? 0),
-        },
-      })
-    ) as InventoryItemWithPosition;
+async function readItems(store: SaveObjectStore, player: string, state: InventoryState) {
+  const loaded = await store.get<InventoryItemWithPosition[]>(player, 'inventory');
+  // Uninitialized packs can contain explicitly supplied starter items.
+  return loaded ?? (state.isInitialized ? [] : ownStacks(state.items));
+}
+// An opaque revision fences full-pack plans prepared before command
+// ownership, including changes to metadata without a quantity change.
+const revisions = new WeakMap<InventoryState, string | undefined>();
+const revisionKey = (player: string) => 'inventory-revision:' + player;
+interface SavedPack {
+  items: InventoryItemWithPosition[];
+  revision?: string;
+}
+function publishPack(state: InventoryState, pack: SavedPack) {
+  revisions.set(state, pack.revision);
+  state.items = pack.items;
+}
+async function stageItems(tx: SaveTransaction, player: string, items: InventoryItemWithPosition[]) {
+  const store = tx.objectStore(STORE_NAME);
+  const revision = generateUUID();
+  await store.put(items, player, 'inventory');
+  await tx.saveJSON(revisionKey(player), revision);
+  const committed = await store.get<InventoryItemWithPosition[]>(player);
+  if (!committed) throw Error('Missing staged inventory.');
+  return { items: committed, revision };
+}
+async function refreshPack(state: InventoryState, player: string) {
+  const pack = await getInventoryDB().transaction(async (tx) => {
+    const store = tx.objectStore(STORE_NAME);
+    const saved = await store.get<{ items: InventoryItemWithPosition[]; legacy: boolean }>(
+      player,
+      'inventoryLoad'
+    );
+    // Persist generated legacy identities once. Subsequent commands
+    // always re-read this row under inventory ownership.
+    if (saved?.legacy) return stageItems(tx, player, saved.items);
+    if (
+      !saved &&
+      !state.isInitialized &&
+      !revisions.has(state) &&
+      (!state.currentPlayerId || state.currentPlayerId === player) &&
+      state.items.length
+    )
+      return stageItems(tx, player, ownStacks(state.items));
+    const revision = await tx.readJSON<string>(revisionKey(player));
+    if (revision !== undefined && (typeof revision !== 'string' || !revision))
+      throw Error('Invalid inventory revision.');
+    return { items: saved?.items ?? [], revision };
   });
+  publishPack(state, pack);
 }
-
-// Helper functions for IndexedDB operations
-async function saveToIndexedDB(
-  playerId: string,
-  items: InventoryItemWithPosition[]
-): Promise<boolean> {
-  try {
-    const serializedItems = toPlainInventoryItems(items);
-    const db = await getInventoryDB();
-    await db.put(STORE_NAME, serializedItems, playerId);
-    return true;
-  } catch (e) {
-    console.warn('Failed to save inventory to IndexedDB:', e);
-    return false;
-  }
-}
-
-async function loadFromIndexedDB(playerId: string): Promise<InventoryItemWithPosition[] | null> {
-  try {
-    const db = await getInventoryDB();
-
-    const storedItems: InventoryItemWithPosition[] = await db.get(STORE_NAME, playerId);
-    if (storedItems && Array.isArray(storedItems)) {
-      // Filter out any duplicate stack IDs
-      const uniqueStackIds = new Set<string>();
-      const filteredItems = storedItems.filter((item: any) => {
-        if (item?.stackId && uniqueStackIds.has(item.stackId)) {
-          return false; // Skip duplicates
-        }
-        if (item?.stackId) {
-          uniqueStackIds.add(item.stackId);
-        }
-        return true; // Keep unique items
-      });
-
-      // Ensure all items have stackId and valid position
-      return filteredItems.map((item: any, index: number) => {
-        const validItem: InventoryItemWithPosition = {
-          ...item,
-          stackId: item.stackId || generateUUID(),
-          position: item.position || {
-            type: 'inventory',
-            index: index % 27, // Ensure index is within inventory bounds
-          },
-        };
-        return validItem;
-      });
-    }
-    return [];
-  } catch (e) {
-    console.warn('Failed to load inventory from IndexedDB:', e);
-    return null;
-  }
+async function readPolar(ledger: SaveObjectStore) {
+  const records = await ledger.getAll<{ key: string; spent: number }>('deposits');
+  return Object.fromEntries(records.map(({ key, spent }) => [key, spent]));
 }
 
 // Define the Pinia store
@@ -348,111 +284,91 @@ export const useInventoryStore = defineStore('inventory', {
       playerId: string,
       operation: (draft: ProductionDraft) => string
     ): Promise<ProductionCommitResult> {
-      return enqueueInventory(this, () => this.commitProductionDraft(playerId, operation));
+      try {
+        return await enqueueInventory(this, () => this.commitProductionDraft(playerId, operation));
+      } catch (error) {
+        return {
+          success: false,
+          message: error instanceof Error ? error.message : 'Production was not saved.',
+        };
+      }
     },
 
-    /** Internal commit primitive; callers must already hold this store's inventory queue. */
+    /** Internal primitive for a caller holding inventory command ownership.
+     * The synchronous planner transfers its draft to the transaction. Do not
+     * retain or mutate draft data while staging or attach live mutable state.
+     */
     async commitProductionDraft(
       playerId: string,
       operation: (draft: ProductionDraft) => string,
       includeConstruction = false
     ): Promise<ProductionCommitResult> {
+      if (!owners.has(this)) throw Error('Production requires inventory command ownership.');
       const resolved = this.resolvePlayerId(playerId);
-      if (!resolved.ok || !resolved.playerId)
+      const player = resolved.playerId;
+      if (!resolved.ok || !player)
         return { success: false, message: 'Player inventory unavailable.' };
-      let tx: IDBPTransaction<unknown, string[], 'readwrite'> | undefined;
       try {
-        const db = await getInventoryDB();
-        tx = db.transaction([STORE_NAME, POLAR_STORE], 'readwrite');
-        void tx.done.catch(() => undefined);
-        const inventories = tx.objectStore(STORE_NAME),
-          ledger = tx.objectStore(POLAR_STORE);
-        const [saved, savedProduction, records, constructionPayments] = await Promise.all([
-          inventories.get(resolved.playerId),
-          inventories.get('terraform-production-v1'),
-          ledger.getAll(),
-          includeConstruction
-            ? inventories.get(CONSTRUCTION_PAYMENTS_KEY)
-            : Promise.resolve(undefined),
-        ]);
-        if (saved !== undefined && !Array.isArray(saved))
-          throw new Error('Invalid saved inventory.');
-        const polarSpent: Record<string, number> = {};
-        for (const record of records) {
-          if (
-            typeof record?.key !== 'string' ||
-            !record.key.startsWith('polar-v1:') ||
-            !Number.isFinite(record.spent) ||
-            record.spent < 0
-          )
-            throw new Error('Invalid polar stock record.');
-          polarSpent[record.key] = record.spent;
-        }
-        const draft: ProductionDraft = {
-          production: performanceService.measure('save.production.restore', () =>
-            restoreProduction(savedProduction)
-          ),
-          items: toPlainInventoryItems(saved ?? this.items),
-          polarSpent: { ...polarSpent },
-          ...(includeConstruction
-            ? { constructionPayments: restoreConstructionPayments(constructionPayments) }
-            : {}),
-        };
-        const message = performanceService.measure('simulation.production', () => operation(draft));
-        performanceService.measure('save.production.validate', () =>
-          restoreProduction(draft.production)
-        );
-        // IndexedDB already snapshots plain drafts with the native structured clone.
-        // Most drafts came from IDB and need no JSON string, parse or extra copy.
-        // An action may attach a nested Vue proxy; preserve the existing JSON
-        // conversion for that case, inside this SAME atomic transaction.
-        try {
-          await performanceService.measure('save.production.clone', () =>
-            inventories.put(draft.production, 'terraform-production-v1')
+        const result = await getInventoryDB().transaction(async (tx) => {
+          const inventories = tx.objectStore(STORE_NAME);
+          const ledger = tx.objectStore(POLAR_STORE);
+          const polarSpent = await readPolar(ledger);
+          const draft: ProductionDraft = {
+            production:
+              (await inventories.get<ProductionState>(PRODUCTION, 'production')) ?? newProduction(),
+            items: await readItems(inventories, player, this),
+            polarSpent: { ...polarSpent },
+            ...(includeConstruction
+              ? {
+                  constructionPayments:
+                    (await inventories.get<ConstructionPayments>(
+                      CONSTRUCTION_PAYMENTS_KEY,
+                      'constructionPayments'
+                    )) ?? {},
+                }
+              : {}),
+          };
+          const message = performanceService.measure('simulation.production', () =>
+            operation(draft)
           );
-        } catch (error) {
-          if (!(error instanceof Error) || error.name !== 'DataCloneError') throw error;
-          await performanceService.measure('save.production.proxyClone', () =>
-            inventories.put(JSON.parse(JSON.stringify(draft.production)), 'terraform-production-v1')
-          );
-        }
-        await inventories.put(toPlainInventoryItems(draft.items), resolved.playerId);
-        if (includeConstruction)
-          await inventories.put(
-            restoreConstructionPayments(draft.constructionPayments),
-            CONSTRUCTION_PAYMENTS_KEY
-          );
-        for (const [key, spent] of Object.entries(draft.polarSpent)) {
-          if (
-            !key.startsWith('polar-v1:') ||
-            !Number.isFinite(spent) ||
-            spent < (polarSpent[key] ?? 0)
-          )
-            throw new Error('Invalid polar depletion.');
-          if (spent !== (polarSpent[key] ?? 0)) await ledger.put({ key, spent }, key);
-        }
-        await tx.done;
-        markMutation(this);
-        this.items = draft.items;
-        const polarChanged = Object.entries(draft.polarSpent).some(
+          if (typeof message !== 'string') throw Error('Production plan must be synchronous.');
+          await inventories.put(draft.production, PRODUCTION, 'production');
+          const pack = await stageItems(tx, player, draft.items);
+          if (includeConstruction)
+            await inventories.put(
+              draft.constructionPayments,
+              CONSTRUCTION_PAYMENTS_KEY,
+              'constructionPayments'
+            );
+          for (const [key, spent] of Object.entries(draft.polarSpent)) {
+            if (
+              !key.startsWith('polar-v1:') ||
+              !Number.isFinite(spent) ||
+              spent < (polarSpent[key] ?? 0)
+            )
+              throw new Error('Invalid polar depletion.');
+            if (spent !== (polarSpent[key] ?? 0)) await ledger.put({ key, spent }, key, 'polar');
+          }
+          for (const key in polarSpent)
+            if (!(key in draft.polarSpent)) throw Error('Missing polar depletion.');
+          // Worker validation can migrate legacy fields. Publish exactly what
+          // the native commit will write, detached from the planner's input.
+          const production = await inventories.get<ProductionState>(PRODUCTION);
+          if (!production) throw Error('Missing staged production.');
+          return { message, production, pack, polarSpent: draft.polarSpent };
+        });
+        publishPack(this, result.pack);
+        const polarChanged = Object.entries(result.polarSpent).some(
           ([key, spent]) => spent !== (this.polarSpent[key] ?? 0)
         );
-        this.polarSpent = draft.polarSpent;
+        this.polarSpent = result.polarSpent;
         this.polarReady = true;
         if (polarChanged) {
           this.polarRevision++;
           this.lastPolarChange = null;
         }
-        return { success: true, message, production: draft.production };
+        return { success: true, message: result.message, production: result.production };
       } catch (error) {
-        if (tx) {
-          try {
-            tx.abort();
-          } catch {
-            /* Transaction already ended. */
-          }
-          await tx.done.catch(() => undefined);
-        }
         return {
           success: false,
           message:
@@ -465,8 +381,13 @@ export const useInventoryStore = defineStore('inventory', {
 
     /** Read only inside exclusive construction access, before opening an edit transaction. */
     async readConstructionPayments(): Promise<ConstructionPayments> {
-      const db = await getInventoryDB();
-      return restoreConstructionPayments(await db.get(STORE_NAME, CONSTRUCTION_PAYMENTS_KEY));
+      return (
+        (await getInventoryDB().get<ConstructionPayments>(
+          STORE_NAME,
+          CONSTRUCTION_PAYMENTS_KEY,
+          'constructionPayments'
+        )) ?? {}
+      );
     },
 
     /** Payment, external building persistence and compensation occupy one queue slot. */
@@ -486,115 +407,83 @@ export const useInventoryStore = defineStore('inventory', {
       playerId: string,
       operation: (commit: (items: InventoryItemWithPosition[]) => Promise<boolean>) => Promise<T>
     ): Promise<T> {
-      return enqueueInventory(this, async () =>
-        operation(async (nextItems) => {
-          const resolved = this.resolvePlayerId(playerId);
-          if (!resolved.ok || !resolved.playerId) return false;
-          if (!(await saveToIndexedDB(resolved.playerId, nextItems))) return false;
-          markMutation(this);
-          this.items = nextItems;
-          return true;
-        })
-      );
-    },
-
-    /** Reject a stale purchase plan rather than paying for two outputs with one snapshot. */
-    async commitItems(playerId: string, nextItems: InventoryItemWithPosition[]): Promise<boolean> {
-      const expectedVersion = mutationVersions.get(this) ?? 0;
-      return this.withExclusiveAccess(playerId, async (commit) => {
-        if ((mutationVersions.get(this) ?? 0) !== expectedVersion) return false;
-        return commit(nextItems);
+      return enqueueInventory(this, async () => {
+        const resolved = this.resolvePlayerId(playerId);
+        const player = resolved.playerId;
+        if (!resolved.ok || !player) return operation(async () => false);
+        const db = getInventoryDB();
+        await refreshPack(this, player);
+        let open = true;
+        try {
+          return await operation(async (nextItems) => {
+            if (!open) throw Error('Inventory command ended.');
+            const owned = ownStacks(nextItems);
+            try {
+              publishPack(this, await db.transaction((tx) => stageItems(tx, player, owned)));
+              return true;
+            } catch (error) {
+              console.warn('Failed to save inventory:', error);
+              return false;
+            }
+          });
+        } finally {
+          open = false;
+        }
       });
     },
 
-    // Initialize the inventory from storage
+    /** Reject a stale purchase plan, including one raced by another tab. */
+    async commitItems(playerId: string, nextItems: InventoryItemWithPosition[]): Promise<boolean> {
+      const expectedRevision = revisions.get(this),
+        expected = ownStacks(this.items),
+        plan = ownStacks(nextItems);
+      return this.withExclusiveAccess(playerId, async (commit) => {
+        if (
+          expectedRevision !== revisions.get(this) ||
+          this.items.length !== expected.length ||
+          this.items.some((item, index) => {
+            const old = expected[index];
+            return (
+              item.stackId !== old.stackId ||
+              item.id !== old.id ||
+              item.quantity !== old.quantity ||
+              item.equipped !== old.equipped ||
+              item.position.type !== old.position.type ||
+              item.position.index !== old.position.index
+            );
+          })
+        )
+          return false;
+        return commit(plan);
+      });
+    },
+
     async initializeInventory(playerId: string) {
       return enqueueInventory(this, async () => {
-        markMutation(this);
-        const normalizedPlayerId = playerId?.trim();
-        if (!normalizedPlayerId) {
-          console.error('Player ID not found. Cannot initialize inventory.');
-          return;
-        }
-
-        // Already initialized for this player — do not overwrite loaded/in-memory items
-        if (this.isInitialized && this.currentPlayerId === normalizedPlayerId) {
-          return;
-        }
-
-        // Reuse in-flight initialization for the same store & player
-        const inFlight = inFlightInitByStore.get(this);
-        if (inFlight && inFlight.playerId === normalizedPlayerId) {
-          return inFlight.promise;
-        }
-
-        const wasInitialized = this.isInitialized;
-        const previousPlayerId = this.currentPlayerId;
-        this.currentPlayerId = normalizedPlayerId;
-
-        const loadPromise = (async () => {
-          const loadedItems = await loadFromIndexedDB(normalizedPlayerId);
-
-          // If loadFromIndexedDB failed (null), keep existing items intact
-          if (loadedItems === null) {
-            return;
-          }
-
-          // Ignore stale load if playerId changed while loading
-          if (this.currentPlayerId !== normalizedPlayerId) {
-            return;
-          }
-
-          if (loadedItems.length > 0) {
-            this.items = loadedItems;
-          } else if (wasInitialized && previousPlayerId !== normalizedPlayerId) {
-            this.items = [];
-          } else {
-            console.log('No items found in IndexedDB for player:', normalizedPlayerId);
-          }
-
-          this.isInitialized = true;
-        })();
-
-        inFlightInitByStore.set(this, { playerId: normalizedPlayerId, promise: loadPromise });
-
-        try {
-          await loadPromise;
-        } finally {
-          const currentInFlight = inFlightInitByStore.get(this);
-          if (currentInFlight?.promise === loadPromise) {
-            inFlightInitByStore.delete(this);
-          }
-        }
+        const player = playerId?.trim();
+        if (!player) throw Error('Player ID not found. Cannot initialize inventory.');
+        if (this.isInitialized && this.currentPlayerId === player) return;
+        await refreshPack(this, player);
+        this.currentPlayerId = player;
+        this.isInitialized = true;
       });
     },
 
-    // Add an item to the inventory
     async loadPolarDeposits(): Promise<boolean> {
-      return enqueueInventory(this, async () => {
-        try {
-          const db = await getInventoryDB();
-          const records: Array<{ key: string; spent: number }> = await db.getAll(POLAR_STORE);
-          this.polarSpent = Object.fromEntries(
-            records
-              .filter(
-                (r) =>
-                  typeof r.key === 'string' &&
-                  r.key.startsWith('polar-v1:') &&
-                  Number.isFinite(r.spent) &&
-                  r.spent >= 0
-              )
-              .map((r) => [r.key, r.spent])
+      try {
+        return await enqueueInventory(this, async () => {
+          this.polarSpent = await getInventoryDB().transaction((tx) =>
+            readPolar(tx.objectStore(POLAR_STORE))
           );
           this.polarReady = true;
           this.lastPolarChange = null;
           this.polarRevision++;
           return true;
-        } catch {
-          this.polarReady = false;
-          return false;
-        }
-      });
+        });
+      } catch {
+        this.polarReady = false;
+        return false;
+      }
     },
 
     async harvestPolar(
@@ -603,164 +492,100 @@ export const useInventoryStore = defineStore('inventory', {
       kind: PolarResource,
       quantity = 1
     ): Promise<{ added: number; reason: string }> {
-      return enqueueInventory(this, async () => {
-        const resolved = this.resolvePlayerId(playerId);
-        if (!resolved.ok || !resolved.playerId) return { added: 0, reason: 'identity' };
-        if (
-          !Number.isFinite(quantity) ||
-          quantity < 1 ||
-          !Number.isFinite(point.x) ||
-          !Number.isFinite(point.z) ||
-          (kind !== 'water_ice' && kind !== 'frozen_co2')
-        )
-          return { added: 0, reason: 'invalid' };
-        const water = polarDepositAt(point, 'water_ice'),
-          co2 = polarDepositAt(point, 'frozen_co2');
-        const deposit = kind === 'water_ice' ? water : co2;
-        let tx: IDBPTransaction<unknown, string[], 'readwrite'> | undefined;
-        try {
-          const db = await getInventoryDB();
-          tx = db.transaction([STORE_NAME, POLAR_STORE], 'readwrite');
-          // Handle aborts even if a synchronous storage error occurs before awaiting tx.done.
-          void tx.done.catch(() => undefined);
-          const ledger = tx.objectStore(POLAR_STORE);
+      point = { ...point };
+      try {
+        return await enqueueInventory(this, async () => {
+          const resolved = this.resolvePlayerId(playerId);
+          const player = resolved.playerId;
+          if (!resolved.ok || !player) return { added: 0, reason: 'identity' };
+          if (
+            !Number.isFinite(quantity) ||
+            quantity < 1 ||
+            !Number.isFinite(point.x) ||
+            !Number.isFinite(point.z) ||
+            (kind !== 'water_ice' && kind !== 'frozen_co2')
+          )
+            return { added: 0, reason: 'invalid' };
           const observed: Record<string, number> = {};
-          for (const entry of [water, co2]) {
-            const record = await ledger.get(entry.key);
-            if (record && (!Number.isFinite(record.spent) || record.spent < 0))
-              throw new Error('Invalid polar stock record');
-            observed[entry.key] = record?.spent ?? 0;
-          }
-          const surface = polarSurfaceAt(point, observed);
-          const available = polarDepositAt(point, kind, observed).left;
-          const remember = () => {
-            if (
-              !Object.entries(observed).some(
-                ([key, value]) => (this.polarSpent[key] ?? 0) !== value
-              )
-            )
-              return;
-            this.polarSpent = { ...this.polarSpent, ...observed };
-            this.lastPolarChange = { ...point };
-            this.polarRevision++;
-          };
-          if (!available || surface.kind !== kind) {
-            await tx.done;
-            remember();
-            return { added: 0, reason: available ? 'covered' : 'empty' };
-          }
-          // Re-read the durable inventory inside the same transaction, including other tabs' grants.
-          const stored = await tx.objectStore(STORE_NAME).get(resolved.playerId);
-          if (stored !== undefined && !Array.isArray(stored))
-            throw new Error('Invalid saved inventory');
-          const current: InventoryItemWithPosition[] = (stored ?? this.items).map(
-            (entry: InventoryItemWithPosition, index: number) => ({
-              ...entry,
-              stackId: entry.stackId || generateUUID(),
-              position: entry.position ?? { type: 'inventory', index },
-            })
-          );
-          const amount = Math.min(Math.floor(quantity), available);
-          const item =
-            kind === 'water_ice' ? new items.WaterIce(amount) : new items.FrozenCO2(amount);
-          const plan = planInventoryAddition(current, item, this.maxInventorySize);
-          if (!plan.added) {
-            await tx.done;
-            remember();
-            return { added: 0, reason: 'full' };
-          }
-          await tx
-            .objectStore(STORE_NAME)
-            .put(toPlainInventoryItems(plan.items), resolved.playerId);
-          observed[deposit.key] += plan.added;
-          await ledger.put({ key: deposit.key, spent: observed[deposit.key] }, deposit.key);
-          await tx.done;
-          markMutation(this);
-          this.items = plan.items;
-          this.polarReady = true;
-          remember();
-          return { added: plan.added, reason: 'collected' };
-        } catch {
-          if (tx) {
-            try {
-              tx.abort();
-            } catch {
-              /* Already aborted or complete. */
+          const result = await getInventoryDB().transaction(async (tx) => {
+            const ledger = tx.objectStore(POLAR_STORE);
+            const inventories = tx.objectStore(STORE_NAME);
+            for (const resource of ['water_ice', 'frozen_co2'] as const) {
+              const { key } = polarDepositAt(point, resource);
+              const record = await ledger.get(key, 'polar');
+              if (record && record.key !== key) throw Error('Mismatched polar stock record.');
+              observed[key] = record?.spent ?? 0;
             }
-            await tx.done.catch(() => undefined);
+            const surface = polarSurfaceAt(point, observed);
+            const { key, left } = polarDepositAt(point, kind, observed);
+            if (!left || surface.kind !== kind)
+              return { added: 0, reason: left ? 'covered' : 'empty' };
+            const current = await readItems(inventories, player, this);
+            const amount = Math.min(Math.floor(quantity), left);
+            const item =
+              kind === 'water_ice' ? new items.WaterIce(amount) : new items.FrozenCO2(amount);
+            const plan = planInventoryAddition(current, item, this.maxInventorySize);
+            if (!plan.added) return { added: 0, reason: 'full' };
+            const accepted = await stageItems(tx, player, plan.items);
+            observed[key] += plan.added;
+            await ledger.put({ key, spent: observed[key] }, key, 'polar');
+            return { added: plan.added, reason: 'collected', accepted };
+          });
+          if (result.accepted) {
+            publishPack(this, result.accepted);
+            this.polarReady = true;
           }
-          return { added: 0, reason: 'save' };
-        }
-      });
+          if (
+            Object.entries(observed).some(([key, value]) => (this.polarSpent[key] ?? 0) !== value)
+          ) {
+            this.polarSpent = { ...this.polarSpent, ...observed };
+            this.lastPolarChange = point;
+            this.polarRevision++;
+          }
+          return { added: result.added, reason: result.reason };
+        });
+      } catch {
+        return { added: 0, reason: 'save' };
+      }
     },
 
     async addItem(playerId: string, item: IInventoryItem): Promise<number> {
-      return enqueueInventory(this, async () => {
-        const resolved = this.resolvePlayerId(playerId);
-        if (!resolved.ok || !resolved.playerId) return 0;
-        const prepared = planInventoryAddition(this.items, item, this.maxInventorySize);
-        if (
-          prepared.added !== item.quantity ||
-          !(await saveToIndexedDB(resolved.playerId, prepared.items))
-        )
-          return 0;
-        markMutation(this);
-        this.items = prepared.items;
-        return prepared.added;
-      });
+      const addition = ownItem(item);
+      try {
+        return await this.withExclusiveAccess(playerId, async (commit) => {
+          const prepared = planInventoryAddition(this.items, addition, this.maxInventorySize);
+          if (prepared.added !== addition.quantity || !(await commit(prepared.items))) return 0;
+          return prepared.added;
+        });
+      } catch {
+        return 0;
+      }
     },
 
-    // Remove an item from the inventory
     async removeItem(playerId: string, stackId: string) {
-      return enqueueInventory(this, async () => {
+      return this.withExclusiveAccess(playerId, async (commit) => {
         const { useProductionStore } = await import('./productionStore');
         const production = useProductionStore();
         if (production.data.surveyEquipment?.devices[stackId]?.mission) {
           production.message = 'Recall this survey scout before removing it.';
           return;
         }
-        markMutation(this);
-        const resolved = this.resolvePlayerId(playerId);
-        if (!resolved.ok) {
-          return;
-        }
-
-        this.items = this.items.filter((item) => item.stackId !== stackId);
-
-        // Save inventory state to IndexedDB
-        if (resolved.playerId) {
-          await saveToIndexedDB(resolved.playerId, this.items);
-        } else {
-          console.warn('Player ID not found. Cannot save inventory to IndexedDB.');
-        }
+        await commit(this.items.filter((item) => item.stackId !== stackId));
       });
     },
 
-    // Update the quantity of an item
     async updateItemQuantity(playerId: string, stackId: string, quantity: number) {
-      return enqueueInventory(this, async () => {
-        markMutation(this);
-        const resolved = this.resolvePlayerId(playerId);
-        if (!resolved.ok) {
-          return;
-        }
-
-        const item = this.items.find((item) => item.stackId === stackId);
-        if (item) {
-          item.quantity = Math.min(quantity, item.maxStackSize);
-
-          // Remove if quantity reaches 0
-          if (item.quantity <= 0) {
-            this.items = this.items.filter((i) => i !== item);
-          }
-
-          // Save inventory state to IndexedDB
-          if (resolved.playerId) {
-            await saveToIndexedDB(resolved.playerId, this.items);
-          } else {
-            console.warn('Player ID not found. Cannot save inventory to IndexedDB.');
-          }
-        }
+      const expected = this.getItemByStackId(stackId)?.quantity;
+      return this.withExclusiveAccess(playerId, async (commit) => {
+        const item = this.getItemByStackId(stackId);
+        if (!item || item.quantity !== expected) return;
+        await commit(
+          quantity <= 0
+            ? this.items.filter((i) => i !== item)
+            : this.items.map((i) =>
+                i === item ? { ...i, quantity: Math.min(quantity, item.maxStackSize) } : i
+              )
+        );
       });
     },
 
@@ -771,13 +596,8 @@ export const useInventoryStore = defineStore('inventory', {
 
     // Move an item to a new position
     async moveItem(playerId: string, stackId: string, newPosition: ItemPosition) {
-      return enqueueInventory(this, async () => {
-        markMutation(this);
-        const resolved = this.resolvePlayerId(playerId);
-        if (!resolved.ok) {
-          return;
-        }
-
+      newPosition = { ...newPosition };
+      return this.withExclusiveAccess(playerId, async (commit) => {
         const size = newPosition.type === 'hotbar' ? 9 : this.maxInventorySize;
         if (
           !Number.isInteger(newPosition.index) ||
@@ -843,22 +663,36 @@ export const useInventoryStore = defineStore('inventory', {
 
         // A failed drag must leave both the selected tool and the saved
         // hotbar in their previous positions.
-        if (resolved.playerId && (await saveToIndexedDB(resolved.playerId, newItems)))
-          this.items = newItems;
+        await commit(newItems);
       });
     },
 
     /** Split one stack in a single durable inventory transaction. */
-    async splitStack(playerId: string, stackId: string, mode: 'half' | 'one' = 'half'): Promise<boolean> {
+    async splitStack(
+      playerId: string,
+      stackId: string,
+      mode: 'half' | 'one' = 'half'
+    ): Promise<boolean> {
       return this.withExclusiveAccess(playerId, async (commit) => {
         const item = this.items.find((entry) => entry.stackId === stackId);
         if (!item?.stackable || item.quantity < 2) return false;
-        const index = Array.from({ length: this.maxInventorySize }, (_, i) => i)
-          .find((i) => !this.items.some((entry) => entry.position.type === 'inventory' && entry.position.index === i));
+        const index = Array.from({ length: this.maxInventorySize }, (_, i) => i).find(
+          (i) =>
+            !this.items.some(
+              (entry) => entry.position.type === 'inventory' && entry.position.index === i
+            )
+        );
         if (index === undefined) return false;
         const quantity = mode === 'one' ? 1 : Math.floor(item.quantity / 2);
-        const next = this.items.map((entry) => entry.stackId === stackId ? { ...entry, quantity: entry.quantity - quantity } : entry);
-        next.push({ ...item, stackId: generateUUID(), quantity, position: { type: 'inventory', index } });
+        const next = this.items.map((entry) =>
+          entry.stackId === stackId ? { ...entry, quantity: entry.quantity - quantity } : entry
+        );
+        next.push({
+          ...item,
+          stackId: generateUUID(),
+          quantity,
+          position: { type: 'inventory', index },
+        });
         return commit(next);
       });
     },
@@ -870,29 +704,14 @@ export const useInventoryStore = defineStore('inventory', {
       quantity: number,
       position: ItemPosition
     ) {
-      return enqueueInventory(this, async () => {
-        markMutation(this);
-        const resolved = this.resolvePlayerId(playerId);
-        if (!resolved.ok) {
-          return;
-        }
-
-        // Create a new stack based on the original item
-        const newStack: InventoryItemWithPosition = {
-          ...originalItem,
-          stackId: generateUUID(), // Generate new unique ID for the split stack
-          quantity: quantity,
-          position: position,
-        };
-
-        this.items.push(newStack);
-
-        // Save inventory state to IndexedDB
-        if (resolved.playerId) {
-          await saveToIndexedDB(resolved.playerId, this.items);
-        } else {
-          console.warn('Player ID not found. Cannot save inventory to IndexedDB.');
-        }
+      const newStack = {
+        ...ownItem(originalItem),
+        stackId: generateUUID(),
+        quantity,
+        position: { ...position },
+      };
+      return this.withExclusiveAccess(playerId, async (commit) => {
+        await commit([...this.items, newStack]);
       });
     },
 
@@ -959,56 +778,27 @@ export const useInventoryStore = defineStore('inventory', {
         await this.equipItem(playerId, stackId);
         return;
       }
-      return enqueueInventory(this, async () => {
-        markMutation(this);
-        const resolved = this.resolvePlayerId(playerId);
-        if (!resolved.ok) {
-          return;
-        }
-
-        const effectivePlayerId = resolved.playerId ?? playerId;
-
+      return this.withExclusiveAccess(playerId, async (commit) => {
         const item = this.getItemByStackId(stackId);
-        if (!item) {
-          return;
+        if (!item) return;
+        if (item.consumable) {
+          const next =
+            item.stackable && item.quantity > 1
+              ? this.items.map((entry) =>
+                  entry.stackId === stackId ? { ...entry, quantity: entry.quantity - 1 } : entry
+                )
+              : this.items.filter((entry) => entry.stackId !== stackId);
+          if (!(await commit(next))) return;
         }
-        // For consumable/stackable items, reduce quantity after use
-        const itemClass = this.getItemClass(item);
-        itemClass?.use();
-        if (item.stackable && item.quantity > 1 && item.consumable) {
-          this.items = this.items.map((entry) =>
-            entry.stackId === stackId ? { ...entry, quantity: entry.quantity - 1 } : entry
-          );
-          await saveToIndexedDB(effectivePlayerId, this.items);
-        } else if (item.consumable) {
-          // If the item is consumable but not stackable, remove it from inventory
-          this.items = this.items.filter((entry) => entry.stackId !== stackId);
-          await saveToIndexedDB(effectivePlayerId, this.items);
-        }
+        this.getItemClass(item)?.use();
       });
     },
 
-    // Force a refresh of the inventory from storage
     async forceRefreshInventory(playerId: string) {
       return enqueueInventory(this, async () => {
-        markMutation(this);
         const resolved = this.resolvePlayerId(playerId);
-        if (!resolved.ok) {
-          return;
-        }
-
-        if (!resolved.playerId) {
-          console.error('Player ID not found. Cannot refresh inventory.');
-          return;
-        }
-
-        console.log('Forcing inventory refresh from IndexedDB');
-
-        // Load fresh data from IndexedDB
-        const loadedItems = await loadFromIndexedDB(resolved.playerId);
-        if (loadedItems && loadedItems.length > 0) {
-          this.items = loadedItems;
-        }
+        if (!resolved.ok || !resolved.playerId) return;
+        await refreshPack(this, resolved.playerId);
       });
     },
 
@@ -1021,7 +811,6 @@ export const useInventoryStore = defineStore('inventory', {
 
     // Set the inventory items directly (for testing or initialization)
     setItems(items: InventoryItemWithPosition[]) {
-      markMutation(this);
       this.items = items.map((item, index) => ({
         ...item,
         stackId: item.stackId || generateUUID(),

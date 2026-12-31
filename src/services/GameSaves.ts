@@ -1,0 +1,31 @@
+import { createSaveClient, type SaveClient, type SaveSchema } from './saves';
+
+export const inventorySchema: SaveSchema = {
+  name: 'game-inventory',
+  version: 4,
+  stores: { 'player-inventories': {}, 'polar-deposits': {}, 'game-json': {} },
+  jsonStore: 'game-json',
+};
+export const buildingSchema: SaveSchema = {
+  name: 'game-buildings',
+  version: 2,
+  stores: { 'placed-structures': { keyPath: 'id' } },
+};
+export const terrainSchema: SaveSchema = {
+  name: 'game-terrain',
+  version: 2,
+  stores: { 'terrain-chunks': {} },
+};
+
+let client: SaveClient | undefined;
+export function gameSaves() {
+  return (client ??= createSaveClient());
+}
+
+// Inject the same worker protocol over a test port. Production never
+// substitutes synchronous storage when the module worker is unavailable.
+export function setGameSaveClient(replacement: SaveClient | undefined) {
+  client?.close();
+  client = replacement;
+}
+if (import.meta.hot) import.meta.hot.dispose(() => setGameSaveClient(undefined));

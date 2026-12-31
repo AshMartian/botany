@@ -2,7 +2,6 @@ import { rememberConstruction, replayConstruction } from './constructionHistoryA
 import {
   copy,
   describeEdit,
-  personalPayment,
   planIssue,
   type Debits,
   type ConstructionEdit,
@@ -85,16 +84,18 @@ import {
 import { usePlayerStore } from './playerStore';
 import { IInventoryItem } from '@/models/inventory/InventoryItem';
 import WorldDropService from '@/services/WorldDropService';
-import { openDB, IDBPDatabase } from 'idb';
+import { gameSaves, buildingSchema } from '@/services/GameSaves';
+import type { SaveObjectStore } from '@/services/saves';
 import { Vector3, Quaternion } from '@babylonjs/core';
 import WorldManager from '@/models/terrain/WorldManager';
 
-// IndexedDB Configuration
-const DB_NAME = 'game-buildings';
-const DB_VERSION = 1;
 const STORE_NAME = 'placed-structures';
-
-let buildingDbInstance: IDBPDatabase | null = null;
+function getBuildingDb() {
+  return gameSaves().database(buildingSchema);
+}
+function editStructures<T>(edit: (store: SaveObjectStore) => Promise<T>) {
+  return getBuildingDb().transaction((tx) => edit(tx.objectStore(STORE_NAME)));
+}
 
 export interface PlacedBuildingData {
   parentDomeId?: string;
@@ -227,24 +228,46 @@ export interface BuildingState {
   foundationDraft: FoundationFootprint | null;
 }
 
-async function getBuildingDb(): Promise<IDBPDatabase> {
-  if (buildingDbInstance) {
-    return buildingDbInstance;
-  }
-  buildingDbInstance = await openDB(DB_NAME, DB_VERSION, {
-    upgrade(db) {
-      if (!db.objectStoreNames.contains(STORE_NAME)) {
-        db.createObjectStore(STORE_NAME, { keyPath: 'id', autoIncrement: false });
-      }
-    },
-  });
-  return buildingDbInstance;
+function ownLines(lines: SiteLine[]) {
+  return lines.map((line) => ({
+    ...line,
+    bends: line.bends.map((point) => ({ ...point })),
+    ...(line.split && { split: { ...line.split } }),
+  }));
+}
+
+// A structure is bounded by the building editor. Detach its mutable
+// fields before it leaves a live scene or placement preview.
+function ownSite(site: PlacedBuildingData): PlacedBuildingData {
+  const legacy = site.legacyCapAnchor;
+  return {
+    ...site,
+    position: { ...site.position },
+    rotation: { ...site.rotation },
+    ...(site.globalPosition && { globalPosition: { ...site.globalPosition } }),
+    ...(legacy && {
+      legacyCapAnchor: {
+        position: { ...legacy.position },
+        globalPosition: { ...legacy.globalPosition },
+        ...(legacy.referenceOrigin && { referenceOrigin: { ...legacy.referenceOrigin } }),
+      },
+    }),
+    ...(site.pendingPipeSplice && { pendingPipeSplice: ownLines(site.pendingPipeSplice) }),
+    ...(site.lineage && { lineage: { ...site.lineage } }),
+    ...(site.floorPlan && { floorPlan: copyPlan(site.floorPlan) }),
+    ...(site.domeFurniture && { domeFurniture: domeItems(site) }),
+    ...(site.paidMaterials && { paidMaterials: { ...site.paidMaterials } }),
+    ...(site.fabInventory && { fabInventory: { ...site.fabInventory } }),
+    ...(site.foundationFootprint && {
+      foundationFootprint: normalizeFoundation(site.foundationFootprint),
+    }),
+  };
 }
 
 // Refits need a unique completion marker. Checking the existing building ID
 // would claim success on rollback and lose paid materials after a crash.
 export async function hasSavedConstruction(key: string) {
-  const db = await getBuildingDb();
+  const db = getBuildingDb();
   const removal = /^undo-build:[^:]+:(.+)$/.exec(key);
   if (removal) return !(await db.get(STORE_NAME, removal[1]));
   const move = /^(?:undo-)?move:[^:]+:(.+)$/.exec(key);
@@ -260,7 +283,7 @@ export async function hasSavedConstruction(key: string) {
 type Fabrics = { floorPlan: FloorPlan } | { domeFurniture: DomeItem[] };
 async function saveFabs(site: PlacedBuildingData, patch: Fabrics) {
   const { cost, inventory } = fabQuote(site, patch);
-  const db = await getBuildingDb();
+  const db = getBuildingDb();
   const baseline = (b: PlacedBuildingData) =>
     JSON.stringify([
       b.blueprintId,
@@ -290,16 +313,15 @@ async function saveFabs(site: PlacedBuildingData, patch: Fabrics) {
     ...(id ? { fabReceipt: id } : {}),
   };
   let conflict = false;
-  const persist = async () => {
-    const tx = db.transaction(STORE_NAME, 'readwrite');
-    const previous = await tx.store.get(site.id);
-    if (!previous || baseline(previous) !== original) {
-      await tx.done;
-      conflict = true;
-      throw Error(stale);
-    }
-    await Promise.all([tx.store.put({ ...previous, ...update }), tx.done]);
-  };
+  const persist = () =>
+    editStructures(async (store) => {
+      const previous = await store.get(site.id);
+      if (!previous || baseline(previous) !== original) {
+        conflict = true;
+        throw Error(stale);
+      }
+      await store.put({ ...previous, ...update });
+    });
   if (paid && id) {
     const materials = useMaterialStore();
     const previous = await db.get(STORE_NAME, site.id);
@@ -320,8 +342,8 @@ async function saveFabs(site: PlacedBuildingData, patch: Fabrics) {
 }
 
 async function savePlacedBuildingToDB(buildingData: PlacedBuildingData): Promise<void> {
-  const db = await getBuildingDb();
-  await db.put(STORE_NAME, buildingData);
+  const db = getBuildingDb();
+  await db.put(STORE_NAME, ownSite(buildingData));
 }
 const pipeSpliceJobs = new Map<string, Promise<boolean>>();
 
@@ -332,37 +354,40 @@ export async function saveMovedExcavator(
   target: Required<Pick<PlacedBuildingData, 'position' | 'globalPosition' | 'rotation'>>,
   validate: (sites: readonly PlacedBuildingData[]) => string | null
 ) {
-  const db = await getBuildingDb();
-  const tx = db.transaction(STORE_NAME, 'readwrite');
-  void tx.done.catch(() => undefined);
-  const sites: PlacedBuildingData[] = await tx.store.getAll();
-  const saved = sites.find((site) => site.id === original.id);
-  const anchor = (site: PlacedBuildingData) => {
-    const p = site.globalPosition ?? site.position,
-      q = site.rotation;
-    return [!!site.globalPosition, p.x, p.y, p.z, q.x, q.y, q.z, q.w, site.foundationId];
+  target = {
+    position: { ...target.position },
+    globalPosition: { ...target.globalPosition },
+    rotation: { ...target.rotation },
   };
-  if (
-    !saved ||
-    saved.blueprintId !== 'excavator_01' ||
-    JSON.stringify(anchor(saved)) !== JSON.stringify(anchor(original))
-  )
-    throw new Error('Terr-C moved or was removed in another session. Reload the site.');
-  const blocked = validate(sites);
-  if (blocked) throw new Error(blocked);
-  // A paid handoff belongs to the old stop. Once freight has cleared and
-  // the source drives to a different stop, its next plan must start fresh.
-  const old = saved.globalPosition ?? saved.position;
-  const next = saved.globalPosition ? target.globalPosition : target.position;
-  const successor = sites.find((s) => s.replacesQuarryId === original.id);
-  const detach = successor && Math.hypot(old.x - next.x, old.z - next.z) > 0.01;
-  if (detach) {
-    delete successor.replacesQuarryId;
-    await tx.store.put(successor);
-  }
-  await tx.store.put({ ...saved, ...target, anchorVersion: 2 });
-  await tx.done;
-  return detach ? successor.id : undefined;
+  return editStructures(async (store) => {
+    const sites: PlacedBuildingData[] = await store.getAll();
+    const saved = sites.find((site) => site.id === original.id);
+    const anchor = (site: PlacedBuildingData) => {
+      const p = site.globalPosition ?? site.position,
+        q = site.rotation;
+      return [!!site.globalPosition, p.x, p.y, p.z, q.x, q.y, q.z, q.w, site.foundationId];
+    };
+    if (
+      !saved ||
+      saved.blueprintId !== 'excavator_01' ||
+      JSON.stringify(anchor(saved)) !== JSON.stringify(anchor(original))
+    )
+      throw new Error('Terr-C moved or was removed in another session. Reload the site.');
+    const blocked = validate(sites);
+    if (blocked) throw new Error(blocked);
+    // A paid handoff belongs to the old stop. Once freight has cleared and
+    // the source drives to a different stop, its next plan must start fresh.
+    const old = saved.globalPosition ?? saved.position;
+    const next = saved.globalPosition ? target.globalPosition : target.position;
+    const successor = sites.find((s) => s.replacesQuarryId === original.id);
+    const detach = successor && Math.hypot(old.x - next.x, old.z - next.z) > 0.01;
+    if (detach) {
+      delete successor.replacesQuarryId;
+      await store.put(successor);
+    }
+    await store.put({ ...saved, ...target, anchorVersion: 2 });
+    return detach ? successor.id : undefined;
+  });
 }
 
 /** Recheck the saved fleet in the same transaction as the insert. Another tab may
@@ -371,81 +396,59 @@ export async function saveQuarryReplacement(
   site: PlacedBuildingData,
   validate: (saved: readonly PlacedBuildingData[]) => string | null
 ): Promise<void> {
-  const db = await getBuildingDb();
-  const tx = db.transaction(STORE_NAME, 'readwrite');
-  void tx.done.catch(() => undefined);
-  const saved: PlacedBuildingData[] = await tx.store.getAll();
-  if (saved.some((s) => s.replacesQuarryId === site.replacesQuarryId))
-    throw new Error('Replacement excavator already saved.');
-  const blocked = validate(saved);
-  if (blocked) throw new Error(blocked);
-  await tx.store.add(site);
-  await tx.done;
+  site = ownSite(site);
+  return editStructures(async (store) => {
+    const saved: PlacedBuildingData[] = await store.getAll();
+    if (saved.some((s) => s.replacesQuarryId === site.replacesQuarryId))
+      throw new Error('Replacement excavator already saved.');
+    const blocked = validate(saved);
+    if (blocked) throw new Error(blocked);
+    await store.add(site);
+  });
 }
 
 export async function savedQuarryReplacement(
   previousId: string
 ): Promise<PlacedBuildingData | undefined> {
-  const db = await getBuildingDb();
+  const db = getBuildingDb();
   const saved: PlacedBuildingData[] = await db.getAll(STORE_NAME);
   return saved.find((s) => s.replacesQuarryId === previousId && s.blueprintId === 'excavator_01');
 }
 
 async function loadPlacedBuildingsFromDB(): Promise<PlacedBuildingData[]> {
-  try {
-    const db = await getBuildingDb();
-    const buildings = await db.getAll(STORE_NAME);
-    console.log(`Loaded ${buildings.length} buildings from DB`);
-    for (const site of buildings ?? []) {
-      if (
-        site.floorPlan &&
-        (site.blueprintId !== 'residential_tower_01' || !copyPlan(site.floorPlan))
-      )
-        delete site.floorPlan;
-      if (site.domeFurniture !== undefined) {
-        const items = domeItems(site);
-        if (items.length) site.domeFurniture = items;
-        else delete site.domeFurniture;
-      }
-    }
-    return buildings || [];
-  } catch (e) {
-    console.error('Failed to load buildings from IndexedDB:', e);
-    return [];
-  }
+  return getBuildingDb().getAll<PlacedBuildingData>(STORE_NAME, 'buildings');
 }
 
 async function removePlacedBuildingFromDB(site: PlacedBuildingData): Promise<string | undefined> {
-  const db = await getBuildingDb();
-  const tx = db.transaction(STORE_NAME, 'readwrite');
-  void tx.done.catch(() => undefined);
-  // Another tab can move a rig, remodel a tower, or add a supported module
-  // between opening the inspector and confirming removal.
-  const saved: PlacedBuildingData[] = await tx.store.getAll();
-  if (saved.some((s) => s.foundationId === site.id))
-    return 'A module still relies on this foundation. Reload and remove it first.';
-  const previous = saved.find((s) => s.id === site.id);
-  const signature = (s: PlacedBuildingData) => {
-    const p = s.globalPosition ?? s.position;
-    return JSON.stringify([
-      s.blueprintId,
-      p.x,
-      p.y,
-      p.z,
-      s.foundationId,
-      Object.entries(s.paidMaterials ?? {}).sort(),
-      s.fabPricing,
-      s.fabReceipt,
-      s.fabInventory,
-      s.floorPlan,
-      s.domeFurniture,
-      s.lastRemodelPayment,
-    ]);
-  };
-  if (previous && signature(previous) !== signature(site))
-    return 'Structure changed in another session. Cancel recovery and reload before retrying.';
-  await tx.store.delete(site.id);
-  await tx.done;
+  site = ownSite(site);
+  return editStructures(async (store) => {
+    // Another tab can move a rig, remodel a tower, or add a supported module
+    // between opening the inspector and confirming removal.
+    const saved: PlacedBuildingData[] = await store.getAll();
+    if (saved.some((s) => s.foundationId === site.id))
+      return 'A module still relies on this foundation. Reload and remove it first.';
+    const previous = saved.find((s) => s.id === site.id);
+    const signature = (s: PlacedBuildingData) => {
+      const p = s.globalPosition ?? s.position;
+      return JSON.stringify([
+        s.blueprintId,
+        p.x,
+        p.y,
+        p.z,
+        s.foundationId,
+        Object.entries(s.paidMaterials ?? {}).sort(),
+        s.fabPricing,
+        s.fabReceipt,
+        s.fabInventory,
+        s.floorPlan,
+        s.domeFurniture,
+        s.lastRemodelPayment,
+      ]);
+    };
+    if (previous && signature(previous) !== signature(site))
+      return 'Structure changed in another session. Cancel recovery and reload before retrying.';
+    await store.delete(site.id);
+  });
 }
 
 export const useBuildingStore = defineStore('building', {
@@ -527,7 +530,7 @@ export const useBuildingStore = defineStore('building', {
           this,
           redo,
           resolvePlayerId(),
-          await getBuildingDb(),
+          getBuildingDb(),
           STORE_NAME,
           hasSavedConstruction
         );
@@ -669,14 +672,13 @@ export const useBuildingStore = defineStore('building', {
         await useMaterialStore().constructionLock(player, async () => {
           if (useProductionStore().data.recovery?.['building:' + id]?.phase === 'reserved')
             throw Error('Complete or cancel dismantling first.');
-          const db = await getBuildingDb();
-          const tx = db.transaction(STORE_NAME, 'readwrite');
-          const saved: PlacedBuildingData | undefined = await tx.store.get(id);
-          if (!saved || saved.fabPricing !== site.fabPricing) {
-            await tx.done;
-            throw Error('Furniture pricing changed. Reload before editing.');
-          }
-          await Promise.all([tx.store.put({ ...saved, fabPricing: mode }), tx.done]);
+          await editStructures(async (store) => {
+            const saved: PlacedBuildingData | undefined = await store.get(id);
+            if (!saved || saved.fabPricing !== site.fabPricing) {
+              throw Error('Furniture pricing changed. Reload before editing.');
+            }
+            await store.put({ ...saved, fabPricing: mode });
+          });
           site.fabPricing = mode;
         });
         this.placementError = null;
@@ -783,7 +785,7 @@ export const useBuildingStore = defineStore('building', {
       }
       this.isPlacementPending = true;
       try {
-        const db = await getBuildingDb();
+        const db = getBuildingDb();
         const original = structureUpgradeLevel(site);
         const receipt =
           'upgrade:' + Date.now() + '-' + Math.random().toString(16).slice(2) + ':' + id;
@@ -793,27 +795,24 @@ export const useBuildingStore = defineStore('building', {
         const paid = await materials.withConstructionPayment(
           { id: receipt, playerId, cost: { ...next.cost } },
           async () => {
-            const tx = db.transaction(STORE_NAME, 'readwrite');
-            const previous = await tx.store.get(id);
-            const recovering =
-              useProductionStore().data.recovery?.['building:' + id]?.phase === 'reserved';
-            const blocked = recovering ? 'Complete or cancel dismantling first.' : issue();
-            if (!previous || structureUpgradeLevel(previous) !== original || blocked) {
-              await tx.done;
-              throw Error(blocked || 'The saved structure changed. Reload and retry.');
-            }
-            const paidMaterials = { ...previous.paidMaterials };
-            for (const [name, quantity] of Object.entries(next.cost))
-              paidMaterials[name] = (paidMaterials[name] ?? 0) + quantity;
-            await Promise.all([
-              tx.store.put({
+            await editStructures(async (store) => {
+              const previous = await store.get(id);
+              const recovering =
+                useProductionStore().data.recovery?.['building:' + id]?.phase === 'reserved';
+              const blocked = recovering ? 'Complete or cancel dismantling first.' : issue();
+              if (!previous || structureUpgradeLevel(previous) !== original || blocked) {
+                throw Error(blocked || 'The saved structure changed. Reload and retry.');
+              }
+              const paidMaterials = { ...previous.paidMaterials };
+              for (const [name, quantity] of Object.entries(next.cost))
+                paidMaterials[name] = (paidMaterials[name] ?? 0) + quantity;
+              await store.put({
                 ...previous,
                 upgradeLevel: original + 1,
                 upgradeReceipt: receipt,
                 paidMaterials,
-              }),
-              tx.done,
-            ]);
+              });
+            });
           },
           hasSavedConstruction
         );
@@ -908,74 +907,53 @@ export const useBuildingStore = defineStore('building', {
       }
     },
     async saveIrrigation(ids: string[]) {
-      const db = await getBuildingDb();
       const selected = new Set(ids);
-      const tx = db.transaction(STORE_NAME, 'readwrite');
-      for (const site of this.placedBuildings) {
-        if (selected.has(site.id)) {
-          // A queued irrigation save must preserve upgrades, furniture and movement receipts.
-          const latest = await tx.store.get(site.id);
-          if (!latest && this.isPlacementPending) continue;
-          const moved = latest?.moveReceipt && latest.moveReceipt !== site.moveReceipt;
-          void tx.store.put({
-            ...site,
-            ...(site.legacyCapAnchor
-              ? {
-                  legacyCapAnchor: {
-                    position: { ...site.legacyCapAnchor.position },
-                    globalPosition: { ...site.legacyCapAnchor.globalPosition },
-                    ...(site.legacyCapAnchor.referenceOrigin
-                      ? { referenceOrigin: { ...site.legacyCapAnchor.referenceOrigin } }
-                      : {}),
-                  },
-                }
-              : {}),
-            ...(site.pendingPipeSplice
-              ? { pendingPipeSplice: JSON.parse(JSON.stringify(site.pendingPipeSplice)) }
-              : {}),
-            position: { ...site.position },
-            ...(site.globalPosition ? { globalPosition: { ...site.globalPosition } } : {}),
-            rotation: { ...site.rotation },
-            ...(moved
-              ? {
-                  position: latest.position,
-                  globalPosition: latest.globalPosition,
-                  rotation: latest.rotation,
-                  foundationId: latest.foundationId,
-                  anchorVersion: latest.anchorVersion,
-                  moveReceipt: latest.moveReceipt,
-                }
-              : {}),
-            ...(site.lineage ? { lineage: { ...site.lineage } } : {}),
-            ...(latest?.paidMaterials || site.paidMaterials
-              ? { paidMaterials: { ...(latest?.paidMaterials ?? site.paidMaterials) } }
-              : {}),
-            ...(latest?.lastRemodelPayment
-              ? { lastRemodelPayment: latest.lastRemodelPayment }
-              : {}),
-            ...(latest?.upgradeLevel !== undefined
-              ? { upgradeLevel: latest.upgradeLevel, upgradeReceipt: latest.upgradeReceipt }
-              : {}),
-            ...(latest?.floorPlan || site.floorPlan
-              ? { floorPlan: copyPlan(latest?.floorPlan ?? site.floorPlan) }
-              : {}),
-            ...(latest?.fabInventory || site.fabInventory
-              ? { fabInventory: { ...(latest?.fabInventory ?? site.fabInventory) } }
-              : {}),
-            ...(latest?.fabReceipt ? { fabReceipt: latest.fabReceipt } : {}),
-            ...(latest?.fabPricing || site.fabPricing
-              ? { fabPricing: latest?.fabPricing ?? site.fabPricing }
-              : {}),
-            ...(site.domeFurniture || latest?.domeFurniture
-              ? { domeFurniture: domeItems(latest ?? site) }
-              : {}),
-            ...(site.foundationFootprint
-              ? { foundationFootprint: normalizeFoundation(site.foundationFootprint) }
-              : {}),
-          });
+      await editStructures(async (store) => {
+        for (const current of this.placedBuildings) {
+          if (selected.has(current.id)) {
+            // A queued irrigation save must preserve upgrades, furniture and movement receipts.
+            const latest = await store.get(current.id);
+            if (!latest && this.isPlacementPending) continue;
+            const site = ownSite(current);
+            const moved = latest?.moveReceipt && latest.moveReceipt !== site.moveReceipt;
+            await store.put({
+              ...site,
+              ...(moved
+                ? {
+                    position: latest.position,
+                    globalPosition: latest.globalPosition,
+                    rotation: latest.rotation,
+                    foundationId: latest.foundationId,
+                    anchorVersion: latest.anchorVersion,
+                    moveReceipt: latest.moveReceipt,
+                  }
+                : {}),
+              ...(latest?.paidMaterials || site.paidMaterials
+                ? { paidMaterials: { ...(latest?.paidMaterials ?? site.paidMaterials) } }
+                : {}),
+              ...(latest?.lastRemodelPayment
+                ? { lastRemodelPayment: latest.lastRemodelPayment }
+                : {}),
+              ...(latest?.upgradeLevel !== undefined
+                ? { upgradeLevel: latest.upgradeLevel, upgradeReceipt: latest.upgradeReceipt }
+                : {}),
+              ...(latest?.floorPlan || site.floorPlan
+                ? { floorPlan: copyPlan(latest?.floorPlan ?? site.floorPlan) }
+                : {}),
+              ...(latest?.fabInventory || site.fabInventory
+                ? { fabInventory: { ...(latest?.fabInventory ?? site.fabInventory) } }
+                : {}),
+              ...(latest?.fabReceipt ? { fabReceipt: latest.fabReceipt } : {}),
+              ...(latest?.fabPricing || site.fabPricing
+                ? { fabPricing: latest?.fabPricing ?? site.fabPricing }
+                : {}),
+              ...(site.domeFurniture || latest?.domeFurniture
+                ? { domeFurniture: domeItems(latest ?? site) }
+                : {}),
+            });
+          }
         }
-      }
-      await tx.done;
+      });
     },
 
     // A lateral bud is funded by the parent's saved nutrient reserve. Save
@@ -996,19 +974,19 @@ export const useBuildingStore = defineStore('building', {
         if (!sprout) continue;
         this.isPlacementPending = true;
         try {
-          const db = await getBuildingDb();
-          const tx = db.transaction(STORE_NAME, 'readwrite');
-          const saved: PlacedBuildingData | undefined = await tx.store.get(parent.id);
-          if (!saved || (saved.expandedBuds ?? 0) !== (parent.expandedBuds ?? 0)) {
-            await tx.done;
-            return;
-          }
-          const mask = (saved.expandedBuds ?? 0) | sprout.bit;
-          await Promise.all([
-            tx.store.add(sprout.child),
-            tx.store.put({ ...saved, expandedBuds: mask }),
-            tx.done,
-          ]);
+          const mask = await editStructures(async (store) => {
+            const saved: PlacedBuildingData | undefined = await store.get(parent.id);
+            if (!saved || (saved.expandedBuds ?? 0) !== (parent.expandedBuds ?? 0)) {
+              return;
+            }
+            const mask = (saved.expandedBuds ?? 0) | sprout.bit;
+            await Promise.all([
+              store.add(sprout.child),
+              store.put({ ...saved, expandedBuds: mask }),
+            ]);
+            return mask;
+          });
+          if (mask === undefined) return;
           parent.expandedBuds = mask;
           this.placedBuildings.push(sprout.child);
           return sprout.child.id;
@@ -1075,22 +1053,20 @@ export const useBuildingStore = defineStore('building', {
         }
       }
       try {
-        const db = await getBuildingDb();
-        const tx = db.transaction(STORE_NAME, 'readwrite');
-        const latest = await tx.store.get(id);
-        if (
-          !latest ||
-          (latest.pendingPipeSplice &&
-            JSON.stringify(latest.pendingPipeSplice) !== JSON.stringify(expected))
-        ) {
-          await tx.done;
-          throw Error('Junction receipt changed.');
-        }
-        if (latest.pendingPipeSplice) {
-          delete latest.pendingPipeSplice;
-          await tx.store.put(latest);
-        }
-        await tx.done;
+        await editStructures(async (store) => {
+          const latest = await store.get(id);
+          if (
+            !latest ||
+            (latest.pendingPipeSplice &&
+              JSON.stringify(latest.pendingPipeSplice) !== JSON.stringify(expected))
+          ) {
+            throw Error('Junction receipt changed.');
+          }
+          if (latest.pendingPipeSplice) {
+            delete latest.pendingPipeSplice;
+            await store.put(latest);
+          }
+        });
         if (JSON.stringify(site.pendingPipeSplice) === JSON.stringify(expected))
           delete site.pendingPipeSplice;
         return true;
@@ -1449,11 +1425,12 @@ export const useBuildingStore = defineStore('building', {
           }, true))
         )
           return;
-        const db = await getBuildingDb();
-        const tx = db.transaction(STORE_NAME, 'readwrite');
-        const saved = await tx.store.get(id);
-        if (!saved) await tx.store.add(JSON.parse(JSON.stringify(building)));
-        await tx.done;
+        const snapshot = ownSite(building);
+        const saved = await editStructures(async (store) => {
+          const existing = await store.get(id);
+          if (!existing) await store.add(snapshot);
+          return existing;
+        });
         if (!saved) {
           if (site.layout && validLayout(site.layout)) {
             const colony = useColonyStore();
@@ -1589,7 +1566,6 @@ export const useBuildingStore = defineStore('building', {
             throw Error('Finish the active operation before moving.');
           // The building already exists. Match this specific move during crash recovery.
           const key = 'move:' + Date.now() + '-' + Math.random().toString(16).slice(2) + ':' + id;
-          const db = await getBuildingDb();
           const update = { ...pose, moveReceipt: key };
           const ok = await materials.withConstructionPayment(
             {
@@ -1610,17 +1586,17 @@ export const useBuildingStore = defineStore('building', {
               );
               if (problem) throw Error(problem);
               validateDestination();
-              const tx = db.transaction(STORE_NAME, 'readwrite');
-              const previous = await tx.store.get(id);
-              if (
-                !previous ||
-                previous.moveReceipt !== source.moveReceipt ||
-                previous.blueprintId !== source.blueprintId ||
-                previous.fabReceipt !== source.fabReceipt
-              )
-                throw Error('Structure changed. Reopen Manage.');
-              await tx.store.put({ ...previous, ...update });
-              await tx.done;
+              await editStructures(async (store) => {
+                const previous = await store.get(id);
+                if (
+                  !previous ||
+                  previous.moveReceipt !== source.moveReceipt ||
+                  previous.blueprintId !== source.blueprintId ||
+                  previous.fabReceipt !== source.fabReceipt
+                )
+                  throw Error('Structure changed. Reopen Manage.');
+                await store.put({ ...previous, ...update });
+              });
             },
             hasSavedConstruction
           );
@@ -1689,285 +1665,126 @@ export const useBuildingStore = defineStore('building', {
       const recoveredFrom = packedClaimId(
         inventory.items.find((i) => i.stackId === this.placingFromInventoryStackId)?.id
       );
-      // A packed structure uses the durable payment journal even on flat ground.
-      // A crash after removing the kit must leave either a deployment or a refund.
-      if (recoveredFrom || !hasRequiredResources(inventory.items, stagedCost)) {
-        try {
-          if (this.pendingPlacementRefund) {
-            const restored = await inventory.withExclusiveAccess(playerId, (commit) =>
-              commit(inventory.items.map((item) => ({ ...item, position: { ...item.position } })))
-            );
-            if (!restored) {
-              this.placementError =
-                'Material recovery could not be saved. Keep this game open and free browser storage before retrying.';
-              return false;
+      // Pack-only payments need the same durable recovery receipt as mixed
+      // payments. The journal is reconciled before a retry and on reload.
+      try {
+        const kitId = this.placingFromInventoryStackId;
+        const global = WorldManager.toGlobal(position);
+        const chart = (
+          WorldManager as typeof WorldManager & { terrainChart?: 'raster' | 'north' | 'south' }
+        ).terrainChart;
+        const building: PlacedBuildingData = {
+          id: `${blueprint.id}_${Date.now()}_${Math.random().toString(16).slice(2)}`,
+          blueprintId: blueprint.id,
+          anchorVersion: 2,
+          surfaceFrameVersion: 2,
+          ...this.plantedLineage(blueprint.id, inventory.items),
+          ...(blueprint.id === 'industrial_factory_01' ? { factoryLayout: 1 as const } : {}),
+          position: { x: position.x, y: position.y, z: position.z },
+          globalPosition: { x: global.x, y: global.y, z: global.z },
+          ...(chart ? { geographicChart: chart } : {}),
+          rotation: { x: rotation.x, y: rotation.y, z: rotation.z, w: rotation.w },
+          placedByPlayerId: playerId,
+          paidMaterials: kitId
+            ? { [inventory.items.find((i) => i.stackId === kitId)?.name ?? blueprint.name]: 1 }
+            : FabricationCatalog.bill(blueprint),
+          ...(earthworks?.pipeSplice?.length
+            ? { pendingPipeSplice: ownLines(earthworks.pipeSplice) }
+            : {}),
+          foundationId: earthworks?.foundationId,
+          ...(blueprint.id === 'residential_tower_01' ? { fabPricing } : {}),
+          ...(blueprint.floorPlan ? { floorPlan: copyPlan(blueprint.floorPlan) } : {}),
+          ...(blueprint.foundationFootprint
+            ? { foundationFootprint: normalizeFoundation(blueprint.foundationFootprint) }
+            : {}),
+        };
+        let debits: Debits = { personal: [], storage: [] };
+        const placed = await useMaterialStore().withConstructionPayment(
+          {
+            capture: (receipt) => {
+              debits = receipt;
+            },
+            id: building.id,
+            playerId,
+            cost: stagedCost,
+            ...(kitId ? { kit: { stackId: kitId, blueprintId: blueprint.id, recoveredFrom } } : {}),
+          },
+          () => {
+            if (recoveredFrom) {
+              const kit = useProductionStore().data.recovery?.[recoveredFrom]?.kit;
+              if (kit?.deployedAs !== building.id)
+                throw new Error('Could not verify the original packed structure.');
+              building.paidMaterials = { ...kit.paidMaterials };
+              if (kit.upgradeLevel !== undefined) building.upgradeLevel = kit.upgradeLevel;
             }
-            this.pendingPlacementRefund = null;
-          }
-          const kitId = this.placingFromInventoryStackId;
-          const global = WorldManager.toGlobal(position);
-          const chart = (
-            WorldManager as typeof WorldManager & { terrainChart?: 'raster' | 'north' | 'south' }
-          ).terrainChart;
-          const building: PlacedBuildingData = {
-            id: `${blueprint.id}_${Date.now()}_${Math.random().toString(16).slice(2)}`,
-            blueprintId: blueprint.id,
-            anchorVersion: 2,
-            surfaceFrameVersion: 2,
-            ...this.plantedLineage(blueprint.id, inventory.items),
-            ...(blueprint.id === 'industrial_factory_01' ? { factoryLayout: 1 as const } : {}),
-            position: { x: position.x, y: position.y, z: position.z },
-            globalPosition: { x: global.x, y: global.y, z: global.z },
-            ...(chart ? { geographicChart: chart } : {}),
-            rotation: { x: rotation.x, y: rotation.y, z: rotation.z, w: rotation.w },
-            placedByPlayerId: playerId,
-            paidMaterials: kitId
-              ? { [inventory.items.find((i) => i.stackId === kitId)?.name ?? blueprint.name]: 1 }
-              : FabricationCatalog.bill(blueprint),
-            ...(earthworks?.pipeSplice?.length ? { pendingPipeSplice: earthworks.pipeSplice } : {}),
-            foundationId: earthworks?.foundationId,
-            ...(blueprint.id === 'residential_tower_01' ? { fabPricing } : {}),
-            ...(blueprint.floorPlan ? { floorPlan: copyPlan(blueprint.floorPlan) } : {}),
-            ...(blueprint.foundationFootprint
-              ? { foundationFootprint: normalizeFoundation(blueprint.foundationFootprint) }
-              : {}),
-          };
-          let debits: Debits = { personal: [], storage: [] };
-          const placed = await useMaterialStore().withConstructionPayment(
-            {
-              capture: (receipt) => {
-                debits = receipt;
-              },
-              id: building.id,
-              playerId,
-              cost: stagedCost,
-              ...(kitId
-                ? { kit: { stackId: kitId, blueprintId: blueprint.id, recoveredFrom } }
-                : {}),
-            },
-            () => {
-              if (recoveredFrom) {
-                const kit = useProductionStore().data.recovery?.[recoveredFrom]?.kit;
-                if (kit?.deployedAs !== building.id)
-                  throw new Error('Could not verify the original packed structure.');
-                building.paidMaterials = { ...kit.paidMaterials };
-                if (kit.upgradeLevel !== undefined) building.upgradeLevel = kit.upgradeLevel;
-              }
-              return savePlacedBuildingToDB(building);
-            },
-            hasSavedConstruction
-          );
-          if (!placed) {
-            this.placementError = useMaterialStore().message;
-            return false;
-          }
-          this.placedBuildings.push(building);
-          rememberConstruction(
-            this,
-            {
-              after: { ...building, pendingPipeSplice: undefined },
-              debits,
-              ...(recoveredFrom
-                ? { blocked: 'Packed structures must be recovered using Dismantle.' }
-                : {}),
-            },
-            earthworks
-          );
-          this.placementError = null;
-          if (
-            blueprint.id === 'habitat_dome_01' &&
-            !kitId &&
-            this.habitatDraft !== defaultLayout &&
-            validLayout(this.habitatDraft)
-          ) {
-            const colony = useColonyStore();
-            if (
-              !colony.savePatch({
-                layouts: { ...colony.data.layouts, [building.id]: this.habitatDraft },
-              })
-            )
-              this.placementError =
-                'Dome saved with default rooms. Retry the layout in its console.';
-          }
-          this.isPlacing = false;
-          this.selectedBlueprintId = null;
-          this.placingFromInventoryStackId = null;
-          this.canPlace = false;
-          this.earthworksPreview = { regolithNeeded: 0, regolithYield: 0 };
+            return savePlacedBuildingToDB(building);
+          },
+          hasSavedConstruction
+        );
+        if (!placed) {
+          this.placementError = useMaterialStore().message;
           try {
-            earthworks?.flattenTerrain?.();
-          } catch (error) {
-            console.error('Structure saved, but its earthworks failed:', error);
-            this.placementError =
-              'Structure saved, but terrain preparation failed. Inspect its foundation.';
+            const held = (await inventory.readConstructionPayments())[building.id];
+            if (held) this.pendingPlacementRefund = held.personal;
+          } catch {
+            // An uncertain acknowledgment requires a reload. Never refund
+            // from memory when the structure may already be durable.
+            this.placementError = 'Reload saved state to verify this construction payment.';
           }
-          if (earthworks && earthworks.regolithYield > 0)
-            await WorldDropService.grantOrDropRegolith({
-              scene: globalThis.scene ?? null,
-              playerId,
-              quantity: earthworks.regolithYield,
-              aroundPosition: position,
-              footprintRadius: blueprint.footprintRadius,
-            });
-          return true;
-        } finally {
-          this.isPlacementPending = false;
-        }
-      }
-      const placed = await inventory.withExclusiveAccess(playerId, async (commit) => {
-        let inventoryBefore: InventoryItemWithPosition[] | null = null;
-        let debited = false;
-        try {
-          // A failed compensation must finish before any further purchase can proceed.
-          if (this.pendingPlacementRefund) {
-            if (
-              !(await commit(
-                inventory.items.map((item) => ({ ...item, position: { ...item.position } }))
-              ))
-            ) {
-              this.placementError =
-                'Material recovery could not be saved. Keep this game open and free browser storage before retrying.';
-              return false;
-            }
-            this.pendingPlacementRefund = null;
-          }
-          this.placementError = null;
-          inventoryBefore = inventory.items.map((item) => ({
-            ...item,
-            position: { ...item.position },
-          }));
-          const kitId = this.placingFromInventoryStackId;
-          const cost: BuildResourceCost = kitId ? {} : FabricationCatalog.bill(blueprint);
-          if (earthworks && earthworks.regolithNeeded > 0)
-            cost.Regolith = (cost.Regolith ?? 0) + earthworks.regolithNeeded;
-          let next = planResourceConsumption(inventoryBefore, cost);
-          if (!next) {
-            this.placementError = 'Not enough materials for this placement.';
-            return false;
-          }
-          if (kitId) {
-            const kit = next.find((item) => item.stackId === kitId);
-            if (
-              !kit ||
-              kit.quantity < 1 ||
-              kit.placeableBlueprintId !== blueprint.id ||
-              packedClaimId(kit.id)
-            ) {
-              this.placementError = 'The selected building kit is unavailable.';
-              return false;
-            }
-            next = next.flatMap((item) =>
-              item.stackId !== kitId
-                ? [item]
-                : item.quantity > 1
-                  ? [{ ...item, quantity: item.quantity - 1 }]
-                  : []
-            );
-          }
-          const previousQuantities = new Map(
-            inventoryBefore.map((item) => [item.stackId, item.quantity])
-          );
-          const changed =
-            next.length !== inventoryBefore.length ||
-            next.some((item) => previousQuantities.get(item.stackId) !== item.quantity);
-          if (changed) {
-            if (!(await commit(next))) {
-              this.placementError =
-                'Could not save material payment. Nothing was placed or charged. Check browser storage and retry.';
-              return false;
-            }
-            debited = true;
-          }
-          const global = WorldManager.toGlobal(position);
-          const building: PlacedBuildingData = {
-            id: `${blueprint.id}_${Date.now()}_${Math.random().toString(16).slice(2)}`,
-            blueprintId: blueprint.id,
-            anchorVersion: 2,
-            surfaceFrameVersion: 2,
-            ...this.plantedLineage(blueprint.id, inventoryBefore),
-            ...(blueprint.id === 'industrial_factory_01' ? { factoryLayout: 1 as const } : {}),
-            position: { x: position.x, y: position.y, z: position.z },
-            globalPosition: { x: global.x, y: global.y, z: global.z },
-            rotation: { x: rotation.x, y: rotation.y, z: rotation.z, w: rotation.w },
-            placedByPlayerId: playerId,
-            paidMaterials: kitId
-              ? { [inventoryBefore.find((i) => i.stackId === kitId)!.name]: 1 }
-              : FabricationCatalog.bill(blueprint),
-            ...(earthworks?.pipeSplice?.length ? { pendingPipeSplice: earthworks.pipeSplice } : {}),
-            foundationId: earthworks?.foundationId,
-            ...(blueprint.id === 'residential_tower_01' ? { fabPricing } : {}),
-            ...(blueprint.floorPlan ? { floorPlan: copyPlan(blueprint.floorPlan) } : {}),
-            ...(blueprint.foundationFootprint
-              ? { foundationFootprint: normalizeFoundation(blueprint.foundationFootprint) }
-              : {}),
-          };
-          await savePlacedBuildingToDB(building);
-          this.placedBuildings.push(building);
-          rememberConstruction(
-            this,
-            {
-              after: { ...building, pendingPipeSplice: undefined },
-              debits: personalPayment(inventoryBefore, next),
-            },
-            earthworks
-          );
-          if (
-            blueprint.id === 'habitat_dome_01' &&
-            !kitId &&
-            this.habitatDraft !== defaultLayout &&
-            validLayout(this.habitatDraft)
-          ) {
-            const colony = useColonyStore();
-            if (
-              !colony.savePatch({
-                layouts: { ...colony.data.layouts, [building.id]: this.habitatDraft },
-              })
-            )
-              this.placementError =
-                'Dome saved with default rooms. Retry the layout in its console.';
-          }
-          this.isPlacing = false;
-          this.selectedBlueprintId = null;
-          this.placingFromInventoryStackId = null;
-          this.canPlace = false;
-          this.earthworksPreview = { regolithNeeded: 0, regolithYield: 0 };
-          // Surface side effects occur only after the paid structure is durable.
-          try {
-            earthworks?.flattenTerrain?.();
-          } catch (error) {
-            console.error('Structure saved, but its earthworks failed:', error);
-            this.placementError =
-              'Structure saved, but terrain preparation failed. Inspect its foundation.';
-          }
-          return true;
-        } catch (error) {
-          console.error(`Could not persist ${blueprint.name}:`, error);
-          if (debited && inventoryBefore) {
-            if (!(await commit(inventoryBefore))) {
-              inventory.setItems(inventoryBefore);
-              this.pendingPlacementRefund = inventoryBefore;
-              this.placementError =
-                'Structure was not saved. Materials are recovered in this session, but recovery could not be saved. Keep the game open, free browser storage and retry.';
-              return false;
-            }
-          }
-          this.placementError =
-            'Could not save this structure. Materials were restored; no terrain was changed. Check browser storage and retry.';
           return false;
-        } finally {
-          this.isPlacementPending = false;
         }
-      });
-      if (placed && earthworks && earthworks.regolithYield > 0) {
-        await WorldDropService.grantOrDropRegolith({
-          scene: globalThis.scene ?? null,
-          playerId,
-          quantity: earthworks.regolithYield,
-          aroundPosition: position,
-          footprintRadius: blueprint.footprintRadius,
-        });
+        this.pendingPlacementRefund = null;
+        this.placedBuildings.push(building);
+        rememberConstruction(
+          this,
+          {
+            after: { ...building, pendingPipeSplice: undefined },
+            debits,
+            ...(recoveredFrom
+              ? { blocked: 'Packed structures must be recovered using Dismantle.' }
+              : {}),
+          },
+          earthworks
+        );
+        this.placementError = null;
+        if (
+          blueprint.id === 'habitat_dome_01' &&
+          !kitId &&
+          this.habitatDraft !== defaultLayout &&
+          validLayout(this.habitatDraft)
+        ) {
+          const colony = useColonyStore();
+          if (
+            !colony.savePatch({
+              layouts: { ...colony.data.layouts, [building.id]: this.habitatDraft },
+            })
+          )
+            this.placementError = 'Dome saved with default rooms. Retry the layout in its console.';
+        }
+        this.isPlacing = false;
+        this.selectedBlueprintId = null;
+        this.placingFromInventoryStackId = null;
+        this.canPlace = false;
+        this.earthworksPreview = { regolithNeeded: 0, regolithYield: 0 };
+        try {
+          earthworks?.flattenTerrain?.();
+        } catch (error) {
+          console.error('Structure saved, but its earthworks failed:', error);
+          this.placementError =
+            'Structure saved, but terrain preparation failed. Inspect its foundation.';
+        }
+        if (earthworks && earthworks.regolithYield > 0)
+          await WorldDropService.grantOrDropRegolith({
+            scene: globalThis.scene ?? null,
+            playerId,
+            quantity: earthworks.regolithYield,
+            aroundPosition: position,
+            footprintRadius: blueprint.footprintRadius,
+          });
+        return true;
+      } finally {
+        this.isPlacementPending = false;
       }
-      return placed;
     },
 
     clearPlacedBlueprint() {
@@ -2010,13 +1827,3 @@ export const useBuildingStore = defineStore('building', {
     },
   },
 });
-
-if (import.meta.hot) {
-  import.meta.hot.dispose(() => {
-    if (buildingDbInstance) {
-      buildingDbInstance.close();
-      buildingDbInstance = null;
-      console.log('[HMR] Closed building DB connection.');
-    }
-  });
-}

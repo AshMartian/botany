@@ -2,15 +2,13 @@ import WorldManager from '@/models/terrain/WorldManager';
 // src/stores/terrainStore.ts
 import { toRaw } from 'vue';
 import { defineStore } from 'pinia';
-import { openDB, IDBPDatabase } from 'idb';
+import { gameSaves, terrainSchema } from '@/services/GameSaves';
 import { surfaceResourceNodes } from '@/models/terrain/SurfaceResources';
 import alea from 'alea';
 import { VertexData } from '@babylonjs/core';
 import { validTerrainBase } from '@/models/terrain/TerrainSource';
 
 // Database configuration
-const DB_NAME = 'game-terrain';
-const DB_VERSION = 1;
 const STORE_NAME = 'terrain-chunks';
 
 // Resource node structure
@@ -70,68 +68,37 @@ interface TerrainState {
   lastUpdated: string;
 }
 
-let dbPromise: Promise<IDBPDatabase> | null = null;
-
-function getTerrainDB(): Promise<IDBPDatabase> {
-  if (!dbPromise) {
-    dbPromise = openDB(DB_NAME, DB_VERSION, {
-      upgrade(db) {
-        if (!db.objectStoreNames.contains(STORE_NAME)) {
-          db.createObjectStore(STORE_NAME);
-        }
-      },
-    });
-  }
-  return dbPromise;
+function getTerrainDB() {
+  return gameSaves().database(terrainSchema);
 }
 
-// Helper functions for IndexedDB operations
-async function saveToIndexedDB(chunkId: string, chunkData: TerrainChunkData, required = false) {
-  try {
-    const db = await getTerrainDB();
-    const rawChunk = toRaw(chunkData);
-
-    // Create a clean, plain-object serializable copy (stripped of Vue reactive proxies) for IndexedDB
-    const cleanData: TerrainChunkData = {
-      chunkId: rawChunk.chunkId,
-      width: rawChunk.width,
-      height: rawChunk.height,
-      defaultVertexData: { ...toRaw(rawChunk.defaultVertexData) },
-      vertexData: (rawChunk.vertexData || []).map((v) => ({ ...toRaw(v) })),
-      resourceNodes: (rawChunk.resourceNodes || []).map((r) => ({ ...toRaw(r) })),
-      updatedAt: rawChunk.updatedAt,
-    };
-
-    if (rawChunk.baseGrid) cleanData.baseGrid = rawChunk.baseGrid;
-    if (rawChunk.aluminiumVersion === 1) cleanData.aluminiumVersion = 1;
-    if (rawChunk.resourcesPending) cleanData.resourcesPending = true;
-
-    if (rawChunk.splatOverrides && rawChunk.splatOverrides.length > 0) {
-      cleanData.splatOverrides = rawChunk.splatOverrides.map((s) => {
-        const rawS = toRaw(s);
-        return { idx: rawS.idx, r: rawS.r, g: rawS.g };
-      });
-    }
-
-    await db.put(STORE_NAME, cleanData, chunkId);
-    return true;
-  } catch (e) {
-    if (required) throw e;
-    console.error('Failed to save terrain chunk to IndexedDB:', e);
-    return false;
-  }
+// Vertex and splat rows are replaced, never mutated. Writers copy just the
+// array of references before an edit so an in-flight snapshot stays stable.
+// Resource nodes can be changed by spawners, and the fixed 128² grid can
+// belong to a live mesh, so those bounded inputs need their own storage.
+function saveToIndexedDB(chunkId: string, chunkData: TerrainChunkData) {
+  const chunk = toRaw(chunkData);
+  const snapshot = {
+    ...chunk,
+    defaultVertexData: { ...chunk.defaultVertexData },
+    resourceNodes: toRaw(chunk.resourceNodes).map((node) => ({ ...toRaw(node) })),
+    ...(chunk.baseGrid && { baseGrid: chunk.baseGrid.slice() }),
+  };
+  delete snapshot.heightRevision;
+  return getTerrainDB().put(STORE_NAME, snapshot, chunkId);
 }
 
 async function loadFromIndexedDB(chunkId: string): Promise<TerrainChunkData | null> {
-  try {
-    const db = await getTerrainDB();
-
-    const chunkData = await db.get(STORE_NAME, chunkId);
-    return chunkData || null;
-  } catch (e) {
-    console.warn('Failed to load terrain chunk from IndexedDB:', e);
-    return null;
-  }
+  const data = await getTerrainDB().get<TerrainChunkData>(STORE_NAME, chunkId);
+  if (data === undefined) return null;
+  if (
+    !data ||
+    data.chunkId !== chunkId ||
+    !Array.isArray(data.vertexData) ||
+    !Array.isArray(data.resourceNodes)
+  )
+    throw Error('Invalid saved terrain chunk.');
+  return data;
 }
 
 const aluminiumUpgrades = new WeakMap<TerrainChunkData, Promise<TerrainChunkData>>();
@@ -163,17 +130,9 @@ export const useTerrainStore = defineStore('terrain', {
     /** Restore edited patches for atlas summaries without generating or activating terrain. */
     async loadAtlasPatches(): Promise<void> {
       try {
-        const db = await getTerrainDB();
-        let cursor = await db.transaction(STORE_NAME).store.openCursor();
-        while (cursor) {
-          const data = cursor.value as TerrainChunkData;
-          if (
-            data.splatOverrides?.some((texel) => texel.r > 0 || texel.g > 0) &&
-            !this.chunks[data.chunkId]
-          ) {
-            this.chunks[data.chunkId] = data;
-          }
-          cursor = await cursor.continue();
+        const patches = await getTerrainDB().getAll<TerrainChunkData>(STORE_NAME, 'atlasPatches');
+        for (const data of patches) {
+          if (!this.chunks[data.chunkId]) this.chunks[data.chunkId] = data;
         }
       } catch (error) {
         console.warn('Atlas could not restore saved terrain patches:', error);
@@ -351,8 +310,7 @@ export const useTerrainStore = defineStore('terrain', {
           const ids = new Set(before.map((node) => node.nodeId));
           chunk.resourceNodes = [...before, ...nodes.filter((node) => !ids.has(node.nodeId))];
           chunk.aluminiumVersion = 1;
-          if (!(await saveToIndexedDB(chunk.chunkId, chunk)))
-            throw Error('Could not save aluminium surface discovery.');
+          await saveToIndexedDB(chunk.chunkId, chunk);
           return chunk;
         } catch (error) {
           chunk.resourceNodes = before;
@@ -396,6 +354,7 @@ export const useTerrainStore = defineStore('terrain', {
         }
       }
 
+      chunk.vertexData = toRaw(chunk.vertexData).slice();
       // Find existing vertex data or create new
       const vertexIndex = chunk.vertexData.findIndex((v) => v.x === x && v.y === y);
 
@@ -459,6 +418,7 @@ export const useTerrainStore = defineStore('terrain', {
 
     /** Keep exactly the source used for a new outpost, without invoking resource spawners. */
     async pinTerrainBase(chunkId: string, baseGrid: Float32Array): Promise<void> {
+      baseGrid = baseGrid.slice();
       const saved = await this.loadPersistedChunk(chunkId);
       if (validTerrainBase(saved?.baseGrid)) return;
       if (!validTerrainBase(baseGrid)) throw new Error('Invalid terrain source');
@@ -474,7 +434,7 @@ export const useTerrainStore = defineStore('terrain', {
       };
       // A paid deployment waits for a durable write. Don't mark the terrain
       // as retained in memory on a quota or permission failure.
-      await saveToIndexedDB(chunkId, { ...toRaw(chunk), baseGrid }, true);
+      await saveToIndexedDB(chunkId, { ...toRaw(chunk), baseGrid });
       const current = this.chunks[chunkId] ?? chunk;
       if (!validTerrainBase(current.baseGrid)) current.baseGrid = baseGrid;
       this.chunks[chunkId] = current;
@@ -490,6 +450,7 @@ export const useTerrainStore = defineStore('terrain', {
       baseGrid?: Float32Array
     ): Promise<void> {
       if (updates.length === 0) return;
+      baseGrid = baseGrid?.slice();
 
       let chunk = await this.loadPersistedChunk(chunkId);
       if (!chunk) {
@@ -509,6 +470,7 @@ export const useTerrainStore = defineStore('terrain', {
       // network outages and changes between procedural and raster terrain.
       if (baseGrid && chunk.baseGrid !== baseGrid) chunk.baseGrid = baseGrid;
 
+      chunk.vertexData = toRaw(chunk.vertexData).slice();
       // Build O(1) lookup index for existing vertex overrides
       const indexByCoord = new Map<string, number>();
       for (let i = 0; i < chunk.vertexData.length; i++) {
@@ -562,9 +524,7 @@ export const useTerrainStore = defineStore('terrain', {
         this.chunks[chunkId] = chunk;
       }
 
-      if (!chunk.splatOverrides) {
-        chunk.splatOverrides = [];
-      }
+      chunk.splatOverrides = toRaw(chunk.splatOverrides)?.slice() ?? [];
 
       const indexByTexel = new Map<number, number>();
       for (let i = 0; i < chunk.splatOverrides.length; i++) {
@@ -609,14 +569,8 @@ export const useTerrainStore = defineStore('terrain', {
      * Clear chunk data (useful for testing or resetting areas)
      */
     async clearChunkData(chunkId: string): Promise<void> {
+      await getTerrainDB().delete(STORE_NAME, chunkId);
       delete this.chunks[chunkId];
-
-      try {
-        const db = await getTerrainDB();
-        await db.delete(STORE_NAME, chunkId);
-      } catch (error) {
-        console.error('Failed to clear chunk data from IndexedDB:', error);
-      }
     },
 
     /**

@@ -41,13 +41,8 @@ vi.mock('@/views/gui/InventoryItem.vue', () => ({
   },
 }));
 
-// Mock IndexedDB
-vi.mock('idb', () => ({
-  openDB: vi.fn().mockResolvedValue({
-    get: vi.fn().mockResolvedValue([]),
-    put: vi.fn().mockResolvedValue(undefined),
-  }),
-}));
+import { freshStorage } from '@/tests/persistence/gameStorage';
+freshStorage();
 
 // Create a custom renderer function for the inventory component
 function renderInventory(customState = {}) {

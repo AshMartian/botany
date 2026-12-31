@@ -4,40 +4,15 @@ import { useInventoryStore } from '@/stores/inventoryStore';
 import { Regolith, Iron } from '@/models/inventory/items';
 import Game, { PLAYER_ID_STORAGE_KEY } from '@/models/Game';
 
-// In-memory IndexedDB mock that enforces structured cloning (catches Vue Proxy DataCloneError)
-const { backingStore, dbGetMock, dbPutMock } = vi.hoisted(() => {
-  const store = new Map<string, unknown>();
-  const getMock = vi.fn(async (_storeName: string, key: string) => {
-    const value = store.get(key);
-    return value === undefined ? undefined : structuredClone(value);
-  });
-  const putMock = vi.fn(async (_storeName: string, value: unknown, key: string) => {
-    // structuredClone throws DataCloneError if any Vue reactive Proxy or function is present
-    store.set(key, structuredClone(value));
-  });
-  return {
-    backingStore: store,
-    dbGetMock: getMock,
-    dbPutMock: putMock,
-  };
-});
+import { freshStorage, savedInventory, observeWrites } from '@/tests/persistence/gameStorage';
+freshStorage();
 
 vi.mock('@babylonjs/inspector', () => ({}));
-
-vi.mock('idb', () => ({
-  openDB: vi.fn().mockResolvedValue({
-    get: dbGetMock,
-    put: dbPutMock,
-  }),
-}));
 
 describe('Inventory Persistence across reloads', () => {
   const PLAYER_ID = 'player-persist-1';
 
   beforeEach(() => {
-    backingStore.clear();
-    dbGetMock.mockClear();
-    dbPutMock.mockClear();
     setActivePinia(createPinia());
   });
 
@@ -46,22 +21,27 @@ describe('Inventory Persistence across reloads', () => {
     await pack.initializeInventory(PLAYER_ID);
     await pack.addItem(PLAYER_ID, new Iron(5));
     const id = pack.items[0].stackId;
-    dbPutMock.mockClear();
+    const dbPutMock = vi.fn();
+    observeWrites((_, store) => {
+      if (store === 'player-inventories') dbPutMock();
+    });
     pack.maxInventorySize = 1;
     expect(await pack.splitStack(PLAYER_ID, id)).toBe(false);
     expect(dbPutMock).not.toHaveBeenCalled();
     pack.maxInventorySize = 2;
-    dbPutMock.mockRejectedValueOnce(new Error('Storage unavailable'));
+    dbPutMock.mockImplementationOnce(() => {
+      throw new Error('Storage unavailable');
+    });
     expect(await pack.splitStack(PLAYER_ID, id)).toBe(false);
-    expect(pack.items.map(i => i.quantity)).toEqual([5]);
+    expect(pack.items.map((i) => i.quantity)).toEqual([5]);
     dbPutMock.mockClear();
     expect(await pack.splitStack(PLAYER_ID, id)).toBe(true);
     expect(dbPutMock).toHaveBeenCalledTimes(1);
-    expect(pack.items.map(i => i.quantity)).toEqual([3, 2]);
+    expect(pack.items.map((i) => i.quantity)).toEqual([3, 2]);
     setActivePinia(createPinia());
     const reloaded = useInventoryStore();
     await reloaded.initializeInventory(PLAYER_ID);
-    expect(reloaded.items.map(i => i.quantity)).toEqual([3, 2]);
+    expect(reloaded.items.map((i) => i.quantity)).toEqual([3, 2]);
     await reloaded.moveItem(PLAYER_ID, reloaded.items[1].stackId, { type: 'inventory', index: 0 });
     expect(reloaded.items).toMatchObject([{ stackId: id, quantity: 5 }]);
   });
@@ -173,8 +153,11 @@ describe('Inventory Persistence across reloads', () => {
       },
     ]);
 
-    dbGetMock.mockRejectedValueOnce(new Error('IndexedDB unavailable'));
-    await store.initializeInventory(PLAYER_ID);
+    vi.spyOn(IDBObjectStore.prototype, 'openCursor').mockImplementationOnce(() => {
+      throw Error('IndexedDB unavailable');
+    });
+    await expect(store.initializeInventory(PLAYER_ID)).rejects.toThrow('IndexedDB unavailable');
+    expect(store.isInitialized).toBe(false);
 
     expect(store.items).toHaveLength(1);
     expect(store.items[0].stackId).toBe('existing-stack');
@@ -187,12 +170,12 @@ describe('Inventory Persistence across reloads', () => {
     // Missing playerId falls back to currentPlayerId and still persists
     await store.addItem('', new Regolith(2));
     expect(store.items).toHaveLength(1);
-    expect(backingStore.has(PLAYER_ID)).toBe(true);
+    expect(await savedInventory(PLAYER_ID)).toHaveLength(1);
 
     // Mismatched playerId should not mutate active inventory or write under wrong key
     await store.addItem('other-player', new Iron(5));
     expect(store.items).toHaveLength(1);
-    expect(backingStore.has('other-player')).toBe(false);
+    expect(await savedInventory('other-player')).toBeUndefined();
   });
 });
 
@@ -232,4 +215,46 @@ describe('Game.getPlayerId() persistence', () => {
     window.history.replaceState({}, '', '/');
     expect(game.getPlayerId()).toBe('mars_pioneer_42');
   });
+});
+
+test('other-client pickups survive a stale full-pack plan and the next queued grant', async () => {
+  const first = useInventoryStore(createPinia()),
+    second = useInventoryStore(createPinia());
+  await first.addItem('shared', new Iron(3));
+  await second.initializeInventory('shared');
+  await first.addItem('shared', new Iron(2));
+  expect(await second.commitItems('shared', [])).toBe(false);
+  await second.addItem('shared', new Iron(1));
+  expect(await savedInventory('shared')).toMatchObject([{ quantity: 5 }, { quantity: 1 }]);
+});
+
+test('legacy identities are stable, unsupported and undefined rows do not become empty packs', async () => {
+  const pack = useInventoryStore(createPinia());
+  await pack.initializeInventory('fresh');
+  const { openDB } = await import('idb');
+  const db = await openDB('game-inventory');
+  await db.put('player-inventories', [new Iron(2).serialize()], 'legacy');
+  await pack.initializeInventory('legacy');
+  const id = pack.items[0].stackId;
+  await pack.forceRefreshInventory('legacy');
+  expect(pack.items[0].stackId).toBe(id);
+  for (const invalid of [undefined, null, {}, [{}]]) {
+    await db.put('player-inventories', invalid, 'broken');
+    await expect(pack.initializeInventory('broken')).rejects.toThrow();
+    expect(pack.currentPlayerId).toBe('legacy');
+    expect(pack.items[0].stackId).toBe(id);
+    expect(await db.get('player-inventories', 'broken')).toEqual(invalid);
+  }
+  db.close();
+});
+
+test('a stale plan cannot undo a metadata-only edit', async () => {
+  const first = useInventoryStore(createPinia()),
+    second = useInventoryStore(createPinia());
+  await first.addItem('shared', new Iron(3));
+  await second.initializeInventory('shared');
+  const stack = first.items[0];
+  expect(await first.commitItems('shared', [{ ...stack, name: 'updated' }])).toBe(true);
+  expect(await second.commitItems('shared', [])).toBe(false);
+  expect(await savedInventory('shared')).toMatchObject([{ quantity: 3, name: 'updated' }]);
 });

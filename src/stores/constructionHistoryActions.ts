@@ -1,4 +1,4 @@
-import type { IDBPDatabase } from 'idb';
+import type { SaveDatabase } from '@/services/saves';
 import { v4 as uuid } from 'uuid';
 import type { BuildingState, PlacedBuildingData } from './buildingStore';
 import { useProductionStore } from './productionStore';
@@ -24,9 +24,10 @@ const unavailable = 'Site changed. Reopen Manage to check it.';
 const quarryLinked = 'Finish the quarry handoff before changing this structure through history.';
 
 function linkedQuarry(sites: readonly PlacedBuildingData[], id: string) {
-  return sites.some((site) => site.id === id && !!site.replacesQuarryId || site.replacesQuarryId === id);
+  return sites.some(
+    (site) => (site.id === id && !!site.replacesQuarryId) || site.replacesQuarryId === id
+  );
 }
-
 
 export function rememberConstruction(
   store: BuildingState,
@@ -86,8 +87,12 @@ function verifyStructure(
   )
     throw Error(unavailable);
   if (!current) return;
-  if (linkedQuarry(store.placedBuildings, id) || state.quarryFreight?.some((job) =>
-    job.phase !== 'delivered' && (job.sourceId === id || job.replacementId === id)))
+  if (
+    linkedQuarry(store.placedBuildings, id) ||
+    state.quarryFreight?.some(
+      (job) => job.phase !== 'delivered' && (job.sourceId === id || job.replacementId === id)
+    )
+  )
     throw Error(quarryLinked);
   const reason = moveIssue(
     state,
@@ -211,7 +216,7 @@ export async function replayConstruction(
   store: BuildingState,
   redo: boolean,
   playerId: string,
-  db: IDBPDatabase,
+  db: SaveDatabase,
   table: string,
   exists: (key: string) => Promise<boolean>
 ): Promise<ConstructionResult> {
@@ -269,22 +274,22 @@ export async function replayConstruction(
         },
       },
       async () => {
-        const tx = db.transaction(table, 'readwrite');
-        void tx.done.catch(() => undefined);
-        // Recheck the durable fleet in the same transaction as the pose write:
-        // another session may have paid for a successor after history was recorded.
-        const savedSites: PlacedBuildingData[] = await tx.store.getAll();
-        if (linkedQuarry(savedSites, id)) throw Error(quarryLinked);
-        const saved = savedSites.find((site) => site.id === id);
-        if (
-          fingerprint(saved) !== fingerprint(expected) ||
-          saved?.moveReceipt !== source?.moveReceipt
-        )
-          throw Error(unavailable);
-        if (!target) await tx.store.delete(id);
-        else if (saved) await tx.store.put({ ...saved, ...pose });
-        else await tx.store.add(target);
-        await tx.done;
+        await db.transaction(async (tx) => {
+          const structures = tx.objectStore(table);
+          // Recheck the durable fleet in the same transaction as the pose write:
+          // another session may have paid for a successor after history was recorded.
+          const savedSites: PlacedBuildingData[] = await structures.getAll();
+          if (linkedQuarry(savedSites, id)) throw Error(quarryLinked);
+          const saved = savedSites.find((site) => site.id === id);
+          if (
+            fingerprint(saved) !== fingerprint(expected) ||
+            saved?.moveReceipt !== source?.moveReceipt
+          )
+            throw Error(unavailable);
+          if (!target) await structures.delete(id);
+          else if (saved) await structures.put({ ...saved, ...pose });
+          else await structures.add(target);
+        });
       },
       exists
     );

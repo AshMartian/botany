@@ -1,4 +1,4 @@
-import { describe, test, expect, vi, beforeEach } from 'vitest';
+import { describe, test, expect, beforeEach } from 'vitest';
 import { setActivePinia, createPinia } from 'pinia';
 import { Vector3, Quaternion } from '@babylonjs/core';
 import {
@@ -14,16 +14,8 @@ import { useBuildingStore } from '@/stores/buildingStore';
 import { useInventoryStore } from '@/stores/inventoryStore';
 import { usePlayerStore } from '@/stores/playerStore';
 
-// Mock IndexedDB so store persistence calls succeed in jsdom/node tests
-vi.mock('idb', () => ({
-  openDB: vi.fn().mockResolvedValue({
-    get: vi.fn().mockResolvedValue([]),
-    getAll: vi.fn().mockResolvedValue([]),
-    put: vi.fn().mockResolvedValue(undefined),
-    delete: vi.fn().mockResolvedValue(undefined),
-    close: vi.fn(),
-  }),
-}));
+import { freshStorage } from '@/tests/persistence/gameStorage';
+freshStorage();
 
 describe('BuildRegistry & CraftingRegistry', () => {
   beforeEach(() => {

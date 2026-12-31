@@ -29,8 +29,8 @@ export class SaveObjectStore {
   get<T = any>(key: SaveKey, validator?: string) {
     return this.request<T | undefined>({ op: 'get', store: this.store, key, validator });
   }
-  getAll<T = any>() {
-    return this.request<T[]>({ op: 'getAll', store: this.store });
+  getAll<T = any>(validator?: string) {
+    return this.request<T[]>({ op: 'getAll', store: this.store, validator });
   }
   getAllKeys() {
     return this.request<SaveKey[]>({ op: 'getAllKeys', store: this.store });
@@ -77,8 +77,8 @@ export class SaveDatabase extends SaveTransaction {
   get<T = any>(store: string, key: SaveKey, validator?: string) {
     return this.objectStore(store).get<T>(key, validator);
   }
-  getAll<T = any>(store: string) {
-    return this.objectStore(store).getAll<T>();
+  getAll<T = any>(store: string, validator?: string) {
+    return this.objectStore(store).getAll<T>(validator);
   }
   getAllKeys(store: string) {
     return this.objectStore(store).getAllKeys();
@@ -102,6 +102,12 @@ export class SaveClient {
   private sequence = 0;
   private waiting?: (reply: ReplyFrame) => void;
   private cancel?: (reason: Error) => void;
+  // Lock waits use their own control frames. A contender must not block
+  // database sessions needed to finish a command already in progress.
+  private lockSequence = 0;
+  private readonly lockWaiters = new Map<number, (reply: ReplyFrame) => void>();
+  private readonly lockTails = new Map<string, Promise<void>>();
+  private readonly cancelCommands = new Set<(error: Error) => void>();
   private terminal?: Error;
   private failure?: Error;
 
@@ -110,6 +116,8 @@ export class SaveClient {
     private readonly timeoutMs = 60000
   ) {
     port.onmessage = ({ data }) => {
+      const lockReply = this.lockWaiters.get(data?.id);
+      if (lockReply) return lockReply(data);
       if (!this.waiting || data?.id !== this.sequence || data.kind === 'fatal') {
         this.close();
         return;
@@ -123,6 +131,9 @@ export class SaveClient {
     if (this.terminal) return;
     this.terminal = Error('Save worker unavailable. Reload saved state before continuing.');
     this.cancel?.(this.terminal);
+    for (const cancel of this.cancelCommands) cancel(this.terminal);
+    for (const [id, reply] of this.lockWaiters)
+      reply({ id, kind: 'fatal', name: 'Error', message: this.terminal.message });
     this.waiting?.({
       id: this.sequence,
       kind: 'fatal',
@@ -236,8 +247,65 @@ export class SaveClient {
     });
   }
 
+  private control(kind: 'acquire' | 'release', name: string) {
+    if (this.terminal) return Promise.reject(this.terminal);
+    const id = --this.lockSequence;
+    return new Promise<void>((resolve, reject) => {
+      const timeout = setTimeout(() => this.close(), this.timeoutMs);
+      this.lockWaiters.set(id, (reply) => {
+        clearTimeout(timeout);
+        this.lockWaiters.delete(id);
+        if (this.terminal) reject(this.terminal);
+        else if (reply.kind === (kind === 'acquire' ? 'acquired' : 'released')) resolve();
+        else if (kind === 'acquire' && reply.kind === 'error') reject(Error(reply.message));
+        else {
+          this.close();
+          reject(this.terminal);
+        }
+      });
+      try {
+        this.port.postMessage({ id, kind, name });
+      } catch {
+        this.close();
+      }
+    });
+  }
+
+  /** Serialize commands across clients, allowing independently durable sessions
+   * inside work. Take construction before inventory. Never reenter a held name. */
+  withCommand<T>(name: string, work: () => Promise<T>): Promise<T> {
+    if (!name || name.length > 128) return Promise.reject(Error('Invalid command lock.'));
+    const previous = this.lockTails.get(name) ?? Promise.resolve();
+    const result = previous.then(async () => {
+      await this.control('acquire', name);
+      if (this.terminal) throw this.terminal;
+      let cancel!: (error: Error) => void;
+      const lost = new Promise<never>((_, reject) => {
+        cancel = reject;
+      });
+      this.cancelCommands.add(cancel);
+      try {
+        return await Promise.race([work(), lost]);
+      } finally {
+        this.cancelCommands.delete(cancel);
+        await this.control('release', name);
+      }
+    });
+    const tail = result.then(
+      () => undefined,
+      (error) => {
+        this.failure ??= error instanceof Error ? error : Error('Save command failed.');
+      }
+    );
+    this.lockTails.set(name, tail);
+    void tail.then(() => {
+      if (this.lockTails.get(name) === tail) this.lockTails.delete(name);
+    });
+    return result;
+  }
+
   async flush() {
-    await this.tail;
+    await Promise.all([this.tail, ...this.lockTails.values()]);
     if (this.terminal || this.failure) throw this.terminal ?? this.failure;
   }
 

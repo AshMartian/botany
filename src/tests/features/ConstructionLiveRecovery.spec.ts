@@ -42,7 +42,7 @@ beforeEach(async () => {
     unitFor(production, zone.id).stock.regolith = 10;
     return '';
   });
-  const buildings = await openDB('game-buildings', 1, {
+  const buildings = await openDB('game-buildings', 2, {
     upgrade(db) {
       if (!db.objectStoreNames.contains('placed-structures'))
         db.createObjectStore('placed-structures', { keyPath: 'id' });
@@ -89,9 +89,9 @@ it('another same-player client cannot recover a live payment while its durable b
   await paid;
   setActivePinia(createPinia());
   usePlayerStore().setPlayerId(player);
-  await useInventoryStore().initializeInventory(player);
+  // The second client's inventory commands now also queue behind
+  // ownership. Start recovery directly while the first command is gated.
   useBuildingStore().placedBuildings = [zone];
-  await useProductionStore().load();
   let finished = false,
     existsCalls = 0;
   const b = useMaterialStore()

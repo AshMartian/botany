@@ -88,7 +88,7 @@ it('leaves both walking lanes and seated contact positions clear in every bay as
   expect(clearance).toBeGreaterThan(0.3);
 });
 it('preserves furniture through reload and rejects stale saves without changing the live arrangement', async () => {
-  const db = await openDB('game-buildings', 1, {
+  const db = await openDB('game-buildings', 2, {
     upgrade(db) {
       db.createObjectStore('placed-structures', { keyPath: 'id' });
     },

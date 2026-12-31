@@ -42,7 +42,7 @@ it('persists either pricing choice, updates the live quote and does not consume 
   await waitFor(() => expect(ui.getByText('Furniture materials · Components')).toBeVisible());
   expect(ui.getByLabelText('Alloy Frame · 0 available · 1 needed')).toBeVisible();
   expect(ui.getByLabelText('Fiber Roll · 0 available · 2 needed')).toBeVisible();
-  const db = await openDB('game-buildings', 1);
+  const db = await openDB('game-buildings', 2);
   expect((await db.get('placed-structures', site.id)).fabPricing).toBe('components');
   expect(JSON.stringify(inventory.items)).toBe(before);
   await waitFor(() => expect(ui.getByText('Furniture materials · Components').closest('details')).not.toHaveAttribute('open'));

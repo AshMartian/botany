@@ -44,16 +44,8 @@ vi.mock('@/views/gui/InventoryItem.vue', () => ({
   },
 }));
 
-// Mock IndexedDB
-vi.mock('idb', () => ({
-  openDB: vi.fn().mockResolvedValue({
-    get: vi.fn().mockResolvedValue([]),
-    getAll: vi.fn().mockResolvedValue([]),
-    put: vi.fn().mockResolvedValue(undefined),
-    delete: vi.fn().mockResolvedValue(undefined),
-    close: vi.fn(),
-  }),
-}));
+import { freshStorage } from '@/tests/persistence/gameStorage';
+freshStorage();
 
 describe('Multi-Step Crafting Chains & Inventory Build / Place', () => {
   let buildingStore: ReturnType<typeof useBuildingStore>;

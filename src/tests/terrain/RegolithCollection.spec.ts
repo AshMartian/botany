@@ -81,7 +81,7 @@ beforeEach(async () => {
   await useInventoryStore().initializeInventory(player);
   await useInventoryStore().addItem(player, createCraftedItem('shovel'));
   await useInventoryStore().equipItem(player, useInventoryStore().getItemById('shovel')!.stackId);
-  const db = await openDB('game-terrain', 1, {
+  const db = await openDB('game-terrain', 2, {
     upgrade(db) {
       db.createObjectStore('terrain-chunks');
     },
@@ -152,7 +152,7 @@ it('removes actual native ground with an owned shovel, and concurrent clicks can
 it('persists the collected depression and exact inventory through fresh terrain/inventory stores', async () => {
   await collector.onInteract(hit());
   expect(height()).toBeLessThan(10);
-  const db = await openDB('game-terrain', 1);
+  const db = await openDB('game-terrain', 2);
   await vi.waitFor(async () => {
     const saved = await db.get('terrain-chunks', WorldManager.persistenceKey('0_0'));
     expect(saved?.vertexData.find((v: any) => v.x === 64 && v.y === 64)?.height).toBeCloseTo(

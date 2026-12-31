@@ -2,6 +2,7 @@ import { watch } from 'vue';
 import type { AbstractMesh } from '@babylonjs/core/Meshes/abstractMesh';
 import type { Scene } from '@babylonjs/core/scene';
 import { openDB } from 'idb';
+import { terrainSchema } from '@/services/GameSaves';
 import { useTerrainStore, type TerrainChunkData } from '@/stores/terrainStore';
 import { useInventoryStore } from '@/stores/inventoryStore';
 import { getMapRuntimeFrame } from './MapRuntimeFrame';
@@ -16,6 +17,17 @@ import type {
 import { liveMapAbort } from './LiveMapRaster';
 import { snapshotExcavationSurface } from './LiveMapExcavationSnapshot';
 import { nativeSurfaceMask } from './LiveMapSurfaceCoverage';
+
+// This reader supports pre- and post-migration records. The worker owns
+// store creation and upgrades, and a map cursor never blocks a new version.
+async function openTerrainReader() {
+  const db = await openDB(terrainSchema.name, undefined, {
+    blocking() {
+      db.close();
+    },
+  });
+  return db;
+}
 
 function address(key: string): { chart: TerrainChart; x: number; z: number } | null {
   const cap = /^cap-aeqd-v1:(north|south):(-?\d+)_(-?\d+)$/.exec(key),
@@ -712,12 +724,7 @@ export class LiveMapBrowserSource implements LiveMapSource {
       } else records.delete(key);
     };
     // A readonly cursor restores edits omitted from the in-memory atlas summary (including height-only patches).
-    const db = await openDB('game-terrain', 1, {
-      upgrade(database) {
-        if (!database.objectStoreNames.contains('terrain-chunks'))
-          database.createObjectStore('terrain-chunks');
-      },
-    });
+    const db = await openTerrainReader();
     try {
       if (db.objectStoreNames.contains('terrain-chunks')) {
         const store = db.transaction('terrain-chunks', 'readonly').store;
@@ -783,13 +790,9 @@ export class LiveMapBrowserSource implements LiveMapSource {
       batch = [];
       bytes = 0;
     }
-    const db = await openDB('game-terrain', 1, {
-      upgrade(database) {
-        if (!database.objectStoreNames.contains('terrain-chunks'))
-          database.createObjectStore('terrain-chunks');
-      },
-    });
+    const db = await openTerrainReader();
     try {
+      if (!db.objectStoreNames.contains('terrain-chunks')) return;
       // Each batch uses a fresh readonly transaction. Yielding a batch never holds an IDB transaction open.
       let last: IDBValidKey | undefined;
       for (;;) {

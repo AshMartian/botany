@@ -9,11 +9,8 @@ import { useBuildingStore } from '@/stores/buildingStore';
 import { usePlayerStore } from '@/stores/playerStore';
 import { orderBlueprints } from '@/models/building/BuildJourney';
 import { BuildRegistry } from '@/models/building/BuildRegistry';
-vi.mock('idb', () => ({
-  openDB: vi
-    .fn()
-    .mockResolvedValue({ get: vi.fn(), getAll: vi.fn().mockResolvedValue([]), put: vi.fn() }),
-}));
+import { freshStorage } from '@/tests/persistence/gameStorage';
+freshStorage();
 vi.mock('@/views/gui/BlueprintTurntable.vue', () => ({ default: { template: '<span />' } }));
 vi.mock('@/views/gui/CatalogCard.vue', () => ({
   default: { template: '<button><slot /></button>' },
