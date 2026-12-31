@@ -67,3 +67,13 @@ The actual compiled landscape HUD check passes Scan, radius adjustment,
 44 px ship actions, refuel-error feedback and exact survey/pack reload.
 QA-only follow-ups preserve absent-line resume handling, direction-aware
 native scroll gestures and ES2020-compatible fixture initialization.
+
+Pioneer Watch integration is also reconciled: one shared dock is outside the
+hidden ordinary HUD. Watch retains Return and Camera, preserves mounted
+tool/resource state, and removes the floating target until robot control
+returns. A rendered LevelPage regression failed before the correction and
+passes afterward. Ten focused component tests, types and scoped lint pass;
+the updated desktop/portrait/compact/landscape browser matrix passes 4/4,
+including both 44 px Watch commands. Astra approved this bounded Ready gate.
+The latest local-main merge leaves those tested game inputs byte-identical.
+Physical flight and calibrated performance are outside this acceptance.
