@@ -54,14 +54,16 @@ export const useStarshipStore = defineStore('personal-starship', {
       const client = gameSaves();
       const revision = this.revision;
       try {
-        const saved = await client.database(inventorySchema).transaction(async (tx) => {
-          const ship =
-            (await tx.readJSON<DurableShip>(STARSHIP_STORAGE_KEY, 'starship')) ?? newShip();
-          if (!current() || ship.revision !== revision || edit(ship) === false) return;
-          ship.revision = crypto.randomUUID();
-          await tx.saveJSON(STARSHIP_STORAGE_KEY, ship, 'starship');
-          return ship;
-        });
+        const saved = await client.withRoomCommand((owner) =>
+          client.database(inventorySchema, owner).transaction(async (tx) => {
+            const ship =
+              (await tx.readJSON<DurableShip>(STARSHIP_STORAGE_KEY, 'starship')) ?? newShip();
+            if (!current() || ship.revision !== revision || edit(ship) === false) return;
+            ship.revision = crypto.randomUUID();
+            await tx.saveJSON(STARSHIP_STORAGE_KEY, ship, 'starship');
+            return ship;
+          })
+        );
         if (client !== gameSaves()) return false;
         if (saved) publishRecord(STARSHIP_STORAGE_KEY, saved, client);
         if (!current()) return false;

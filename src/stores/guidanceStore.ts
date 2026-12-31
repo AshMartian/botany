@@ -65,6 +65,9 @@ export const useGuidanceStore = defineStore('guidance', {
     },
   },
   actions: {
+    reloadSharedSnapshot() {
+      if (!this.saving) Object.assign(this, restore());
+    },
     async persist(
       field:
         | 'trackedQuestId'

@@ -1,3 +1,4 @@
+import { afterCommit, type RoomOwner } from '@/services/shared/SharedActions';
 import { detailSurface } from '@/models/scene/SurfaceMaterials';
 import type { ReportResourceChange } from './ActionFeedback';
 import {
@@ -153,13 +154,16 @@ export default class WorldDropService {
    * Attempts to add `quantity` Regolith to the player's inventory; any overflow that does
    * not fit is spawned as pickable Regolith mound(s) on the terrain near `aroundPosition`.
    */
-  public static async grantOrDropRegolith(params: {
-    scene: Scene | null;
-    playerId: string;
-    quantity: number;
-    aroundPosition: Vector3;
-    footprintRadius?: number;
-  }): Promise<{ addedToInventory: number; droppedOnGround: number }> {
+  public static async grantOrDropRegolith(
+    params: {
+      scene: Scene | null;
+      playerId: string;
+      quantity: number;
+      aroundPosition: Vector3;
+      footprintRadius?: number;
+    },
+    room?: RoomOwner
+  ): Promise<{ addedToInventory: number; droppedOnGround: number }> {
     const { scene, playerId, quantity, aroundPosition, footprintRadius = 2.5 } = params;
     if (quantity <= 0) {
       return { addedToInventory: 0, droppedOnGround: 0 };
@@ -171,7 +175,7 @@ export default class WorldDropService {
 
     while (remaining > 0) {
       try {
-        if ((await inventoryStore.addItem(playerId, new Regolith(1))) !== 1) break;
+        if ((await inventoryStore.addItem(playerId, new Regolith(1), room)) !== 1) break;
       } catch (error) {
         console.warn('Regolith grant could not be saved; preserving overflow:', error);
         break;
@@ -181,7 +185,10 @@ export default class WorldDropService {
     }
 
     if (remaining > 0 && scene) {
-      this.spawnRegolithDrop(scene, aroundPosition, remaining, footprintRadius + 1.2);
+      afterCommit(room, () => {
+        if (!scene.isDisposed)
+          this.spawnRegolithDrop(scene, aroundPosition, remaining, footprintRadius + 1.2);
+      });
     }
 
     return { addedToInventory: added, droppedOnGround: remaining };

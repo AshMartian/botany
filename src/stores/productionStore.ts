@@ -1,3 +1,5 @@
+import { gameSaves } from '@/services/GameSaves';
+import { afterCommit, withSharedMutation, type RoomOwner } from '@/services/shared/SharedActions';
 import {
   conveyorAvailability,
   liveConveyorContext,
@@ -236,6 +238,9 @@ function refundFactory(draft: ProductionDraft, cost: Record<string, number>) {
   draft.items = items;
 }
 
+// A second phase (notably dismantling) needs to read the first phase's
+// reservation while the visible store still shows the last confirmed state.
+const staged = new WeakMap<RoomOwner, ProductionState>();
 export const useProductionStore = defineStore('production', {
   state: () => ({
     data: newProduction(),
@@ -247,33 +252,57 @@ export const useProductionStore = defineStore('production', {
   }),
   getters: { busy: (state) => state.pending > 0 },
   actions: {
-    async transact(operation: (draft: ProductionDraft) => string, quiet = false): Promise<boolean> {
+    async commandState(room?: RoomOwner): Promise<ProductionState> {
+      if (!room) return this.data;
+      return gameSaves().withRoomOwner(room, async () => staged.get(room) ?? this.data);
+    },
+    async transact(
+      operation: (draft: ProductionDraft) => string,
+      quiet = false,
+      room?: RoomOwner
+    ): Promise<boolean> {
       this.pending++;
       try {
-        const result = await useInventoryStore().productionTransaction(
-          usePlayerStore().selfPlayerId || 'local_player',
-          operation
-        );
-        if (result.success && result.production) {
-          this.data = result.production;
-        }
-        if (!quiet || !result.success) this.message = result.message;
-        return result.success;
+        // Include publication in the owning command. An acknowledgement
+        // replay can hydrate newer production before its root resolves.
+        return await withSharedMutation(async (owner) => {
+          const result = await useInventoryStore().productionTransaction(
+            usePlayerStore().selfPlayerId || 'local_player',
+            operation,
+            owner
+          );
+          if (result.success && result.production) {
+            const state = result.production;
+            if (owner) staged.set(owner, state);
+            afterCommit(owner, () => {
+              this.data = state;
+            });
+          }
+          if (!quiet || !result.success) this.message = result.message;
+          return result.success;
+        }, room);
+      } catch (error) {
+        this.message = error instanceof Error ? error.message : 'Production was not saved.';
+        return false;
       } finally {
         this.pending--;
       }
     },
-    async load(savedSites?: readonly Site[]): Promise<boolean> {
+    async load(savedSites?: readonly Site[], room?: RoomOwner): Promise<boolean> {
       const player = usePlayerStore().selfPlayerId;
       const capacity = useInventoryStore().maxInventorySize;
-      this.ready = await this.transact((draft) => {
-        if (savedSites && player) prepareSoy(draft, savedSites, player, capacity);
-        for (const site of useBuildingStore().placedBuildings) {
-          const unit = draft.production.units[site.id];
-          if (site.blueprintId === 'replicator_01' && unit) migrateReplicatorRepeat(unit);
-        }
-        return flowers.recoverSpecies(draft);
-      });
+      this.ready = await this.transact(
+        (draft) => {
+          if (savedSites && player) prepareSoy(draft, savedSites, player, capacity);
+          for (const site of useBuildingStore().placedBuildings) {
+            const unit = draft.production.units[site.id];
+            if (site.blueprintId === 'replicator_01' && unit) migrateReplicatorRepeat(unit);
+          }
+          return flowers.recoverSpecies(draft);
+        },
+        undefined,
+        room
+      );
       return this.ready;
     },
     async surveyOre(): Promise<boolean> {
@@ -384,7 +413,11 @@ export const useProductionStore = defineStore('production', {
     canDismantle(id: string): boolean {
       const unit = this.data.units[id];
       if (goalRemovalBlock(this.data, id)) return false;
-      if (unit?.terrC || unit?.borer || Object.values(this.data.units).some((u) => u.borer?.truckId === id))
+      if (
+        unit?.terrC ||
+        unit?.borer ||
+        Object.values(this.data.units).some((u) => u.borer?.truckId === id)
+      )
         return false;
       const inTransit = stopInUse(this.data, id);
       return (
@@ -477,45 +510,58 @@ export const useProductionStore = defineStore('production', {
         return 'Excavation work order saved. Existing cuts and depletion retained.';
       });
     },
-    async repair(id: string): Promise<boolean> {
-      if (
-        !hasRequiredResources(useInventoryStore().items, { 'Maintenance Kit': 1 }) &&
-        !(await useMaterialStore().stage({ 'Maintenance Kit': 1 }))
-      ) {
-        this.message = useMaterialStore().message;
-        return false;
-      }
-      return this.transact((draft) => {
-        this.site(id);
-        const unit = unitFor(draft.production, id);
-        if ((unit.condition ?? 100) >= 100) throw new Error('Machine condition is already full.');
-        draft.items = consumeItems(draft.items, { 'Maintenance Kit': 1 });
-        unit.condition = Math.min(100, (unit.condition ?? 100) + 25);
-        return 'Condition restored by 25. One manufactured kit consumed.';
-      });
-    },
-    async replaceBattery(id: string): Promise<boolean> {
-      if (
-        !hasRequiredResources(useInventoryStore().items, { 'Power Core': 1 }) &&
-        !(await useMaterialStore().stage({ 'Power Core': 1 }))
-      ) {
-        this.message = useMaterialStore().message;
-        return false;
-      }
-      return this.transact((draft) => {
-        if (this.site(id).blueprintId !== 'hauler_01') throw new Error('Choose a rover.');
-        const u = unitFor(draft.production, id);
-        if ((u.energyWh ?? 200) >= 200) throw new Error('Battery is already full.');
-        draft.items = consumeItems(draft.items, { 'Power Core': 1 });
-        u.energyWh = 200;
-        delete u.service;
-        if (u.motion) {
-          u.motion.path = [];
-          u.motion.waypoint = 0;
-          u.motion.phase = u.cargo ? 'to-destination' : 'to-source';
+    async repair(id: string, parent?: RoomOwner): Promise<boolean> {
+      return withSharedMutation(async (room) => {
+        if (
+          !hasRequiredResources(useInventoryStore().items, { 'Maintenance Kit': 1 }) &&
+          !(await useMaterialStore().stage({ 'Maintenance Kit': 1 }, room))
+        ) {
+          this.message = useMaterialStore().message;
+          return false;
         }
-        return 'Battery replaced. One Power Core consumed; cargo retained.';
-      });
+        return this.transact(
+          (draft) => {
+            this.site(id);
+            const unit = unitFor(draft.production, id);
+            if ((unit.condition ?? 100) >= 100)
+              throw new Error('Machine condition is already full.');
+            draft.items = consumeItems(draft.items, { 'Maintenance Kit': 1 });
+            unit.condition = Math.min(100, (unit.condition ?? 100) + 25);
+            return 'Condition restored by 25. One manufactured kit consumed.';
+          },
+          undefined,
+          room
+        );
+      }, parent);
+    },
+    async replaceBattery(id: string, parent?: RoomOwner): Promise<boolean> {
+      return withSharedMutation(async (room) => {
+        if (
+          !hasRequiredResources(useInventoryStore().items, { 'Power Core': 1 }) &&
+          !(await useMaterialStore().stage({ 'Power Core': 1 }, room))
+        ) {
+          this.message = useMaterialStore().message;
+          return false;
+        }
+        return this.transact(
+          (draft) => {
+            if (this.site(id).blueprintId !== 'hauler_01') throw new Error('Choose a rover.');
+            const u = unitFor(draft.production, id);
+            if ((u.energyWh ?? 200) >= 200) throw new Error('Battery is already full.');
+            draft.items = consumeItems(draft.items, { 'Power Core': 1 });
+            u.energyWh = 200;
+            delete u.service;
+            if (u.motion) {
+              u.motion.path = [];
+              u.motion.waypoint = 0;
+              u.motion.phase = u.cargo ? 'to-destination' : 'to-source';
+            }
+            return 'Battery replaced. One Power Core consumed; cargo retained.';
+          },
+          undefined,
+          room
+        );
+      }, parent);
     },
     async configureTrade(
       padId: string,
@@ -911,9 +957,10 @@ export const useProductionStore = defineStore('production', {
         const q = quoteLine(line, sites, allLines(state), '', liveConveyorContext(state, origin));
         return { sites, q, path: q.deck, length: q.length, cost: q.cost };
       };
-      const accepted = initial && !('building' in initial) && explicitConveyor(initial)
-        ? surveySignature(displayed ?? survey(this.data, initial))
-        : undefined;
+      const accepted =
+        initial && !('building' in initial) && explicitConveyor(initial)
+          ? surveySignature(displayed ?? survey(this.data, initial))
+          : undefined;
       const ok = await this.transact((draft) => {
         const state = draft.production;
         if (initial) {
@@ -1427,7 +1474,10 @@ export const useProductionStore = defineStore('production', {
         if (direction === 'deposit') {
           const mismatch = bufferMismatch(site.blueprintId, itemId);
           if (mismatch) throw new Error(mismatch);
-          if (site.blueprintId === METHANE_GENERATOR.host && generatorRoom(unit.stock, itemId) < quantity)
+          if (
+            site.blueprintId === METHANE_GENERATOR.host &&
+            generatorRoom(unit.stock, itemId) < quantity
+          )
             throw new Error('Not enough room in this gas tank.');
           if (site.blueprintId === DOME && draft.production.biology?.beds[id]?.health === 0)
             throw Error('This dome has died. Withdraw its remaining supplies.');
@@ -1490,7 +1540,8 @@ export const useProductionStore = defineStore('production', {
     },
     async tick(
       navigation?: (state: ProductionState) => ProductionNavigation,
-      irrigation?: ReadonlyMap<string, Circuit> | 'colony'
+      irrigation?: ReadonlyMap<string, Circuit> | 'colony',
+      room?: RoomOwner
     ): Promise<string[]> {
       if (!this.ready || this.busy) return [];
       let publishTick: ReturnType<typeof stageTick> | undefined;
@@ -1521,105 +1572,129 @@ export const useProductionStore = defineStore('production', {
       let dispatchId: string | undefined;
       let ground: ProductionNavigation | undefined;
       const session = operator.value;
-      const advanced = await this.transact((draft) => {
-        const colony = draft.colony;
-        const state = draft.production;
-        retireQuarries(colony, commissionQuarries(state, sites));
-        ground = navigation?.(state);
-        const driving = pilotedExcavator.value;
-        if (ground && driving) ground = { ...ground, drivingId: driving };
-        // The operator can aim or enter the cab while IndexedDB is opening.
-        // Hold the rig immediately, even if the next stroke arrived mid-tick.
-        const current = operator.value;
-        if (ground && current)
-          ground = {
-            ...ground,
-            control: { id: current.id, shot: session === current ? current.shot : undefined },
-          };
-        const held = driving ?? operator.value?.id;
-        if (draft.production.buildFreight) {
-          const materials = useMaterialStore();
-          extendConstructionNetwork(
+      const advanced = await this.transact(
+        (draft) => {
+          const colony = draft.colony;
+          const state = draft.production;
+          retireQuarries(colony, commissionQuarries(state, sites));
+          ground = navigation?.(state);
+          const driving = pilotedExcavator.value;
+          if (ground && driving) ground = { ...ground, drivingId: driving };
+          // The operator can aim or enter the cab while IndexedDB is opening.
+          // Hold the rig immediately, even if the next stroke arrived mid-tick.
+          const current = operator.value;
+          if (ground && current)
+            ground = {
+              ...ground,
+              control: { id: current.id, shot: session === current ? current.shot : undefined },
+            };
+          const held = driving ?? operator.value?.id;
+          if (draft.production.buildFreight) {
+            const materials = useMaterialStore();
+            extendConstructionNetwork(
+              draft.production,
+              sites,
+              materials.spatialOrigin(),
+              colony.level,
+              colony.data.disabled,
+              materials.useStorage
+            );
+            refreshBuildStock(
+              draft.production,
+              materialCounts(draft.items, draft.production, []),
+              materials.sources()
+            );
+          }
+          const energy = dispatchFactoryEnergy(
             draft.production,
             sites,
-            materials.spatialOrigin(),
-            colony.level,
             colony.data.disabled,
-            materials.useStorage
+            factors
           );
-          refreshBuildStock(
+          const efficiency = energy.gridEfficiency;
+          settleRefineryDraw(state, sites, colony);
+          const routes =
+            irrigation === 'colony' ||
+            (state.soy && !irrigation) ||
+            state.lines?.some((l) => l.kind === 'pipe' && l.item === 'water')
+              ? routeIrrigation(
+                  state.lines ?? [],
+                  efficiency,
+                  energy?.siteEfficiency,
+                  colony,
+                  state
+                )
+              : new Map<string, Circuit>();
+          const basePower = productionPower(colony.data.disabled, efficiency, energy);
+          const foot =
+            globalThis.scene?.getMeshByName('playerFoot_' + usePlayerStore().selfPlayerId)
+              ?.position ?? null;
+          const charge = chargeSurveyAtStations(
             draft.production,
-            materialCounts(draft.items, draft.production, []),
-            materials.sources()
+            draft.items,
+            sites,
+            basePower,
+            foot
           );
-        }
-        const energy = dispatchFactoryEnergy(
-          draft.production, sites, colony.data.disabled, factors
-        );
-        const efficiency = energy.gridEfficiency;
-        settleRefineryDraw(state, sites, colony);
-        const routes =
-          irrigation === 'colony' ||
-          (state.soy && !irrigation) ||
-          state.lines?.some((l) => l.kind === 'pipe' && l.item === 'water')
-            ? routeIrrigation(state.lines ?? [], efficiency, energy?.siteEfficiency, colony, state)
-            : new Map<string, Circuit>();
-        const basePower = productionPower(colony.data.disabled, efficiency, energy);
-        const foot =
-          globalThis.scene?.getMeshByName('playerFoot_' + usePlayerStore().selfPlayerId)
-            ?.position ?? null;
-        const charge = chargeSurveyAtStations(
-          draft.production,
-          draft.items,
-          sites,
-          basePower,
-          foot
-        );
-        advanceFieldScouts(draft.production, draft.items, colony, foot);
-        advanceProduction(
-          draft.production,
-          sites,
-          (site) =>
-            driving === site.id || colony.data.disabled[site.id]
-              ? 0
-              : Math.max(0, basePower(site) - (charge.get(site.id) ?? 0) / 5),
-          draft.polarSpent,
-          ground,
-          colony.flightTime,
-          colony.level,
-          efficiency,
-          energy,
-          colony.data,
-          refineryWater(
+          advanceFieldScouts(draft.production, draft.items, colony, foot);
+          advanceProduction(
             draft.production,
             sites,
-            colony,
-            basePower,
-            irrigation && irrigation !== 'colony' ? irrigation : routes
-          ),
-          (id) => atClimateTarget(colony.data.atmosphere, id)
-        );
-        if (state.soy) soy.growSoy(draft, sites, irrigation && irrigation !== 'colony' ? irrigation : routes);
-        if (ground && state.quarries)
-          dispatchId = advanceQuarryOrders(state, {
-            sites: toRaw(sites),
-            disabled: held ? { ...colony.data.disabled, [held]: true } : colony.data.disabled,
-            powered: efficiency > 0,
-            navigation: ground,
-          });
-        // A live second uses one owned view for power, irrigation, the
-        // refinery reservation, colony debits and production receipts.
-        if (irrigation === 'colony') {
-          const net = (energy.generatedKw + energy.dischargingKw) - (energy.demandKw + energy.chargingKw);
-          const surplus = Math.abs(net) < 1e-8 ? 0 : net;
-          publishTick = stageTick(owner, colony, sites, routes, efficiency, surplus, state, energy.generationKw);
-        }
-        if (colony.data.refineryDraws?.id === state.refineryReceipt && colony.data.refineryDraws)
-          colony.stage({ refineryDraws: null });
-        return '';
-      }, true);
+            (site) =>
+              driving === site.id || colony.data.disabled[site.id]
+                ? 0
+                : Math.max(0, basePower(site) - (charge.get(site.id) ?? 0) / 5),
+            draft.polarSpent,
+            ground,
+            colony.flightTime,
+            colony.level,
+            efficiency,
+            energy,
+            colony.data,
+            refineryWater(
+              draft.production,
+              sites,
+              colony,
+              basePower,
+              irrigation && irrigation !== 'colony' ? irrigation : routes
+            ),
+            (id) => atClimateTarget(colony.data.atmosphere, id)
+          );
+          if (state.soy)
+            soy.growSoy(draft, sites, irrigation && irrigation !== 'colony' ? irrigation : routes);
+          if (ground && state.quarries)
+            dispatchId = advanceQuarryOrders(state, {
+              sites: toRaw(sites),
+              disabled: held ? { ...colony.data.disabled, [held]: true } : colony.data.disabled,
+              powered: efficiency > 0,
+              navigation: ground,
+            });
+          // A live second uses one owned view for power, irrigation, the
+          // refinery reservation, colony debits and production receipts.
+          if (irrigation === 'colony') {
+            const net =
+              energy.generatedKw + energy.dischargingKw - (energy.demandKw + energy.chargingKw);
+            const surplus = Math.abs(net) < 1e-8 ? 0 : net;
+            publishTick = stageTick(
+              owner,
+              colony,
+              sites,
+              routes,
+              efficiency,
+              surplus,
+              state,
+              energy.generationKw
+            );
+          }
+          if (colony.data.refineryDraws?.id === state.refineryReceipt && colony.data.refineryDraws)
+            colony.stage({ refineryDraws: null });
+          return '';
+        },
+        true,
+        room
+      );
       if (session?.shot && session === operator.value && ground?.control) {
-        const unit = this.data.units[session.id];
+        const unit = (await this.commandState(room)).units[session.id];
         const result = ground.control.result;
         if (
           !advanced ||
@@ -1637,13 +1712,18 @@ export const useProductionStore = defineStore('production', {
               : { status: 'Stroke not saved · try again' },
           };
       }
-      const changed = advanced && publishTick ? publishTick() : [];
+      const changed = advanced && publishTick ? publishTick.changed : [];
+      if (advanced && publishTick) {
+        if (room && changed.length)
+          await useBuildingStore().saveIrrigation(changed, room, publishTick.planned);
+        afterCommit(room, publishTick);
+      }
       if (!advanced && irrigation === 'colony')
         owner.message = 'Colony save failed. Clock paused. Check storage and retry.';
       if (advanced && dispatchId && ground)
-        await useQuarryStore().dispatch(dispatchId, true, ground);
-      if (advanced && this.data.biology)
-        await useBuildingStore().spreadDomes((id) => machines.isMachineEnabled(id));
+        await useQuarryStore().dispatch(dispatchId, true, ground, room);
+      if (advanced && (await this.commandState(room)).biology)
+        await useBuildingStore().spreadDomes((id) => machines.isMachineEnabled(id), room);
       return changed;
     },
   },

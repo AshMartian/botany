@@ -31,7 +31,7 @@ import {
   type RecordTerrainChange,
 } from '@/services/GameSaves';
 import type { SaveObjectStore, SaveTransaction } from '@/services/saves';
-import { withSharedMutation } from '@/services/shared/SharedClient';
+import { afterCommit, withSharedMutation, type RoomOwner } from '@/services/shared/SharedActions';
 import { v4 as generateUUID } from 'uuid';
 import * as items from '@/models/inventory/items';
 import {
@@ -49,62 +49,64 @@ export { planInventoryAddition };
 
 // The worker holds a world-wide command lock, including external persistence
 // and any compensating transaction. Production and polar deposits are shared.
-// Pinia devtools wraps each action receiver in a different proxy. The
-// store's shared $state identifies its command and revision across actions.
-const owners = new WeakMap<InventoryState, InventoryCommand>();
-// All writers of inventory-domain records (including standalone colony
-// commands) enter here. No subsequent writer can pass an unsettled stroke.
-interface InventoryCommand {
+// A child must present the original live capability, even if Pinia has
+// wrapped its receiver in another proxy. Retained closures cannot reenter.
+const liveCommands = new WeakSet<InventoryCommand>();
+export interface InventoryCommand {
+  readonly room?: RoomOwner;
   colony: Pick<ReturnType<typeof useColonyStore>, 'data'>;
   client: ReturnType<typeof gameSaves>;
   editColony: OwnedColonyEdit;
 }
 export function withInventoryCommand<T>(
   operation: (command: InventoryCommand) => Promise<T>,
-  colony: InventoryCommand['colony'] = useColonyStore()
+  colony: InventoryCommand['colony'] = useColonyStore(),
+  room?: RoomOwner
 ) {
   const client = gameSaves();
-  return withSharedMutation(() => client.withCommand('inventory', async () => {
-    if (client !== gameSaves()) throw Error('Save connection changed.');
-    await settleTerrainChange(undefined, colony);
-    if (client !== gameSaves()) throw Error('Save connection changed.');
-    let open = true;
-    const editColony: OwnedColonyEdit = async (edit, includeProduction) => {
-      if (!open || client !== gameSaves()) throw Error('Inventory command ended.');
-      const { saved, accepted } = await getInventoryDB().transaction(async (tx) => {
-        const draft = await readColony(tx);
-        const production = includeProduction
-          ? ((await tx.objectStore(STORE_NAME).get<ProductionState>(PRODUCTION, 'production')) ??
-            newProduction())
-          : undefined;
-        const accepted = edit(draft.data, production) !== false;
-        if (accepted) draft.stage();
-        const saved = accepted ? await stageColony(tx, draft) : (await readColony(tx)).data;
-        return { saved, accepted };
-      });
-      if (client !== gameSaves()) throw Error('Save connection changed.');
-      if (saved) publishColony(colony.data, saved);
-      return accepted;
-    };
-    try {
-      return await operation({ editColony, colony, client });
-    } finally {
-      open = false;
-    }
-  }));
+  return withSharedMutation(
+    (authority) =>
+      client.withCommand(
+        'inventory',
+        async () => {
+          if (client !== gameSaves()) throw Error('Save connection changed.');
+          await settleTerrainChange(undefined, colony, authority);
+          if (client !== gameSaves()) throw Error('Save connection changed.');
+          let open = true;
+          const editColony: OwnedColonyEdit = async (edit, includeProduction) => {
+            if (!open || client !== gameSaves()) throw Error('Inventory command ended.');
+            const { saved, accepted } = await getInventoryDB(authority).transaction(async (tx) => {
+              const draft = await readColony(tx);
+              const production = includeProduction
+                ? ((await tx
+                    .objectStore(STORE_NAME)
+                    .get<ProductionState>(PRODUCTION, 'production')) ?? newProduction())
+                : undefined;
+              const accepted = edit(draft.data, production) !== false;
+              if (accepted) draft.stage();
+              const saved = accepted ? await stageColony(tx, draft) : (await readColony(tx)).data;
+              return { saved, accepted };
+            });
+            if (client !== gameSaves()) throw Error('Save connection changed.');
+            if (saved) afterCommit(authority, () => publishColony(colony.data, saved));
+            return accepted;
+          };
+          const command = Object.freeze({ editColony, colony, client, room: authority });
+          liveCommands.add(command);
+          try {
+            return await operation(command);
+          } finally {
+            open = false;
+            liveCommands.delete(command);
+          }
+        },
+        authority
+      ),
+    room
+  );
 }
-function enqueueInventory<T>(store: InventoryState, operation: (command: InventoryCommand) => Promise<T>) {
-  return withInventoryCommand(async (command) => {
-    owners.set(store, command);
-    try {
-      return await operation(command);
-    } finally {
-      owners.delete(store);
-    }
-  });
-}
-function getInventoryDB() {
-  return gameSaves().database(inventorySchema);
+function getInventoryDB(room?: RoomOwner) {
+  return gameSaves().database(inventorySchema, room);
 }
 const PRODUCTION = 'terraform-production-v1';
 const STORE_NAME = 'player-inventories';
@@ -225,9 +227,9 @@ interface PendingTerrainChange {
   previousBeds: Beds;
   experience?: TerrainExperience;
 }
-async function terrainProof() {
+async function terrainProof(room?: RoomOwner) {
   const saved = await gameSaves()
-    .database(terrainSchema)
+    .database(terrainSchema, room)
     .get<string>('terrain-metadata', 'last-shovel');
   if (saved === undefined) return null;
   if (typeof saved !== 'string' || !saved) throw Error('Invalid terrain receipt.');
@@ -238,14 +240,15 @@ async function terrainProof() {
 // while this lock is held. An unknown value or failed read is NOT an abort.
 async function settleTerrainChange(
   expectedId?: string,
-  colony: InventoryCommand['colony'] = useColonyStore()
+  colony: InventoryCommand['colony'] = useColonyStore(),
+  room?: RoomOwner
 ) {
   const client = gameSaves();
-  const db = getInventoryDB();
+  const db = getInventoryDB(room);
   const pending = await db.readJSON<PendingTerrainChange>(TERRAIN_CLAIM, 'pendingShovel');
   if (expectedId && pending?.id !== expectedId) throw Error('Terrain receipt changed.');
   if (!pending) return;
-  const proof = await terrainProof();
+  const proof = await terrainProof(room);
   const committed = proof === pending.id;
   if (!committed && proof !== pending.previousProof)
     throw Error('Unrecognized terrain receipt. Recovery required.');
@@ -286,14 +289,22 @@ async function settleTerrainChange(
   });
   if (client !== gameSaves()) throw Error('Save connection changed.');
   if (result && gain) {
-    publishColony(colony.data, result);
-    notifyExperience(gain);
+    afterCommit(room, () => {
+      publishColony(colony.data, result);
+      notifyExperience(gain);
+    });
   }
   return committed;
 }
 
-async function refreshPack(state: InventoryState, player: string) {
-  const pack = await getInventoryDB().transaction(async (tx) => {
+async function refreshPack(
+  state: InventoryState,
+  player: string,
+  room?: RoomOwner,
+  current = () => true
+) {
+  const client = gameSaves();
+  const pack = await getInventoryDB(room).transaction(async (tx) => {
     const store = tx.objectStore(STORE_NAME);
     const saved = await store.get<{ items: InventoryItemWithPosition[]; legacy: boolean }>(
       player,
@@ -301,8 +312,9 @@ async function refreshPack(state: InventoryState, player: string) {
     );
     // Persist generated legacy identities once. Subsequent commands
     // always re-read this row under inventory ownership.
-    if (saved?.legacy) return stageItems(tx, player, saved.items);
+    if (room?.kind !== 'read' && saved?.legacy) return stageItems(tx, player, saved.items);
     if (
+      room?.kind !== 'read' &&
       !saved &&
       !state.isInitialized &&
       !revisions.has(state) &&
@@ -315,6 +327,7 @@ async function refreshPack(state: InventoryState, player: string) {
       throw Error('Invalid inventory revision.');
     return { items: saved?.items ?? [], revision };
   });
+  if (client !== gameSaves() || !current()) throw Error('Save connection changed.');
   publishPack(state, pack);
 }
 // The revision distinguishes a local edit from another tab changing arbitrary
@@ -458,12 +471,39 @@ export const useInventoryStore = defineStore('inventory', {
     /** Inventory, machine buffers, in-transit cargo and finite ice share one commit.
      * Run synchronous draft operations only: no external await inside this transaction.
      */
+    async hydrateShared(
+      player: string,
+      room: RoomOwner,
+      pack: boolean,
+      polar: boolean,
+      current: () => boolean
+    ) {
+      if (room.kind !== 'read' || this.currentPlayerId !== player)
+        throw Error('Invalid player hydration.');
+      if (pack) await refreshPack(this.$state, player, room, current);
+      if (polar) {
+        const { spent, revision } = await getInventoryDB(room).transaction(readPolar);
+        if (!current()) return;
+        polarVersions.set(this.$state, revision);
+        this.polarSpent = spent;
+        this.polarReady = true;
+        this.polarChanges = null;
+        this.lastPolarChange = null;
+        this.polarRevision++;
+      }
+    },
+
     async productionTransaction(
       playerId: string,
-      operation: (draft: ProductionDraft) => string
+      operation: (draft: ProductionDraft) => string,
+      room?: RoomOwner
     ): Promise<ProductionCommitResult> {
       try {
-        return await enqueueInventory(this.$state, () => this.commitProductionDraft(playerId, operation));
+        return await withInventoryCommand(
+          (owned) => this.commitProductionDraft(owned, playerId, operation),
+          undefined,
+          room
+        );
       } catch (error) {
         return {
           success: false,
@@ -477,20 +517,20 @@ export const useInventoryStore = defineStore('inventory', {
      * retain or mutate draft data while staging or attach live mutable state.
      */
     async commitProductionDraft(
+      owner: InventoryCommand,
       playerId: string,
       operation: (draft: ProductionDraft) => string,
       includeConstruction = false,
       shipEdit?: (draft: ProductionDraft, ship: DurableShip) => void
     ): Promise<ProductionCommitResult> {
-      const owner = owners.get(this.$state);
-      if (!owner || owner.client !== gameSaves())
+      if (!liveCommands.has(owner) || owner.client !== gameSaves())
         throw Error('Production requires inventory command ownership.');
       const resolved = this.resolvePlayerId(playerId);
       const player = resolved.playerId;
       if (!resolved.ok || !player)
         return { success: false, message: 'Player inventory unavailable.' };
       try {
-        const result = await getInventoryDB().transaction(async (tx) => {
+        const result = await getInventoryDB(owner.room).transaction(async (tx) => {
           const inventories = tx.objectStore(STORE_NAME);
           const ledger = tx.objectStore(POLAR_STORE);
           const { spent: polarSpent, revision } = await readPolar(tx);
@@ -512,7 +552,7 @@ export const useInventoryStore = defineStore('inventory', {
               : {}),
           };
           const ship = shipEdit
-            ? (await tx.readJSON<DurableShip>(STARSHIP_STORAGE_KEY, 'starship')) ?? newShip()
+            ? ((await tx.readJSON<DurableShip>(STARSHIP_STORAGE_KEY, 'starship')) ?? newShip())
             : undefined;
           // Gameplay refusals happen before any staged writes. Return a
           // result instead of poisoning flush with a rejected worker session.
@@ -549,7 +589,8 @@ export const useInventoryStore = defineStore('inventory', {
           const changes: string[] = [];
           for (const [key, previous] of tracked.originals) {
             const spent = polarSpent[key];
-            if (!Number.isFinite(spent) || spent < previous) throw Error('Invalid polar depletion.');
+            if (!Number.isFinite(spent) || spent < previous)
+              throw Error('Invalid polar depletion.');
             if (spent === previous) continue;
             await ledger.put({ key, spent }, key, 'polar');
             changes.push(key);
@@ -575,20 +616,29 @@ export const useInventoryStore = defineStore('inventory', {
         });
         if (result.declined) return { success: false, message: result.message };
         if (owner.client !== gameSaves()) throw Error('Save connection changed.');
-        if (result.colony) publishColony(owner.colony.data, result.colony);
-        publishPack(this.$state, result.pack);
-        const reloaded =
-          !this.polarReady || !polarVersions.has(this.$state) || polarVersions.get(this.$state) !== result.revision;
-        if (reloaded || result.changes.length) {
-          this.polarSpent = result.polarSpent;
-          this.polarChanges = reloaded ? null : result.changes;
-          this.lastPolarChange = null;
-          this.polarRevision++;
-        }
-        this.polarReady = true;
-        polarVersions.set(this.$state, result.nextRevision);
-        if (result.ship) publishRecord(STARSHIP_STORAGE_KEY, result.ship, owner.client);
-        return { success: true, message: result.message, production: result.production, ship: result.ship };
+        afterCommit(owner.room, () => {
+          if (result.colony) publishColony(owner.colony.data, result.colony);
+          publishPack(this.$state, result.pack);
+          const reloaded =
+            !this.polarReady ||
+            !polarVersions.has(this.$state) ||
+            polarVersions.get(this.$state) !== result.revision;
+          if (reloaded || result.changes.length) {
+            this.polarSpent = result.polarSpent;
+            this.polarChanges = reloaded ? null : result.changes;
+            this.lastPolarChange = null;
+            this.polarRevision++;
+          }
+          this.polarReady = true;
+          polarVersions.set(this.$state, result.nextRevision);
+          if (result.ship) publishRecord(STARSHIP_STORAGE_KEY, result.ship, owner.client);
+        });
+        return {
+          success: true,
+          message: result.message,
+          production: result.production,
+          ship: result.ship,
+        };
       } catch (error) {
         return {
           success: false,
@@ -604,15 +654,15 @@ export const useInventoryStore = defineStore('inventory', {
       player: string,
       edit: (draft: ProductionDraft, ship: DurableShip) => void
     ): Promise<ProductionCommitResult> {
-      return enqueueInventory(this.$state, () =>
-        this.commitProductionDraft(player, () => '', true, edit)
+      return withInventoryCommand((owned) =>
+        this.commitProductionDraft(owned, player, () => '', true, edit)
       );
     },
 
     /** Read only inside exclusive construction access, before opening an edit transaction. */
-    async readConstructionPayments(): Promise<ConstructionPayments> {
+    async readConstructionPayments(room?: RoomOwner): Promise<ConstructionPayments> {
       return (
-        (await getInventoryDB().get<ConstructionPayments>(
+        (await getInventoryDB(room).get<ConstructionPayments>(
           STORE_NAME,
           CONSTRUCTION_PAYMENTS_KEY,
           'constructionPayments'
@@ -625,11 +675,15 @@ export const useInventoryStore = defineStore('inventory', {
       playerId: string,
       operation: (
         commit: (edit: (draft: ProductionDraft) => string) => Promise<ProductionCommitResult>,
-        owned: Pick<InventoryCommand, 'editColony'>
-      ) => Promise<T>
+        owned: InventoryCommand
+      ) => Promise<T>,
+      room?: RoomOwner
     ): Promise<T> {
-      return enqueueInventory(this.$state, (owned) =>
-        operation((edit) => this.commitProductionDraft(playerId, edit, true), owned)
+      return withInventoryCommand(
+        (owned) =>
+          operation((edit) => this.commitProductionDraft(owned, playerId, edit, true), owned),
+        undefined,
+        room
       );
     },
 
@@ -638,51 +692,58 @@ export const useInventoryStore = defineStore('inventory', {
       playerId: string,
       operation: (
         commit: (items: InventoryItemWithPosition[]) => Promise<boolean>,
-        owned: Pick<InventoryCommand, 'editColony'>
-      ) => Promise<T>
+        owned: InventoryCommand
+      ) => Promise<T>,
+      room?: RoomOwner
     ): Promise<T> {
-      return enqueueInventory(this.$state, async (owned) => {
-        const resolved = this.resolvePlayerId(playerId);
-        const player = resolved.playerId;
-        if (!resolved.ok || !player) return operation(async () => false, owned);
-        const db = getInventoryDB();
-        await refreshPack(this.$state, player);
-        let open = true;
-        try {
-          return await operation(async (nextItems) => {
-            if (!open) throw Error('Inventory command ended.');
-            const owned = ownStacks(nextItems);
-            try {
-              publishPack(this.$state, await db.transaction((tx) => stageItems(tx, player, owned)));
-              return true;
-            } catch (error) {
-              console.warn('Failed to save inventory:', error);
-              return false;
-            }
-          }, owned);
-        } finally {
-          open = false;
-        }
-      });
+      return withInventoryCommand(
+        async (owned) => {
+          const resolved = this.resolvePlayerId(playerId);
+          const player = resolved.playerId;
+          if (!resolved.ok || !player) return operation(async () => false, owned);
+          const db = getInventoryDB(owned.room);
+          await refreshPack(this.$state, player, owned.room);
+          let open = true;
+          try {
+            return await operation(async (nextItems) => {
+              if (!open) throw Error('Inventory command ended.');
+              const items = ownStacks(nextItems);
+              try {
+                const pack = await db.transaction((tx) => stageItems(tx, player, items));
+                afterCommit(owned.room, () => publishPack(this.$state, pack));
+                return true;
+              } catch (error) {
+                console.warn('Failed to save inventory:', error);
+                return false;
+              }
+            }, owned);
+          } finally {
+            open = false;
+          }
+        },
+        undefined,
+        room
+      );
     },
 
     /** Inside withExclusiveAccess. The pack and any root edits must be
      * durable before changing terrain, but remain unpublished until proved.
      */
     async commitTerrainChange(
+      owner: InventoryCommand,
       player: string,
       items: InventoryItemWithPosition[],
       apply: (recordChange: RecordTerrainChange) => Promise<boolean> | boolean,
       experience: TerrainExperience | undefined,
       injure?: (production: ProductionState) => Beds
     ) {
-      if (!owners.has(this.$state) || this.currentPlayerId !== player)
+      if (!liveCommands.has(owner) || this.currentPlayerId !== player)
         throw Error('Terrain change requires inventory ownership.');
       const next = ownStacks(items);
       const award = experience && { ...experience };
       const id = generateUUID();
-      const previousProof = await terrainProof();
-      const result = await getInventoryDB().transaction(async (tx) => {
+      const previousProof = await terrainProof(owner.room);
+      const result = await getInventoryDB(owner.room).transaction(async (tx) => {
         if ((await tx.readJSON(revisionKey(player))) !== revisions.get(this.$state))
           throw Error('Inventory changed during terrain edit.');
         const store = tx.objectStore(STORE_NAME);
@@ -715,7 +776,7 @@ export const useInventoryStore = defineStore('inventory', {
       let active = true;
       try {
         await apply(async (tx) => {
-          if (!active || !owners.has(this.$state)) throw Error('Expired terrain command.');
+          if (!active || !liveCommands.has(owner)) throw Error('Expired terrain command.');
           active = false;
           await tx.objectStore('terrain-metadata').put(id, 'last-shovel');
         });
@@ -726,10 +787,10 @@ export const useInventoryStore = defineStore('inventory', {
       } finally {
         active = false;
       }
-      const owner = owners.get(this.$state);
-      if (!owner || owner.client !== gameSaves()) throw Error('Expired terrain command.');
-      if (!(await settleTerrainChange(id, owner.colony))) return;
-      publishPack(this.$state, result.pack);
+      if (!liveCommands.has(owner) || owner.client !== gameSaves())
+        throw Error('Expired terrain command.');
+      if (!(await settleTerrainChange(id, owner.colony, owner.room))) return;
+      afterCommit(owner.room, () => publishPack(this.$state, result.pack));
       return { production: result.production };
     },
 
@@ -760,11 +821,11 @@ export const useInventoryStore = defineStore('inventory', {
     },
 
     async initializeInventory(playerId: string) {
-      return enqueueInventory(this.$state, async () => {
+      return withInventoryCommand(async (owned) => {
         const player = playerId?.trim();
         if (!player) throw Error('Player ID not found. Cannot initialize inventory.');
         if (this.isInitialized && this.currentPlayerId === player) return;
-        await refreshPack(this.$state, player);
+        await refreshPack(this.$state, player, owned.room);
         this.currentPlayerId = player;
         this.isInitialized = true;
       });
@@ -772,8 +833,8 @@ export const useInventoryStore = defineStore('inventory', {
 
     async loadPolarDeposits(): Promise<boolean> {
       try {
-        return await enqueueInventory(this.$state, async () => {
-          const { spent, revision } = await getInventoryDB().transaction(readPolar);
+        return await withInventoryCommand(async (owned) => {
+          const { spent, revision } = await getInventoryDB(owned.room).transaction(readPolar);
           this.polarSpent = spent;
           polarVersions.set(this.$state, revision);
           this.polarChanges = null;
@@ -796,7 +857,7 @@ export const useInventoryStore = defineStore('inventory', {
     ): Promise<{ added: number; reason: string }> {
       point = { ...point };
       try {
-        return await enqueueInventory(this.$state, async () => {
+        return await withInventoryCommand(async (owned) => {
           const resolved = this.resolvePlayerId(playerId);
           const player = resolved.playerId;
           if (!resolved.ok || !player) return { added: 0, reason: 'identity' };
@@ -809,7 +870,7 @@ export const useInventoryStore = defineStore('inventory', {
           )
             return { added: 0, reason: 'invalid' };
           const observed: Record<string, number> = {};
-          const result = await getInventoryDB().transaction(async (tx) => {
+          const result = await getInventoryDB(owned.room).transaction(async (tx) => {
             const ledger = tx.objectStore(POLAR_STORE);
             const inventories = tx.objectStore(STORE_NAME);
             for (const resource of ['water_ice', 'frozen_co2'] as const) {
@@ -834,18 +895,20 @@ export const useInventoryStore = defineStore('inventory', {
             await tx.saveJSON(POLAR_REVISION, generateUUID());
             return { added: plan.added, reason: 'collected', accepted };
           });
-          if (result.accepted) {
-            publishPack(this.$state, result.accepted);
-            this.polarReady = true;
-          }
-          if (
-            Object.entries(observed).some(([key, value]) => (this.polarSpent[key] ?? 0) !== value)
-          ) {
-            Object.assign(this.polarSpent, observed);
-            this.polarChanges = Object.keys(observed);
-            this.lastPolarChange = point;
-            this.polarRevision++;
-          }
+          afterCommit(owned.room, () => {
+            if (result.accepted) {
+              publishPack(this.$state, result.accepted);
+              this.polarReady = true;
+            }
+            if (
+              Object.entries(observed).some(([key, value]) => (this.polarSpent[key] ?? 0) !== value)
+            ) {
+              Object.assign(this.polarSpent, observed);
+              this.polarChanges = Object.keys(observed);
+              this.lastPolarChange = point;
+              this.polarRevision++;
+            }
+          });
           return { added: result.added, reason: result.reason };
         });
       } catch {
@@ -853,14 +916,18 @@ export const useInventoryStore = defineStore('inventory', {
       }
     },
 
-    async addItem(playerId: string, item: IInventoryItem): Promise<number> {
+    async addItem(playerId: string, item: IInventoryItem, room?: RoomOwner): Promise<number> {
       const addition = ownItem(item);
       try {
-        return await this.withExclusiveAccess(playerId, async (commit) => {
-          const prepared = planInventoryAddition(this.items, addition, this.maxInventorySize);
-          if (prepared.added !== addition.quantity || !(await commit(prepared.items))) return 0;
-          return prepared.added;
-        });
+        return await this.withExclusiveAccess(
+          playerId,
+          async (commit) => {
+            const prepared = planInventoryAddition(this.items, addition, this.maxInventorySize);
+            if (prepared.added !== addition.quantity || !(await commit(prepared.items))) return 0;
+            return prepared.added;
+          },
+          room
+        );
       } catch {
         return 0;
       }
@@ -1081,10 +1148,10 @@ export const useInventoryStore = defineStore('inventory', {
     },
 
     async forceRefreshInventory(playerId: string) {
-      return enqueueInventory(this.$state, async () => {
+      return withInventoryCommand(async (owned) => {
         const resolved = this.resolvePlayerId(playerId);
         if (!resolved.ok || !resolved.playerId) return;
-        await refreshPack(this.$state, resolved.playerId);
+        await refreshPack(this.$state, resolved.playerId, owned.room);
       });
     },
 

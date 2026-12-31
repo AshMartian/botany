@@ -1,7 +1,9 @@
 import { watch } from 'vue';
 import type { AbstractMesh } from '@babylonjs/core/Meshes/abstractMesh';
 import type { Scene } from '@babylonjs/core/scene';
-import { openDB } from '@/services/shared/WorldDatabase';
+import { openDB } from 'idb';
+import { sharedActive } from '@/services/shared/WorldScope';
+import { gameSaves } from '@/services/GameSaves';
 import { terrainSchema } from '@/services/GameSaves';
 import { useTerrainStore, type TerrainChunkData } from '@/stores/terrainStore';
 import { useInventoryStore } from '@/stores/inventoryStore';
@@ -731,35 +733,50 @@ export class LiveMapBrowserSource implements LiveMapSource {
       } else records.delete(key);
     };
     // A readonly cursor restores edits omitted from the in-memory atlas summary (including height-only patches).
-    const db = await openTerrainReader();
-    try {
-      if (db.objectStoreNames.contains('terrain-chunks')) {
-        const store = db.transaction('terrain-chunks', 'readonly').store;
-        if (query && !query.geographic && query.bounds.width <= 256 && query.bounds.height <= 256) {
-          const a = query.bounds;
-          for (let z = Math.floor(a.z / 128); z < Math.ceil((a.z + a.height) / 128); z++)
-            for (let x = Math.floor(a.x / 128); x < Math.ceil((a.x + a.width) / 128); x++) {
-              const key =
-                query.chart === 'raster'
-                  ? `${((x % 144) + 144) % 144}_${z}`
-                  : `cap-aeqd-v1:${query.chart}:${x}_${z}`;
-              const chunk = this.terrain.chunks[key] ?? (await store.get(key));
-              if (chunk) append(key, chunk);
+    if (sharedActive()) {
+      const store = gameSaves().database(terrainSchema).objectStore('terrain-chunks');
+      for (const key of await store.getAllKeys()) {
+        if (signal.aborted) throw liveMapAbort();
+        if (typeof key !== 'string' || !matches(key) || this.terrain.chunks[key]) continue;
+        const chunk = await store.get<TerrainChunkData>(key);
+        if (chunk) append(key, chunk);
+      }
+    } else {
+      const db = await openTerrainReader();
+      try {
+        if (db.objectStoreNames.contains('terrain-chunks')) {
+          const store = db.transaction('terrain-chunks', 'readonly').store;
+          if (
+            query &&
+            !query.geographic &&
+            query.bounds.width <= 256 &&
+            query.bounds.height <= 256
+          ) {
+            const a = query.bounds;
+            for (let z = Math.floor(a.z / 128); z < Math.ceil((a.z + a.height) / 128); z++)
+              for (let x = Math.floor(a.x / 128); x < Math.ceil((a.x + a.width) / 128); x++) {
+                const key =
+                  query.chart === 'raster'
+                    ? `${((x % 144) + 144) % 144}_${z}`
+                    : `cap-aeqd-v1:${query.chart}:${x}_${z}`;
+                const chunk = this.terrain.chunks[key] ?? (await store.get(key));
+                if (chunk) append(key, chunk);
+              }
+          } else {
+            let cursor = await store.openKeyCursor();
+            while (cursor) {
+              if (signal.aborted) throw liveMapAbort();
+              const key = String(cursor.key);
+              // Keys are cheap; only materialize spatially relevant authority records, one at a time.
+              if (matches(key))
+                append(key, this.terrain.chunks[key] ?? (await store.get(cursor.key)));
+              cursor = await cursor.continue();
             }
-        } else {
-          let cursor = await store.openKeyCursor();
-          while (cursor) {
-            if (signal.aborted) throw liveMapAbort();
-            const key = String(cursor.key);
-            // Keys are cheap; only materialize spatially relevant authority records, one at a time.
-            if (matches(key))
-              append(key, this.terrain.chunks[key] ?? (await store.get(cursor.key)));
-            cursor = await cursor.continue();
           }
         }
+      } finally {
+        db.close();
       }
-    } finally {
-      db.close();
     }
     // Live in-memory edits win over older durable records while the existing save finishes.
     for (const [key, chunk] of Object.entries(this.terrain.chunks)) {
@@ -796,6 +813,17 @@ export class LiveMapBrowserSource implements LiveMapSource {
       yield batch;
       batch = [];
       bytes = 0;
+    }
+    if (sharedActive()) {
+      const store = gameSaves().database(terrainSchema).objectStore('terrain-chunks');
+      for (const key of await store.getAllKeys()) {
+        if (signal.aborted) throw liveMapAbort();
+        if (typeof key !== 'string' || this.terrain.chunks[key]) continue;
+        const chunk = await store.get<TerrainChunkData>(key);
+        const patch = chunk && consume(key, chunk);
+        if (patch) yield [patch];
+      }
+      return;
     }
     const db = await openTerrainReader();
     try {

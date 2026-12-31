@@ -1,6 +1,6 @@
 import { usePlaytestStore } from '@/stores/playtestStore';
 import { useColonyStore } from '@/stores/colonyStore';
-import { gameSaves } from './GameSaves';
+import { gameSaves, flushSaves, saveClients, pausePeriodicWrites } from './GameSaves';
 
 const retries = new WeakMap<ReturnType<typeof gameSaves>, () => void>();
 
@@ -10,6 +10,8 @@ export async function checkpoint(savePosition: () => Promise<void> | void) {
   const client = gameSaves();
   const colony = useColonyStore(),
     playtest = usePlaytestStore();
+  const clients = saveClients();
+  const unpause = pausePeriodicWrites();
   const resume = playtest.pauseSamples();
   try {
     await savePosition();
@@ -17,13 +19,14 @@ export async function checkpoint(savePosition: () => Promise<void> | void) {
     if (client !== gameSaves()) throw Error('Save connection changed.');
     if (!(await colony.save())) throw Error('Colony checkpoint failed.');
     if (client !== gameSaves()) throw Error('Save connection changed.');
-    retries.get(client)?.();
-    await client.flush();
-    retries.delete(client);
+    for (const c of clients) retries.get(c)?.();
+    await flushSaves(clients);
+    for (const c of clients) retries.delete(c);
   } catch (error) {
-    retries.set(client, client.checkpointRetry());
+    for (const c of clients) retries.set(c, c.checkpointRetry());
     throw error;
   } finally {
+    unpause();
     resume();
   }
 }

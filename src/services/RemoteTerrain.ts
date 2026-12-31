@@ -1,3 +1,4 @@
+import { type RoomOwner } from '@/services/shared/SharedActions';
 import { getActivePinia, type Pinia } from 'pinia';
 import { toRaw } from 'vue';
 import { useTerrainStore, type ResourceNode, type TerrainChunkData } from '@/stores/terrainStore';
@@ -139,8 +140,8 @@ class TerrainCache {
     return tile;
   }
 
-  private async load(x: number, z: number, key: string, loaded?: Float32Array) {
-    const saved = toRaw(await this.store.loadPersistedChunk(key, false));
+  private async load(x: number, z: number, key: string, loaded?: Float32Array, room?: RoomOwner) {
+    const saved = toRaw(await this.store.loadPersistedChunk(key, false, room));
     const source = await terrainBase(
       x,
       z,
@@ -184,7 +185,8 @@ class TerrainCache {
     this.lanes[lane] = task;
   }
 
-  pin(tile: Tile) {
+  pin(tile: Tile, room?: RoomOwner) {
+    if (room) return this.store.pinTerrainBase(tile.key, tile.base, room);
     if (tile.saved?.baseGrid === tile.base) return;
     return (tile.pin ??= this.store.pinTerrainBase(tile.key, tile.base).catch((error) => {
       tile.pin = undefined;
@@ -200,7 +202,7 @@ class TerrainCache {
     return (tile.preview ??= surfaceResourceNodes(tile.x, tile.z, size));
   }
 
-  async prepare(x: number, z: number, pin: boolean) {
+  async prepare(x: number, z: number, pin: boolean, room?: RoomOwner) {
     if (!valid(x, z)) return;
     const key = `${x}_${z}`;
     // Capture before any await. Travel can dispose the active region while
@@ -208,7 +210,8 @@ class TerrainCache {
     const live = pin && globalThis.window?.terrainManager?.loadedChunks?.get(key)?.getBaseGrid?.();
     let tile = this.get(x, z);
     if (!tile) {
-      await this.pending.get(key);
+      if (room) await this.load(x, z, key, live || undefined, room);
+      else await this.pending.get(key);
       tile = this.tiles.get(key);
     }
     if (!pin) return;
@@ -220,7 +223,7 @@ class TerrainCache {
       !validTerrainBase(tile.saved?.baseGrid)
     )
       tile = this.install(x, z, live, tile.saved);
-    await this.pin(tile);
+    await this.pin(tile, room);
   }
 }
 
@@ -263,7 +266,7 @@ export function remoteGrid(cx: number, cz: number) {
   return { resolution, heights: tile.heights };
 }
 
-async function prepare(x: number, z: number, radius: number, pin: boolean) {
+async function prepare(x: number, z: number, radius: number, pin: boolean, room?: RoomOwner) {
   const cache = session();
   if (
     !cache ||
@@ -278,7 +281,7 @@ async function prepare(x: number, z: number, radius: number, pin: boolean) {
   const tasks: Promise<void>[] = [];
   for (let cz = Math.floor((z - r) / size); cz <= Math.floor((z + r) / size); cz++)
     for (let cx = Math.floor((x - r) / size); cx <= Math.floor((x + r) / size); cx++)
-      tasks.push(cache.prepare(cx, cz, pin));
+      tasks.push(cache.prepare(cx, cz, pin, room));
   await Promise.all(tasks);
 }
 
@@ -288,8 +291,8 @@ export function warmRemoteTerrain(x: number, z: number, radius = 0) {
 }
 
 /** Preserve sources for a confirmed scout or paid deployment even if the network changes. */
-export function pinRemoteTerrain(x: number, z: number, radius = 0) {
-  return prepare(x, z, radius, true);
+export function pinRemoteTerrain(x: number, z: number, radius = 0, room?: RoomOwner) {
+  return prepare(x, z, radius, true, room);
 }
 
 /** Include future surface deposits. Live chunks already contribute measured mesh bounds. */

@@ -1,3 +1,4 @@
+import { type RoomOwner } from '@/services/shared/SharedActions';
 import type { SaveDatabase } from '@/services/saves';
 import { v4 as uuid } from 'uuid';
 import type { BuildingState, PlacedBuildingData } from './buildingStore';
@@ -132,81 +133,91 @@ async function replayPlan(
   store: BuildingState,
   entry: ConstructionEdit,
   redo: boolean,
-  playerId: string
+  playerId: string,
+  room?: RoomOwner
 ) {
   const p = useProductionStore(),
     materials = useMaterialStore(),
     plan = entry.plan!;
   const id = entry.after.id;
-  const success = await materials.constructionLock(playerId, () =>
-    p.transact((draft) => {
-      const state = draft.production;
-      const site = state.worksites?.[id];
-      if (store.placedBuildings.some((s) => s.id === id) || site?.sealing)
-        throw Error('Construction is finishing. Select the completed building.');
-      const request = state.buildFreight?.find((r) => r.siteId === id);
-      const issue = planIssue(state, request);
-      if (issue) throw Error(issue);
-      if (dependsOn(state, id)) throw Error('Remove planned connections first.');
-      if (
-        request &&
-        plan.request &&
-        JSON.stringify([request.area, request.jobs, request.stores]) !==
-          JSON.stringify([plan.request.area, plan.request.jobs, plan.request.stores])
-      )
-        throw Error('Supply changed. Review the construction queue first.');
-      if (redo && !entry.before) {
-        if (
-          site ||
-          request ||
-          plan.request?.stores.some((source) => !store.placedBuildings.some((b) => b.id === source))
-        )
-          throw Error(unavailable);
-        (state.worksites ??= {})[id] = copy(plan.site);
-        moveOrder(state, id);
-        if (plan.request) (state.buildFreight ??= []).push(copy(plan.request));
-      } else {
-        const expected = redo ? plan.previous : plan.site;
-        if (
-          !site ||
-          !expected ||
-          fingerprint(site.building) !== fingerprint(expected.building) ||
-          JSON.stringify([site.required, site.delivered, site.fill]) !==
-            JSON.stringify([expected.required, expected.delivered, expected.fill])
-        )
-          throw Error('Delivery or site changed. Review construction first.');
-        const target = redo ? plan.site : plan.previous;
-        const reason = moveIssue(
-          state,
-          store.placedBuildings,
-          { id, planned: true },
-          WorldManager.getSpatialOrigin(),
-          target?.building.globalPosition
-            ? localPosition(target.building.globalPosition, WorldManager.getSpatialOrigin())
-            : target?.building.position
-        );
-        if (reason) throw Error(reason);
-        if (!target) {
-          if (Object.values(site.delivered).some(Boolean))
-            throw Error('Use Refund & remove for a supplied site.');
-          delete state.worksites![id];
-          state.buildFreight = state.buildFreight?.filter((r) => r.siteId !== id);
-        } else {
-          const sources = new Set(materials.sources().map((s) => s.id));
-          if (redo) repay(draft, entry.debits, sources);
-          else
-            credit(
-              draft,
-              { id, buildingId: id, playerId, ...entry.debits },
-              sources,
-              useInventoryStore().maxInventorySize
+  const success = await materials.constructionLock(
+    playerId,
+    () =>
+      p.transact(
+        (draft) => {
+          const state = draft.production;
+          const site = state.worksites?.[id];
+          if (store.placedBuildings.some((s) => s.id === id) || site?.sealing)
+            throw Error('Construction is finishing. Select the completed building.');
+          const request = state.buildFreight?.find((r) => r.siteId === id);
+          const issue = planIssue(state, request);
+          if (issue) throw Error(issue);
+          if (dependsOn(state, id)) throw Error('Remove planned connections first.');
+          if (
+            request &&
+            plan.request &&
+            JSON.stringify([request.area, request.jobs, request.stores]) !==
+              JSON.stringify([plan.request.area, plan.request.jobs, plan.request.stores])
+          )
+            throw Error('Supply changed. Review the construction queue first.');
+          if (redo && !entry.before) {
+            if (
+              site ||
+              request ||
+              plan.request?.stores.some(
+                (source) => !store.placedBuildings.some((b) => b.id === source)
+              )
+            )
+              throw Error(unavailable);
+            (state.worksites ??= {})[id] = copy(plan.site);
+            moveOrder(state, id);
+            if (plan.request) (state.buildFreight ??= []).push(copy(plan.request));
+          } else {
+            const expected = redo ? plan.previous : plan.site;
+            if (
+              !site ||
+              !expected ||
+              fingerprint(site.building) !== fingerprint(expected.building) ||
+              JSON.stringify([site.required, site.delivered, site.fill]) !==
+                JSON.stringify([expected.required, expected.delivered, expected.fill])
+            )
+              throw Error('Delivery or site changed. Review construction first.');
+            const target = redo ? plan.site : plan.previous;
+            const reason = moveIssue(
+              state,
+              store.placedBuildings,
+              { id, planned: true },
+              WorldManager.getSpatialOrigin(),
+              target?.building.globalPosition
+                ? localPosition(target.building.globalPosition, WorldManager.getSpatialOrigin())
+                : target?.building.position
             );
-          state.worksites![id] = { ...copy(target), rank: site.rank };
-          if (request) request.cost = { ...target.required };
-        }
-      }
-      return 'Construction plan updated.';
-    })
+            if (reason) throw Error(reason);
+            if (!target) {
+              if (Object.values(site.delivered).some(Boolean))
+                throw Error('Use Refund & remove for a supplied site.');
+              delete state.worksites![id];
+              state.buildFreight = state.buildFreight?.filter((r) => r.siteId !== id);
+            } else {
+              const sources = new Set(materials.sources().map((s) => s.id));
+              if (redo) repay(draft, entry.debits, sources);
+              else
+                credit(
+                  draft,
+                  { id, buildingId: id, playerId, ...entry.debits },
+                  sources,
+                  useInventoryStore().maxInventorySize
+                );
+              state.worksites![id] = { ...copy(target), rank: site.rank };
+              if (request) request.cost = { ...target.required };
+            }
+          }
+          return 'Construction plan updated.';
+        },
+        undefined,
+        room
+      ),
+    room
   );
   if (!success) throw Error(p.message);
   delete p.siteGround[id];
@@ -221,7 +232,8 @@ export async function replayConstruction(
   playerId: string,
   db: SaveDatabase,
   table: string,
-  exists: (key: string) => Promise<boolean>
+  exists: (key: string) => Promise<boolean>,
+  room?: RoomOwner
 ): Promise<ConstructionResult> {
   const stack = redo ? store.redoStack : store.undoStack;
   const entry = stack[stack.length - 1];
@@ -242,7 +254,7 @@ export async function replayConstruction(
   }
   validateTarget();
   if (entry.plan) {
-    await replayPlan(store, entry, redo, playerId);
+    await replayPlan(store, entry, redo, playerId, room);
   } else {
     // Surface a useful reason before charging when another session added a
     // paid successor. The write transaction below repeats this check.
@@ -296,7 +308,8 @@ export async function replayConstruction(
           else await structures.add(target);
         });
       },
-      exists
+      exists,
+      room
     );
     if (!success) throw Error(material.message || 'Construction is busy. Try again.');
     if (!target) {

@@ -1,3 +1,4 @@
+import type { RoomOwner } from '@/services/saves';
 import {
   advanceTerrCLocal,
   holdTerrCOutput,
@@ -5,7 +6,11 @@ import {
   validTerrCLocal,
   type TerrCLocal,
 } from './TerrCLocal';
-import { METHANE_GENERATOR, generatorRoom, methaneStatus } from '@/models/machines/MethaneGenerator';
+import {
+  METHANE_GENERATOR,
+  generatorRoom,
+  methaneStatus,
+} from '@/models/machines/MethaneGenerator';
 import { validSoyTray, type SoyTray } from '../biology/Soy';
 import { quarryPlanIssue, type QuarryPlan } from '@/models/terrain/QuarryPlan';
 import { recoverSoil, validResidue, type Residue } from './RegolithRecovery';
@@ -209,7 +214,7 @@ export interface ProductionNavigation {
   drivingId?: string;
   control?: ToolSession;
   operate?: Operate;
-  pinQuarry?: (point: Point2) => Promise<void>;
+  pinQuarry?: (point: Point2, room?: RoomOwner) => Promise<void>;
   /** Runtime terrain work is committed with the output; pure simulations can omit it. */
   excavate?: (site: ProductionSite, state: ProductionState) => boolean | ExcavationWorkResult;
   /** Terrain-backed live simulations move the rig to the shaft and home. */
@@ -689,7 +694,15 @@ export function advanceProduction(
         continue;
       }
       if (navigation?.drivingId === site.id) continue;
-      const trip = advanceTerrCLocal(site, state, unit, navigation, live, efficiency, bufferCapacity('excavator_01'));
+      const trip = advanceTerrCLocal(
+        site,
+        state,
+        unit,
+        navigation,
+        live,
+        efficiency,
+        bufferCapacity('excavator_01')
+      );
       if (trip.unloaded) storeOutput(unit, trip.unloaded, 1);
       if (trip.busy) continue;
       site = terrCWorkSite(site, unit, navigation?.engineOrigin ?? origin);
@@ -1089,8 +1102,16 @@ export function advanceProduction(
         const beforeSpent = deposit.spent;
         const result = navigation?.mineOre?.(site, state);
         unit.status = result?.status ?? 'Ore workface unavailable · waiting for terrain';
-        if (control) control.result = { status: unit.status, credited: !!result?.itemId, pending: result?.pending };
-        if (result?.pending) { unit.progress = ORE_CYCLE_SECONDS; continue; }
+        if (control)
+          control.result = {
+            status: unit.status,
+            credited: !!result?.itemId,
+            pending: result?.pending,
+          };
+        if (result?.pending) {
+          unit.progress = ORE_CYCLE_SECONDS;
+          continue;
+        }
         unit.progress = 0;
         if (result?.itemId) {
           if (
@@ -1274,7 +1295,8 @@ export function restoreProduction(value: unknown): ProductionState {
     (state?.soy !== undefined &&
       (!record(state.soy) || !Object.values(state.soy).every(validSoyTray))) ||
     (state?.soyKits !== undefined &&
-      (!record(state.soyKits) || !Object.values(state.soyKits).every((v) => typeof v === 'boolean')))
+      (!record(state.soyKits) ||
+        !Object.values(state.soyKits).every((v) => typeof v === 'boolean')))
   )
     throw new Error('Garden save needs recovery. Soil, seeds and harvests retained.');
   if (state?.ore !== undefined && !validOreState(state.ore))
@@ -1438,7 +1460,8 @@ export function restoreProduction(value: unknown): ProductionState {
       throw new Error('Invalid ore work cursor.');
     if (
       unit.terrC !== undefined &&
-      (!validTerrCLocal(unit.terrC) || !!unit.borer ||
+      (!validTerrCLocal(unit.terrC) ||
+        !!unit.borer ||
         (unit.terrC.cargo !== undefined && !productionItemIds().includes(unit.terrC.cargo)))
     )
       throw new Error('Invalid Terr-C local trip. Cargo and home retained for recovery.');
@@ -1517,8 +1540,10 @@ export function restoreProduction(value: unknown): ProductionState {
       (!amount(unit.maintenanceProgress) || unit.maintenanceProgress > 20)
     )
       throw new Error('Invalid maintenance progress.');
-    if (unit.burnSeconds !== undefined &&
-      (!amount(unit.burnSeconds) || unit.burnSeconds >= METHANE_GENERATOR.seconds))
+    if (
+      unit.burnSeconds !== undefined &&
+      (!amount(unit.burnSeconds) || unit.burnSeconds >= METHANE_GENERATOR.seconds)
+    )
       throw new Error('Invalid generator fuel reserve.');
     if (
       unit.planetSeconds !== undefined &&

@@ -627,10 +627,8 @@ export async function runColonyScenario(scenario, options = {}) {
               placed.anchorVersion = 2;
               result[site.name] = id;
             }
-            if (layout.length) {
-              const { seedSites } = await import('/scripts/qa/seed-sites.ts');
-              await seedSites(b, Object.values(result));
-            }
+            if (layout.length)
+              await window.__GAME_DEBUG__.savePreparedBuildings(Object.values(result));
             for (const [item, quantity] of Object.entries(inventory)) {
               const added = await i.addItem(i.currentPlayerId, i.createItemFromId(item, quantity));
               if (added !== quantity) throw Error('Inventory capacity rejected grant ' + item);

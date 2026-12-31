@@ -1,3 +1,4 @@
+import { type RoomOwner } from '@/services/shared/SharedActions';
 import { conveyorSites } from '@/models/machines/ConveyorNetwork';
 import { moveCost, moveIssue } from '@/models/machines/Relocation';
 import {
@@ -548,11 +549,15 @@ export default class BuildingPlacementService {
       this.targetGhostPosition.set(x, y + count * POWERPACK.pitch, z);
       this.ghostMeshRoot.position.copyFrom(this.targetGhostPosition);
       this.ghostMeshRoot.rotationQuaternion?.copyFromFloats(
-        stack.rotation.x, stack.rotation.y, stack.rotation.z, stack.rotation.w
+        stack.rotation.x,
+        stack.rotation.y,
+        stack.rotation.z,
+        stack.rotation.w
       );
       const full = count >= POWERPACK.maxModules;
       if (this.isGhostVisible === full) this.setGhostVisibility(!full);
-      if (useColonyStore().aim?.x !== x || useColonyStore().aim?.z !== z) useColonyStore().aim = { x, z };
+      if (useColonyStore().aim?.x !== x || useColonyStore().aim?.z !== z)
+        useColonyStore().aim = { x, z };
       this.routeConflict = '';
       this.lastWithinPlayerRange = false;
       this.refreshDroneRange();
@@ -971,7 +976,9 @@ export default class BuildingPlacementService {
     const candidate = previewBoundary(
       this.currentBlueprint,
       this.targetGhostPosition,
-      this.buildingStore.powerpackTarget ? rotationYaw(this.buildingStore.powerpackTarget.rotation) : this.currentRotationY,
+      this.buildingStore.powerpackTarget
+        ? rotationYaw(this.buildingStore.powerpackTarget.rotation)
+        : this.currentRotationY,
       this.foundationId
     );
     if (this.stackPreview) return { candidate, blockers: [] };
@@ -1276,8 +1283,8 @@ export default class BuildingPlacementService {
     return {
       change,
       yieldQty: quote.regolithYield,
-      flatten: () =>
-        terrain.flattenTerrainAtPoint(ground.chunkId, x, z, y, radius, radius + 2.5, shape),
+      flatten: (room?: RoomOwner) =>
+        terrain.flattenTerrainAtPoint(ground.chunkId, x, z, y, radius, radius + 2.5, shape, room),
     };
   }
 
@@ -1361,8 +1368,12 @@ export default class BuildingPlacementService {
     }
     if (this.stackPreview || this.buildingStore.powerpackTarget) {
       const target = this.buildingStore.powerpackTarget;
-      if (target && this.stackPreview?.id === target.id && this.buildingStore.canPlace &&
-        this.stackPreview.count === powerpackModules(useProductionStore().data.units[target.id]))
+      if (
+        target &&
+        this.stackPreview?.id === target.id &&
+        this.buildingStore.canPlace &&
+        this.stackPreview.count === powerpackModules(useProductionStore().data.units[target.id])
+      )
         void this.stackModule(target.id);
       return;
     }
@@ -1430,7 +1441,7 @@ export default class BuildingPlacementService {
         ...(cuts.length ? { pipeSplice: cuts } : {}),
         flattenTerrain:
           chunkId && this.currentBlueprint.id !== 'pipe_joint_01'
-            ? () => {
+            ? (room?: RoomOwner) => {
                 const modManager = TerrainModificationManager.getInstance();
                 modManager.setScene(this.scene);
                 modManager.flattenTerrainAtPoint(
@@ -1440,7 +1451,8 @@ export default class BuildingPlacementService {
                   groundPoint.y,
                   innerRadius,
                   blendRadius,
-                  footprint
+                  footprint,
+                  room
                 );
               }
             : undefined,

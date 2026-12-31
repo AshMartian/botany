@@ -372,19 +372,3 @@ it('rolls a failed quality change back to the worker-confirmed choice even with 
     history.replaceState({}, '', url);
   }
 });
-
-it('blocks room boot and mutations before accessing solo saves pending replica integration', async () => {
-  const { worldScope } = await import('@/services/shared/WorldScope');
-  const { withSharedMutation, connectColony } = await import('@/services/shared/SharedClient');
-  const before = worldScope.code;
-  const attempt = vi.fn();
-  try {
-    worldScope.code = 'ABCDEFGH';
-    expect(() => saves.gameSaves()).toThrow('room-scoped');
-    expect(() => withSharedMutation(attempt)).toThrow('room-scoped');
-    expect(attempt).not.toHaveBeenCalled();
-    await expect(connectColony()).rejects.toThrow('room-scoped');
-  } finally {
-    worldScope.code = before;
-  }
-});

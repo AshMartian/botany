@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { onBeforeUnmount, ref } from 'vue';
-defineProps<{ failed: boolean; status?: string }>();
+import { sharedActive, leaveSharedColony, colonyLoadFailure } from '@/services/shared/WorldScope';
+defineProps<{ failed: boolean; status?: string; roomFailure?: string }>();
+const room = sharedActive();
 const slow = ref(false);
 const timer = setTimeout(() => {
   slow.value = true;
@@ -14,13 +16,27 @@ function reload() {
 <template>
   <div id="loading_overlay" role="status">
     <div id="loading_overlay_text">
-      <template v-if="failed">Could not load your save. Check device storage and reload.</template>
+      <template v-if="failed && (roomFailure || room)">{{
+        roomFailure || colonyLoadFailure(undefined)
+      }}</template>
+      <template v-else-if="failed"
+        >Could not load your save. Check device storage and reload.</template
+      >
+      <template v-else-if="room && slow && !status"
+        >Still loading the colony. Check your connection and close any other game tabs.</template
+      >
       <template v-else-if="slow && !status"
         >Still loading your save. If another game tab is open, close it and reload.</template
       >
-      <template v-else>{{ status || 'Loading your save' }}…</template>
+      <template v-else
+        >{{ status || (room ? 'Loading the colony' : 'Loading your save') }}…</template
+      >
       <div v-if="failed || (slow && !status)">
-        <button type="button" @click="reload">Reload</button>
+        <template v-if="roomFailure || room">
+          <button type="button" @click="reload">Retry</button>
+          <button type="button" @click="leaveSharedColony">Main menu</button>
+        </template>
+        <button v-else type="button" @click="reload">Reload</button>
       </div>
     </div>
   </div>
@@ -52,6 +68,9 @@ button {
   border-radius: 5px;
   font: inherit;
   cursor: pointer;
+}
+button + button {
+  margin-left: 10px;
 }
 button:focus-visible {
   outline: 2px solid #9ae8ff;

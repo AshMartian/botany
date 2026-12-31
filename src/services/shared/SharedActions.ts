@@ -1,68 +1,58 @@
-import type { PiniaPluginContext } from 'pinia';
-import { withSharedMutation } from './SharedClient';
-import { sharedActive } from './WorldScope';
+import { checkpointActive, gameSaves } from '@/services/GameSaves';
+import type { RoomOwner } from '../saves';
+import { sharedActive, worldScope } from './WorldScope';
+import { reactive } from 'vue';
 
-const explicit: Record<string, Set<string>> = {
-  'survey-tool': new Set(['craftScanner', 'equipScanner', 'scan', 'launch', 'recall', 'recharge']),
-  inventory: new Set(['equipItem', 'splitStack', 'addSplitStack', 'useItem']),
-  building: new Set([
-    'confirmPlacement',
-    'confirmWorksite',
-    'relocate',
-    'removeBuilding',
-    'craftRecipe',
-    'upgradeStructure',
-    'setFurniturePricing',
-    'refurnish',
-    'remodel',
-    'applyHistory',
-    'completePipeSplice',
-    'finishPipeSplice',
-    'saveFinishedSite',
-    'saveIrrigation',
-    'spreadDomes',
-  ]),
-  terrain: new Set([
-    'mineResourceNode',
-    'updateResourceNode',
-    'ensureAluminium',
-    'updateVertexData',
-    'pinTerrainBase',
-    'updateVerticesBatch',
-    'updateSplatBatch',
-    'clearChunkData',
-  ]),
-  colony: new Set(['ventCoolant', 'earn', 'upgrade', 'setRoute', 'deliver', 'unload', 'dig']),
-  machine: new Set(['feedMoss', 'toggleMachineEnabled', 'executeAction', 'runMachineAction']),
-};
-// These stores expose commands plus a small set of synchronous queries/drafts.
-// Keep the exclusions explicit: new durable verbs must not silently escape the save boundary.
-const commandQueries: Record<string, Set<string>> = {
-  production: new Set(['site', 'canDismantle', 'supplyPlan', 'worksitePlan', 'surveyOre', 'tick']),
-  sitePlan: new Set(['open', 'quoteConveyor']),
-  utilities: new Set(['tank', 'applyCredits']),
-  recovery: new Set(['quote', 'blocked']),
-  materials: new Set([
-    'spatialOrigin',
-    'center',
-    'sources',
-    'accessSnapshot',
-    'count',
-    'preview',
-    'canFund',
-  ]),
-};
-/** Persistent commands are gated; drafts, camera, selection and getters stay synchronous. */
-export function sharedActionPlugin({ store }: PiniaPluginContext) {
-  if (!sharedActive()) return;
-  for (const name of Object.keys(store)) {
-    const original = (store as any)[name];
-    if (typeof original !== 'function' || /^[$_]/.test(name)) continue;
-    const queries = commandQueries[store.$id];
-    const persistent = explicit[store.$id]?.has(name) || (queries && !queries.has(name));
-    if (!persistent) continue;
-    (store as any)[name] = (...args: unknown[]) => {
-      return withSharedMutation(async () => original.apply(store, args));
-    };
+export interface PeerPose {
+  id: string;
+  name: string;
+  pose: { x: number; y: number; z: number; yaw: number };
+}
+export const sharedStatus = reactive({
+  code: worldScope.code,
+  name: '',
+  connection: 'connecting',
+  error: '',
+  peers: [] as PeerPose[],
+  savedRevision: 0,
+});
+export function offline() {
+  sharedStatus.connection = 'offline';
+  sharedStatus.error = 'Save unconfirmed. Reconnect to load the latest colony.';
+}
+
+// Authority must be supplied by the original caller. No store, queue phase
+// or boolean can cause an independent call to inherit another action's lease.
+export type { RoomOwner };
+export function afterCommit(room: RoomOwner | undefined, publish: () => void) {
+  if (!room) return publish();
+  const client = gameSaves();
+  room.afterCommit(() => {
+    if (client === gameSaves()) publish();
+  });
+}
+export function withSharedMutation<T>(
+  work: (room?: RoomOwner) => Promise<T>,
+  room?: RoomOwner,
+  kind: 'action' | 'tick' = 'action'
+): Promise<T> {
+  const client = gameSaves();
+  if (!sharedActive() && !room && client.roomRevision === undefined) return work();
+  if (room) return client.withRoomOwner(room, () => work(room));
+  if (kind === 'tick' && checkpointActive()) return Promise.resolve(undefined as T);
+  if (client.unavailable || sharedStatus.connection === 'offline') {
+    offline();
+    return Promise.reject(Error('Reconnect before saving.'));
   }
+  return client
+    .withRoomCommand(async (owner) => {
+      if (client !== gameSaves() || !owner) throw Error('Save connection changed.');
+      if (sharedStatus.connection !== 'reconnecting') sharedStatus.connection = 'saving';
+      return work(owner);
+    }, kind)
+    .finally(() => {
+      if (client !== gameSaves()) return;
+      if (client.unavailable) offline();
+      else if (sharedStatus.connection === 'saving') sharedStatus.connection = 'connected';
+    }) as Promise<T>;
 }

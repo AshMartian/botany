@@ -155,6 +155,7 @@ it('requires explicit capabilities, waits for owned children, remote receipt and
     .withRoomCommand(async (owner) => {
       expect(owner?.kind).toBe('action');
       if (!owner) throw Error('Missing room owner.');
+      owner.afterCommit(() => events.push('receipt'));
       const session = (retained = a.client.database(inventory, owner));
       await expect(b.client.database(inventory, owner).readJSON(shipKey)).rejects.toThrow('owner');
       await a.client.withCommand(
@@ -198,10 +199,10 @@ it('requires explicit capabilities, waits for owned children, remote receipt and
   await expect(retained.saveJSON(shipKey, newShip())).rejects.toThrow('owner');
   receipt.signal();
   await render.wait;
-  expect(events).toEqual(['staged']);
+  expect(events).toEqual(['staged', 'receipt']);
   publish.signal();
   await Promise.all([command, next, draining]);
-  expect(events).toEqual(['staged', 'hydrated', 'ack 42', 'next', 'flush']);
+  expect(events).toEqual(['staged', 'receipt', 'hydrated', 'ack 42', 'next', 'flush']);
   await expect(a.db.saveJSON(shipKey, newShip())).rejects.toThrow('read-only');
   await expect(a.client.joinRoom()).rejects.toThrow('scope');
 });
@@ -211,7 +212,9 @@ it('restores all candidate databases before subsequent reads on swallowed or exp
   await a.client.withRoomCommand(async (owner) => {
     await a.client.database(buildings, owner).put('placed-structures', { id: 'site' });
   });
+  const publish = vi.fn();
   const first = a.client.withRoomCommand(async (owner) => {
+    owner?.afterCommit(publish);
     await a.client.database(buildings, owner).clear('placed-structures');
     await a.client.database(inventory, owner).saveJSON(shipKey, newShip());
     await a.client.database(terrain, owner).put('terrain-metadata', 'proof', 'last-shovel');
@@ -229,6 +232,7 @@ it('restores all candidate databases before subsequent reads on swallowed or exp
     await a.client.database(buildings, owner).clear('placed-structures');
   });
   await expect(first).rejects.toThrow('refused action');
+  expect(publish).not.toHaveBeenCalled();
   await after;
   await expect(a.client.flush()).rejects.toThrow('refused action');
   const b = await join(a.id.code);
@@ -504,6 +508,7 @@ it.each(['native apply', 'reset', 'hydrate', 'bad response'])(
     await expect(apply).rejects.toThrow();
     expect(target.unavailable).toBe(true);
     await expect(target.database(inventory).readJSON(colony)).rejects.toThrow();
+    if (mode === 'reset') await expect(b.db.readJSON(colony)).rejects.toThrow();
     const next = await join(b.id.code, b.id.token);
     expect((await next.db.readJSON(colony)).xp).toBe(3);
     expect(await next.client.database(buildings).getAllKeys('placed-structures')).toEqual(['site']);

@@ -1,7 +1,6 @@
 import './services/shared/WorldScope';
 import { prepareSharedColony, sharedStatus } from './services/shared/SharedClient';
-import { sharedActive } from './services/shared/WorldScope';
-import { sharedActionPlugin } from './services/shared/SharedActions';
+import { colonyLoadFailure, sharedActive } from './services/shared/WorldScope';
 import { createApp, h, ref } from 'vue';
 import SaveLoading from './views/gui/SaveLoading.vue';
 import { hydrateRecords } from './services/GameRecords';
@@ -59,12 +58,13 @@ const i18n = createI18n({
   messages, // set locale messages
 });
 const pinia = createPinia();
-pinia.use(sharedActionPlugin);
 
+const roomFailure = ref<string>();
 const ready = ref(false),
   failed = ref(false);
 createApp({
-  render: () => (ready.value ? h(App) : h(SaveLoading, { failed: failed.value })),
+  render: () =>
+    ready.value ? h(App) : h(SaveLoading, { failed: failed.value, roomFailure: roomFailure.value }),
 })
   .use(i18n)
   .use(pinia)
@@ -73,12 +73,15 @@ createApp({
 async function boot() {
   try {
     // Room replicas must never hydrate against the solo databases.
-    if (sharedActive()) throw Error('Shared saves require a room-scoped worker.');
-    await prepareSharedColony();
-    await hydrateRecords();
-    const resume = !sharedActive() && await consumeNativeResume();
+    if (sharedActive()) await prepareSharedColony();
+    else await hydrateRecords();
+    const resume = !sharedActive() && (await consumeNativeResume());
     const entry = new URL(location.href);
-    if (sharedActive() ? sharedStatus.connection === 'connected' : entry.searchParams.get('play') === '1' || resume) {
+    if (
+      sharedActive()
+        ? sharedStatus.connection === 'connected'
+        : entry.searchParams.get('play') === '1' || resume
+    ) {
       entry.searchParams.delete('play');
       history.replaceState(history.state, '', entry);
       useAppStore(pinia).goToLevelPage('1');
@@ -86,6 +89,7 @@ async function boot() {
     ready.value = true;
   } catch (error) {
     console.error('Could not hydrate saved game', error);
+    if (sharedActive()) roomFailure.value = colonyLoadFailure(error);
     failed.value = true;
   }
 }

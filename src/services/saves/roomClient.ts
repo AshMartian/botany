@@ -29,6 +29,8 @@ export interface RoomOwner {
   readonly kind: RoomKind | 'read';
   run<T>(work: () => Promise<T>): Promise<T>;
   fail(error: unknown): void;
+  /** Publish synchronous effects only after the exact SQL receipt. */
+  afterCommit(publish: () => void): void;
 }
 export type RoomHydrate = (change: RoomChange, owner: RoomOwner) => Promise<void>;
 
@@ -36,7 +38,14 @@ class Capability implements RoomOwner {
   private open = true;
   private error?: Error;
   private readonly children = new Set<Promise<void>>();
-  constructor(readonly kind: RoomOwner['kind']) {}
+  constructor(
+    readonly kind: RoomOwner['kind'],
+    private readonly effects?: (() => void)[]
+  ) {}
+  afterCommit(publish: () => void) {
+    if (!this.open || !this.effects) throw Error('Expired or read-only room command.');
+    this.effects.push(publish);
+  }
   fail(error: unknown) {
     this.error ??= error instanceof Error ? error : Error('Room command failed.');
   }
@@ -105,8 +114,12 @@ export class RoomQueue {
     if (owner !== this.current || this.closed) return Promise.reject(Error('Invalid room owner.'));
     return owner.run(() => work(this.token));
   }
-  private async callback<T>(kind: RoomOwner['kind'], work: (owner: RoomOwner) => Promise<T>) {
-    const owner = (this.current = new Capability(kind));
+  private async callback<T>(
+    kind: RoomOwner['kind'],
+    work: (owner: RoomOwner) => Promise<T>,
+    effects?: (() => void)[]
+  ) {
+    const owner = (this.current = new Capability(kind, effects));
     try {
       return await owner.run(() => work(owner));
     } finally {
@@ -136,7 +149,8 @@ export class RoomQueue {
   private async root<T>(
     mode: RoomMode,
     work?: (owner: RoomOwner) => Promise<T>,
-    legacy?: RoomLegacy
+    legacy?: RoomLegacy,
+    reloadView = false
   ): Promise<T> {
     const owner = ++this.token;
     const control = <U>(step: 'commit' | 'rollback' | 'end' | 'plan') =>
@@ -164,11 +178,12 @@ export class RoomQueue {
         }
         throw Error('Colony unavailable during initialization.');
       }
-      await this.publish(change);
+      await this.publish(reloadView ? { ...change, reset: true } : change);
       if ((mode === 'action' || mode === 'tick') && work) {
         if ((await control('plan')) !== 'planning') throw Error('Lost room lease.');
+        const effects: (() => void)[] = [];
         try {
-          value = await this.callback(mode, work);
+          value = await this.callback(mode, work, effects);
         } catch (error) {
           failed = true;
           failure = error;
@@ -187,6 +202,9 @@ export class RoomQueue {
         }
         if (failed) update = await control<RoomChange>('rollback');
         if (!update) throw Error('Missing room acknowledgement.');
+        // A replay may contain later writes. Hydration follows publication
+        // and replaces provisional records with that newer server snapshot.
+        if (!failed) for (const publish of effects) publish();
         await this.publish(update);
       } else if (mode === 'read' && work) {
         try {
@@ -208,14 +226,19 @@ export class RoomQueue {
     if (mode === 'action') this.successfulActions++;
     return value as T;
   }
-  private queue<T>(mode: RoomMode, work?: (owner: RoomOwner) => Promise<T>, legacy?: RoomLegacy) {
+  private queue<T>(
+    mode: RoomMode,
+    work?: (owner: RoomOwner) => Promise<T>,
+    legacy?: RoomLegacy,
+    reloadView = false
+  ) {
     const result = this.serial.then(async () => {
       if (this.closed || !this.hydrate) throw Error('Room not available. Reload saved state.');
       const lost = new Promise<never>((_, reject) => {
         this.cancel = reject;
       });
       try {
-        return await Promise.race([this.root(mode, work, legacy), lost]);
+        return await Promise.race([this.root(mode, work, legacy, reloadView), lost]);
       } finally {
         this.cancel = undefined;
       }
@@ -229,8 +252,8 @@ export class RoomQueue {
     this.hydrate = hydrate;
     return this.queue<void>('initialize', undefined, legacy);
   }
-  refresh() {
-    return this.queue<void>('refresh');
+  refresh(reloadView = false) {
+    return this.queue<void>('refresh', undefined, undefined, reloadView);
   }
   run<T>(kind: RoomKind | 'read', work: (owner: RoomOwner) => Promise<T>) {
     return this.queue(kind, work);

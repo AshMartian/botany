@@ -1,3 +1,4 @@
+import type { RoomOwner } from './saves';
 import { canopyView, visitForest } from './ForestLod';
 import type { Biosphere } from '@/models/biology/Biosphere';
 import { chunkOrigin, standSize, stride, localCover, standAt } from '@/models/biology/ForestGrid';
@@ -44,7 +45,8 @@ const painted = new WeakMap<TerrainChunk, Map<string, number>>();
 export function paintWild(
   chunks: Iterable<TerrainChunk>,
   wild: Wilderness | undefined,
-  origin: Point2
+  origin: Point2,
+  room?: RoomOwner
 ) {
   if (!wild) return;
   const samples = Object.entries(wild);
@@ -66,7 +68,8 @@ export function paintWild(
         r,
         'moss',
         stage / 8,
-        'minimum'
+        'minimum',
+        ...(room ? ([room] as const) : [])
       );
       if (!stages) painted.set(chunk, (stages = new Map()));
       stages.set(id, stage);

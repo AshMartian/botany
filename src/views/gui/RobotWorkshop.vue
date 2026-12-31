@@ -354,19 +354,25 @@ import { useAppStore } from '@/stores/appStore';
 import {
   channels,
   dimensions,
-  equipment,
   weathering,
   factoryBody,
   fittedFrame,
   favoriteName,
-  readFrame,
 } from '@/models/common/character/Workshop';
 import { useColonyStore } from '@/stores/colonyStore';
-import { savedRecord, updateRecord } from '@/services/GameRecords';
+import { workshopFavorites, normalizedName, type Favorite } from '@/services/WorkshopFavorites';
 const store = useColonyStore();
 const draft =
   pendingDrafts.get(store.$state) ?? createDraft(fittedFrame(store.data, store.equipment));
-const { pending, status, history } = toRefs(draft);
+const { pending, history } = toRefs(draft);
+const { state: saved, persist } = workshopFavorites();
+const status = computed({
+  get: () => saved.feedback || draft.status,
+  set: (value: string) => {
+    saved.feedback = '';
+    draft.status = value;
+  },
+});
 const d = draft.preview;
 store.preview = d;
 const machine = useMachineStore();
@@ -657,7 +663,7 @@ watch(status, (message) => {
 const savedSection = ref<HTMLElement>();
 function jump(section?: HTMLElement) {
   section?.focus({ preventScroll: true });
-  section?.scrollIntoView({ block: 'nearest' });
+  section?.scrollIntoView?.({ block: 'nearest' });
 }
 
 // Keep one snapshot per committed change, not per drag event.
@@ -713,35 +719,24 @@ function apply(frame: Frame) {
   Object.assign(d, frame);
   commit();
 }
-const favoriteKey = 'terraform-terr-a-favorites-v1';
-type Favorite = { name: string; frame: Frame };
-const name = ref('');
+const { rows: favorites, saving: savingFavorite } = toRefs(saved);
+const name = computed({
+  get: () => saved.name,
+  set: (value: string) => {
+    saved.name = value;
+    saved.inputRevision++;
+  },
+});
 const nameInput = ref<HTMLInputElement>();
-const favorites = ref<Favorite[]>([]);
 const suggested = computed(() =>
   favoriteName(
     d.paint,
-    favorites.value.map((item) => item.name)
+    favorites.value.map((item) => item.name.trim())
   )
 );
 const duplicate = computed(() =>
-  favorites.value.find((item) => item.name.toLowerCase() === name.value.trim().toLowerCase())
+  favorites.value.find((item) => normalizedName(item.name) === normalizedName(name.value))
 );
-try {
-  const saved = savedRecord<Favorite[]>(favoriteKey) ?? [];
-  const allModules = equipment(Infinity, true, true, true);
-  for (const entry of saved) {
-    try {
-      if (typeof entry?.name !== 'string' || !entry.name.trim()) continue;
-      favorites.value.push({ name: entry.name, frame: readFrame(entry.frame, allModules) });
-    } catch {
-      status.value = 'Skipped a damaged favorite.';
-    }
-  }
-} catch {
-  status.value = 'Could not read saved favorites.';
-}
-const savingFavorite = ref(false);
 function revealFavorite() {
   nameInput.value?.form?.scrollIntoView?.({ block: 'nearest' });
 }
@@ -752,39 +747,17 @@ watch(
   },
   { flush: 'post' }
 );
-async function persist(title: string, frame?: Frame) {
-  if (savingFavorite.value) return false;
-  savingFavorite.value = true;
-  try {
-    favorites.value = (await updateRecord<Favorite[]>(favoriteKey, (saved = []) => {
-      const others = saved.filter((item) => item.name.toLowerCase() !== title.toLowerCase());
-      return frame ? [{ name: title, frame }, ...others] : others;
-    }))!;
-    return true;
-  } catch {
-    status.value = 'Favorites not saved. Try again.';
-    return false;
-  } finally {
-    savingFavorite.value = false;
-  }
-}
 async function saveFavorite(quick: boolean) {
   if (savingFavorite.value || pending.value) return;
-  const title = quick ? suggested.value : name.value.trim() || suggested.value;
-  const existing = quick ? undefined : duplicate.value;
+  const title = quick ? '' : name.value.trim();
+  const existing = title ? duplicate.value : undefined;
   if (existing && !window.confirm('Replace “' + existing.name + '” with the current design?'))
     return;
-  const input = name.value;
-  if (await persist(title, fittedFrame(d, store.equipment))) {
-    status.value = 'Saved ' + title + ' to Favorites.';
-    if (!quick && input === name.value) {
-      nameInput.value?.blur();
-      name.value = '';
-      nextTick(() => jump(savedSection.value));
-    }
-  } else if (!quick) {
+  if (await persist(title, fittedFrame(d, store.equipment), existing, quick)) {
+    if (!nameInput.value) return;
+    nameInput.value.blur();
     await nextTick();
-    revealFavorite();
+    if (savedSection.value) jump(savedSection.value);
   }
 }
 function loadFavorite(item: Favorite) {
@@ -797,9 +770,8 @@ function loadFavorite(item: Favorite) {
 }
 async function removeFavorite(item: Favorite) {
   if (savingFavorite.value) return;
-  if (window.confirm('Remove “' + item.name + '” from Favorites?') && (await persist(item.name))) {
-    status.value = 'Removed ' + item.name + ' from Favorites.';
-  }
+  if (window.confirm('Remove “' + item.name + '” from Favorites?'))
+    await persist(item.name.trim(), undefined, item);
 }
 </script>
 <style scoped>
@@ -1023,6 +995,11 @@ input[type='range'] {
   }
   input[type='range'] {
     min-height: 30px;
+  }
+  .favorites input,
+  .favorites button {
+    min-height: 44px;
+    min-width: 44px;
   }
   form input {
     font-size: 16px;

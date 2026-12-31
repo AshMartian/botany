@@ -1,156 +1,155 @@
-import 'fake-indexeddb/auto';
-import { beforeAll, afterAll, describe, expect, it } from 'vitest';
-import { openDB as nativeOpenDB, deleteDB } from 'idb';
+import '@/stores/terrainStore';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { gameSaves, deviceSaves, inventorySchema, setGameSaveClient } from '@/services/GameSaves';
+import { hydrateRecords, savedRecord, updateRecord, saveRecord } from '@/services/GameRecords';
+import { readRoomLegacy, type RoomIdentity } from '@/services/saves';
+import { createTestGameClient } from '../persistence/testTransport';
+import { freshStorage, failRecord } from '../persistence/gameStorage';
 
-describe('shared colony persistence boundary', () => {
-  const original = {
-    get: Storage.prototype.getItem,
-    set: Storage.prototype.setItem,
-    remove: Storage.prototype.removeItem,
-  };
-  let scope: typeof import('@/services/shared/WorldScope');
-  let database: typeof import('@/services/shared/WorldDatabase');
-  beforeAll(async () => {
-    history.replaceState({}, '', '/?colony=ABCDEFGH');
-    scope = await import('@/services/shared/WorldScope');
-    database = await import('@/services/shared/WorldDatabase');
-    scope.worldScope.booting = false;
-  });
-  afterAll(async () => {
-    Storage.prototype.getItem = original.get;
-    Storage.prototype.setItem = original.set;
-    Storage.prototype.removeItem = original.remove;
-    history.replaceState({}, '', '/');
-    await deleteDB('terraform-room-ABCDEFGH-game-inventory');
-  });
-  it('keeps solo colony state and personal settings separate from room state', () => {
-    original.set.call(localStorage, 'terraform-colony-v1', 'solo-save');
-    scope.worldScope.writing = true;
-    localStorage.setItem('terraform-colony-v1', 'room-save');
-    localStorage.setItem('personal-setting', 'unchanged');
-    expect(localStorage.getItem('terraform-colony-v1')).toBe('room-save');
-    expect(original.get.call(localStorage, 'terraform-colony-v1')).toBe('solo-save');
-    expect(original.get.call(localStorage, 'personal-setting')).toBe('unchanged');
-    expect([...scope.worldScope.dirty.values()]).toContainEqual({
-      db: 'local',
-      store: 'state',
-      key: 'terraform-colony-v1',
+freshStorage();
+const colony = 'terraform-colony-v1',
+  mode = 'terraform-terr-c-mode-v1';
+const prefs = 'device-import-complete-v1',
+  full = 'legacy-import-complete-v1';
+beforeEach(() => {
+  localStorage.clear();
+  localStorage.setItem(colony, '{"xp":82}');
+  localStorage.setItem(mode, 'tracks');
+  localStorage.setItem('terraform-performance-v1', 'low');
+});
+afterEach(() => vi.restoreAllMocks());
+async function device() {
+  setGameSaveClient(createTestGameClient(), createTestGameClient());
+  await hydrateRecords('device');
+}
+async function solo() {
+  setGameSaveClient(createTestGameClient());
+  await hydrateRecords();
+}
+
+it.each([true, false])('never revives a deleted device choice, device first %s', async (first) => {
+  const db = gameSaves().database(inventorySchema);
+  await db.saveJSON('terraform-performance-v1', 'high');
+  if (first) {
+    await device();
+    expect(savedRecord(colony)).toBeUndefined();
+    expect(await deviceSaves().database(inventorySchema).readJSON(full)).toBeUndefined();
+  } else await solo();
+  expect(savedRecord(mode)).toBe('tracks');
+  expect(savedRecord('terraform-performance-v1')).toBe('high');
+  await updateRecord(mode, () => undefined);
+  await device();
+  expect(savedRecord(mode)).toBeUndefined();
+  expect(savedRecord(colony)).toBeUndefined();
+  await solo();
+  expect(savedRecord(colony).xp).toBe(82);
+  expect(savedRecord(mode)).toBeUndefined();
+  expect(savedRecord('terraform-performance-v1')).toBe('high');
+  expect(localStorage.getItem(mode)).toBe('tracks');
+});
+
+it('device boot ignores malformed solo gameplay and rejects invalid raw Terr-C mode', async () => {
+  localStorage.setItem(colony, 'broken');
+  localStorage.setItem(mode, 'invalid');
+  await expect(device()).rejects.toThrow();
+  localStorage.setItem(mode, 'tunnel');
+  await device();
+  expect(savedRecord(mode)).toBe('tunnel');
+  await expect(solo()).rejects.toThrow();
+});
+
+it.each([prefs, full])(
+  'rolls back both migration effects and marker on quota for %s',
+  async (key) => {
+    const fail = failRecord(key);
+    await expect(key === prefs ? device() : solo()).rejects.toThrow();
+    fail.mockRestore();
+    const db = deviceSaves().database(inventorySchema);
+    expect(await db.readJSON(key)).toBeUndefined();
+    expect(await db.readJSON(mode)).toBeUndefined();
+    expect(await db.readJSON(colony)).toBeUndefined();
+    await solo();
+    expect(savedRecord(colony).xp).toBe(82);
+    expect(savedRecord(mode)).toBe('tracks');
+  }
+);
+
+it('binds legacy ship and navigation to both player and resumed room, preserving solo', () => {
+  const ship = 'terraform-personal-starship-v1',
+    navigation = 'terraform-navigation-v1';
+  localStorage.setItem(ship, 'solo');
+  localStorage.setItem(navigation, 'solo');
+  const ids = ['ABCDEFGH', 'JKLMNPQR'].map(
+    (code) => ({ code, token: 'token-' + code, playerId: 'p-' + code }) as RoomIdentity
+  );
+  for (const id of ids) {
+    localStorage.setItem('terraform-shared-session-' + id.code, id.token);
+    const prefix = 'terraform-room-' + id.code + ':';
+    localStorage.setItem(prefix + 'terraform_together_player_id', id.playerId);
+    expect(readRoomLegacy(id, localStorage)?.ship).toBeNull();
+    localStorage.setItem(prefix + ship, id.code + '-ship');
+    localStorage.setItem(prefix + navigation, id.code + '-nav');
+  }
+  for (const id of ids) {
+    expect(readRoomLegacy(id, localStorage)).toMatchObject({
+      ship: id.code + '-ship',
+      navigation: id.code + '-nav',
     });
-  });
-  it('isolates personal ship fuel and waypoints between solo and separate rooms without broadcasting them', () => {
-    const keys = ['terraform-personal-starship-v1', 'terraform-navigation-v1'];
-    const originalCode = scope.worldScope.code;
+    expect(readRoomLegacy({ ...id, token: 'wrong' }, localStorage)).toBeUndefined();
+    expect(readRoomLegacy({ ...id, playerId: 'wrong' }, localStorage)).toBeUndefined();
+  }
+  expect(localStorage.getItem(ship)).toBe('solo');
+  expect(localStorage.getItem(navigation)).toBe('solo');
+});
+
+it.each(['create', 'replace', 'remove'])(
+  'checks the approved Favorite against the current row before %s',
+  async (op) => {
+    const { factoryBody } = await import('@/models/common/character/Workshop');
+    const { workshopFavorites } = await import('@/services/WorkshopFavorites');
+    const favorite = 'terraform-terr-a-favorites-v1';
+    const old = { name: 'Mars', frame: factoryBody(), revision: 'one' };
+    if (op !== 'create') await saveRecord(favorite, [old]);
+    const { state, persist } = workshopFavorites();
+    const other = createTestGameClient();
+    const db = other.database(inventorySchema);
+    const latest = [
+      { ...old, revision: 'two' },
+      { ...old, name: 'Separate' },
+    ];
     try {
-      for (const key of keys) {
-        original.set.call(localStorage, key, 'solo-' + key);
-        expect(localStorage.getItem(key)).toBeNull();
-        expect(scope.sharedStorageKey(key)).toBe(false);
-        localStorage.setItem(key, 'first-room-' + key);
-      }
-      scope.worldScope.code = 'JKLMNPQR';
-      for (const key of keys) {
-        expect(localStorage.getItem(key)).toBeNull();
-        localStorage.setItem(key, 'second-room-' + key);
-        localStorage.removeItem(key);
-        expect(localStorage.getItem(key)).toBeNull();
-        expect(original.get.call(localStorage, key)).toBe('solo-' + key);
-      }
-      scope.worldScope.code = originalCode;
-      for (const key of keys) {
-        expect(localStorage.getItem(key)).toBe('first-room-' + key);
-        expect([...scope.worldScope.dirty.values()].some((record) => record.key === key)).toBe(
-          false
-        );
-        localStorage.removeItem(key);
-        expect(original.get.call(localStorage, key)).toBe('solo-' + key);
-      }
+      await db.saveJSON(favorite, latest, 'favorites');
+      const put = vi.spyOn(IDBObjectStore.prototype, 'put');
+      await persist('mars', op === 'remove' ? undefined : factoryBody(), state.rows[0]);
+      expect(put.mock.calls.filter(([, key]) => key === favorite)).toHaveLength(0);
+      expect(state.feedback).toContain('Review');
+      expect(state.rows).toEqual(latest);
+      expect(await db.readJSON(favorite)).toEqual(latest);
+      await gameSaves().flush();
+      await persist('', factoryBody(), undefined, true);
+      await persist('', factoryBody());
+      const names = (await db.readJSON(favorite)).map((row: { name: string }) =>
+        row.name.toLowerCase()
+      );
+      expect(new Set(names).size).toBe(4);
     } finally {
-      scope.worldScope.code = originalCode;
-      for (const key of keys) {
-        original.remove.call(localStorage, key);
-        original.remove.call(localStorage, 'terraform-room-' + originalCode + ':' + key);
-        original.remove.call(localStorage, 'terraform-room-JKLMNPQR:' + key);
-      }
+      other.close();
     }
-  });
-  it('tracks both direct and transactional writes, and rejects writes without ownership', async () => {
-    const db = await database.openDB('game-inventory', 3, {
-      upgrade(db) {
-        db.createObjectStore('player-inventories');
-        db.createObjectStore('polar-deposits');
-      },
-    });
-    scope.worldScope.dirty.clear();
-    scope.worldScope.writing = true;
-    await db.put('player-inventories', { iron: 2 }, 'pack');
-    const tx = db.transaction(['player-inventories', 'polar-deposits'], 'readwrite');
-    await tx.objectStore('player-inventories').put({ iron: 0 }, 'pack');
-    await tx.objectStore('polar-deposits').put({ spent: 1 }, 'finite');
-    await tx.done;
-    expect([...scope.worldScope.dirty.values()]).toHaveLength(2);
-    const raw = await nativeOpenDB('terraform-room-ABCDEFGH-game-inventory', 3);
-    expect(await raw.get('player-inventories', 'pack')).toEqual({ iron: 0 });
-    scope.worldScope.writing = false;
-    await expect(db.put('player-inventories', { iron: 999 }, 'pack')).rejects.toThrow(
-      'shared save'
-    );
-    expect(await raw.get('player-inventories', 'pack')).toEqual({ iron: 0 });
-    raw.close();
-    db.close();
-  });
-  it('preserves typed terrain buffers without converting them into object properties', () => {
-    const value = {
-      baseGrid: new Float32Array([0.125, -318.5, 2000]),
-      vertices: [{ x: 3, height: 4.25 }],
-    };
-    const roundTrip = database.decodeRecord(
-      JSON.parse(JSON.stringify(database.encodeRecord(value)))
-    );
-    expect(roundTrip.baseGrid).toBeInstanceOf(Float32Array);
-    expect([...roundTrip.baseGrid]).toEqual([...value.baseGrid]);
-    expect(roundTrip.vertices).toEqual(value.vertices);
-  });
-  it('keeps conveyor quotes synchronous before and during a write but fences building and returns', async () => {
-    const { sharedActionPlugin } = await import('@/services/shared/SharedActions');
-    const survey = { issue: '', cost: { Iron: 2, Wire: 2 } };
-    const quoteConveyor = () => survey;
-    const store = {
-      $id: 'sitePlan',
-      quoteConveyor,
-      commitConveyor: () => true,
-      returnCargo: () => true,
-    };
-    sharedActionPlugin({ store } as any);
-    // The editor and the commit-time survey comparison both need the immediate value.
-    expect(store.quoteConveyor).toBe(quoteConveyor);
-    for (const writing of [true, false]) {
-      scope.worldScope.writing = writing;
-      expect(store.quoteConveyor()).toBe(survey);
-    }
-    await expect(store.commitConveyor()).rejects.toThrow('Reconnect');
-    await expect(store.returnCargo()).rejects.toThrow('Reconnect');
-  });
-  it('gates durable command stores while preserving synchronous queries and the simulation clock', async () => {
-    const { sharedActionPlugin } = await import('@/services/shared/SharedActions');
-    const fixtures = [
-      { $id: 'production', installBay: () => true, site: () => 'site', tick: () => 'clock' },
-      { $id: 'utilities', extract: () => true, tank: () => 'tank' },
-      { $id: 'materials', withConstructionPayment: () => true, preview: () => 'quote' },
-      { $id: 'sitePlan', insertJunction: () => true, open: () => 'draft' },
-      { $id: 'survey-tool', scan: () => true, cycle: () => 'tool' },
-    ] as const;
-    scope.worldScope.writing = false;
-    for (const store of fixtures) sharedActionPlugin({ store } as any);
-    for (const [store, command, query, value] of [
-      [fixtures[0], 'installBay', 'site', 'site'],
-      [fixtures[1], 'extract', 'tank', 'tank'],
-      [fixtures[2], 'withConstructionPayment', 'preview', 'quote'],
-      [fixtures[3], 'insertJunction', 'open', 'draft'],
-      [fixtures[4], 'scan', 'cycle', 'tool'],
-    ] as const) {
-      expect((store as any)[query]()).toBe(value);
-      await expect((store as any)[command]()).rejects.toThrow('Reconnect');
-    }
-    expect(fixtures[0].tick()).toBe('clock');
-  });
+  }
+);
+
+it('drains new cross-client work started by an already tracked preference intent', async () => {
+  await device();
+  const { flushSaves } = await import('@/services/GameSaves');
+  const releaseIntent = deviceSaves().trackAction();
+  const finished = vi.fn();
+  const draining = flushSaves().then(finished);
+  await new Promise((resolve) => setTimeout(resolve, 5));
+  const releaseWorld = gameSaves().trackAction();
+  releaseIntent();
+  await new Promise((resolve) => setTimeout(resolve, 5));
+  expect(finished).not.toHaveBeenCalled();
+  releaseWorld();
+  await draining;
+  expect(finished).toHaveBeenCalledOnce();
 });

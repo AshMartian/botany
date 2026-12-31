@@ -172,3 +172,17 @@ test('keeps ownership and revisions across distinct Pinia action proxies', async
   expect(await nested.commitItems(playerId, inventory.items)).toBe(true);
   expect(quantity(await saved(), 'regolith')).toBe(8);
 });
+
+test('a retained production commit cannot borrow a later inventory command', async () => {
+  const inventory = useInventoryStore();
+  const retained = await inventory.withExclusiveProductionAccess(
+    playerId,
+    async (commit) => commit
+  );
+  const edit = vi.fn(() => 'stale');
+  await inventory.withExclusiveProductionAccess(playerId, async (commit) => {
+    await expect(retained(edit)).rejects.toThrow('ownership');
+    expect(edit).not.toHaveBeenCalled();
+    expect((await commit(() => '')).success).toBe(true);
+  });
+});

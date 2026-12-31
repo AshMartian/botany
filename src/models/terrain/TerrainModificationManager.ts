@@ -1,3 +1,4 @@
+import { type RoomOwner } from '@/services/shared/SharedActions';
 import type { RecordTerrainChange } from '@/services/GameSaves';
 import { structureUpgrade } from '@/models/building/StructureUpgrades';
 import { planRadius } from '@/models/building/FloorPlan';
@@ -197,7 +198,7 @@ export default class TerrainModificationManager {
       cost,
       lowered,
       changed: !!edits.length,
-      apply: async (recordChange?: RecordTerrainChange) => {
+      apply: async (recordChange?: RecordTerrainChange, room?: RoomOwner) => {
         const blocked = this.protectedSurface(undefined, mode === 'Dig');
         const touched = new Map<string, { mesh: Mesh; patch: TerrainEdits }>();
         if (!edits.length || blocked(point.x, point.z)) return false;
@@ -239,7 +240,8 @@ export default class TerrainModificationManager {
         try {
           await useTerrainStore().saveTerrainEdits(
             [...touched.values()].map(({ patch }) => patch),
-            recordChange
+            recordChange,
+            room
           );
           for (const [id, { mesh, patch }] of touched) {
             if (mesh.isDisposed() || this.findChunkMesh(id) !== mesh) continue;
@@ -256,7 +258,9 @@ export default class TerrainModificationManager {
               point.z - mesh.position.z,
               radius,
               'dug',
-              0.65
+              0.65,
+              'add',
+              room
             );
           }
           return true;
@@ -419,7 +423,8 @@ export default class TerrainModificationManager {
     targetHeight: number,
     innerRadius: number,
     blendRadius: number,
-    footprint?: FlattenFootprint
+    footprint?: FlattenFootprint,
+    room?: RoomOwner
   ): EarthworksPlan {
     const { combinedPlan, chunkPlans } = this.buildMultiChunkFlattenPlan(
       chunkId,
@@ -432,6 +437,10 @@ export default class TerrainModificationManager {
     );
 
     for (const { chunkId: targetChunkId, mesh: targetMesh, plan } of chunkPlans) {
+      // Flush unrelated brush work independently. Only the new pad deltas
+      // belong to this placement's room command.
+      if (room && this.pendingUpdates.get(targetChunkId)?.size)
+        this.processBatchUpdate(targetChunkId);
       if (plan.vertexDeltas.length > 0 && !this.modificationLocks.get(targetChunkId)) {
         let chunkUpdates = this.pendingUpdates.get(targetChunkId);
         if (!chunkUpdates) {
@@ -443,6 +452,7 @@ export default class TerrainModificationManager {
           currentDelta[2] += d.delta;
           chunkUpdates.set(d.vertexIndex, currentDelta);
         }
+        if (room) this.processBatchUpdate(targetChunkId, 0.05, room);
       }
 
       if (innerRadius > 0 && targetMesh.metadata?.terrainChunk?.paintSplatAtLocal) {
@@ -463,18 +473,21 @@ export default class TerrainModificationManager {
               )
                 targetMesh.metadata.terrainChunk.paintSplatAtLocal(x, z, 0.7, 'dug', 0.85);
             }
+          if (room) targetMesh.metadata.terrainChunk.flushPendingSplatOverrides(room);
         } else
           targetMesh.metadata.terrainChunk.paintSplatAtLocal(
             engineX - targetMesh.position.x,
             engineZ - targetMesh.position.z,
             innerRadius,
             'dug',
-            0.85
+            0.85,
+            'add',
+            room
           );
       }
     }
 
-    this.flush();
+    if (!room) this.flush();
     return combinedPlan;
   }
 
@@ -696,7 +709,7 @@ export default class TerrainModificationManager {
   /**
    * Process all pending updates for a chunk in a single batch
    */
-  private processBatchUpdate(chunkId: string, threshold = 0.05): void {
+  private processBatchUpdate(chunkId: string, threshold = 0.05, room?: RoomOwner): void {
     // --- ADDED Store Access Here ---
     const terrainStore = useTerrainStore();
     // --- END ADD ---
@@ -778,7 +791,7 @@ export default class TerrainModificationManager {
       if (batchStoreUpdates.length > 0) {
         const base = mesh.metadata?.terrainChunk?.getBaseGrid?.();
         void terrainStore
-          .updateVerticesBatch(WorldManager.persistenceKey(chunkId), batchStoreUpdates, base)
+          .updateVerticesBatch(WorldManager.persistenceKey(chunkId), batchStoreUpdates, base, room)
           .catch((error) => {
             console.error(`Failed to persist terrain vertex updates for chunk ${chunkId}:`, error);
           });

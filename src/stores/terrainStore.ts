@@ -1,3 +1,4 @@
+import { withSharedMutation, type RoomOwner } from '@/services/shared/SharedActions';
 import WorldManager from '@/models/terrain/WorldManager';
 // src/stores/terrainStore.ts
 import { toRaw } from 'vue';
@@ -69,8 +70,8 @@ interface TerrainState {
   lastUpdated: string;
 }
 
-function getTerrainDB() {
-  return gameSaves().database(terrainSchema);
+function getTerrainDB(room?: RoomOwner) {
+  return gameSaves().database(terrainSchema, room);
 }
 
 export interface TerrainEdits {
@@ -115,15 +116,23 @@ async function loadFromIndexedDB(
 // Never write a cached whole chunk over a newer one. Each edit starts from
 // the latest row under the worker's database mutex, including the first
 // resource generation racing another page's outpost or mineral migration.
-async function patchChunk(initial: TerrainChunkData, patch: (row: TerrainChunkData) => void) {
+async function patchChunk(
+  initial: TerrainChunkData,
+  patch: (row: TerrainChunkData) => void,
+  room?: RoomOwner
+) {
   const fallback = snapshot(initial);
-  return getTerrainDB().transaction(async (tx) => {
-    const row = (await loadFromIndexedDB(fallback.chunkId, tx)) ?? fallback;
-    patch(row);
-    row.updatedAt = new Date().toISOString();
-    await tx.objectStore(STORE_NAME).put(row, row.chunkId);
-    return row;
-  });
+  return withSharedMutation(
+    (owner) =>
+      getTerrainDB(owner).transaction(async (tx) => {
+        const row = (await loadFromIndexedDB(fallback.chunkId, tx)) ?? fallback;
+        patch(row);
+        row.updatedAt = new Date().toISOString();
+        await tx.objectStore(STORE_NAME).put(row, row.chunkId);
+        return row;
+      }),
+    room
+  );
 }
 
 function applyVertices(chunk: TerrainChunkData, { updates, baseGrid }: TerrainEdits) {
@@ -246,8 +255,8 @@ export const useTerrainStore = defineStore('terrain', {
     /** Read the durable node only after acquiring inventory command ownership.
      * A missing or stale mesh cache can never authorize a grant.
      */
-    async savedResourceNode(chunkId: string, nodeId: string) {
-      const chunk = await loadFromIndexedDB(chunkId);
+    async savedResourceNode(chunkId: string, nodeId: string, room?: RoomOwner) {
+      const chunk = await loadFromIndexedDB(chunkId, getTerrainDB(room));
       const node = chunk?.resourceNodes.find((entry) => entry.nodeId === nodeId);
       if (!node) return;
       if (
@@ -269,12 +278,13 @@ export const useTerrainStore = defineStore('terrain', {
       chunkId: string,
       quoted: ResourceNode,
       amount: number,
-      recordChange: RecordTerrainChange
+      recordChange: RecordTerrainChange,
+      room?: RoomOwner
     ) {
       const { nodeId, quantity, type, loose } = quoted;
       if (!Number.isSafeInteger(amount) || amount <= 0 || amount > quantity)
         throw Error('Invalid resource depletion.');
-      const saved = await getTerrainDB().transaction(async (tx) => {
+      const saved = await getTerrainDB(room).transaction(async (tx) => {
         const row = await loadFromIndexedDB(chunkId, tx);
         const current = row?.resourceNodes.find((entry) => entry.nodeId === nodeId);
         if (
@@ -463,12 +473,16 @@ export const useTerrainStore = defineStore('terrain', {
     /**
      * Load persisted chunk data from memory cache or IndexedDB without generating new data.
      */
-    async loadPersistedChunk(chunkId: string, retain = true): Promise<TerrainChunkData | null> {
+    async loadPersistedChunk(
+      chunkId: string,
+      retain = true,
+      room?: RoomOwner
+    ): Promise<TerrainChunkData | null> {
       if (this.chunks[chunkId]) {
         return this.chunks[chunkId];
       }
 
-      const loadedChunk = await loadFromIndexedDB(chunkId);
+      const loadedChunk = await loadFromIndexedDB(chunkId, getTerrainDB(room));
       if (this.chunks[chunkId]) return this.chunks[chunkId];
       if (loadedChunk) {
         if (retain) this.chunks[chunkId] = loadedChunk;
@@ -479,9 +493,9 @@ export const useTerrainStore = defineStore('terrain', {
     },
 
     /** Keep exactly the source used for a new outpost, without invoking resource spawners. */
-    async pinTerrainBase(chunkId: string, baseGrid: Float32Array): Promise<void> {
+    async pinTerrainBase(chunkId: string, baseGrid: Float32Array, room?: RoomOwner): Promise<void> {
       baseGrid = baseGrid.slice();
-      const saved = await this.loadPersistedChunk(chunkId);
+      const saved = await this.loadPersistedChunk(chunkId, true, room);
       if (validTerrainBase(saved?.baseGrid)) return;
       if (!validTerrainBase(baseGrid)) throw new Error('Invalid terrain source');
       const chunk: TerrainChunkData = saved ?? {
@@ -494,9 +508,13 @@ export const useTerrainStore = defineStore('terrain', {
         resourcesPending: true,
         updatedAt: new Date().toISOString(),
       };
-      const pinned = await patchChunk(chunk, (row) => {
-        if (!validTerrainBase(row.baseGrid)) row.baseGrid = baseGrid;
-      });
+      const pinned = await patchChunk(
+        chunk,
+        (row) => {
+          if (!validTerrainBase(row.baseGrid)) row.baseGrid = baseGrid;
+        },
+        room
+      );
       const current = this.chunks[chunkId] ?? pinned;
       current.baseGrid = pinned.baseGrid;
       this.chunks[chunkId] = current;
@@ -517,15 +535,20 @@ export const useTerrainStore = defineStore('terrain', {
     async updateVerticesBatch(
       chunkId: string,
       updates: TerrainEdits['updates'],
-      baseGrid?: Float32Array
+      baseGrid?: Float32Array,
+      room?: RoomOwner
     ) {
       if (!updates.length) return;
-      await this.saveTerrainEdits([{ chunkId, updates, baseGrid }]);
+      await this.saveTerrainEdits([{ chunkId, updates, baseGrid }], undefined, room);
     },
 
     // A shovel stroke can cross up to four chunks. Its receipt must exist
     // exactly when all affected height overrides committed.
-    async saveTerrainEdits(edits: TerrainEdits[], recordChange?: RecordTerrainChange) {
+    async saveTerrainEdits(
+      edits: TerrainEdits[],
+      recordChange?: RecordTerrainChange,
+      room?: RoomOwner
+    ) {
       if (!edits.length || edits.some(({ updates }) => !updates.length))
         throw Error('Empty terrain edit.');
       const owned = edits.map(({ chunkId, updates, baseGrid }) => ({
@@ -533,17 +556,22 @@ export const useTerrainStore = defineStore('terrain', {
         updates: updates.map((update) => ({ ...update, properties: { ...update.properties } })),
         baseGrid: baseGrid?.slice(),
       }));
-      const saved = await getTerrainDB().transaction(async (tx) => {
-        const rows: TerrainChunkData[] = [];
-        for (const edit of owned) {
-          const row = (await loadFromIndexedDB(edit.chunkId, tx)) ?? this.emptyChunk(edit.chunkId);
-          applyVertices(row, edit);
-          await tx.objectStore(STORE_NAME).put(row, row.chunkId);
-          rows.push(row);
-        }
-        await recordChange?.(tx);
-        return rows;
-      });
+      const saved = await withSharedMutation(
+        (owner) =>
+          getTerrainDB(owner).transaction(async (tx) => {
+            const rows: TerrainChunkData[] = [];
+            for (const edit of owned) {
+              const row =
+                (await loadFromIndexedDB(edit.chunkId, tx)) ?? this.emptyChunk(edit.chunkId);
+              applyVertices(row, edit);
+              await tx.objectStore(STORE_NAME).put(row, row.chunkId);
+              rows.push(row);
+            }
+            await recordChange?.(tx);
+            return rows;
+          }),
+        room
+      );
       for (const row of saved) {
         const current = this.chunks[row.chunkId] ?? row;
         current.vertexData = row.vertexData;
@@ -554,19 +582,27 @@ export const useTerrainStore = defineStore('terrain', {
       }
     },
 
-    async updateSplatBatch(chunkId: string, overrides: SplatOverride[]): Promise<void> {
+    async updateSplatBatch(
+      chunkId: string,
+      overrides: SplatOverride[],
+      room?: RoomOwner
+    ): Promise<void> {
       if (!overrides.length) return;
       const owned = overrides.map(({ idx, r, g }) => ({ idx, r, g }));
-      const saved = await patchChunk(this.chunks[chunkId] ?? this.emptyChunk(chunkId), (row) => {
-        const splats = (row.splatOverrides ?? []).slice();
-        const index = new Map(splats.map(({ idx }, i) => [idx, i]));
-        for (const entry of owned) {
-          const i = index.get(entry.idx) ?? splats.length;
-          index.set(entry.idx, i);
-          splats[i] = entry;
-        }
-        row.splatOverrides = splats;
-      });
+      const saved = await patchChunk(
+        this.chunks[chunkId] ?? this.emptyChunk(chunkId),
+        (row) => {
+          const splats = (row.splatOverrides ?? []).slice();
+          const index = new Map(splats.map(({ idx }, i) => [idx, i]));
+          for (const entry of owned) {
+            const i = index.get(entry.idx) ?? splats.length;
+            index.set(entry.idx, i);
+            splats[i] = entry;
+          }
+          row.splatOverrides = splats;
+        },
+        room
+      );
       const current = this.chunks[chunkId] ?? saved;
       current.splatOverrides = saved.splatOverrides;
       this.lastUpdated = current.updatedAt = saved.updatedAt;
@@ -591,7 +627,7 @@ export const useTerrainStore = defineStore('terrain', {
      * Clear chunk data (useful for testing or resetting areas)
      */
     async clearChunkData(chunkId: string): Promise<void> {
-      await getTerrainDB().delete(STORE_NAME, chunkId);
+      await withSharedMutation((owner) => getTerrainDB(owner).delete(STORE_NAME, chunkId));
       delete this.chunks[chunkId];
     },
 

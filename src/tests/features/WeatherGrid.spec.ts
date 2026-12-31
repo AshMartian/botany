@@ -18,6 +18,10 @@ import { useProductionStore } from '@/stores/productionStore';
 import { useMachineStore } from '@/stores/machineStore';
 import FactoryPowerSummary from '@/views/gui/FactoryPowerSummary.vue';
 
+import { useColonyStore } from '@/stores/colonyStore';
+import { freshStorage, failRecord } from '../persistence/gameStorage';
+
+freshStorage();
 const site = (id: string, blueprintId: string, x = 0) => ({
   id,
   blueprintId,
@@ -165,4 +169,48 @@ it('meters opposite hemispheres independently, updates the inspector and saves o
   } finally {
     clear();
   }
+});
+
+it('commits one paid methane second with colony charge and restores the last second after a failed tick', async () => {
+  setActivePinia(createPinia());
+  const player = sun.placedByPlayerId;
+  usePlayerStore().setPlayerId(player);
+  await useInventoryStore().initializeInventory(player);
+  const production = useProductionStore();
+  const colony = useColonyStore();
+  useBuildingStore().placedBuildings = [site('gen', 'methane_generator_01')];
+  expect(await production.load()).toBe(true);
+  expect(
+    await production.transact(({ production }) => {
+      unitFor(production, 'gen').stock = { methane: 1, oxygen: 2 };
+      return '';
+    })
+  ).toBe(true);
+  const tick = () => production.tick(undefined, 'colony');
+  await tick();
+  expect(production.data.units.gen).toMatchObject({
+    stock: { methane: 0, oxygen: 0 },
+    burnSeconds: 59,
+  });
+  expect(colony.data.charge).toBe(12);
+  expect(
+    await production.transact(({ production }) => {
+      production.units.gen.burnSeconds = 1;
+      return '';
+    })
+  ).toBe(true);
+  const full = failRecord();
+  await tick();
+  full.mockRestore();
+  expect(colony.data.charge).toBe(12);
+  expect(production.data.units.gen.burnSeconds).toBe(1);
+  expect(await production.load()).toBe(true);
+  expect(production.data.units.gen.burnSeconds).toBe(1);
+  await tick();
+  expect(colony.data.charge).toBe(24);
+  expect(production.data.units.gen.burnSeconds).toBe(0);
+  await tick();
+  expect(colony.data.charge).toBe(24);
+  expect(await production.load()).toBe(true);
+  expect(production.data.units.gen.burnSeconds).toBe(0);
 });

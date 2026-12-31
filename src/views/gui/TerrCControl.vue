@@ -38,6 +38,11 @@ const status = computed(
   () =>
     notice.value ||
     control.message ||
+    (control.saving
+      ? 'Saving mode…'
+      : control.preferenceFailed
+        ? 'Mode active for this session. Tap it again to save.'
+        : '') ||
     (control.mode === 'tracks'
       ? trackLock.value
       : control.mode === 'tunnel'
@@ -58,7 +63,11 @@ async function release() {
   return true;
 }
 async function choose(mode: TerrCMode) {
-  if (busy.value || control.mode === mode) return;
+  if (busy.value) return;
+  if (control.mode === mode) {
+    if (control.preferenceFailed) await control.choose(mode);
+    return;
+  }
   busy.value = true;
   try {
     if (!(await release())) return;

@@ -1,5 +1,6 @@
 import { savedRecord, updateRecord } from '@/services/GameRecords';
-import { gameSaves } from '@/services/GameSaves';
+import { seedSites } from '@/services/PreparedSites';
+import { gameSaves, checkpointActive, flushSaves } from '@/services/GameSaves';
 import { COLONY_KEY } from '@/services/saves/gameKeys';
 import { useProductionStore } from '@/stores/productionStore';
 import { actionMotionSnapshot } from '@/models/common/character/ToolMotion';
@@ -110,7 +111,7 @@ export default class Game {
     if (this.disposed) return;
     if (!(await useProductionStore().load(buildingStore.placedBuildings.slice())))
       throw Error('Production unavailable.');
-    await gameSaves().flush();
+    await flushSaves();
     if (this.disposed) return;
     appStore.setWorldLoading(true, 'Initializing scene');
 
@@ -163,6 +164,8 @@ export default class Game {
         if (this.disposed) return;
         await BuildingSpawnService.spawnPlacedBuildings(this.scene!, buildingStore);
         if (this.disposed) return;
+        await startSharedView(this.scene!);
+        if (this.disposed) return;
         startIrrigation(this.scene!);
         startLandings(this.scene!);
         startDistrictTransit(globalThis.scene);
@@ -178,7 +181,6 @@ export default class Game {
       await startArrivalSequence(this.scene!, personalShip, !savedPosition && !legacyHome);
       if (this.disposed || this.scene?.isDisposed) return;
       this.startPositionPersistence();
-      startSharedView(this.scene!);
 
       this.scene!.registerBeforeRender(() => {
         const store = usePlayerStore();
@@ -214,7 +216,7 @@ export default class Game {
     if (this.disposed) return;
     await PlayerInitService.spawnPlayerAndSetupShadows(this.playerSpawner, spawnPosition, current);
     if (!current()) return;
-    await gameSaves().flush();
+    await flushSaves();
     if (this.disposed) return;
     await new Promise<void>((resolve) => this.scene?.executeWhenReady(resolve));
     if (this.disposed) return;
@@ -266,6 +268,7 @@ export default class Game {
     new Doors();
     appStore.setPlayerSpawned(true);
     appStore.setWorldLoading(false);
+    const prepared = new Set<string>();
     (window as any).__GAME_DEBUG__ = {
       getPerformanceSnapshot: () => performanceService.snapshot(),
       getActionMotion: () => (this.scene ? actionMotionSnapshot(this.scene) : null),
@@ -417,7 +420,20 @@ export default class Game {
           rotation: { x: 0, y: 0, z: 0, w: 1 },
           placedByPlayerId: playerId || 'local_player',
         });
+        prepared.add(id);
         return id;
+      },
+      // Static release fixtures cannot import Vite source modules. Only
+      // append debug sites from this scene, never replace a player's save.
+      savePreparedBuildings: async (ids: string[]) => {
+        if (
+          this.disposed ||
+          gameSaves().roomRevision !== undefined ||
+          !ids.every((id) => prepared.has(id))
+        )
+          throw Error('Expected newly prepared solo sites.');
+        await seedSites(useBuildingStore(), ids);
+        for (const id of ids) prepared.delete(id);
       },
       openMachineMenu: (buildingId: string, blueprintId: string) => {
         useMachineStore().openMachine(buildingId, blueprintId);
@@ -492,6 +508,11 @@ export default class Game {
   }
 
   async getPlayerId(): Promise<string> {
+    if (gameSaves().roomRevision !== undefined) {
+      const player = savedRecord<string>(PLAYER_ID_STORAGE_KEY);
+      if (!player) throw Error('Missing colony identity.');
+      return player;
+    }
     const requested = new URLSearchParams(window.location.search).get('playerId')?.trim();
     const player = await updateRecord<string>(
       PLAYER_ID_STORAGE_KEY,
@@ -513,7 +534,8 @@ export default class Game {
     const current = () => !this.disposed && client === gameSaves() && id === store.selfPlayerId;
     let pending = false;
     const persist = () => {
-      if (pending || !current() || app.cinematicActive || app.isWorldLoading) return;
+      if (checkpointActive() || pending || !current() || app.cinematicActive || app.isWorldLoading)
+        return;
       if (!id) return;
       const playerMesh = this.scene?.getMeshByName('playerFoot_' + id);
 
@@ -537,6 +559,11 @@ export default class Game {
     const store = usePlayerStore(),
       id = store.selfPlayerId;
     const current = () => !this.disposed && client === gameSaves() && id === store.selfPlayerId;
+    // Include brush/splat work that has not reached its debounce timer yet.
+    if (!current()) throw Error('Game ended.');
+    TerrainModificationManager.getInstance().flush();
+    for (const chunk of window.terrainManager?.loadedChunks.values() ?? [])
+      chunk.flushPendingSplatOverrides();
     if (this.scene) await getPersonalStarship(this.scene)?.checkpoint();
     if (!current()) throw Error('Game ended.');
     const avatar = this.scene?.getMeshByName('playerFoot_' + id);

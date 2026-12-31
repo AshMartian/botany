@@ -102,6 +102,10 @@ export class SaveDatabase extends SaveTransaction {
 }
 
 export class SaveClient {
+  private generation = 0;
+  get activity() {
+    return this.generation;
+  }
   private tail = Promise.resolve();
   private room?: RoomQueue;
   private used = false;
@@ -231,9 +235,14 @@ export class SaveClient {
     if (!this.room) return Promise.reject(Error('Missing room.'));
     return this.room.initialize(legacy, hydrate);
   }
-  refreshRoom() {
+  withRoomOwner<T>(owner: RoomOwner, work: () => Promise<T>) {
+    if (!this.room || owner.kind === 'read') return Promise.reject(Error('Invalid room owner.'));
+    return this.room.owned(owner, work);
+  }
+  refreshRoom(reloadView = false) {
+    this.generation++;
     if (!this.room) return Promise.reject(Error('Missing room.'));
-    return this.room.refresh();
+    return this.room.refresh(reloadView);
   }
   get roomRevision() {
     return this.room?.revision;
@@ -253,6 +262,7 @@ export class SaveClient {
     kind: RoomKind = 'action'
   ): Promise<T> {
     this.used = true;
+    this.generation++;
     return this.room ? this.room.run(kind, work) : work(undefined);
   }
   private async session<T>(
@@ -315,6 +325,7 @@ export class SaveClient {
     work: (tx: SaveTransaction) => Promise<T>,
     token?: number
   ) {
+    this.generation++;
     const result = this.tail.then(async () => {
       if (this.terminal) throw this.terminal;
       const lost = new Promise<never>((_, reject) => {
@@ -372,6 +383,7 @@ export class SaveClient {
     return this.lock(name, work);
   }
   private lock<T>(name: string, work: () => Promise<T>) {
+    this.generation++;
     if (!name || name.length > 128) return Promise.reject(Error('Invalid command lock.'));
     const previous = this.lockTails.get(name) ?? Promise.resolve();
     const result = previous.then(async () => {
@@ -416,6 +428,7 @@ export class SaveClient {
   // Register before an async action starts. Its success hook may enqueue
   // further writes after the action's own command lock has been released.
   trackAction() {
+    this.generation++;
     let finish!: () => void;
     const pending = new Promise<void>((resolve) => {
       finish = resolve;

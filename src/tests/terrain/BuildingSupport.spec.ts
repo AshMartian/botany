@@ -138,8 +138,8 @@ it('warns at a living skirt, accounts only for lowered samples and reverses a ca
   expect(plan.changed).toBe(true);
   expect(terrain.planShovel('0_0', { x: center, y: 10, z: center }, 'Dig')).toBeUndefined();
   expect(
-    await pack.withExclusiveAccess(player, () =>
-      saveRootStroke(player, createCraftedItem('regolith'), plan.lowered, () => false)
+    await pack.withExclusiveAccess(player, (_commit, owned) =>
+      saveRootStroke(owned, player, createCraftedItem('regolith'), plan.lowered, () => false)
     )
   ).toBe(false);
   expect(await p.load()).toBe(true);

@@ -7,7 +7,6 @@ import {
 } from '@/stores/inventoryStore';
 import type { IInventoryItem } from '@/models/inventory/InventoryItem';
 import type { ReportResourceChange } from '@/services/ActionFeedback';
-import { withSharedMutation } from '@/services/shared/SharedClient';
 
 /**
  * Base abstract Spawner class that all specific spawners will extend.
@@ -97,7 +96,7 @@ export abstract class Spawner {
     hitPoint?: Vector3,
     report?: ReportResourceChange
   ): Promise<boolean> {
-    return withSharedMutation(() => this.interactSharedResource(nodeId,playerId,mesh,hitPoint,report));
+    return this.interactSharedResource(nodeId, playerId, mesh, hitPoint, report);
   }
   private async interactSharedResource(
     nodeId: string,
@@ -117,34 +116,44 @@ export abstract class Spawner {
     pendingMeshes.add(mesh);
     let complete = false;
     try {
-      const result = await this.inventoryStore.withExclusiveAccess(playerId, async () => {
-        const node = await this.terrainStore.savedResourceNode(chunkId, nodeId);
-        if (!node || node.type !== this.getResourceType() || mesh.isDisposed()) return;
-        if (node.mined || node.quantity === 0) {
-          this.disposeMesh(mesh);
-          return;
+      const result = await this.inventoryStore.withExclusiveAccess(
+        playerId,
+        async (_commit, owned) => {
+          const node = await this.terrainStore.savedResourceNode(chunkId, nodeId, owned.room);
+          if (!node || node.type !== this.getResourceType() || mesh.isDisposed()) return;
+          if (node.mined || node.quantity === 0) {
+            this.disposeMesh(mesh);
+            return;
+          }
+          const grant = this.planCollection(node);
+          if (!grant) return;
+          const { item, experience } = grant;
+          const next = planInventoryAddition(
+            this.inventoryStore.items,
+            item,
+            this.inventoryStore.maxInventorySize
+          );
+          if (next.added !== item.quantity) return;
+          const saved = await this.inventoryStore.commitTerrainChange(
+            owned,
+            playerId,
+            next.items,
+            (recordChange) =>
+              !mesh.isDisposed() &&
+              this.terrainStore.consumeResourceNode(
+                chunkId,
+                node,
+                next.added,
+                recordChange,
+                owned.room
+              ),
+            experience
+          );
+          if (!saved) return;
+          const quantity = node.quantity - next.added;
+          return { item, experience, node: { ...node, quantity, mined: quantity === 0 } };
         }
-        const grant = this.planCollection(node);
-        if (!grant) return;
-        const { item, experience } = grant;
-        const next = planInventoryAddition(
-          this.inventoryStore.items,
-          item,
-          this.inventoryStore.maxInventorySize
-        );
-        if (next.added !== item.quantity) return;
-        const saved = await this.inventoryStore.commitTerrainChange(
-          playerId,
-          next.items,
-          (recordChange) =>
-            !mesh.isDisposed() &&
-            this.terrainStore.consumeResourceNode(chunkId, node, next.added, recordChange),
-          experience
-        );
-        if (!saved) return;
-        const quantity = node.quantity - next.added;
-        return { item, experience, node: { ...node, quantity, mined: quantity === 0 } };
-      });
+      );
       if (!result) return false;
       complete = true;
       const { item, node } = result;

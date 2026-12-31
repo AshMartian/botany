@@ -1,3 +1,4 @@
+import { type RoomOwner } from '@/services/shared/SharedActions';
 import { advancePassiveExperience, residentsWell } from '@/models/PassiveExperience';
 import { levelProgress } from '@/models/ColonyLevels';
 import { advanceAtmosphere, releaseCoolant, type ClimateReport } from '@/models/scene/Climate';
@@ -57,6 +58,7 @@ export { initial, skills, cargo, type Skill, type Cargo };
 import {
   ColonyDraft,
   waterContext,
+  publishColony,
   type ColonyEdit,
   type OwnedColonyEdit,
 } from '@/services/ColonySession';
@@ -401,15 +403,18 @@ export function stageTick(
 ) {
   const planned = sites.map((site) => ({ ...site }));
   const result = planTick(draft, planned, routes, efficiency, surplus, production, generationKw);
-  return () => {
-    owner.climateReport = result.climate;
-    const changed = new Set(result.changed);
-    planned.forEach((site, i) => {
-      if (changed.has(site.id) && sites[i]?.id === site.id)
-        sites[i].irrigatedLitres = site.irrigatedLitres;
-    });
-    return result.changed;
-  };
+  return Object.assign(
+    () => {
+      owner.climateReport = result.climate;
+      const changed = new Set(result.changed);
+      planned.forEach((site, i) => {
+        if (changed.has(site.id) && sites[i]?.id === site.id)
+          sites[i].irrigatedLitres = site.irrigatedLitres;
+      });
+      return result.changed;
+    },
+    { changed: result.changed, planned }
+  );
 }
 
 export function removeSite(d: ColonyData, id: string) {
@@ -475,20 +480,29 @@ export const useColonyStore = defineStore('colony', {
     },
   },
   actions: {
-    reloadSharedSnapshot() { this.data = presentationData(); },
+    reloadSharedSnapshot() {
+      const saved = savedRecord<ColonyData>(COLONY_KEY);
+      if (saved) publishColony(this.data, saved);
+      else this.data = initial();
+    },
     // Pure planners also power isolated previews. Only the explicit in-memory
     // adapter skips the inventory command and durable transaction.
     async edit(
       edit: ColonyEdit,
       owned?: OwnedColonyEdit,
-      includeProduction = false
+      includeProduction = false,
+      room?: RoomOwner
     ): Promise<boolean> {
       if (memoryOnly.has(this))
         return edit(this.data, includeProduction ? useProductionStore().data : undefined) !== false;
       try {
         return await (owned
           ? owned(edit, includeProduction)
-          : withInventoryCommand(({ editColony }) => editColony(edit, includeProduction), this));
+          : withInventoryCommand(
+              ({ editColony }) => editColony(edit, includeProduction),
+              this,
+              room
+            ));
       } catch (error) {
         console.warn('Colony save failed', error);
         this.message = 'Local save failed. Free storage and try again.';
@@ -501,17 +515,22 @@ export const useColonyStore = defineStore('colony', {
     waterContext(): SpatialContext {
       return waterContext(this.data);
     },
-    async initializeWaterFrame(): Promise<boolean> {
+    async initializeWaterFrame(room?: RoomOwner): Promise<boolean> {
       if (this.data.waterFrameBroken) {
         this.message = 'Water coordinate save needs recovery. Pumping paused to preserve stock.';
         return false;
       }
       if (this.data.waterFrame) return true;
       const { x, z } = WorldManager.getGlobalPlayerPosition();
-      const ok = await this.edit((d) => {
-        if (d.waterFrameBroken) return false;
-        d.waterFrame ??= { version: 1, origin: { x, z } };
-      });
+      const ok = await this.edit(
+        (d) => {
+          if (d.waterFrameBroken) return false;
+          d.waterFrame ??= { version: 1, origin: { x, z } };
+        },
+        undefined,
+        undefined,
+        room
+      );
       if (!ok)
         this.message =
           'Water migration was not saved. Pumping paused; free browser storage and retry.';
@@ -524,12 +543,18 @@ export const useColonyStore = defineStore('colony', {
       field: 'layouts' | 'names' | 'inlets',
       id: string,
       value: string,
-      owned?: OwnedColonyEdit
+      owned?: OwnedColonyEdit,
+      room?: RoomOwner
     ) {
-      return this.edit((d) => {
-        if (value) d[field][id] = value;
-        else delete d[field][id];
-      }, owned);
+      return this.edit(
+        (d) => {
+          if (value) d[field][id] = value;
+          else delete d[field][id];
+        },
+        owned,
+        undefined,
+        room
+      );
     },
     creditActivity(key: string, points: number, related: string[] = []) {
       return this.edit((d) => {
@@ -733,16 +758,39 @@ export const useColonyStore = defineStore('colony', {
         this.busy = false;
       }
     },
-    async tick(sites: Site[], routes: Map<string, Circuit>, efficiency: number, surplus: number, generationKw?: ReadonlyMap<string, number>) {
+    async tick(
+      sites: Site[],
+      routes: Map<string, Circuit>,
+      efficiency: number,
+      surplus: number,
+      generationKw?: ReadonlyMap<string, number>
+    ) {
       if (memoryOnly.has(this)) {
-        const result = planTick(new ColonyDraft(this.data), sites, routes, efficiency, surplus, undefined, generationKw);
+        const result = planTick(
+          new ColonyDraft(this.data),
+          sites,
+          routes,
+          efficiency,
+          surplus,
+          undefined,
+          generationKw
+        );
         this.climateReport = result.climate;
         return result.changed;
       }
       let publish: ReturnType<typeof stageTick> | undefined;
       const ok = await this.edit(
         (d, production) => {
-          publish = stageTick(this, new ColonyDraft(d), sites, routes, efficiency, surplus, production, generationKw);
+          publish = stageTick(
+            this,
+            new ColonyDraft(d),
+            sites,
+            routes,
+            efficiency,
+            surplus,
+            production,
+            generationKw
+          );
         },
         undefined,
         true

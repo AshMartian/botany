@@ -156,3 +156,90 @@ it.each([
     feedback.remove();
   }
 });
+
+const favoriteKey = 'terraform-terr-a-favorites-v1';
+it.each(
+  ['create', 'replace', 'remove'].flatMap((op) => [true, false].map((reject) => ({ op, reject })))
+)('keeps pending favorite $op across remount (reject=$reject)', async ({ op, reject }) => {
+  const feedback = document.createElement('div');
+  feedback.id = 'workshop-feedback';
+  document.body.append(feedback);
+  const client = gameSaves(),
+    db = client.database(inventorySchema);
+  const { factoryBody } = await import('@/models/common/character/Workshop');
+  const { saveRecord } = await import('@/services/GameRecords');
+  const old = { name: 'Mars', frame: { ...factoryBody(), bevel: 80 } };
+  if (op !== 'create') await saveRecord(favoriteKey, [old]);
+  const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true);
+  let view = render(RobotWorkshop);
+  const name = () => view.getByLabelText('Design name') as HTMLInputElement;
+  const button = () =>
+    view.container.querySelector<HTMLButtonElement>(
+      op === 'remove' ? '[aria-label="Remove Mars"]' : '.favorites form button'
+    )!;
+  if (op !== 'remove') await fireEvent.update(name(), 'Mars');
+  if (op === 'replace') {
+    confirm.mockReturnValueOnce(false);
+    await fireEvent.click(button());
+    expect(await db.readJSON(favoriteKey)).toEqual([old]);
+  }
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const block = db.transaction(() => gate);
+  const fail = reject ? failRecord(favoriteKey) : undefined;
+  try {
+    await fireEvent.click(button());
+    view.unmount();
+    view = render(RobotWorkshop);
+    expect(button().hasAttribute('disabled')).toBe(true);
+    expect(feedback.textContent).toContain('Saving');
+    if (!reject) await fireEvent.update(name(), 'Newer');
+    release();
+    await block;
+    await vi.waitFor(() => expect(feedback.textContent).not.toContain('Saving'));
+    if (reject) {
+      expect(await db.readJSON(favoriteKey)).toEqual(op === 'create' ? undefined : [old]);
+      expect(feedback.textContent).toContain('Favorites not saved');
+      if (op !== 'remove') expect(name().value).toBe('Mars');
+      await fireEvent.click(button());
+      await vi.waitFor(() => expect(feedback.textContent).not.toContain('Saving'));
+    } else expect(name().value).toBe('Newer');
+    const result = await db.readJSON(favoriteKey);
+    if (op === 'remove') expect(result).toEqual([]);
+    else expect(result).toMatchObject([{ name: 'Mars', frame: { bevel: 100 } }]);
+    expect(view.container.querySelector('nav')?.textContent).toContain(
+      'Favorites (' + result.length + ')'
+    );
+    expect(confirm).toHaveBeenCalledTimes(
+      op === 'create' ? 0 : (op === 'replace' ? 2 : 1) + Number(reject)
+    );
+  } finally {
+    release();
+    fail?.mockRestore();
+    view.unmount();
+    feedback.remove();
+  }
+});
+
+it('keeps solo storage recovery separate from safe direct room recovery', async () => {
+  const { default: SaveLoading } = await import('@/views/gui/SaveLoading.vue');
+  const { colonyLoadFailure } = await import('@/services/shared/WorldScope');
+  const view = render(SaveLoading, { props: { failed: true } });
+  expect(view.getByRole('button', { name: 'Reload' })).toBeTruthy();
+  expect(view.getByRole('status').textContent).toContain('Check device storage');
+  expect(view.queryByRole('button', { name: 'Main menu' })).toBeNull();
+  for (const [message, expected] of [
+    ['Invalid colony code.', 'Colony not found'],
+    ['This player could not be resumed.', 'resume your explorer'],
+    ['Failed to fetch', 'reach the colony'],
+    ['unexpected credential', 'load this colony'],
+  ]) {
+    await view.rerender({ failed: true, roomFailure: colonyLoadFailure(Error(message)) });
+    expect(view.getByRole('status').textContent).toContain(expected);
+    expect(view.getByRole('status').textContent).not.toContain('unexpected credential');
+    expect(view.getByRole('button', { name: 'Retry' })).toBeTruthy();
+    expect(view.getByRole('button', { name: 'Main menu' })).toBeTruthy();
+  }
+});

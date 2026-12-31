@@ -45,13 +45,17 @@ test('unified controls preserve home, switch tools and deliver a real cut', asyn
       };
       site.anchorVersion = 2;
     }
-    await (await import('/scripts/qa/seed-sites.ts' as string)).seedSites(b, b.placedBuildings.map((s: any) => s.id));
+    await (
+      await import('/scripts/qa/seed-sites.ts' as string)
+    ).seedSites(
+      b,
+      b.placedBuildings.map((s: any) => s.id)
+    );
     await p.transact(({ production }: any) => {
       production.units[id] = { stock: {}, progress: 0, batches: 0 };
       return '';
     });
-    store.get('terr-c-controls')?.choose('tracks');
-    localStorage.setItem('terraform-terr-c-mode-v1', 'tracks');
+    await store.get('terr-c-controls')?.choose('tracks');
     w.__GAME_DEBUG__.openMachineMenu(id, 'excavator_01');
     w.terrCQa = {
       id,
@@ -190,7 +194,7 @@ test('unified controls preserve home, switch tools and deliver a real cut', asyn
       p = s.get('production');
     w.terrCQa.tick = p.tick;
     w.terrCQa.transact = p.transact;
-    p.tick = async () => {};
+    p.tick = async () => [];
     p.transact = async (...args: any[]) => {
       if (p.pending === 0) {
         p.message = 'Recall save failed · retry';
@@ -288,7 +292,12 @@ test('explains an obstructed nearby ore approach and keeps it visible above scro
     bs.position = { ...q };
     bs.globalPosition = { x: q.x + origin.x, y: q.y, z: q.z + origin.z };
     bs.anchorVersion = 2;
-    await (await import('/scripts/qa/seed-sites.ts' as string)).seedSites(b, b.placedBuildings.map((s: any) => s.id));
+    await (
+      await import('/scripts/qa/seed-sites.ts' as string)
+    ).seedSites(
+      b,
+      b.placedBuildings.map((s: any) => s.id)
+    );
     debug.openMachineMenu(id, 'excavator_01');
     return { id, blocker, vein: candidate.id };
   });
@@ -361,7 +370,12 @@ test('installed tunnel controls retain target settings and configure real haulin
       };
       s.anchorVersion = 2;
     }
-    await (await import('/scripts/qa/seed-sites.ts' as string)).seedSites(b, b.placedBuildings.map((s: any) => s.id));
+    await (
+      await import('/scripts/qa/seed-sites.ts' as string)
+    ).seedSites(
+      b,
+      b.placedBuildings.map((s: any) => s.id)
+    );
     const site = b.placedBuildings.find((s: any) => s.id === id),
       anchor = (await mod('services/ExcavationRoots')).excavationSitePoint(site),
       ore = await mod('models/terrain/UndergroundOre'),
@@ -377,7 +391,7 @@ test('installed tunnel controls retain target settings and configure real haulin
       };
       return '';
     });
-    c.choose('tunnel');
+    await c.choose('tunnel');
     debug.openMachineMenu(id, 'excavator_01');
     return { id, truck, storage, target: deposits[0].id };
   });
@@ -460,7 +474,12 @@ test('installed tunnel controls retain target settings and configure real haulin
     site.anchorVersion = 2;
     await (await import('/scripts/qa/seed-sites.ts' as string)).seedSites(b, [id]);
     const xp = (await mod('models/ColonyLevels')).levelStart(5);
-    if (!(await c.edit((d:any) => { d.xp = xp; }))) throw Error('XP fixture failed');
+    if (
+      !(await c.edit((d: any) => {
+        d.xp = xp;
+      }))
+    )
+      throw Error('XP fixture failed');
     (await mod('stores/guidanceStore')).useGuidanceStore().openJournal('borer-workshop');
   });
   await expect(

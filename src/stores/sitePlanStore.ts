@@ -1,3 +1,4 @@
+import { type RoomOwner } from '@/services/shared/SharedActions';
 import {
   assignedCargo,
   conveyorAvailability,
@@ -319,60 +320,66 @@ export const useSitePlanStore = defineStore('sitePlan', {
         this.pending = false;
       }
     },
-    async insertPipeJunction(expected: SiteLine[], hubId: string) {
+    async insertPipeJunction(expected: SiteLine[], hubId: string, room?: RoomOwner) {
       const production = useProductionStore();
       if (this.pending || !production.ready) return false;
       this.pending = true;
       try {
-        const ok = await production.transact((state) => {
-          const sites = useBuildingStore().placedBuildings;
-          const lines = state.production.lines ?? [];
-          const hub = sites.find((site) => site.id === hubId);
-          if (!hub || hub.blueprintId !== 'pipe_joint_01') throw Error('Junction unavailable.');
-          const actual = overlappingPipes(hub.position, sites, lines).filter(
-            (line) => line.from !== hubId && line.to !== hubId
-          );
-          if (
-            actual.length !== expected.length ||
-            actual.some((line) => {
-              const old = expected.find((item) => item.id === line.id);
-              return (
-                !old ||
-                line.from !== old.from ||
-                line.to !== old.to ||
-                line.item !== old.item ||
-                line.sections !== old.sections ||
-                line.reserve !== old.reserve ||
-                line.paused !== old.paused ||
-                line.fast !== old.fast ||
-                line.gasDirection !== old.gasDirection ||
-                JSON.stringify(line.split) !== JSON.stringify(old.split) ||
-                JSON.stringify(line.bends) !== JSON.stringify(old.bends)
-              );
-            })
-          )
-            throw Error('Pipes changed. Check the junction and retry.');
-          if (
-            [hubId, ...actual.flatMap((line) => [line.from, line.to])].some(
-              (id) => state.production.recovery?.['building:' + id]?.phase === 'reserved'
+        const ok = await production.transact(
+          (state) => {
+            const sites = useBuildingStore().placedBuildings;
+            const lines = state.production.lines ?? [];
+            const hub = sites.find((site) => site.id === hubId);
+            if (!hub || hub.blueprintId !== 'pipe_joint_01') throw Error('Junction unavailable.');
+            const actual = overlappingPipes(hub.position, sites, lines).filter(
+              (line) => line.from !== hubId && line.to !== hubId
+            );
+            if (
+              actual.length !== expected.length ||
+              actual.some((line) => {
+                const old = expected.find((item) => item.id === line.id);
+                return (
+                  !old ||
+                  line.from !== old.from ||
+                  line.to !== old.to ||
+                  line.item !== old.item ||
+                  line.sections !== old.sections ||
+                  line.reserve !== old.reserve ||
+                  line.paused !== old.paused ||
+                  line.fast !== old.fast ||
+                  line.gasDirection !== old.gasDirection ||
+                  JSON.stringify(line.split) !== JSON.stringify(old.split) ||
+                  JSON.stringify(line.bends) !== JSON.stringify(old.bends)
+                );
+              })
             )
-          )
-            throw Error('A port is being dismantled.');
-          const quote = pipeJunctionQuote(hub, sites, lines, actual);
-          if (quote.issue) throw Error(quote.issue);
-          for (const split of quote.splits) {
-            split.second.id = generateUUID();
-            if (![split.first, split.second].every((line) => validLine(line, productionItemIds())))
-              throw Error('Invalid branch location.');
-          }
-          if (Object.keys(quote.cost).length) payConstruction(state, quote.cost);
-          for (const split of quote.splits) {
-            const index = lines.findIndex((line) => line.id === split.original.id);
-            lines.splice(index, 1, split.first, split.second);
-            rebalance(lines, split.second);
-          }
-          return 'Junction connected.';
-        });
+              throw Error('Pipes changed. Check the junction and retry.');
+            if (
+              [hubId, ...actual.flatMap((line) => [line.from, line.to])].some(
+                (id) => state.production.recovery?.['building:' + id]?.phase === 'reserved'
+              )
+            )
+              throw Error('A port is being dismantled.');
+            const quote = pipeJunctionQuote(hub, sites, lines, actual);
+            if (quote.issue) throw Error(quote.issue);
+            for (const split of quote.splits) {
+              split.second.id = generateUUID();
+              if (
+                ![split.first, split.second].every((line) => validLine(line, productionItemIds()))
+              )
+                throw Error('Invalid branch location.');
+            }
+            if (Object.keys(quote.cost).length) payConstruction(state, quote.cost);
+            for (const split of quote.splits) {
+              const index = lines.findIndex((line) => line.id === split.original.id);
+              lines.splice(index, 1, split.first, split.second);
+              rebalance(lines, split.second);
+            }
+            return 'Junction connected.';
+          },
+          undefined,
+          room
+        );
         this.message = production.message;
         return ok;
       } finally {
@@ -443,9 +450,13 @@ export const useSitePlanStore = defineStore('sitePlan', {
             )
           )
             throw Error('A port is being dismantled.');
-          if (direction === 'reverse' && useBuildingStore().placedBuildings.some(
-            (s) => s.id === line.to && s.blueprintId === 'methane_generator_01'
-          )) throw Error('Generator gas ports are inputs only.');
+          if (
+            direction === 'reverse' &&
+            useBuildingStore().placedBuildings.some(
+              (s) => s.id === line.to && s.blueprintId === 'methane_generator_01'
+            )
+          )
+            throw Error('Generator gas ports are inputs only.');
           line.gasDirection = direction === 'auto' ? undefined : direction;
           delete line.gasAutoTarget;
           delete line.gasAutoSeen;

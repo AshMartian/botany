@@ -50,6 +50,14 @@ export const usePlaytestStore = defineStore('playtest', {
     storageMessage: '',
   }),
   actions: {
+    reloadSharedSnapshot() {
+      const saved = savedRecord<PlaytestRecord>(KEY);
+      if (!this.record) this.record = saved ?? null;
+      else if (saved?.id === this.record.id) {
+        // Incoming samples must not erase feedback while it is being typed.
+        this.record = { ...saved, feedback: this.record.feedback };
+      }
+    },
     start() {
       samples.delete(this.$state);
       this.record = measurement();

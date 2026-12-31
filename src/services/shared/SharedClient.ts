@@ -1,69 +1,33 @@
-import { reactive } from 'vue';
-import { decodeRecord, encodeRecord, replicaDatabase, schemas } from './WorldDatabase';
-import { sharedActive, sharedStorageKey, trackSharedTask, worldScope } from './WorldScope';
+import { createSaveClient, readRoomLegacy, type RoomHydrate, type RoomIdentity } from '../saves';
+import { hydrateRecords } from '../GameRecords';
+import { checkpointActive, gameSaves, setGameSaveClient } from '../GameSaves';
+import { sharedActive, worldScope } from './WorldScope';
+import { offline, sharedStatus, type PeerPose } from './SharedActions';
+export { sharedStatus } from './SharedActions';
 
-export interface SharedPatch {
-  db: string;
-  store: string;
-  key: string | number;
-  value?: unknown;
-  delete?: boolean;
+let credential: RoomIdentity | null = null;
+let simulator = '';
+interface View {
+  hydrate: RoomHydrate;
+  pose: () => PeerPose['pose'] | null;
 }
-interface Update {
-  revision: number;
-  reset: boolean;
-  patches: SharedPatch[];
-}
-interface Credential {
-  code: string;
-  token: string;
-  connection: string;
-  playerId: string;
-  name: string;
-}
-export interface PeerPose {
-  id: string;
-  name: string;
-  pose: { x: number; y: number; z: number; yaw: number };
-}
-export const sharedStatus = reactive({
-  code: worldScope.code,
-  name: '',
-  connection: 'connecting',
-  error: '',
-  peers: [] as PeerPose[],
-  savedRevision: 0,
-});
-let credential: Credential | null = null,
-  revision = 0,
-  simulator = '',
-  ready = false;
-let queue = Promise.resolve(),
-  phase: 'open' | 'closing' | '' = '';
-let hydrate: (patches: SharedPatch[], reset: boolean) => Promise<void> = async () => undefined;
-let flush: () => Promise<void> = async () => undefined;
-let pose: () => PeerPose['pose'] | null = () => null;
+let view: View | undefined;
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 const sessionKey = (code: string) => 'terraform-shared-session-' + code;
-export function bindSharedView(callbacks: {
-  hydrate: typeof hydrate;
-  flush: typeof flush;
-  pose: typeof pose;
-}) {
-  hydrate = callbacks.hydrate;
-  flush = callbacks.flush;
-  pose = callbacks.pose;
-  ready = true;
-  worldScope.booting = false;
+export function bindSharedView(callbacks: View) {
+  view = callbacks;
+  return () => {
+    if (callbacks === view) view = undefined;
+  };
 }
 export function sharedSimulationOwner() {
   return (
-    !sharedActive() ||
-    (ready &&
-      !document.hidden &&
-      simulator === credential?.playerId &&
-      !worldScope.writing &&
-      sharedStatus.connection === 'connected')
+    !checkpointActive() &&
+    (!sharedActive() ||
+      (!!view &&
+        !document.hidden &&
+        simulator === credential?.playerId &&
+        sharedStatus.connection === 'connected'))
   );
 }
 async function request(action: string, input?: unknown) {
@@ -85,204 +49,67 @@ async function request(action: string, input?: unknown) {
     });
   return data;
 }
-async function apply(update: Update) {
-  worldScope.receiving = true;
-  try {
-    if (update.reset) {
-      for (const name of Object.keys(schemas)) {
-        const db = await replicaDatabase(name);
-        const stores = [...db.objectStoreNames];
-        const tx = db.transaction(stores, 'readwrite');
-        for (const store of stores) void tx.objectStore(store).clear();
-        await tx.done;
-      }
-      const keys = Object.keys(localStorage).filter((key) =>
-        key.startsWith(`terraform-room-${worldScope.code}:terraform-`)
-      );
-      for (const key of keys) localStorage.removeItem(key);
-    }
-    const grouped = new Map<string, SharedPatch[]>();
-    for (const patch of update.patches) {
-      if (patch.db === 'local') {
-        if (!sharedStorageKey(String(patch.key))) continue;
-        if (patch.delete) localStorage.removeItem(String(patch.key));
-        else
-          localStorage.setItem(
-            String(patch.key),
-            typeof patch.value === 'string' ? patch.value : JSON.stringify(patch.value)
-          );
-      } else {
-        if (!grouped.has(patch.db)) grouped.set(patch.db, []);
-        grouped.get(patch.db)!.push(patch);
-      }
-    }
-    for (const [name, patches] of grouped) {
-      const db = await replicaDatabase(name);
-      const tx = db.transaction([...new Set(patches.map((p) => p.store))], 'readwrite');
-      void tx.done.catch(() => undefined);
-      for (const patch of patches) {
-        const store = tx.objectStore(patch.store);
-        if (patch.delete) void store.delete(patch.key);
-        else if (store.keyPath) void store.put(decodeRecord(patch.value));
-        else void store.put(decodeRecord(patch.value), patch.key);
-      }
-      await tx.done;
-    }
-    revision = update.revision;
-    sharedStatus.savedRevision = revision;
-    if (ready) await hydrate(update.patches, update.reset);
-  } finally {
-    worldScope.receiving = false;
-  }
-}
-function enqueue<T>(operation: () => Promise<T>): Promise<T> {
-  const result = queue.then(operation);
-  queue = result.then(
-    () => undefined,
-    () => undefined
-  );
-  return result;
-}
-async function settle() {
-  for (let i = 0; i < 30; i++) {
-    await Promise.resolve();
-    if (worldScope.failures.length) throw worldScope.failures[0];
-    if (!worldScope.pending.size) return;
-    await Promise.allSettled([...worldScope.pending]);
-  }
-  throw Error('The colony is still saving. Retry this action.');
-}
-async function capture(): Promise<SharedPatch[]> {
-  const patches: SharedPatch[] = [];
-  for (const record of worldScope.dirty.values()) {
-    const value =
-      record.db === 'local'
-        ? localStorage.getItem(String(record.key))
-        : await (await replicaDatabase(record.db)).get(record.store, record.key);
-    patches.push(
-      value === undefined || value === null
-        ? { ...record, delete: true }
-        : { ...record, value: encodeRecord(value) }
-    );
-  }
-  return patches;
-}
-/** A local action runs only after acquiring and refreshing a fenced durable region transaction. */
-export function withSharedMutation<T>(
-  operation: () => Promise<T>,
-  kind: 'action' | 'tick' = 'action'
-): Promise<T> {
-  if (!sharedActive()) return operation();
-  requireRoomWorker();
-  if (worldScope.writing && phase === 'open')
-    return trackSharedTask(Promise.resolve().then(operation));
-  return enqueue(async () => {
-    if (!credential || sharedStatus.connection === 'offline')
-      throw Error('Reconnect to save colony changes.');
-    let lease: (Update & { fence: number }) | undefined;
-    try {
-      for (let attempt = 0; attempt < 100; attempt++) {
-        try {
-          lease = await request('begin', { region: 'home', kind, wait: true, after: revision });
-          break;
-        } catch (error) {
-          if ((error as { status?: number }).status !== 423 || kind === 'tick') throw error;
-          await wait(40 + Math.random() * 70);
-        }
-      }
-      if (!lease) throw Error('The colony is busy. Retry your action.');
-      await apply(lease);
-      worldScope.dirty.clear();
-      worldScope.failures = [];
-      worldScope.writing = true;
-      phase = 'open';
-      sharedStatus.connection = 'saving';
-      const value = await operation();
-      await settle();
-      await flush();
-      await settle();
-      phase = 'closing';
-      const patches = await capture();
-      const payload = {
-        region: 'home',
-        fence: lease.fence,
-        base: lease.revision,
-        requestId: crypto.randomUUID(),
-        patches,
-      };
-      let committed;
-      try {
-        committed = await request('commit', payload);
-      } catch (error) {
-        // The acknowledgement may have been lost after a durable SQLite commit.
-        if ((error as { status?: number }).status) throw error;
-        committed = await request('commit', payload);
-      }
-      revision = committed.revision;
-      sharedStatus.savedRevision = revision;
-      worldScope.dirty.clear();
-      sharedStatus.connection = 'connected';
-      sharedStatus.error = '';
-      return value;
-    } catch (error) {
-      if (kind === 'tick' && (error as { status?: number }).status === 423) return undefined as T;
-      if (lease) await request('release', { fence: lease.fence }).catch(() => undefined);
-      worldScope.writing = false;
-      await request('state?after=0')
-        .then(apply)
-        .catch(() => undefined);
-      sharedStatus.error = (error as Error).message;
-      sharedStatus.connection = 'reconnecting';
-      throw error;
-    } finally {
-      worldScope.writing = false;
-      phase = '';
-    }
-  });
-}
-// Temporary integration fence. Remove only with worker-scoped replica support.
-function requireRoomWorker() {
-  throw Error('Shared saves require a room-scoped worker.');
-}
 export async function connectColony(code?: string, name = 'Explorer') {
-  requireRoomWorker();
-  const connection = crypto.randomUUID();
-  const saved = code && localStorage.getItem(sessionKey(code));
-  const response = await fetch(code ? `/api/colonies/${code}/join` : '/api/colonies', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ connection, name, ...(saved ? { token: saved } : {}) }),
-    signal: AbortSignal.timeout(12_000),
-  });
-  const result = await response.json();
-  if (!response.ok) throw Error(result.error || 'The colony could not be reached.');
-  localStorage.setItem(sessionKey(result.code), result.token);
-  return result as Credential &
-    Update & { home: { x: number; z: number }; spawn: { x: number; z: number } };
+  const client = createSaveClient();
+  try {
+    const result = await client.joinRoom({
+      code,
+      name,
+      token: code ? (localStorage.getItem(sessionKey(code)) ?? undefined) : undefined,
+    });
+    localStorage.setItem(sessionKey(result.code), result.token);
+    return result;
+  } finally {
+    client.close();
+  }
 }
 export async function prepareSharedColony() {
   if (!sharedActive()) return;
+  if (!worldScope.code) throw Error('Invalid colony code.');
+  const client = createSaveClient();
   try {
-    const joined = await connectColony(
-      worldScope.code,
-      new URL(location.href).searchParams.get('crew') || 'Explorer'
-    );
+    const code = worldScope.code;
+    const joined = await client.joinRoom({
+      code,
+      name: new URL(location.href).searchParams.get('crew') || 'Explorer',
+      token: localStorage.getItem(sessionKey(code)) ?? undefined,
+    });
+    const legacy = readRoomLegacy(joined, localStorage);
+    localStorage.setItem(sessionKey(code), joined.token);
+    setGameSaveClient(client, createSaveClient());
     credential = joined;
     sharedStatus.name = joined.name;
-    await apply(joined);
-    localStorage.setItem('terraform_together_player_id', joined.playerId);
-    if (!localStorage.getItem('playerGlobalPosition'))
-      localStorage.setItem(
-        'playerGlobalPosition',
-        JSON.stringify({ position: { x: joined.spawn.x / 18432, z: joined.spawn.z / 9216 } })
-      );
+    await hydrateRecords('device');
+    await client.initializeRoom(legacy, async (change, owner) => {
+      if (gameSaves() !== client) throw Error('Save connection changed.');
+      if (change.reset || change.stores.includes('game-json')) await hydrateRecords('room', owner);
+      await view?.hydrate(change, owner);
+      sharedStatus.savedRevision = change.revision;
+    });
     sharedStatus.connection = 'connected';
-    void stream();
+    const current = () => client === gameSaves() && credential === joined && !client.unavailable;
+    let refreshing = false;
+    const refresh = async () => {
+      if (refreshing || !current() || !view || checkpointActive()) return;
+      refreshing = true;
+      try {
+        await client.refreshRoom();
+        if (current() && sharedStatus.connection === 'reconnecting') {
+          sharedStatus.error = '';
+          sharedStatus.connection = 'connected';
+        }
+      } catch {
+        if (client === gameSaves()) offline();
+      } finally {
+        refreshing = false;
+      }
+    };
+    void stream(joined, current, refresh);
     let pulsing = false,
       lastPulse = 0,
       lastPose = '';
     const pulseDue = () => {
-      const current = ready ? pose() : null;
+      const current = view?.pose() ?? null;
       const packed = current
         ? JSON.stringify(Object.values(current).map((n) => Math.round(n * 50)))
         : '';
@@ -296,21 +123,20 @@ export async function prepareSharedColony() {
       pulsing = true;
       try {
         const result = await request('pulse', {
-          ready,
+          ready: !!view,
           visible: !document.hidden,
-          pose: ready ? pose() : null,
+          pose: view?.pose() ?? null,
         });
+        if (!current()) return;
         simulator = result.simulator || '';
         sharedStatus.peers = result.peers;
-        if (!worldScope.writing && sharedStatus.connection === 'reconnecting') {
-          await enqueue(async () => {
-            await apply(await request('state?after=' + revision));
-            sharedStatus.error = '';
-            sharedStatus.connection = 'connected';
-          });
-        }
-        if (result.revision > revision && !worldScope.writing) void refresh();
+        if (
+          result.revision > (client.roomRevision ?? 0) ||
+          sharedStatus.connection === 'reconnecting'
+        )
+          void refresh();
       } catch (error) {
+        if (!current()) return;
         simulator = '';
         sharedStatus.connection = 'reconnecting';
         sharedStatus.error = (error as Error).message;
@@ -318,36 +144,31 @@ export async function prepareSharedColony() {
         pulsing = false;
       }
     };
-    setInterval(() => {
+    const timer = setInterval(() => {
+      if (!current()) {
+        clearInterval(timer);
+        if (client === gameSaves() && client.unavailable) offline();
+        return;
+      }
       if (pulseDue()) void pulse();
     }, 250);
     void pulse();
     window.addEventListener('pagehide', () => {
-      void request('leave', {}).catch(() => undefined);
+      if (current()) void request('leave', {}).catch(() => undefined);
     });
   } catch (error) {
+    client.close();
     sharedStatus.connection = 'offline';
     sharedStatus.error = (error as Error).message;
     throw error;
   }
 }
-let refreshing = false;
-async function refresh() {
-  if (refreshing) return;
-  refreshing = true;
-  try {
-    await enqueue(async () => {
-      await apply(await request('state?after=' + revision));
-    });
-  } catch (error) {
-    sharedStatus.error = (error as Error).message;
-    sharedStatus.connection = 'reconnecting';
-  } finally {
-    refreshing = false;
-  }
-}
-async function stream() {
-  while (credential) {
+async function stream(
+  credential: RoomIdentity,
+  current: () => boolean,
+  refresh: () => Promise<void>
+) {
+  while (current()) {
     try {
       const response = await fetch(`/api/colonies/${credential.code}/events`, {
         headers: {
@@ -361,7 +182,7 @@ async function stream() {
       let buffer = '';
       for (;;) {
         const { value, done } = await reader.read();
-        if (done) break;
+        if (done || !current()) break;
         buffer += decoder.decode(value, { stream: true });
         const parts = buffer.split('\n\n');
         buffer = parts.pop() || '';
@@ -369,7 +190,8 @@ async function stream() {
           const line = part.split('\n').find((s) => s.startsWith('data: '));
           if (!line) continue;
           const event = JSON.parse(line.slice(6));
-          if (event.type === 'changed' && event.revision > revision) void refresh();
+          if (event.type === 'changed' && event.revision > (gameSaves().roomRevision ?? 0))
+            void refresh();
           if (event.type === 'pose') {
             const peer = sharedStatus.peers.find((p) => p.id === event.peer.id);
             if (peer) Object.assign(peer, event.peer);

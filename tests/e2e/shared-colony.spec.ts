@@ -341,6 +341,18 @@ test('two independent players share paid structures, finite stock, terrain and r
     expect((await state(resumed)).player).toBe(player);
     expect((await state(resumed)).sites[0].id).toBe(storage.id);
     await expect(recovery).toBeHidden();
+    const removal = await resumed.evaluate(async (id) => {
+      const path = '/src/stores/recoveryStore.ts';
+      const recovery = (await import(/* @vite-ignore */ path)).useRecoveryStore();
+      const ok = await recovery.dismantle(id);
+      return { ok, message: recovery.message };
+    }, storage.id);
+    console.log('Recovery', removal);
+    expect(removal.ok).toBe(true);
+    await expect.poll(async () => (await state(second)).sites.length).toBe(0);
+    expect((await state(resumed)).production.recovery['building:' + storage.id].phase).toBe(
+      'ready'
+    );
     expect(errors).toEqual([]);
   } finally {
     // End streamed responses before Playwright exports traces and closes profiles.
@@ -376,3 +388,405 @@ test('touch entry rejects an unknown code and keeps correction and Back availabl
   await expect(page.getByRole('heading', { name: 'A world worth building.' })).toBeVisible();
   await context.close();
 });
+
+async function pilot(page: Page) {
+  return page.evaluate(async () => {
+    const load = (path: string) => import(/* @vite-ignore */ path);
+    const ship = (await load('/src/stores/starshipStore.ts')).useStarshipStore();
+    const pack = (await load('/src/stores/inventoryStore.ts')).useInventoryStore();
+    const { savedRecord } = await load('/src/services/GameRecords.ts');
+    const { gameSaves } = await load('/src/services/GameSaves.ts');
+    return {
+      fuel: ship.fuel,
+      landed: ship.landed,
+      altitude: ship.altitude,
+      stored: savedRecord('terraform-personal-starship-v1')?.fuel,
+      anchor: ship.anchor && { ...ship.anchor },
+      position: savedRecord('playerGlobalPosition')?.position,
+      id: pack.currentPlayerId,
+      unavailable: gameSaves().unavailable,
+      methane: pack.getItemById('methane')?.quantity ?? 0,
+      oxygen: pack.getItemById('oxygen')?.quantity ?? 0,
+      checkpoint: (window as any).qaCheckpoint,
+    };
+  });
+}
+
+test('private Pioneer flight waits for SQL, fences lost replies and recovers one refill', async ({
+  browser,
+  baseURL,
+}, info) => {
+  const a = await browser.newContext({ baseURL, viewport: { width: 1280, height: 800 } });
+  const b = await browser.newContext({
+    baseURL,
+    viewport: { width: 768, height: 1024 },
+    hasTouch: true,
+  });
+  const first = await a.newPage(),
+    second = await b.newPage();
+  const errors: string[] = [];
+  for (const page of [first, second]) {
+    page.on('pageerror', (e) => errors.push(e.message));
+    const raw = Buffer.alloc(128 * 128 * 2);
+    for (let i = 0; i < 128 * 128; i++) raw.writeUInt16LE(32768, i * 2);
+    await page.route('https://ashmartian.com/mars/patch_*.raw', (r) =>
+      r.fulfill({ body: raw, contentType: 'application/octet-stream' })
+    );
+  }
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let mode: 'pass' | 'hold' | 'drop' = 'pass',
+    dropped = 0,
+    waiting = false;
+  const observations: Record<string, unknown> = {};
+  try {
+    await first.goto('/');
+    await first.getByRole('button', { name: /play with friends/i }).click();
+    await first
+      .getByRole('button', { name: 'Create colony', exact: true })
+      .click({ noWaitAfter: true });
+    await first.waitForURL(/colony=/, { waitUntil: 'domcontentloaded' });
+    await ready(first);
+    const code = new URL(first.url()).searchParams.get('colony')!;
+    await second.goto('/?colony=' + code, { waitUntil: 'domcontentloaded' });
+    await ready(second);
+    await expect.poll(async () => (await pilot(second)).anchor).toBeTruthy();
+    const other = await pilot(second);
+    expect(other.id).not.toBe((await pilot(first)).id);
+    expect(other.position).not.toEqual((await pilot(first)).position);
+    // Prepared propellant. Both flights use the rendered ship controls.
+    await supply(first, 'methane', 1);
+    await supply(first, 'oxygen', 4);
+    await first.getByRole('button', { name: /Refuel \+/ }).click();
+    await expect
+      .poll(() => pilot(first))
+      .toMatchObject({ fuel: 0.4, stored: 0.4, methane: 0, oxygen: 0 });
+    await first.route('**/api/colonies/*/commit', async (route) => {
+      const body = route.request().postDataJSON();
+      if (
+        mode === 'pass' ||
+        !body.patches.some((p: any) => String(p.key).endsWith('/terraform-personal-starship-v1'))
+      )
+        return route.continue();
+      const response = await route.fetch();
+      if (mode === 'hold') {
+        waiting = true;
+        await held;
+        return route.fulfill({ response });
+      }
+      if (!dropped) {
+        await first.evaluate(async () => {
+          const path = '/src/services/MissionCheckpoint.ts';
+          const { checkpoint } = await import(/* @vite-ignore */ path);
+          const w = window as any;
+          w.qaCheckpoint = 'waiting';
+          void checkpoint(w.game.savePosition).then(
+            () => {
+              w.qaCheckpoint = 'accepted';
+            },
+            () => {
+              w.qaCheckpoint = 'failed';
+            }
+          );
+        });
+        await first.waitForTimeout(150);
+        observations.pending = await pilot(first);
+      }
+      dropped++;
+      return route.abort('connectionclosed');
+    });
+    await first.getByRole('button', { name: 'Board ship', exact: true }).click();
+    mode = 'hold';
+    await first.getByRole('button', { name: 'Full', exact: true }).click();
+    await expect.poll(() => waiting).toBe(true);
+    await first.waitForTimeout(300);
+    observations.held = await pilot(first);
+    expect(observations.held).toMatchObject({ fuel: 0.4, stored: 0.4, landed: true });
+    await captureUi(first, info, 'held-fuel');
+    mode = 'pass';
+    release();
+    await expect.poll(async () => (await pilot(first)).altitude).toBeGreaterThan(1);
+    observations.flying = await pilot(first);
+    await first.evaluate(async () => {
+      const path = '/src/services/MissionCheckpoint.ts';
+      const { checkpoint } = await import(/* @vite-ignore */ path);
+      await checkpoint((window as any).game.savePosition);
+    });
+    const settled = await pilot(first);
+    expect(settled.stored).toBeCloseTo(settled.fuel, 10);
+    expect(settled.fuel).toBeLessThan(0.4);
+    observations.settled = settled;
+    await first.reload({ waitUntil: 'domcontentloaded' });
+    await ready(first);
+    await expect
+      .poll(() => pilot(first))
+      .toMatchObject({ id: settled.id, fuel: settled.fuel, landed: true });
+    await expect
+      .poll(() => pilot(second))
+      .toMatchObject({ id: other.id, fuel: other.fuel, anchor: other.anchor });
+    const unchanged = await pilot(second);
+    expect(unchanged.position.x).toBeCloseTo(other.position.x, 4);
+    expect(unchanged.position.z).toBeCloseTo(other.position.z, 4);
+    // Lose both identical receipts after SQL. No unacknowledged fuel,
+    // inventory consumption or successful checkpoint may become visible.
+    await supply(first, 'methane', 1);
+    await supply(first, 'oxygen', 4);
+    mode = 'drop';
+    await first.getByRole('button', { name: /Refuel \+/ }).click();
+    await expect.poll(() => dropped).toBe(2);
+    await expect(first.getByRole('alertdialog')).toBeVisible();
+    expect(observations.pending).toMatchObject({
+      checkpoint: 'waiting',
+      fuel: settled.fuel,
+      methane: 1,
+      oxygen: 4,
+    });
+    await expect.poll(() => pilot(first)).toMatchObject({ checkpoint: 'failed' });
+    observations.uncertain = await pilot(first);
+    expect(observations.uncertain).toMatchObject({
+      unavailable: true,
+      fuel: settled.fuel,
+      methane: 1,
+      oxygen: 4,
+    });
+    expect(
+      await first.evaluate(async () => {
+        const path = '/src/services/MissionCheckpoint.ts';
+        const { checkpoint } = await import(/* @vite-ignore */ path);
+        return checkpoint((window as any).game.savePosition).then(
+          () => true,
+          () => false
+        );
+      })
+    ).toBe(false);
+    await captureUi(first, info, 'unconfirmed-refill');
+    mode = 'pass';
+    await first
+      .getByRole('button', { name: 'Reconnect', exact: true })
+      .click({ noWaitAfter: true });
+    await first.waitForEvent('domcontentloaded');
+    await ready(first);
+    const restored = await pilot(first);
+    expect(restored).toMatchObject({ id: settled.id, methane: 0, oxygen: 0 });
+    expect(restored.fuel).toBeCloseTo(settled.fuel + 0.1, 10);
+    observations.restored = restored;
+    observations.other = await pilot(second);
+    expect((await pilot(second)).fuel).toBe(other.fuel);
+    await first.goto('/');
+    await expect(first.getByRole('button', { name: /play with friends/i })).toBeVisible();
+    const solo = await pilot(first);
+    expect(solo.stored).toBeUndefined();
+    expect(solo.position).toBeUndefined();
+    expect(solo.id).not.toEqual(restored.id);
+    observations.solo = solo;
+    expect(errors).toEqual([]);
+  } finally {
+    release();
+    console.log('Pioneer', JSON.stringify({ observations, dropped, errors }));
+    await Promise.all(
+      [first, second].map((page) =>
+        page.goto('about:blank', { waitUntil: 'commit' }).catch(() => undefined)
+      )
+    );
+    await Promise.all([a.close(), b.close()]);
+  }
+});
+
+test('large room reset and changed terrain commit keep the browser responsive', async ({
+  page,
+}, info) => {
+  await page.goto('/');
+  await expect(page.getByRole('button', { name: /play with friends/i })).toBeVisible();
+  const result = await page.evaluate(async () => {
+    const load = (path: string) => import(/* @vite-ignore */ path);
+    const { createSaveClient } = await load('/src/services/saves/index.ts');
+    const { terrainSchema } = await load('/src/services/saves/gameSchemas.ts');
+    const first = createSaveClient();
+    let second: any;
+    const observations: any[] = [];
+    async function measure(name: string, work: () => Promise<void>) {
+      let previous = 0,
+        frame = 0;
+      const gaps: number[] = [],
+        longTasks: number[] = [];
+      const observe = new PerformanceObserver((list) =>
+        longTasks.push(...list.getEntries().map((t) => t.duration))
+      );
+      observe.observe({ type: 'longtask' });
+      const tick = (now: number) => {
+        if (previous) gaps.push(now - previous);
+        previous = now;
+        frame = requestAnimationFrame(tick);
+      };
+      await new Promise<void>((resolve) =>
+        requestAnimationFrame((t) => {
+          tick(t);
+          resolve();
+        })
+      );
+      const start = performance.now();
+      await work();
+      const duration = performance.now() - start,
+        frames = gaps.length;
+      await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      cancelAnimationFrame(frame);
+      observe.disconnect();
+      observations.push({ name, duration, frames, maxFrameMs: Math.max(...gaps), longTasks });
+    }
+    const store = 'terrain-chunks',
+      total = 32;
+    try {
+      const { code } = await first.joinRoom({});
+      await first.initializeRoom(undefined, async () => undefined);
+      for (let offset = 0; offset < total; offset += 16) {
+        await first.withRoomCommand(async (owner: any) => {
+          await first.database(terrainSchema, owner).transaction(async (tx: any) => {
+            for (let i = offset; i < offset + 16; i++) {
+              const key = i + '_0';
+              await tx.objectStore(store).put(
+                {
+                  chunkId: key,
+                  width: 256,
+                  height: 256,
+                  vertexData: [],
+                  resourceNodes: [],
+                  baseGrid: new Float32Array(65536).fill(i),
+                },
+                key
+              );
+            }
+          });
+        });
+      }
+      second = createSaveClient();
+      let rows = 0;
+      await measure('reset', async () => {
+        await second.joinRoom({ code });
+        await second.initializeRoom(undefined, async (change: any, owner: any) => {
+          if (!change.reset) return;
+          rows = await second.database(terrainSchema, owner).transaction(async (tx: any) => {
+            const terrain = tx.objectStore(store);
+            const keys = await terrain.getAllKeys();
+            for (const key of keys) {
+              const row = await terrain.get(key);
+              if (row.baseGrid[65535] !== Number(key.split('_')[0])) throw Error('Damaged grid');
+            }
+            return keys.length;
+          });
+        });
+      });
+      await measure('change', () =>
+        second.withRoomCommand(async (owner: any) => {
+          const db = second.database(terrainSchema, owner);
+          await db.transaction(async (tx: any) => {
+            for (let i = 0; i < 8; i++) {
+              const key = i + '_0';
+              const row = await tx.objectStore(store).get(key);
+              row.baseGrid[65535] = 73;
+              await tx.objectStore(store).put(row, key);
+            }
+          });
+        })
+      );
+      await first.refreshRoom();
+      return {
+        bytes: total * 65536 * 4,
+        changedBytes: 8 * 65536 * 4,
+        rows,
+        changed: (await first.database(terrainSchema).get(store, '4_0')).baseGrid[65535],
+        observations,
+      };
+    } finally {
+      first.close();
+      second?.close();
+    }
+  });
+  console.log('Room performance', JSON.stringify(result));
+  await info.attach('room-worker.json', {
+    body: JSON.stringify(result),
+    contentType: 'application/json',
+  });
+  expect(result).toMatchObject({ rows: 32, changed: 73 });
+  for (const r of result.observations) {
+    expect(r.frames).toBeGreaterThanOrEqual(2);
+    expect(r.maxFrameMs).toBeLessThan(100);
+    expect(r.longTasks).toEqual([]);
+  }
+});
+
+for (const touch of [false, true]) {
+  test(
+    'direct colony link can retry and return safely on ' + (touch ? 'touch' : 'desktop'),
+    async ({ browser, baseURL }, info) => {
+      const ctx = await browser.newContext({
+        baseURL,
+        hasTouch: touch,
+        isMobile: touch,
+        viewport: touch ? { width: 390, height: 844 } : { width: 1280, height: 800 },
+      });
+      const page = await ctx.newPage();
+      const errors: string[] = [];
+      page.on('pageerror', (e) => errors.push(e.message));
+      const press = async (name: string) => {
+        const button = page.getByRole('button', { name, exact: true });
+        const box = await button.boundingBox();
+        expect(box?.height).toBeGreaterThanOrEqual(44);
+        const changed = page.waitForEvent('domcontentloaded');
+        if (touch) await button.tap({ noWaitAfter: true });
+        else await button.click({ noWaitAfter: true });
+        await changed;
+      };
+      const failure = async (label: string, message: RegExp) => {
+        await expect(page.getByRole('status')).toContainText(message);
+        await expect(page.getByRole('button', { name: 'Retry' })).toBeVisible();
+        await expect(page.getByRole('button', { name: 'Main menu' })).toBeVisible();
+        await captureUi(page, info, (touch ? 'touch-' : 'desktop-') + label);
+      };
+      try {
+        await page.goto('/?colony=bad&play=1&crew=Explorer');
+        await failure('invalid', /Colony not found/);
+        expect(
+          await page.evaluate(async () => (await indexedDB.databases()).map((db) => db.name))
+        ).not.toContain('game-inventory');
+        await page.goto('/?colony=ABCDEFGH&play=1&crew=Explorer');
+        await failure('unknown', /Colony not found/);
+        await press('Main menu');
+        await expect(page.getByRole('button', { name: /play with friends/i })).toBeVisible();
+        expect(new URL(page.url()).search).toBe('');
+        const response = await ctx.request.post('/api/colonies', {
+          data: { workerSaves: 2, name: 'Host', connection: 'isolated-boot-test-' + Date.now() },
+        });
+        expect(response.ok()).toBe(true);
+        const { code, token, playerId } = await response.json();
+        const key = 'terraform-shared-session-' + code;
+        await page.evaluate((key) => {
+          localStorage.setItem(key, 'invalid');
+          localStorage.setItem('terraform-colony-v1', '{"xp":81}');
+        }, key);
+        await page.goto('/?colony=' + code);
+        await failure('credential', /Could not resume your explorer/);
+        expect(await page.evaluate((key) => localStorage.getItem(key), key)).toBe('invalid');
+        await page.evaluate(({ key, token }) => localStorage.setItem(key, token), { key, token });
+        const network = '**/api/colonies/health';
+        await ctx.route(network, (r) => r.abort('internetdisconnected'));
+        await page.reload();
+        await failure('offline', /Could not reach the colony/);
+        await ctx.unroute(network);
+        await press('Retry');
+        await ready(page);
+        expect((await state(page)).player).toBe(playerId);
+        expect(await page.evaluate(() => localStorage.getItem('terraform-colony-v1'))).toBe(
+          '{"xp":81}'
+        );
+        expect(errors).toEqual([]);
+        await captureUi(page, info, (touch ? 'touch-' : 'desktop-') + 'retry-success');
+        console.log('Direct-link recovery', { touch, menuPresses: 1, retryPresses: 1, errors });
+      } finally {
+        await page.goto('about:blank', { waitUntil: 'commit' }).catch(() => undefined);
+        await ctx.close();
+      }
+    }
+  );
+}

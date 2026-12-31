@@ -1,5 +1,5 @@
 import { ColonyDraft } from '@/services/ColonySession';
-import {pendingWater} from '@/models/machines/UtilityTransfers';
+import { pendingWater } from '@/models/machines/UtilityTransfers';
 import { gridReserve } from '@/models/machines/GridReserve';
 import { climateActive, climateAt } from '@/models/MarsClimate';
 import { worldPosition } from '@/models/machines/Spatial';
@@ -92,9 +92,10 @@ export function computePowerGridStats(
       if (demand > 0) consumerCount++;
       continue;
     }
-    const generationKw = building.blueprintId === METHANE_GENERATOR.host
-      ? methanePowerKw(production?.units[building.id], 1, false)
-      : getMachineGenerationKw(def);
+    const generationKw =
+      building.blueprintId === METHANE_GENERATOR.host
+        ? methanePowerKw(production?.units[building.id], 1, false)
+        : getMachineGenerationKw(def);
     const demandKw = getMachineDemandKw(def) * (wired.has(building.id) ? 0.9 : 1);
 
     if (generationKw > 0) {
@@ -193,15 +194,19 @@ export const useMachineStore = defineStore('machine', {
       for (const site of useBuildingStore().placedBuildings) {
         const solar = site.blueprintId === 'solar_array_01';
         if (!solar && site.blueprintId !== 'wind_turbine_01') continue;
-        const weather = climateAt(site.globalPosition ?? worldPosition(site, WorldManager.getSpatialOrigin()));
+        const weather = climateAt(
+          site.globalPosition ?? worldPosition(site, WorldManager.getSpatialOrigin())
+        );
         factors.set(site.id, solar ? weather.solarFactor : weather.windFactor);
       }
       return factors;
     },
     powerDispatch(): GridDispatch {
       return previewEnergy(
-        useProductionStore().data, useBuildingStore().placedBuildings,
-        this.disabledBuildingIds, this.renewableFactors
+        useProductionStore().data,
+        useBuildingStore().placedBuildings,
+        this.disabledBuildingIds,
+        this.renewableFactors
       );
     },
     gridReserve(): ReturnType<typeof gridReserve> {
@@ -224,7 +229,7 @@ export const useMachineStore = defineStore('machine', {
         totalDemandKw,
         netPowerKw: Math.abs(net) < 1e-8 ? 0 : net,
         efficiency: d.gridEfficiency,
-        generatorCount: [...d.generationKw.values()].filter(kw => kw > 0).length,
+        generatorCount: [...d.generationKw.values()].filter((kw) => kw > 0).length,
         consumerCount: d.consumers,
       };
     },
@@ -305,7 +310,7 @@ export const useMachineStore = defineStore('machine', {
       const buildings = useBuildingStore();
       const player = usePlayerStore().currentPlayerId;
       if (!player) return false;
-      return inventory.withExclusiveAccess(player, async (commit, {editColony}) => {
+      return inventory.withExclusiveAccess(player, async (commit, { editColony, room }) => {
         const site = buildings.placedBuildings.find((b) => b.id === id && b.blueprintId === SEEDER);
         const eligible = () =>
           site &&
@@ -327,7 +332,7 @@ export const useMachineStore = defineStore('machine', {
         const delivered = Math.min(1, MATURE_LITRES - initial);
         site.irrigatedLitres = initial + delivered;
         try {
-          await buildings.saveIrrigation([id]);
+          await buildings.saveIrrigation([id], room);
         } catch {
           site.irrigatedLitres = Math.max(0, site.irrigatedLitres - delivered);
           await commit(before);
@@ -335,7 +340,10 @@ export const useMachineStore = defineStore('machine', {
         }
         if (initial + delivered >= MATURE_LITRES) {
           const colony = useColonyStore();
-          await colony.edit(d => { d.green=true; d.xp+=10; },editColony);
+          await colony.edit((d) => {
+            d.green = true;
+            d.xp += 10;
+          }, editColony);
         }
         inventory.stroke = performance.now();
         return true;
@@ -380,8 +388,8 @@ export const useMachineStore = defineStore('machine', {
       this.lastActionMessage = null;
     },
 
-    toggleMachineEnabled(buildingId: string, enabled?:boolean) {
-      return useColonyStore().edit(d => {
+    toggleMachineEnabled(buildingId: string, enabled?: boolean) {
+      return useColonyStore().edit((d) => {
         if (enabled ?? d.disabled[buildingId]) delete d.disabled[buildingId];
         else d.disabled[buildingId] = true;
       });
@@ -496,8 +504,8 @@ export function routeIrrigation(
   lines: readonly SiteLine[],
   grid: number,
   siteEfficiency?: ReadonlyMap<string, number>,
-    colony = new ColonyDraft(useColonyStore().data),
-    production = useProductionStore().data
+  colony = new ColonyDraft(useColonyStore().data),
+  production = useProductionStore().data
 ) {
   const d = colony.data;
   return routeWater(
@@ -507,7 +515,8 @@ export function routeIrrigation(
     d.spent,
     d.stored,
     d.upgrades.includes('pumping') ? 1.25 : 1,
-    planPantry(useBuildingStore().placedBuildings, d, grid, production.biology, production.soy).remaining,
+    planPantry(useBuildingStore().placedBuildings, d, grid, production.biology, production.soy)
+      .remaining,
     d.inlets,
     colony.waterContext(),
     pendingWater(production)

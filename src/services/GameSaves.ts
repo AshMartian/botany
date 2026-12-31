@@ -3,21 +3,47 @@ import { resetRecords } from './GameRecords';
 import { createSaveClient, type SaveClient, type SaveTransaction } from './saves';
 
 export { inventorySchema, buildingSchema, terrainSchema } from './saves/gameSchemas';
-
-// Only a journaled inventory command supplies this one-shot proof writer.
 export type RecordTerrainChange = (tx: SaveTransaction) => Promise<void>;
 
 let client: SaveClient | undefined;
+let device: SaveClient | undefined;
+let checkpoints = 0;
+export const checkpointActive = () => checkpoints > 0;
+export function pausePeriodicWrites() {
+  checkpoints++;
+  return () => {
+    checkpoints--;
+  };
+}
 export function gameSaves() {
-  if (sharedActive()) throw Error('Shared saves require a room-scoped worker.');
+  if (!client && sharedActive()) throw Error('Join a colony before playing.');
   return (client ??= createSaveClient());
 }
+export function deviceSaves() {
+  return device ?? gameSaves();
+}
+export function saveClients() {
+  const world = gameSaves();
+  return device && device !== world ? [world, device] : [world];
+}
+export async function flushSaves(clients = saveClients()) {
+  // An action on one client may finish by starting work on the other.
+  // Drain both together and verify a stable generation before navigation.
+  for (;;) {
+    const marks = clients.map((c) => c.activity);
+    const results = await Promise.allSettled(clients.map((c) => c.flush()));
+    for (const result of results) if (result.status === 'rejected') throw result.reason;
+    if (clients[0] !== gameSaves() || clients.at(-1) !== deviceSaves())
+      throw Error('Save connection changed.');
+    if (clients.every((c, i) => c.activity === marks[i])) return;
+  }
+}
 
-// Inject the same worker protocol over a test port. Production never
-// substitutes synchronous storage when the module worker is unavailable.
-export function setGameSaveClient(replacement: SaveClient | undefined) {
+export function setGameSaveClient(replacement: SaveClient | undefined, preferences?: SaveClient) {
   client?.close();
+  device?.close();
   client = replacement;
+  device = preferences;
   resetRecords();
 }
 if (import.meta.hot) import.meta.hot.dispose(() => setGameSaveClient(undefined));

@@ -1,3 +1,4 @@
+import type { RoomOwner } from './saves';
 import { structureUpgrade } from '@/models/building/StructureUpgrades';
 import * as requireTopology from '@/models/terrain/PlanetTopology';
 import { DOME, lineage, validLineage } from '@/models/biology/Biosphere';
@@ -139,7 +140,7 @@ export default class BuildingSpawnService {
   }
 
   /** Repair distant legacy pivots after their support terrain becomes available. */
-  static reconcileLegacyAnchors(): void {
+  static reconcileLegacyAnchors(room?: RoomOwner): void {
     const store = useBuildingStore(),
       repaired: string[] = [];
     for (const site of store.placedBuildings) {
@@ -150,7 +151,7 @@ export default class BuildingSpawnService {
     }
     if (repaired.length)
       void store
-        .saveAnchor(repaired, 'height')
+        .saveAnchor(repaired, 'height', room)
         .catch((error) => console.warn('Could not save repaired building anchors', error));
   }
 
@@ -223,12 +224,13 @@ export default class BuildingSpawnService {
 
   static async spawnPlacedBuildings(
     scene: Scene,
-    buildingStore: ReturnType<typeof useBuildingStore>
+    buildingStore: ReturnType<typeof useBuildingStore>,
+    readOnly = false
   ): Promise<void> {
     const buildingsToSpawn = buildingStore.placedBuildings;
     console.log(`Attempting to spawn ${buildingsToSpawn.length} saved buildings...`);
     await Promise.all(
-      buildingsToSpawn.map((b) => this.spawnSingleBuilding(scene, buildingStore, b))
+      buildingsToSpawn.map((b) => this.spawnSingleBuilding(scene, buildingStore, b, readOnly))
     );
     console.log('Finished initial spawning of placed buildings.');
   }
@@ -236,7 +238,8 @@ export default class BuildingSpawnService {
   static async spawnSingleBuilding(
     scene: Scene,
     buildingStore: ReturnType<typeof useBuildingStore>,
-    buildingData: PlacedBuildingData
+    buildingData: PlacedBuildingData,
+    readOnly = false
   ): Promise<void> {
     console.log(
       `  - Spawning: ${buildingData.blueprintId} (ID: ${buildingData.id}) at ${JSON.stringify(
@@ -286,7 +289,7 @@ export default class BuildingSpawnService {
         return;
       }
 
-      if (this.migrateCapAnchor(buildingData))
+      if (this.migrateCapAnchor(buildingData) && !readOnly)
         void buildingStore.saveAnchor([buildingData.id], 'chart').catch(console.warn);
       // Planet-anchored saves project into the current local terrain frame.
       if (buildingData.globalPosition) {
@@ -294,7 +297,7 @@ export default class BuildingSpawnService {
         const engine = WorldManager.toEngine(new Vector3(global.x, global.y, global.z));
         buildingData.position = { x: engine.x, y: engine.y, z: engine.z };
       }
-      if (this.repairLegacyAnchor(buildingStore, buildingData)) {
+      if (this.repairLegacyAnchor(buildingStore, buildingData) && !readOnly) {
         void buildingStore
           .saveAnchor([buildingData.id], 'height')
           .catch((error) => console.warn('Could not save repaired building anchor', error));
@@ -413,7 +416,9 @@ export default class BuildingSpawnService {
               collisions.appendCollisionByMeshes(parts, true);
               // Reverting a stack must release the upper collision entries too.
               parts[0].onDisposeObservable.addOnce(() => {
-                collisions.listCollisions = collisions.listCollisions.filter((m) => !parts.includes(m));
+                collisions.listCollisions = collisions.listCollisions.filter(
+                  (m) => !parts.includes(m)
+                );
               });
             });
           },

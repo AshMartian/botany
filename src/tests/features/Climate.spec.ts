@@ -560,7 +560,11 @@ it('vents hand-cut wafers at the player only after paying for the full batch', a
   const reject = vi
     .spyOn(inventory, 'withExclusiveAccess')
     .mockImplementationOnce(async (_player, operation) =>
-      operation(async () => false, { editColony: async () => false })
+      operation(async () => false, {
+        editColony: async () => false,
+        colony,
+        client: (await import('@/services/GameSaves')).gameSaves(),
+      })
     );
   expect((await buildings.craftRecipe(recipe, 2)).success).toBe(false);
   reject.mockRestore();

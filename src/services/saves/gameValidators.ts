@@ -67,6 +67,7 @@ export const gameValidators: Validators = {
   legacyShip,
   colony: validateColony,
   legacyColony: (v) => validateColony(restoreLegacyColony(v)),
+  terrCMode: (v) => check(v === 'tracks' || v === 'dig' || v === 'tunnel', v),
   quality: (v) => check(isQualityMode(v), v),
   flag: (v) => check(v === '1' || v === '0', v),
   identity: (v) => check(typeof v === 'string' && !!v.trim(), v),
@@ -122,7 +123,10 @@ export const gameValidators: Validators = {
       Array.isArray(v) &&
         v.every(
           (item) =>
-            typeof item?.name === 'string' && !!item.name.trim() && !!readFrame(item.frame, allowed)
+            typeof item?.name === 'string' &&
+            !!item.name.trim() &&
+            (item.revision === undefined || typeof item.revision === 'string') &&
+            !!readFrame(item.frame, allowed)
         ),
       v
     );

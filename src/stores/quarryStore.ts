@@ -1,3 +1,4 @@
+import { withSharedMutation, type RoomOwner } from '@/services/shared/SharedActions';
 import { defineStore } from 'pinia';
 import { toRaw } from 'vue';
 import { useBuildingStore } from './buildingStore';
@@ -56,72 +57,89 @@ export const useQuarryStore = defineStore('quarries', {
     async dispatch(
       id: string,
       automatic: boolean,
-      navigation: ProductionNavigation
+      navigation: ProductionNavigation,
+      parent?: RoomOwner
     ): Promise<boolean> {
-      const production = useProductionStore();
-      const machines = useMachineStore();
-      const expected = orderFor(production.data, id);
-      if (this.dispatching || !expected?.candidate || Boolean(expected.budget) !== automatic)
-        return false;
-      this.dispatching = id;
-      this.lastSite = id;
-      this.message = '';
-      try {
+      return withSharedMutation(async (room) => {
+        const production = useProductionStore();
+        const machines = useMachineStore();
+        const expected = orderFor(await production.commandState(room), id);
+        if (this.dispatching || !expected?.candidate || Boolean(expected.budget) !== automatic)
+          return false;
+        this.dispatching = id;
+        this.lastSite = id;
+        this.message = '';
         try {
-          await navigation.pinQuarry?.(expected.candidate.position);
-        } catch {
-          const message = 'Could not save surveyed terrain. Check storage and retry.';
-          this.message = message;
-          await production.transact(({ production: state }) => {
-            const active = orderFor(state, id);
-            if (active && JSON.stringify(active) === JSON.stringify(expected))
-              active.hold = message;
-            return '';
-          }, true);
-          return false;
+          try {
+            await navigation.pinQuarry?.(expected.candidate.position, room);
+          } catch {
+            const message = 'Could not save surveyed terrain. Check storage and retry.';
+            this.message = message;
+            await production.transact(
+              ({ production: state }) => {
+                const active = orderFor(state, id);
+                if (active && JSON.stringify(active) === JSON.stringify(expected))
+                  active.hold = message;
+                return '';
+              },
+              true,
+              room
+            );
+            return false;
+          }
+          const result = await deployQuarry(
+            id,
+            expected.candidate.position,
+            automatic,
+            (state, sites) =>
+              dispatchProblem(state, expected, {
+                sites: toRaw(sites),
+                disabled: machines.disabledBuildingIds,
+                powered: machines.powerGridStats.efficiency > 0,
+                navigation,
+              }),
+            room
+          );
+          if (!result.ok) {
+            this.message = result.message;
+            await production.transact(
+              ({ production: state }) => {
+                const active = orderFor(state, id);
+                if (active && JSON.stringify(active) === JSON.stringify(expected)) {
+                  active.hold = result.message;
+                  if (
+                    automatic &&
+                    dispatchProblem(state, active, {
+                      sites: toRaw(useBuildingStore().placedBuildings),
+                      disabled: machines.disabledBuildingIds,
+                      powered: machines.powerGridStats.efficiency > 0,
+                      navigation,
+                    })
+                  )
+                    delete active.candidate;
+                }
+                return '';
+              },
+              true,
+              room
+            );
+            return false;
+          }
+          const ok = await production.transact(
+            ({ production: state, colony }) => {
+              retireQuarries(colony, commissionQuarries(state, useBuildingStore().placedBuildings));
+              return '';
+            },
+            true,
+            room
+          );
+          if (!ok)
+            this.message = 'Excavator saved. Freight will retry on the next production tick.';
+          return ok;
+        } finally {
+          this.dispatching = '';
         }
-        const result = await deployQuarry(
-          id,
-          expected.candidate.position,
-          automatic,
-          (state, sites) =>
-            dispatchProblem(state, expected, {
-              sites: toRaw(sites),
-              disabled: machines.disabledBuildingIds,
-              powered: machines.powerGridStats.efficiency > 0,
-              navigation,
-            })
-        );
-        if (!result.ok) {
-          this.message = result.message;
-          await production.transact(({ production: state }) => {
-            const active = orderFor(state, id);
-            if (active && JSON.stringify(active) === JSON.stringify(expected)) {
-              active.hold = result.message;
-              if (
-                automatic &&
-                dispatchProblem(state, active, {
-                  sites: toRaw(useBuildingStore().placedBuildings),
-                  disabled: machines.disabledBuildingIds,
-                  powered: machines.powerGridStats.efficiency > 0,
-                  navigation,
-                })
-              )
-                delete active.candidate;
-            }
-            return '';
-          }, true);
-          return false;
-        }
-        const ok = await production.transact(({ production: state, colony }) => {
-          retireQuarries(colony, commissionQuarries(state, useBuildingStore().placedBuildings));
-          return '';
-        }, true);
-        if (!ok) this.message = 'Excavator saved. Freight will retry on the next production tick.';
-        return ok;
-      } finally {
-        this.dispatching = '';
-      }
+      }, parent);
     },
   },
 });

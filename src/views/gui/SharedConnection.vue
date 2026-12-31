@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ref, watch, onBeforeUnmount } from 'vue';
 import { sharedStatus } from '@/services/shared/SharedClient';
-import { sharedActive } from '@/services/shared/WorldScope';
+import { sharedActive, leaveSharedColony } from '@/services/shared/WorldScope';
 import { useDialogFocus } from './useDialogFocus';
 const visible = ref(false);
 const dialog = ref<HTMLElement | null>(null);
@@ -30,11 +30,6 @@ onBeforeUnmount(() => clearTimeout(timer));
 function retry() {
   location.reload();
 }
-function leave() {
-  const url = new URL(location.href);
-  for (const name of ['colony', 'crew', 'play']) url.searchParams.delete(name);
-  location.assign(url.href);
-}
 </script>
 <template>
   <div
@@ -57,7 +52,10 @@ function leave() {
             : 'Changes are paused until you reconnect.'
         }}
       </p>
-      <nav><button @click="retry">Reconnect</button><button @click="leave">Main menu</button></nav>
+      <nav>
+        <button @click="retry">Reconnect</button
+        ><button @click="leaveSharedColony">Main menu</button>
+      </nav>
     </div>
   </div>
 </template>

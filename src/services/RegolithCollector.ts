@@ -295,17 +295,18 @@ class RegolithCollector implements InteractionHandler {
       )
         return;
       if (!stillSelected()) return;
-      const done = await inventoryStore.withExclusiveAccess(playerId, async () => {
+      const done = await inventoryStore.withExclusiveAccess(playerId, async (_commit, owned) => {
         if (!stillSelected() || outOfReach()) return false;
-        if (!cost) return plan.apply();
+        const { apply } = plan;
+        if (!cost) return apply(undefined, owned.room);
         const finish = (recordChange: RecordTerrainChange) =>
-          stillSelected() && plan.apply(recordChange);
+          stillSelected() && plan.apply(recordChange, owned.room);
         if (
           cost < 0 &&
           plan.lowered?.length &&
           shovelRootVolumes(useProductionStore().data.biology, plan.lowered).size
         )
-          return saveRootStroke(playerId, scoop.serialize(), plan.lowered, finish);
+          return saveRootStroke(owned, playerId, scoop.serialize(), plan.lowered, finish);
         const before = inventoryStore.items;
         const grant =
           cost < 0
@@ -319,6 +320,7 @@ class RegolithCollector implements InteractionHandler {
         return (
           !!next &&
           !!(await inventoryStore.commitTerrainChange(
+            owned,
             playerId,
             next,
             finish,

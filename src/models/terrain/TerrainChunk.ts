@@ -1,3 +1,4 @@
+import { type RoomOwner } from '@/services/shared/SharedActions';
 import WorldManager from './WorldManager';
 import { unprojectTerrain, projectTerrain } from './PlanetTopology';
 import { loadPolarHeightRaster, samplePolarHeight } from './PolarHeightSampler';
@@ -411,7 +412,8 @@ export default class TerrainChunk {
     radius: number,
     channel: 'moss' | 'dug',
     strengthDelta: number,
-    mode: 'add' | 'minimum' = 'add'
+    mode: 'add' | 'minimum' = 'add',
+    room?: RoomOwner
   ): void {
     if (!this.splatMap || !this.splatBuffer) return;
 
@@ -461,7 +463,8 @@ export default class TerrainChunk {
     if (modified) {
       if (channel === 'dug') this.screeDirty = true;
       this.uploadSplat();
-      this.scheduleSplatPersist();
+      if (room) this.flushPendingSplatOverrides(room);
+      else this.scheduleSplatPersist();
     }
   }
 
@@ -509,13 +512,15 @@ export default class TerrainChunk {
     }, 150);
   }
 
-  private flushPendingSplatOverrides(): void {
+  public flushPendingSplatOverrides(room?: RoomOwner): void {
     if (this.pendingSplatOverrides.size === 0) return;
     const overrides = Array.from(this.pendingSplatOverrides.values());
     this.pendingSplatOverrides.clear();
-    void this.terrainStore.updateSplatBatch(this.getPersistenceKey(), overrides).catch((error) => {
-      console.error(`Failed to persist splat overrides for chunk ${this.key}:`, error);
-    });
+    void this.terrainStore
+      .updateSplatBatch(this.getPersistenceKey(), overrides, room)
+      .catch((error) => {
+        console.error(`Failed to persist splat overrides for chunk ${this.key}:`, error);
+      });
   }
 
   /**

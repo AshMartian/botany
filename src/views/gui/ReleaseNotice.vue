@@ -5,7 +5,7 @@ import { useAppStore } from '@/stores/appStore';
 import { useBuildingStore } from '@/stores/buildingStore';
 import { checkpoint } from '@/services/MissionCheckpoint';
 import { saveRecord } from '@/services/GameRecords';
-import { gameSaves } from '@/services/GameSaves';
+import { flushSaves } from '@/services/GameSaves';
 import { usePerformanceStore } from '@/stores/performanceStore';
 import {
   nativeRuntime,
@@ -92,7 +92,7 @@ async function check(apply = false) {
         await checkpoint(props.savePosition);
         if (request.signal.aborted || disposed || !available.value || document.hidden) return;
         await saveRecord('terraform-native-resume', '1');
-        await gameSaves().flush();
+        await flushSaves();
         if (disposed || request.signal.aborted || !available.value || document.hidden) return;
       } catch {
         if (request.signal.aborted || disposed) return;

@@ -1,3 +1,4 @@
+import { type RoomOwner } from '@/services/shared/SharedActions';
 import type { Scene } from '@babylonjs/core';
 import type { ProductionNavigation, ProductionState } from '@/models/machines/Production';
 import { activeOreFrame } from '@/models/terrain/OreCoordinates';
@@ -31,8 +32,8 @@ export function colonyNavigation(
         return y === null ? null : floor(x, z, y);
       },
     };
-    nav.pinQuarry = async ({ x, z }) => {
-      await pinRemoteTerrain(x, z, 8);
+    nav.pinQuarry = async ({ x, z }, room?: RoomOwner) => {
+      await pinRemoteTerrain(x, z, 8, room);
       nav.ground.obstacles = [...remoteObstacles(), ...obstacles];
     };
   }

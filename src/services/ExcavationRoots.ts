@@ -71,6 +71,7 @@ export function shovelRootVolumes(bio: Biosphere | undefined, lowered: readonly 
 /** Called inside the shovel's exclusive inventory queue. A stale mesh or
  * switched tool must reverse both the scoop and its biological effects. */
 export async function saveRootStroke(
+  owned: import('@/stores/inventoryStore').InventoryCommand,
   playerId: string,
   item: IInventoryItem,
   lowered: readonly LoweredSample[],
@@ -81,6 +82,7 @@ export async function saveRootStroke(
   const grant = planInventoryAddition(pack.items, item, pack.maxInventorySize);
   if (grant.added !== 1) return false;
   const saved = await pack.commitTerrainChange(
+    owned,
     playerId,
     grant.items,
     apply,
