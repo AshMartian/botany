@@ -1,4 +1,5 @@
 import { TERR_C_RADIUS, terrCWorkSite } from '@/models/machines/TerrCLocal';
+import { mineManualTrail } from './MineNavigation';
 import { QUARRY_WORK_CLEARANCE } from '@/models/terrain/QuarryPlan';
 import {
   Color4,
@@ -104,16 +105,19 @@ export function enterExcavator(
   const prior = production.data.units[id]?.terrC;
   // Slice on a reactive array retains reactive point proxies. Materialize the
   // small coordinate records before cloning or persisting a resumed route.
-  const prefix = prior
-    ? prior.trail.slice(
-        0,
-        prior.phase === 'working'
-          ? prior.trail.length
-          : prior.phase === 'outbound'
-            ? prior.cursor
-            : prior.cursor + 1
-      )
-    : [home];
+  const prefix =
+    prior?.route && production.data.units[id]?.quarryPlan
+      ? mineManualTrail(toRaw(production.data.units[id].quarryPlan!), prior.route.position)
+      : prior
+        ? prior.trail.slice(
+            0,
+            prior.phase === 'working'
+              ? prior.trail.length
+              : prior.phase === 'outbound'
+                ? prior.cursor
+                : prior.cursor + 1
+          )
+        : [home];
   const trail = prefix.map((p) => ({ x: p.x, y: p.y, z: p.z }));
   if (Math.hypot(start.x - trail.at(-1)!.x, start.z - trail.at(-1)!.z) > 0.01)
     trail.push({ ...start });
@@ -341,6 +345,7 @@ export function enterExcavator(
         if (reason) throw new Error(reason);
         const unit = current.units[id];
         if (!unit) throw new Error('Terr-C save unavailable.');
+        if (unit.mine) unit.mine.enabled = false;
         if (
           Math.hypot(motion.position.x - home.x, motion.position.z - home.z) >
           TERR_C_RADIUS + 0.01

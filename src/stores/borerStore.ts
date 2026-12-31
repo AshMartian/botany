@@ -94,6 +94,7 @@ export const useBorerStore = defineStore('borer', {
         if (useColonyStore().level < BORER_LEVEL)
           throw Error('Requires colony level ' + BORER_LEVEL + '.');
         const unit = unitFor(draft.production, id);
+        if (unit.mine) throw Error('Stop the mine plan before installing a tunnel-borer kit.');
         if (unit.borer) throw Error('Already installed.');
         if (unit.terrC) throw Error('Return Terr-C home before installing a tunnel-borer kit.');
         if (unit.drill?.item || unit.drill?.travel || unit.goalDrill)
