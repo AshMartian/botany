@@ -79,14 +79,25 @@ const targetSaving = ref(false);
 const busy = computed(() => cab.saving || targetSaving.value || !p.ready);
 async function chooseTarget(event: Event) {
   const value = (event.target as HTMLSelectElement).value;
-  if (!rig.value) { target.value = value; return; }
+  if (!rig.value) {
+    target.value = value;
+    return;
+  }
   if (value === (rig.value.targetId ?? '') || busy.value) return;
   target.value = value;
   targetSaving.value = true;
-  try { if (!(await cab.setTarget(props.siteId, value))) target.value = rig.value?.targetId ?? ''; }
-  finally { targetSaving.value = false; }
+  try {
+    if (!(await cab.setTarget(props.siteId, value))) target.value = rig.value?.targetId ?? '';
+  } finally {
+    targetSaving.value = false;
+  }
 }
-watch(() => rig.value?.targetId, value => { if (rig.value) target.value = value ?? ''; });
+watch(
+  () => rig.value?.targetId,
+  (value) => {
+    if (rig.value) target.value = value ?? '';
+  }
+);
 const ready = computed(() => colony.level >= BORER_LEVEL);
 const chapter = computed(() =>
   useQuestStore().objectives.filter((row) => row.chapter === 'tunnel-boring')
@@ -167,20 +178,26 @@ watch(kit, (hasKit) => {
           >
         </p>
         <p v-if="!kit">Build the kit in an Industrial Factory, then bring it home to Terr-C.</p>
-        <details v-if="!kit"><summary>Parts and unlock levels</summary><p>Parts unlock at level {{ borerParts.cutter_disc.level }}; the completed kit unlocks at level {{ BORER_LEVEL }}.</p>
-        <div class="bill">
-          <span v-for="(q, label) in borerParts[BORER_KIT].inputs" :key="label"
-            ><ResourceItemIcon :item="String(label)" decorative />{{ q }} × {{ label }}</span
-          >
-        </div></details>
+        <details v-if="!kit">
+          <summary>Parts and unlock levels</summary>
+          <p>
+            Parts unlock at level {{ borerParts.cutter_disc.level }}; the completed kit unlocks at
+            level {{ BORER_LEVEL }}.
+          </p>
+          <div class="bill">
+            <span v-for="(q, label) in borerParts[BORER_KIT].inputs" :key="label"
+              ><ResourceItemIcon :item="String(label)" decorative />{{ q }} × {{ label }}</span
+            >
+          </div>
+        </details>
       </template>
       <template v-if="rig">
-        <div class="metrics">
+        <div v-if="!embedded" class="metrics">
           <span>{{ ((rig.trail.length - 1) * BORE_STEP).toFixed(1) }} m / 96 m</span
           ><span>Hold {{ boreLoad(rig) }} / {{ BORE_HOLD }}</span
           ><span>{{ rig.delivered }} delivered</span>
         </div>
-        <p>{{ rig.status }}</p>
+        <p v-if="!embedded">{{ rig.status }}</p>
         <div v-if="!embedded" class="controls">
           <button
             class="launch"
@@ -205,7 +222,7 @@ watch(kit, (hasKit) => {
             {{ rig.auto ? 'Stop guidance' : 'Auto to vein' }}
           </button>
         </div>
-        <p v-if="rig.driven < BORE_TRAINING">
+        <p v-if="!embedded && rig.driven < BORE_TRAINING">
           Drive three manual cuts to activate guidance ({{ rig.driven }} / {{ BORE_TRAINING }}).
           Raise the head with R and lower it with F.
         </p>
@@ -213,7 +230,12 @@ watch(kit, (hasKit) => {
       <template v-if="ready || rig">
         <label
           >Surveyed vein {{ rig ? '· from cutter' : '· from dock'
-          }}<select :value="target" @change="chooseTarget" data-testid="borer-target" :disabled="busy || rig?.auto">
+          }}<select
+            :value="target"
+            @change="chooseTarget"
+            data-testid="borer-target"
+            :disabled="busy || rig?.auto"
+          >
             <option value="">Manual steering</option>
             <option v-if="target && !selected" :value="target" disabled>Exhausted vein</option>
             <option v-for="{ d, aim } in candidates" :key="d.id" :value="d.id">
@@ -305,7 +327,7 @@ watch(kit, (hasKit) => {
           <p v-else>Reverse to the entrance and release Terr-D to recover the kit.</p>
         </template>
       </template>
-      <p v-if="cab.message" role="status" class="feedback">{{ cab.message }}</p>
+      <p v-if="!embedded && cab.message" role="status" class="feedback">{{ cab.message }}</p>
     </template>
   </MachineJobPanel>
 </template>

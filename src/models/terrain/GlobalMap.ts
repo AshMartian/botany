@@ -1,3 +1,4 @@
+import { useStarshipStore } from '@/stores/starshipStore';
 import { acceptsShortcut, gameplayCode } from '@/models/playerSelf/GameplayKeyboard';
 import { usePerformanceStore } from '@/stores/performanceStore';
 import { watch, type WatchStopHandle } from 'vue';
@@ -19,6 +20,7 @@ export default class GlobalMap {
     if (event.repeat || !acceptsShortcut(event)) return;
     const code = gameplayCode(event);
     const app = useAppStore();
+    if (app.cinematicActive && !useStarshipStore().piloting) return;
     if (code === 'KeyM') {
       event.preventDefault();
       app.setMapOpen(!app.mapOpen);

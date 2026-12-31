@@ -64,8 +64,11 @@ function refresh() {
       );
   }
   if (unit?.terrC) {
-    const route = unit.terrC.trail.map(p => { const e = WorldManager.toEngine(new Vector3(p.x,p.y,p.z)); return new Vector3(e.x,e.y+.16,e.z); });
-    line('Terr-C home route',route,/blocked/.test(unit.status ?? '') ? '#ff927e' : '#92cfff');
+    const route = unit.terrC.trail.map((p) => {
+      const e = WorldManager.toEngine(new Vector3(p.x, p.y, p.z));
+      return new Vector3(e.x, e.y + 0.16, e.z);
+    });
+    line('Terr-C home route', route, /blocked/.test(unit.status ?? '') ? '#ff927e' : '#92cfff');
   }
   const homePoint = drillOrigin(home);
   const ring = Array.from({ length: 33 }, (_, i) => {

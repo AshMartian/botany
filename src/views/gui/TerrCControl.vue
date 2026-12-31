@@ -19,7 +19,9 @@ const buildings = useBuildingStore();
 const root = ref<HTMLElement | null>(null),
   driver = ref<InstanceType<typeof ExcavatorDrive>>(),
   arm = ref<InstanceType<typeof WorkArm>>();
-const generation = ref(0), notice = ref('');
+const instrumentLayout = ref({ top: 90, bottom: 240 });
+const generation = ref(0),
+  notice = ref('');
 const busy = ref(false),
   settings = ref(false);
 const active = computed(() => !!control.activeId);
@@ -34,7 +36,8 @@ const modes = [
 ] as const;
 const status = computed(
   () =>
-    notice.value || control.message ||
+    notice.value ||
+    control.message ||
     (control.mode === 'tracks'
       ? trackLock.value
       : control.mode === 'tunnel'
@@ -44,7 +47,7 @@ const status = computed(
             : 'A tunnel borer reaches deep ore. Install a kit at home to begin.')
         : '') ||
     (control.mode === 'tracks'
-      ? 'Move within 24 m of home. Changing mode parks here; loads return home.'
+      ? 'Move within 64 m of home. Changing mode parks here; loads return home.'
       : '')
 );
 let previousFocus: HTMLElement | null = null;
@@ -82,6 +85,8 @@ async function returnHome() {
     if (!saved) {
       notice.value = production.message;
       generation.value++;
+      await nextTick();
+      if (control.mode === 'tracks') driver.value?.resume();
       return;
     }
     control.choose('dig');
@@ -164,7 +169,14 @@ onBeforeUnmount(() => {
       <header>
         <div class="drive-heading">
           <strong>Drive Terr-C</strong>
-          <button v-if="unit?.terrC || (control.mode === 'tracks' && driver)" type="button" :disabled="busy || !!operator?.shot" @click="returnHome">Return home</button>
+          <button
+            v-if="unit?.terrC || (control.mode === 'tracks' && driver)"
+            type="button"
+            :disabled="busy || !!operator?.shot"
+            @click="returnHome"
+          >
+            Return home
+          </button>
           <button type="button" data-testid="terr-c-drive-off" :disabled="busy" @click="close">
             Drive off <kbd>Esc</kbd>
           </button>
@@ -231,8 +243,24 @@ onBeforeUnmount(() => {
           Recover the tunnel-borer kit at home to use the excavation arm.
         </div>
         <template v-else>
-          <BorerCab v-if="borer.activeId === control.activeId" embedded @exit="close" />
-          <div class="setup" :class="{ floating: !!unit?.borer }">
+          <BorerCab
+            v-if="borer.activeId === control.activeId"
+            embedded
+            @exit="close"
+            @layout="instrumentLayout = $event"
+          />
+          <div
+            class="setup"
+            :class="{ floating: !!unit?.borer, open: settings }"
+            :style="
+              unit?.borer
+                ? {
+                    '--instrument-height': instrumentLayout.top + 'px',
+                    '--pad-height': instrumentLayout.bottom + 'px',
+                  }
+                : undefined
+            "
+          >
             <button
               v-if="unit?.borer"
               type="button"
@@ -346,8 +374,15 @@ kbd {
 .setup.floating {
   position: absolute;
   right: 12px;
-  top: 0;
+  top: var(--instrument-height, 90px);
+  max-height: calc(100% - var(--instrument-height, 90px) - var(--pad-height, 240px) - 24px);
   width: min(390px, calc(100% - 24px));
+}
+.setup.floating:not(.open) {
+  width: auto;
+  max-width: calc(100% - 24px);
+  padding: 0;
+  background: none;
 }
 @media (max-width: 600px) {
   header {

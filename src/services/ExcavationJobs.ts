@@ -62,10 +62,18 @@ export class ExcavationJobs {
       }
     }
   }
-  private request(job: ExcavationJob): Entry {
+  // Native grids are structured-cloned once, never JSON-encoded on every pending frame.
+  readView(identity: string, snapshot: () => import('@/models/terrain/ExcavationView').ViewJob) {
+    const key = 'view:' + identity;
+    const entry = this.request(key, snapshot);
+    if (entry.error) throw entry.error;
+    if (entry.value === undefined) throw new ExcavationPending();
+    this.entries.delete(key);
+    return entry.value as import('@/models/terrain/ExcavationView').ViewResult;
+  }
+  private request(key: string, snapshot?: () => ExcavationJob): Entry {
     if (this.disposed) throw new Error('Excavation scene closed.');
-    const key = JSON.stringify(job),
-      existing = this.entries.get(key);
+    const existing = this.entries.get(key);
     if (existing && (!existing.error || Date.now() - (existing.failedAt ?? 0) < 5000))
       return existing;
     if (existing) this.entries.delete(key);
@@ -136,21 +144,21 @@ export class ExcavationJobs {
     try {
       // The canonical key also provides a detached, proxy-free immutable snapshot.
       // Pinia payloads cannot be sent directly through structured clone.
-      this.worker.postMessage({ id: entry.id, job: JSON.parse(key) });
+      this.worker.postMessage({ id: entry.id, job: snapshot ? snapshot() : JSON.parse(key) });
     } catch {
       this.fail(new Error('Terrain worker request failed · existing terrain retained.'));
     }
     return entry;
   }
   read<J extends ExcavationJob>(job: J, consume = false): ExcavationJobValue<J> {
-    const entry = this.request(job);
+    const entry = this.request(JSON.stringify(job));
     if (entry.error) throw entry.error;
     if (entry.value === undefined) throw new ExcavationPending();
     if (consume) this.entries.delete(JSON.stringify(job));
     return entry.value as ExcavationJobValue<J>;
   }
   async prepare<J extends ExcavationJob>(job: J): Promise<ExcavationJobValue<J>> {
-    return (await this.request(job).promise) as ExcavationJobValue<J>;
+    return (await this.request(JSON.stringify(job)).promise) as ExcavationJobValue<J>;
   }
   dispose() {
     this.disposed = true;

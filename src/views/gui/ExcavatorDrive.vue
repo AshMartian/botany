@@ -58,7 +58,9 @@ function key(e: KeyboardEvent) {
   if (
     e.type === 'keydown' &&
     e.target instanceof Element &&
-    ((e.target.closest('input,select,textarea') || (e.target.closest('[role=tablist]') && ['ArrowLeft','ArrowRight','Home','End','Space','Enter'].includes(e.code))) ||
+    (e.target.closest('input,select,textarea') ||
+      (e.target.closest('[role=tablist]') &&
+        ['ArrowLeft', 'ArrowRight', 'Home', 'End', 'Space', 'Enter'].includes(e.code)) ||
       (e.code === 'Space' && e.target.closest('button')))
   )
     return;
@@ -147,7 +149,12 @@ async function park() {
   }
   return deploy();
 }
-defineExpose({ park, cancel: leave, moved: () => (reading.value?.distance ?? 0) > 0.01 });
+defineExpose({
+  park,
+  resume: enter,
+  cancel: leave,
+  moved: () => (reading.value?.distance ?? 0) > 0.01,
+});
 async function releaseOrder() {
   busy.value = true;
   try {
@@ -240,7 +247,8 @@ async function releaseOrder() {
         </div>
         <div class="commands">
           <span v-if="embedded"
-            >{{ reading.speed.toFixed(1) }} m/s · {{ reading.homeDistance.toFixed(1) }} m from home</span
+            >{{ reading.speed.toFixed(1) }} m/s · {{ reading.homeDistance.toFixed(1) }} m from
+            home</span
           >
           <button v-if="embedded" type="button" @click="changeView">
             {{ survey ? 'Chase' : 'High view' }}

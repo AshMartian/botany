@@ -1386,7 +1386,7 @@ export function restoreProduction(value: unknown): ProductionState {
       throw new Error('Invalid ore work cursor.');
     if (
       unit.terrC !== undefined &&
-      (!validTerrCLocal(unit.terrC) ||
+      (!validTerrCLocal(unit.terrC) || !!unit.borer ||
         (unit.terrC.cargo !== undefined && !productionItemIds().includes(unit.terrC.cargo)))
     )
       throw new Error('Invalid Terr-C local trip. Cargo and home retained for recovery.');

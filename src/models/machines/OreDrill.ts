@@ -192,7 +192,8 @@ export function oreApproachIssue(
         ? 'astronaut'
         : 'obstacle';
     return (
-      routeName + ' blocked by ' +
+      routeName +
+      ' blocked by ' +
       label +
       ' · clear the marked track or choose another work position'
     );

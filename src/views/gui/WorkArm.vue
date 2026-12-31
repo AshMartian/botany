@@ -64,8 +64,14 @@ const lock = computed(() => {
 });
 let dispose: (() => void) | undefined;
 function enter() {
-  if (!site.value || !anchor.value || !production.ready) { emit('feedback', 'Waiting for Terr-C to load · close Drive and move closer if needed'); return; }
-  if (operator.value || pilotedExcavator.value) { emit('feedback', 'Finish the active controls before operating this arm'); return; }
+  if (!site.value || !anchor.value || !production.ready) {
+    emit('feedback', 'Waiting for Terr-C to load · close Drive and move closer if needed');
+    return;
+  }
+  if (operator.value || pilotedExcavator.value) {
+    emit('feedback', 'Finish the active controls before operating this arm');
+    return;
+  }
   error.value = '';
   aim.value = {
     ...aim.value,
@@ -79,7 +85,9 @@ function enter() {
       anchor.value,
       () => {
         const t =
-          !unit.value?.terrC || unit.value.terrC.phase === 'working' ? target.value : undefined;
+          (!unit.value?.terrC || unit.value.terrC.phase === 'working') && !unit.value?.drill?.travel
+            ? target.value
+            : undefined;
         return t
           ? {
               target: t.center,
@@ -111,7 +119,15 @@ function leave() {
   dispose = undefined;
 }
 onBeforeUnmount(leave);
-watch(() => !!unit.value?.terrC, () => { if (!pending.value && props.embedded) { leave(); enter(); } });
+watch(
+  () => !!unit.value?.terrC,
+  () => {
+    if (!pending.value && props.embedded) {
+      leave();
+      enter();
+    }
+  }
+);
 watch(vein, () => {
   if (!pending.value) {
     leave();
@@ -156,7 +172,9 @@ function key(e: KeyboardEvent) {
   if (
     e.type === 'keydown' &&
     e.target instanceof Element &&
-    ((e.target.closest('input,select,textarea') || (e.target.closest('[role=tablist]') && ['ArrowLeft','ArrowRight','Home','End','Space','Enter'].includes(e.code))) ||
+    (e.target.closest('input,select,textarea') ||
+      (e.target.closest('[role=tablist]') &&
+        ['ArrowLeft', 'ArrowRight', 'Home', 'End', 'Space', 'Enter'].includes(e.code)) ||
       (e.code === 'Space' && e.target.closest('button')))
   )
     return;
@@ -202,7 +220,7 @@ function key(e: KeyboardEvent) {
         <div class="arm-meters">
           <b>{{ vein ? 'Ore drill' : aim.tool === 'bucket' ? 'Excavation arm' : 'Rock drill' }}</b>
           <span
-            >Buffer <strong>{{ stored }} / {{ max }}</strong></span
+            >Home <strong>{{ stored }} / {{ max }}</strong></span
           ><span v-if="reserve && !embedded"
             >Reserve <strong>{{ reserve.left }}</strong></span
           >
@@ -318,9 +336,17 @@ function key(e: KeyboardEvent) {
   </Teleport>
 </template>
 <style scoped>
-.arm-cab.embedded .arm-top { flex-wrap: nowrap; }
-.arm-cab.embedded .arm-meters { width: auto; min-width: 0; flex: 1; }
-.arm-cab.embedded .arm-view { width: auto; }
+.arm-cab.embedded .arm-top {
+  flex-wrap: nowrap;
+}
+.arm-cab.embedded .arm-meters {
+  width: auto;
+  min-width: 0;
+  flex: 1;
+}
+.arm-cab.embedded .arm-view {
+  width: auto;
+}
 
 .arm-cab.embedded {
   position: absolute;

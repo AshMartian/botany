@@ -2,13 +2,19 @@ import { test, expect } from '@playwright/test';
 
 test.use({ viewport: { width: 1280, height: 800 }, hasTouch: true });
 
-test('drive one Terr-C, cancel, deploy from the drone, then continue at that anchor', async ({
+test('drive one Terr-C from both inspectors and restore its local work position with home unchanged', async ({
   page,
 }, info) => {
   test.setTimeout(180000);
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(e.message));
   async function enterWorld() {
+    await page.addInitScript(() =>
+      localStorage.setItem(
+        'playerGlobalPosition',
+        JSON.stringify({ position: { x: 3744 / 18432, z: 3744 / 9216 }, timestamp: Date.now() })
+      )
+    );
     await page.goto('/?quality=low');
     await page.locator('.play .button').first().click({ timeout: 60000 });
     await page.waitForFunction(
@@ -59,6 +65,7 @@ test('drive one Terr-C, cancel, deploy from the drone, then continue at that anc
         global: rigs[0]?.globalPosition,
         stock: production.data.units[id]?.stock,
         condition: production.data.units[id]?.condition,
+        local: production.data.units[id]?.terrC,
         x: root?.position.x,
         z: root?.position.z,
         camera: w.scene.activeCamera?.name,
@@ -68,6 +75,7 @@ test('drive one Terr-C, cancel, deploy from the drone, then continue at that anc
     cab = page.getByTestId('excavator-cab');
   await expect(drive).toBeEnabled();
   await drive.click();
+  await page.getByRole('tab', { name: 'Tracks', exact: true }).click();
   await expect(cab).toBeVisible();
   await page.keyboard.down('w');
   await expect.poll(async () => (await read()).z).toBeGreaterThan(rig.position.z + 1);
@@ -79,16 +87,16 @@ test('drive one Terr-C, cancel, deploy from the drone, then continue at that anc
   await page.keyboard.press('Escape');
   await expect(cab).toBeHidden();
   await expect(drive).toBeVisible();
+  expect((await read()).local).toBeTruthy();
   expect(await read()).toMatchObject({
     position: rig.position,
     global: rig.global,
-    x: rig.position.x,
-    z: rig.position.z,
   });
   await page.getByTestId('world-from-machine').click();
   await expect(page.getByTestId('station-inspector')).toBeVisible();
   await page.setViewportSize({ width: 390, height: 844 });
   await drive.tap();
+  await page.getByRole('tab', { name: 'Tracks', exact: true }).tap();
   await expect(cab).toBeVisible();
   const forward = cab.getByRole('button', { name: 'Forward' });
   const box = await forward.boundingBox();
@@ -100,9 +108,9 @@ test('drive one Terr-C, cancel, deploy from the drone, then continue at that anc
   });
   await expect.poll(async () => (await read()).z).toBeGreaterThan(rig.position.z + 1);
   await pointer.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
-  await expect(page.getByTestId('drive-deploy')).toBeEnabled();
+  await expect(page.getByTestId('terr-c-drive-off')).toBeEnabled();
   await page.screenshot({ path: info.outputPath('drive-touch.jpg'), quality: 94 });
-  await page.getByTestId('drive-deploy').tap();
+  await page.getByTestId('terr-c-drive-off').tap();
   await expect(cab).toBeHidden();
   const saved = await read();
   expect(saved).toMatchObject({
@@ -111,11 +119,17 @@ test('drive one Terr-C, cancel, deploy from the drone, then continue at that anc
     condition: 68,
     camera: 'construction-view',
   });
-  expect(saved.global.z).toBeGreaterThan(rig.global.z + 1);
-  expect(saved.z).toBeCloseTo(saved.position.z);
+  expect(saved.global).toEqual(rig.global);
+  expect(saved.local.work.z).toBeGreaterThan(rig.global.z + 1);
   await enterWorld();
   await expect
     .poll(read)
-    .toMatchObject({ count: 1, global: saved.global, stock: { regolith: 32 }, condition: 68 });
+    .toMatchObject({
+      count: 1,
+      global: saved.global,
+      local: saved.local,
+      stock: { regolith: 32 },
+      condition: 68,
+    });
   expect(errors).toEqual([]);
 });

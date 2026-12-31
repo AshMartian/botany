@@ -6,8 +6,9 @@ import type {
 } from './Production';
 import { localPosition, worldPosition, type WorldPoint } from './Spatial';
 import { groundDistance, segmentClear, type GroundEnvironment } from './GroundNavigation';
+import { Quaternion } from '@babylonjs/core';
 import { BuildRegistry } from '../building/BuildRegistry';
-export const TERR_C_RADIUS = 24;
+export const TERR_C_RADIUS = 64;
 export interface TerrCLocal {
   position: WorldPoint;
   work: WorldPoint;
@@ -16,6 +17,8 @@ export interface TerrCLocal {
   cursor: number;
   phase: 'working' | 'return' | 'outbound';
   yaw: number;
+  pitch?: number;
+  roll?: number;
   cargo?: string;
   parkHome?: true;
 }
@@ -34,8 +37,10 @@ export function validTerrCLocal(local: TerrCLocal) {
     local.cursor < local.trail.length &&
     ['working', 'return', 'outbound'].includes(local.phase) &&
     Number.isFinite(local.yaw) &&
+    (local.pitch === undefined || Number.isFinite(local.pitch)) &&
+    (local.roll === undefined || Number.isFinite(local.roll)) &&
     (local.parkHome === undefined || local.parkHome === true) &&
-    (local.cargo === undefined || typeof local.cargo === 'string')
+    (local.cargo === undefined || (typeof local.cargo === 'string' && local.phase === 'return'))
   );
 }
 /** Working pose is separate from the home used by wires, storage and freight. */
@@ -46,12 +51,12 @@ export function terrCWorkSite<T extends ProductionSite>(
 ): T {
   const local = unit?.terrC;
   if (!local) return home;
-  const half = local.yaw / 2;
+  const rotation = Quaternion.FromEulerAngles(local.pitch ?? 0, local.yaw, local.roll ?? 0);
   return {
     ...home,
     globalPosition: { ...local.position },
     position: localPosition(local.position, origin),
-    rotation: { x: 0, y: Math.sin(half), z: 0, w: Math.cos(half) },
+    rotation: { x: rotation.x, y: rotation.y, z: rotation.z, w: rotation.w },
   };
 }
 export function terrCGround(

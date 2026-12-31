@@ -6,24 +6,36 @@
     aria-labelledby="atlas-title"
     @keydown.stop
     :data-view="mode"
+    :data-arrival="arrival"
     :data-transitioning="transitioning"
     :style="{ '--atlas-fade-ms': `${fadeMs}ms` }"
   >
     <header class="atlas-header">
       <div>
-        <span class="eyebrow">TERRAFORM TOGETHER / NAVIGATION</span>
-        <h1 id="atlas-title">Mars <span>orbital atlas</span></h1>
+        <span class="eyebrow">{{
+          arrival ? 'PIONEER / MARS ORBIT' : 'TERRAFORM TOGETHER / NAVIGATION'
+        }}</span>
+        <h1 id="atlas-title">
+          {{ arrival ? 'Choose your landing site' : 'Mars' }}
+          <span v-if="!arrival">orbital atlas</span>
+        </h1>
       </div>
       <div class="atlas-header-actions">
         <button
+          v-if="!arrival"
           data-testid="atlas-return-player"
           :disabled="transitioning || preparingSurvey || transferring"
           @click="focusPlayer"
         >
           Return to player
         </button>
-        <button ref="closeButton" class="close-atlas" aria-label="Close atlas" @click="close">
-          Return <kbd>M / Esc</kbd>
+        <button
+          ref="closeButton"
+          class="close-atlas"
+          :aria-label="arrival ? 'Exit arrival to main menu' : 'Close atlas'"
+          @click="close"
+        >
+          {{ arrival ? 'Exit mission' : 'Return' }} <kbd>M / Esc</kbd>
         </button>
       </div>
     </header>
@@ -87,8 +99,15 @@
           <span class="eyebrow"
             >MARS / {{ water ? 'FUTURE SEA-LEVEL PREVIEW' : 'PLANETARY OVERVIEW' }}</span
           >
-          <p>One planet. Every place you build.</p>
-          <small
+          <p v-if="!arrival">
+            {{
+              arrival
+                ? 'Pioneer in orbit · awaiting your landing coordinates'
+                : 'One planet. Every place you build.'
+            }}
+          </p>
+          <small v-if="arrival">Drag to orbit · Zoom to inspect · Click to choose</small>
+          <small v-else
             >Drag to orbit · Zoom in to continue into the surface · Click to select<br />Surface
             survey refines from elevation data, live terrain and saved edits.</small
           >
@@ -99,8 +118,22 @@
       </main>
       <aside class="atlas-sidebar">
         <section>
-          <div class="section-label">01 / DESTINATION</div>
-          <h2>{{ selectedSite?.name ?? 'Surface waypoint' }}</h2>
+          <div v-if="!arrival" class="section-label">01 / DESTINATION</div>
+          <template v-if="arrival">
+            <IconSelect
+              v-if="suggestions.length"
+              label="Suggested landing region"
+              :model-value="suggestedIndex"
+              :options="suggestionOptions"
+              @update:model-value="chooseSuggestion"
+            />
+            <p class="help">
+              Favor high ground beside future lowland water. Present water must be surveyed.
+            </p>
+          </template>
+          <h2 v-if="!arrival">
+            {{ selectedSite?.name ?? (arrival ? 'Landing coordinates' : 'Surface waypoint') }}
+          </h2>
           <p class="coords">
             {{ latitude }} · {{ longitude }}<br />PATCH {{ destinationChunk.x }}:{{
               destinationChunk.z
@@ -111,44 +144,74 @@
             Legacy save: position estimated from the current world origin.
           </p>
           <div class="destination-actions">
-            <button @click="focusPlayer">Locate my body</button
+            <button v-if="!arrival" @click="focusPlayer">Locate my body</button
             ><button @click="openSurvey">Inspect surface ↗</button>
           </div>
-          <button class="primary-action" @click="setWaypoint">
+          <button v-if="!arrival" class="primary-action" @click="setWaypoint">
             {{ waypointSet ? 'Waypoint saved ✓' : 'Set waypoint' }}
           </button>
+          <template v-if="arrival">
+            <p class="risk" :class="risk" role="status">{{ riskText }}</p>
+            <p class="help" v-if="height !== null">
+              Elevation {{ height.toFixed(1) }} · {{ Math.abs(height - seaLevel).toFixed(1) }}
+              {{ height >= seaLevel ? 'above' : 'below' }} planning water
+            </p>
+            <label v-if="risk !== 'highland'" class="toggle"
+              ><input type="checkbox" v-model="acceptRisk" />{{
+                risk === 'unknown'
+                  ? 'Land with unverified elevation'
+                  : 'Accept future flood exposure'
+              }}</label
+            >
+            <button
+              class="primary-action"
+              :disabled="transferring || (!acceptRisk && risk !== 'highland')"
+              @click="landHere"
+            >
+              Land here
+            </button>
+            <p class="help">Arrival reserve: 30% · Refuel with methane + oxygen.</p>
+            <p v-if="starship.error || transferError" class="notice" role="alert">
+              {{ starship.error || transferError }}
+            </p>
+          </template>
         </section>
         <section>
-          <div class="section-label">02 / FUTURE WATER</div>
-          <label class="toggle"
-            ><input type="checkbox" v-model="water" /> Show potential inundation</label
-          >
-          <label class="water-label" for="future-water"
-            >Planning level <strong>{{ seaLevel }} / 512</strong></label
-          >
-          <input
-            id="future-water"
-            type="range"
-            min="0"
-            max="512"
-            step="1"
-            v-model.number="seaLevel"
-          />
-          <p class="help">
-            Normalized height {{ (seaLevel / 512).toFixed(3) }} · terrain units. TIFF datum
-            calibration pending; this is a scenario, not a maximum ocean prediction.
-          </p>
-          <p class="risk" :class="risk" role="status">{{ riskText }}</p>
-          <p v-if="height !== null" class="help">
-            Ground {{ height.toFixed(1) }} · Clearance {{ (height - seaLevel).toFixed(1) }} units ·
-            {{ heightSource }}
-          </p>
-          <p class="help">
-            Lowland sites stay selectable. Plan to relocate or develop sealed habitats as water
-            rises.
-          </p>
+          <div v-if="!arrival" class="section-label">02 / FUTURE WATER</div>
+          <component :is="arrival ? 'details' : 'div'" class="water-settings">
+            <summary v-if="arrival">Planning water · {{ seaLevel }} / 512</summary>
+            <label class="toggle" v-if="mode === 'planet'"
+              ><input type="checkbox" v-model="relief" /> 3D elevation
+              <small>exaggerated relief</small></label
+            >
+            <label class="toggle"
+              ><input type="checkbox" v-model="water" /> Show potential inundation</label
+            >
+            <label class="water-label" for="future-water"
+              >Planning level <strong>{{ seaLevel }} / 512</strong></label
+            >
+            <input
+              id="future-water"
+              type="range"
+              min="0"
+              max="512"
+              step="1"
+              v-model.number="seaLevel"
+            />
+            <p class="help">Hypothetical sea level in terrain units.</p>
+            <p v-if="!arrival" class="risk" :class="risk" role="status">{{ riskText }}</p>
+            <p v-if="!arrival && height !== null" class="help">
+              Ground {{ height.toFixed(1) }} · Clearance {{ (height - seaLevel).toFixed(1) }} units
+              ·
+              {{ heightSource }}
+            </p>
+            <p class="help">
+              Lowland sites stay selectable. Plan to relocate or develop sealed habitats as water
+              rises.
+            </p>
+          </component>
         </section>
-        <section>
+        <section v-if="!arrival">
           <div class="section-label">
             03 / YOUR SURFACE NETWORK <span>{{ sites.length }}</span>
           </div>
@@ -184,12 +247,26 @@
             ><button @click="cycleSite(1)">Next structure →</button>
           </div>
         </section>
-        <section class="prototype-section">
-          <div class="section-label">DEVELOPMENT TRAVEL</div>
+        <section v-if="!arrival" class="prototype-section">
+          <div class="section-label">03 / PIONEER SHUTTLE</div>
+          <p class="help">{{ starship.status }} · Fuel {{ Math.round(starship.fuel * 100) }}%</p>
           <p class="help">
-            Prototype transfer moves your current body instantly. Ship flight, fuel costs and
-            deployed-body control transfer are planned.
+            Need {{ Number((flightQuote * 100).toFixed(1)) }}% available{{
+              starship.piloting || starship.nearby ? '' : ' · Summon and board first'
+            }}.
           </p>
+          <p v-if="starship.piloting" class="help">Autopilot burns fuel with thrust.</p>
+          <p v-if="!starship.piloting" class="help">
+            Summon needs {{ Math.ceil(summonQuote * 100) }}% fuel.
+          </p>
+          <button
+            v-if="!starship.piloting"
+            class="summon-action"
+            :disabled="starship.busy || summonQuote > starship.fuel"
+            @click="summonShip"
+          >
+            Summon ship to me
+          </button>
           <label v-if="risk === 'lowland' || risk === 'shore' || risk === 'unknown'" class="toggle"
             ><input type="checkbox" v-model="acceptRisk" />
             {{
@@ -200,16 +277,24 @@
           >
           <button
             class="transfer-action"
-            :disabled="transferring || (!acceptRisk && risk !== 'highland')"
+            :disabled="
+              starship.busy ||
+              transferring ||
+              flightQuote > starship.fuel ||
+              (!starship.piloting && (!starship.nearby || !starship.landed)) ||
+              (!acceptRisk && risk !== 'highland')
+            "
             @click="transfer"
           >
-            {{ transferring ? 'Transferring…' : 'Prototype transfer to destination' }}
+            {{ transferring ? 'In flight…' : 'Fly shuttle to destination' }}
           </button>
-          <p v-if="transferError" class="notice" role="alert">{{ transferError }}</p>
+          <p v-if="transferError || starship.error" class="notice" role="alert">
+            {{ transferError || starship.error }}
+          </p>
         </section>
       </aside>
     </div>
-    <footer class="atlas-footer">
+    <footer v-if="!arrival" class="atlas-footer">
       <span
         ><i class="cyan"></i> Structures <i class="white"></i> Active body
         <i class="green"></i> Moss patches <i class="amber"></i> Destination</span
@@ -223,10 +308,36 @@
 </template>
 
 <script setup lang="ts">
+import IconSelect, { type IconSelectValue } from './IconSelect.vue';
+import { confirmArrivalLanding } from '@/services/ArrivalSequence';
+import { shoreLandingCandidates, type LandingCandidate } from '@/models/navigation/LandingSites';
+import { getLiveMapTileAdapter } from '@/models/navigation/LiveMapTileAdapter';
+const props = withDefaults(defineProps<{ arrival?: boolean }>(), { arrival: false });
+const arrival = computed(() => props.arrival);
+
+import { useStarshipStore } from '@/stores/starshipStore';
+import { useNotificationStore } from '@/stores/notificationStore';
+import { getPersonalStarship } from '@/services/PersonalStarship';
+const starship = useStarshipStore();
+async function summonShip(): Promise<void> {
+  const ship = getPersonalStarship();
+  if (!ship) {
+    transferError.value = 'Shuttle is still preparing. Try again shortly.';
+    return;
+  }
+  close();
+  const success = await ship.summon();
+  if (!success)
+    useNotificationStore().notify(
+      'info',
+      'Shuttle unavailable',
+      starship.error || 'Reopen the atlas to retry.'
+    );
+}
+
 import { acceptsShortcut, gameplayCode } from '@/models/playerSelf/GameplayKeyboard';
 import performanceService from '@/services/PerformanceService';
 import { computed, toRaw, ref, watch, onMounted, onBeforeUnmount, nextTick } from 'vue';
-import { Vector3 } from '@babylonjs/core';
 import PlanetRenderer from '@/models/navigation/PlanetRenderer';
 import { latitudeScale, type AtlasView } from '@/models/navigation/AtlasViewScale';
 import { AtlasZoomInput } from '@/models/navigation/AtlasZoomInput';
@@ -268,7 +379,9 @@ function currentPlayerPoint(): MapPoint {
 }
 const playerPoint = ref<MapPoint>(currentPlayerPoint());
 const entrances = ref<{ id: string; point: MapPoint; label: string }[]>([]);
-const selected = ref<MapPoint>(clampPoint(navigation.waypoint ?? playerPoint.value));
+const selected = ref<MapPoint>(
+  clampPoint(starship.pendingDestination ?? navigation.waypoint ?? playerPoint.value)
+);
 let playerUpdate: ReturnType<typeof setInterval> | null = null;
 const surveyFocus = ref<MapPoint>({ ...selected.value });
 const selectedSiteId = ref<string | null>(null);
@@ -372,7 +485,90 @@ const seaLevel = computed({
   get: () => navigation.planningWaterLevel,
   set: (value: number) => navigation.setWaterLevel(value),
 });
-const water = ref(false);
+const water = ref(props.arrival);
+const relief = ref(props.arrival);
+const suggestions = ref<LandingCandidate[]>([]);
+const suggestedIndex = ref<IconSelectValue>('custom');
+const suggestionOptions = computed(() => [
+  { value: 'custom', label: 'Custom coordinates', icon: 'pin' as const },
+  ...suggestions.value.map((site, i) => ({
+    value: i,
+    label: site.name,
+    description: `${site.margin.toFixed(0)} above planning water`,
+    icon: 'pin' as const,
+  })),
+]);
+const suggestionRequest = new AbortController();
+let suggestionVersion = 0;
+async function refreshSuggestions(): Promise<void> {
+  if (!props.arrival) return;
+  const version = ++suggestionVersion;
+  try {
+    const tile = await getLiveMapTileAdapter().overview(
+      { width: 288, height: 144, paint: false },
+      suggestionRequest.signal
+    );
+    if (disposed || version !== suggestionVersion) return;
+    suggestions.value = shoreLandingCandidates(tile, seaLevel.value);
+    if (suggestedIndex.value === 'custom' && suggestions.value.length && !selectionTouched)
+      chooseSuggestion(0);
+  } catch {
+    /* Free map selection remains available if the overview is unavailable. */
+  }
+}
+let selectionTouched = false;
+function chooseSuggestion(value: IconSelectValue): void {
+  suggestedIndex.value = value;
+  const site = suggestions.value[Number(value)];
+  if (value === 'custom' || !site) return;
+  select(site.point);
+  suggestedIndex.value = value;
+  height.value = site.elevation;
+  heightSource.value = 'orbital overview';
+  renderer?.focus(site.point);
+}
+async function sampleSelectedHeight(): Promise<void> {
+  const point = { ...selected.value };
+  try {
+    const tile = await getLiveMapTileAdapter().overview(
+      { width: 288, height: 144, paint: false },
+      suggestionRequest.signal
+    );
+    if (
+      disposed ||
+      selected.value.x !== point.x ||
+      selected.value.z !== point.z ||
+      height.value !== null
+    )
+      return;
+    const col = Math.min(
+      tile.width - 1,
+      Math.floor((point.x / WorldManager.WORLD_WIDTH) * tile.width)
+    );
+    const row = Math.min(
+      tile.height - 1,
+      Math.floor((point.z / WorldManager.WORLD_HEIGHT) * tile.height)
+    );
+    const h = tile.heights[row * tile.width + col];
+    if (Number.isFinite(h)) {
+      height.value = h;
+      heightSource.value = 'orbital overview';
+    }
+  } catch {
+    /* Unknown elevation requires explicit acceptance. */
+  }
+}
+function landHere(): void {
+  if (transferring.value || (!acceptRisk.value && risk.value !== 'highland')) return;
+  transferring.value = true;
+  starship.pendingDestination = { ...selected.value };
+  confirmArrivalLanding(selected.value);
+}
+const summonQuote = computed(() => {
+  playerPoint.value;
+  return getPersonalStarship()?.quote() ?? 1;
+});
+const flightQuote = computed(() => getPersonalStarship()?.quote(selected.value) ?? 1);
 const patches = ref(true);
 const structures = ref(true);
 const snap = ref(true);
@@ -431,9 +627,15 @@ const riskText = computed(
     })[risk.value]
 );
 function close(): void {
+  if (props.arrival) {
+    app.goToMainPage();
+    return;
+  }
   app.setMapOpen(false);
 }
 function select(point: MapPoint, siteId?: string): void {
+  selectionTouched = true;
+  suggestedIndex.value = 'custom';
   let chosen = siteId ? sites.value.find((site) => site.id === siteId) : undefined;
   if (!chosen && snap.value && structures.value && mode.value === 'planet') {
     // A quarter chunk is close enough to snap at planet scale; seam-aware distance.
@@ -456,6 +658,7 @@ function select(point: MapPoint, siteId?: string): void {
   acceptRisk.value = false;
   transferError.value = '';
   renderer?.setDestination(selected.value);
+  if (props.arrival) void sampleSelectedHeight();
 }
 function chooseSite(site: (typeof sites.value)[number]): void {
   select(site.position, site.id);
@@ -654,19 +857,36 @@ async function transfer(): Promise<void> {
     transferError.value = 'Game is not ready for travel.';
     return;
   }
+  const pilot = getPersonalStarship();
+  if (!pilot || (!starship.piloting && (!starship.nearby || !starship.landed))) {
+    transferError.value = 'Summon the ship and approach it before departure.';
+    return;
+  }
+  if (flightQuote.value > starship.fuel) {
+    transferError.value = `Need ${Math.ceil(flightQuote.value * 100)}% fuel. Refuel beside the ship.`;
+    return;
+  }
   transferring.value = true;
   transferError.value = '';
   try {
-    const success = await window.game.teleportToVirtualPosition(
-      new Vector3(selected.value.x, 0, selected.value.z)
-    );
+    const ship = getPersonalStarship();
+    if (!ship) throw new Error('Shuttle is not ready');
+    const destination = { ...selected.value };
+    starship.pendingDestination = destination;
+    close();
+    const success = starship.piloting
+      ? await ship.setAutopilot(true, destination)
+      : await ship.travel(destination);
     if (success) close();
-    else
+    else {
       transferError.value =
-        'Transfer failed. Destination retained; try again when terrain is available.';
+        starship.error || 'Flight could not reach the destination. Reopen the atlas to retry.';
+      useNotificationStore().notify('info', 'Flight interrupted', transferError.value);
+    }
   } catch (error) {
     console.error('Atlas transfer failed:', error);
-    transferError.value = 'Transfer failed. Destination retained for retry.';
+    transferError.value = 'Flight interrupted. Reopen the atlas to retry.';
+    useNotificationStore().notify('info', 'Flight interrupted', transferError.value);
   } finally {
     transferring.value = false;
   }
@@ -715,11 +935,15 @@ function key(event: KeyboardEvent): void {
   if (event.key === 'Tab') {
     const root = closeButton.value?.closest('section');
     const focusable = root?.querySelectorAll<HTMLElement>(
-      'button:not(:disabled), input, [tabindex="0"]'
+      'button:not(:disabled), input, summary, [tabindex="0"]'
     );
-    if (!focusable?.length) return;
-    const first = focusable[0];
-    const last = focusable[focusable.length - 1];
+    const visible = Array.from(focusable ?? []).filter(
+      (e) =>
+        e.getClientRects().length && (!e.closest('details:not([open])') || e.tagName === 'SUMMARY')
+    );
+    if (!visible.length) return;
+    const first = visible[0];
+    const last = visible[visible.length - 1];
     if (event.shiftKey && document.activeElement === first) {
       event.preventDefault();
       last.focus();
@@ -735,6 +959,7 @@ watch(
   updateSites
 );
 watch(mode, (value) => {
+  void renderer?.setRelief?.(value === 'planet' && relief.value);
   performanceService.setScope(value === 'planet' ? 'globe' : 'survey');
   performanceService.setSurveyBackdrop(
     value === 'surface' && rendererReady.value && (!surfaceCovered.value || transitioning.value)
@@ -742,6 +967,12 @@ watch(mode, (value) => {
 });
 watch(vegetation, () => renderer?.setForest(toRaw(production.data.biology)));
 watch([seaLevel, water], () => renderer?.setWaterLevel(seaLevel.value, water.value));
+watch(relief, (value) => {
+  void renderer?.setRelief?.(value && mode.value === 'planet');
+});
+watch(seaLevel, () => {
+  if (props.arrival) void refreshSuggestions();
+});
 watch(() => terrain.lastUpdated, updateSites);
 watch([selected, seaLevel], () => {
   acceptRisk.value = false;
@@ -776,6 +1007,12 @@ onMounted(async () => {
     renderer.focus(selected.value);
     renderer.setDestination(selected.value);
     renderer.setWaterLevel(seaLevel.value, water.value);
+    void renderer.setRelief?.(relief.value);
+    renderer.setLandingOrbit?.(props.arrival);
+    if (props.arrival) {
+      void refreshSuggestions();
+      void sampleSelectedHeight();
+    }
     if (production.data.biology?.forest) renderer.setForest(toRaw(production.data.biology));
     updateSites();
   } catch {
@@ -789,6 +1026,7 @@ onMounted(async () => {
   if (!disposed) updateSites();
 });
 onBeforeUnmount(() => {
+  suggestionRequest.abort();
   if (playerUpdate !== null) clearInterval(playerUpdate);
   zoomInput.dispose();
   zoomPointers.clear();
@@ -823,6 +1061,13 @@ onBeforeUnmount(() => {
   font:
     14px/1.45 Arial,
     sans-serif;
+}
+.water-settings summary {
+  cursor: pointer;
+  min-height: 44px;
+  display: flex;
+  align-items: center;
+  color: #bcd3dc;
 }
 .orbital-map * {
   box-sizing: border-box;
@@ -951,6 +1196,17 @@ kbd {
   bottom: 30px;
   left: 28px;
   pointer-events: none;
+}
+.planet-caption .eyebrow {
+  display: block;
+  margin-bottom: 6px;
+}
+.water-settings summary::after {
+  content: '▾';
+  margin-left: auto;
+}
+.water-settings[open] summary::after {
+  content: '▴';
 }
 .planet-caption p {
   font-size: 22px;

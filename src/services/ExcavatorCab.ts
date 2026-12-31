@@ -102,20 +102,19 @@ export function enterExcavator(
   const working = terrCWorkSite(original, production.data.units[id], origin);
   const start = worldPosition(working, origin);
   const prior = production.data.units[id]?.terrC;
-  const trail = prior
-    ? structuredClone(
-        toRaw(
-          prior.trail.slice(
-            0,
-            prior.phase === 'working'
-              ? prior.trail.length
-              : prior.phase === 'outbound'
-                ? prior.cursor
-                : prior.cursor + 1
-          )
-        )
+  // Slice on a reactive array retains reactive point proxies. Materialize the
+  // small coordinate records before cloning or persisting a resumed route.
+  const prefix = prior
+    ? prior.trail.slice(
+        0,
+        prior.phase === 'working'
+          ? prior.trail.length
+          : prior.phase === 'outbound'
+            ? prior.cursor
+            : prior.cursor + 1
       )
     : [home];
+  const trail = prefix.map((p) => ({ x: p.x, y: p.y, z: p.z }));
   if (Math.hypot(start.x - trail.at(-1)!.x, start.z - trail.at(-1)!.z) > 0.01)
     trail.push({ ...start });
   const plannedQuarry =
@@ -204,7 +203,7 @@ export function enterExcavator(
     if (Math.hypot(motion.position.x - home.x, motion.position.z - home.z) > TERR_C_RADIUS) {
       motion.position = previousPosition;
       motion.speed = 0;
-      motion.blocked = '24 m home radius · reverse or turn';
+      motion.blocked = '64 m home radius · reverse or turn';
     }
     const last = trail.at(-1)!;
     if (
@@ -280,7 +279,7 @@ export function enterExcavator(
     );
     read({
       distance,
-      homeDistance: Math.hypot(home.x-motion.position.x,home.z-motion.position.z),
+      homeDistance: Math.hypot(home.x - motion.position.x, home.z - motion.position.z),
       speed: motion.speed,
       regolith: deposit.left,
       heading: compassHeading(motion.heading),
@@ -346,7 +345,7 @@ export function enterExcavator(
           Math.hypot(motion.position.x - home.x, motion.position.z - home.z) >
           TERR_C_RADIUS + 0.01
         )
-          throw new Error('Keep Terr-C within 24 m of home.');
+          throw new Error('Keep Terr-C within 64 m of home.');
         const path = [...trail, { ...motion.position }];
         unit.terrC = {
           position: { ...motion.position },
@@ -354,6 +353,8 @@ export function enterExcavator(
           trail: path,
           cursor: path.length - 1,
           yaw: motion.heading,
+          pitch: motion.pitch,
+          roll: motion.roll,
           phase: 'working',
         };
         unit.progress = 0;
@@ -372,5 +373,12 @@ export function enterExcavator(
       saving = false;
     }
   }
-  return { close, deploy, changed: () => Math.hypot(motion.position.x-start.x,motion.position.z-start.z) > .01 || Math.abs(motion.heading-rotationYaw(working.rotation)) > .01, toggleView: () => (survey = !survey) };
+  return {
+    close,
+    deploy,
+    changed: () =>
+      Math.hypot(motion.position.x - start.x, motion.position.z - start.z) > 0.01 ||
+      Math.abs(motion.heading - rotationYaw(working.rotation)) > 0.01,
+    toggleView: () => (survey = !survey),
+  };
 }

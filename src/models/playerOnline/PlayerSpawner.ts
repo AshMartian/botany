@@ -1,4 +1,5 @@
 import { normalizeGeographic } from '@/models/terrain/PlanetTopology';
+import { useAppStore } from '@/stores/appStore';
 import { useColonyStore } from '@/stores/colonyStore';
 import {
   Vector3,
@@ -95,9 +96,10 @@ export default class PlayerSpawner {
   public async teleportToVirtualPosition(globalPos: Vector3): Promise<boolean> {
     if (!useColonyStore().initializeWaterFrame()) return false;
     const engine = this.scene.getEngine();
+    const defaultLoading = !useAppStore().cinematicActive;
 
     try {
-      engine.displayLoadingUI();
+      if (defaultLoading) engine.displayLoadingUI();
       const playerState = SharedPlayerState.getInstance();
       const playerMesh = playerState.findPlayerMesh();
       if (!playerMesh) {
@@ -121,7 +123,7 @@ export default class PlayerSpawner {
       const success = await this.positionPlayerOnTerrain(playerMesh, validGlobalPos, false);
 
       // Ensure minimap is updated
-      if (window.miniMap) {
+      if (window.miniMap && defaultLoading) {
         window.miniMap.show();
       }
 
@@ -137,7 +139,7 @@ export default class PlayerSpawner {
       return false;
     } finally {
       try {
-        engine.hideLoadingUI();
+        if (defaultLoading) engine.hideLoadingUI();
       } catch (error) {
         console.warn('Teleport loading UI cleanup failed:', error);
       }

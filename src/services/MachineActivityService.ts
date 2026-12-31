@@ -108,7 +108,10 @@ export function startMachineActivity(scene: Scene) {
         site = terrCWorkSite(site, unit, WorldManager.getSpatialOrigin());
         const root = scene.getTransformNodeByName(`placed_${site.id}_root`);
         if (root) {
-          root.position.copyFromFloats(site.position.x, site.position.y, site.position.z);
+          const t = unit?.terrC?.phase === 'working' ? 1 : 1 - Math.exp(-8 * Math.min(.1, scene.getEngine().getDeltaTime()/1000));
+          root.position.x += (site.position.x-root.position.x)*t;
+          root.position.y += (site.position.y-root.position.y)*t;
+          root.position.z += (site.position.z-root.position.z)*t;
           const q = site.rotation;
           root.rotationQuaternion = new Quaternion(q.x, q.y, q.z, q.w);
           root.computeWorldMatrix(true);

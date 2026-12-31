@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import { ready } from './helpers/excavatorReview';
 import { captureUi } from './helpers/uiAudit';
 
-test('drives down real CSG approach, deploys under cover and cuts outward beyond the opening', async ({
+test('drives down real CSG approach, parks under cover without moving home and cuts outward beyond the opening', async ({
   page,
 }, info) => {
   test.setTimeout(240000);
@@ -13,6 +13,12 @@ test('drives down real CSG approach, deploys under cover and cuts outward beyond
   for (let i = 0; i < 128 * 128; i++) raw.writeUInt16LE(32768, i * 2);
   await page.route('https://ashmartian.com/mars/patch_*.raw', (r) =>
     r.fulfill({ body: raw, contentType: 'application/octet-stream' })
+  );
+  await page.addInitScript(() =>
+    localStorage.setItem(
+      'playerGlobalPosition',
+      JSON.stringify({ position: { x: 3744 / 18432, z: 3744 / 9216 }, timestamp: Date.now() })
+    )
   );
   await page.goto(
     '/?quality=' +
@@ -103,6 +109,7 @@ test('drives down real CSG approach, deploys under cover and cuts outward beyond
   await ready(page);
   await expect(page.getByTestId('drive-terr-c')).toBeEnabled();
   await page.getByTestId('drive-terr-c').click();
+  await page.getByRole('tab', { name: 'Tracks', exact: true }).click();
   await expect(page.getByTestId('excavator-cab')).toBeVisible();
   const read = () =>
     page.evaluate((id) => {
@@ -131,7 +138,7 @@ test('drives down real CSG approach, deploys under cover and cuts outward beyond
     await page.keyboard.up('w');
     await page.keyboard.press('Space');
   }
-  await expect(page.getByTestId('drive-deploy')).toBeEnabled({ timeout: 5000 });
+  await expect(page.getByTestId('terr-c-drive-off')).toBeEnabled({ timeout: 5000 });
   const covered = await read();
   expect(covered.root.y).toBeLessThan(fixture.base.y - 8);
   expect(covered.camera.y).toBeLessThan(fixture.base.y - 3);
@@ -141,11 +148,13 @@ test('drives down real CSG approach, deploys under cover and cuts outward beyond
   expect((await read()).camera.y).toBeGreaterThan(covered.camera.y + 1);
   await captureUi(page, info, 'quarry-cab-covered-high.png');
   await page.getByRole('button', { name: 'Chase', exact: true }).click();
-  await page.getByTestId('drive-deploy').click();
+  await page.getByTestId('terr-c-drive-off').click();
+  await expect(page.getByTestId('terr-c-control')).toBeHidden();
   await expect(page.getByTestId('excavator-cab')).toBeHidden();
   const deployed = await read();
   expect(deployed.unit.quarryPlan).toEqual(fixture.plan);
-  expect(deployed.site.globalPosition.y).toBeLessThan(fixture.base.y - 8);
+  expect(deployed.site.globalPosition.y).toBeCloseTo(fixture.base.y, 3);
+  expect(deployed.unit.terrC.work.y).toBeLessThan(fixture.base.y - 8);
   await expect
     .poll(async () => (await read()).removed, { timeout: 45000 })
     .toBeGreaterThan(deployed.removed + 0.01);
@@ -161,7 +170,7 @@ test('drives down real CSG approach, deploys under cover and cuts outward beyond
     JSON.stringify(
       {
         fixture:
-          'Preworked real CSG graded columns. Actual W input, floor navigation, deploy transaction, then powered fresh quarry work.',
+          'Preworked real CSG graded columns. Actual W input, floor navigation, local work-position transaction with fixed home, then powered fresh quarry work.',
         start,
         covered,
         deployed,
