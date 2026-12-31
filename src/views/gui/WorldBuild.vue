@@ -3568,7 +3568,11 @@ onMounted(() => {
     view.orbit(dx, dy);
     refresh();
   };
-  runner = new ConstructionRunner(window.scene, () => activePlacement()?.droneSite());
+  runner = new ConstructionRunner(
+    window.scene,
+    () => activePlacement()?.droneSite(),
+    () => mode.value !== 'inspect'
+  );
   view.onPan = runner.pan;
   window.miniMap?.hide();
   view.setViewport(workingWidth());
