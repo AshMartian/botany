@@ -1,0 +1,45 @@
+# Visual and responsiveness audit · 31 December 2026
+
+The audit starts from public/local main `0d5fd975`. One gameplay owner operates two retained prepared conveyor colonies; Astra independently reviews the images. This is not a fresh-save strategy trial. Raw reports, failures, exact continuations, source closures and media are retained under `playtest-results/visual-performance-20261231` and `playtest-results/colony/visual-performance-*`; player saves, screenshots and build outputs are not committed.
+
+## Player decisions and repairs
+
+| Decision and next outcome | Observed blocker | Repair and input tradeoff |
+| --- | --- | --- |
+| Locate the player before choosing a destination | Two differently named controls call the same recenter operation. | One **Locate player** control; one input before/after. **Return** still closes the atlas. No movement or waypoint replacement. |
+| Plan hypothetical water while inspecting the colony | Permanently expanded settings and prose push the network below the fold. | Reuse **Planning water** disclosure; one extra input only when wanted. Keep risk outside, shorten the persistent hint, remove the slogan. No Save/Apply. |
+| Find the correct machine for a component | `automationOnly` parts appear as portable crafts claiming pack output. | Exclude them from manual crafting, retain ingredient routes with station/bay and buffer advice; no manual Craft. Ingredient and Back inputs unchanged. |
+| Browse crafts on touch | Recipe book is 422 × 19 px; tiles are 118 px tall. | Content-sized 44 px **Book** in the search row, 88 px tiles/40 px art/two-line captions, 44 px actions. No new row or input. |
+| Connect occasional gas routes | Six gas commands join Power/Conveyor in four permanent rows. | **Gas pipes** disclosure adds one input per collapsed visit; commands stay direct while open. Power/Conveyor and specialists with only two gas ports remain direct. Browsing spends nothing. |
+
+These controls serve destination selection, machine access and the next production step. None adds resource rules, spending, simulated time or confirmation dialogs.
+
+## Live observations
+
+Desktop is 1280 × 820. Chromium touch uses 844 × 390, then ordinary 390 × 844 and 320 × 568 resizes. Graphics are explicitly **low**. The renderer is ANGLE AMD Ryzen 9 7900X integrated Radeon/radeonsi, HeadlessChrome 158—not SwiftShader, the previous RTX setup or a physical iPad.
+
+Desktop lifecycle 03 passes 11 checks; touch 02 passes 12. These establish their control sequence and exact reload, not blanket visual/performance approval. No new material/mining/crafting, grants or clock/pose writes occur. Three inspector → Connections → Flow → Craft → ingredient → atlas → ground cycles produce 15 desktop and 17 touch/responsive passive phases. Each retains chronological RAF, Long Task start/duration, time origin, visibility and surface/DOM boundaries, with at least six seconds after input. Screenshots/exports occur outside those intervals.
+
+Desktop textures stay 59 and before-render observers 32; touch textures stay 57 and observers 32 across the cycles. This is bounded surface-scene plateau evidence, not proof about every gallery/globe GPU allocation. Source review finds active preview scenes/RAF/observers and popover/map work cleaned up; one idle shared preview engine is intentional.
+
+Action/cold intervals contain RAF gaps up to 366.7 ms desktop and 383.3 ms touch. None of the fixed post-input six-second windows contains a gap ≥250 ms. Raw samples remain retained. Other host builds/browsers/encoding workloads stay active, so this is **not** a calibrated regression, speedup, device FPS or stall-free claim.
+
+Initial atlas smoothness is a premature capture; settled images show terrain/craters. `atlasMars.metadata.overviewState` is a legacy initializer never updated. Read `planet-canvas.liveMapDiagnostics.overview` (`pending`, `stale`, `error`, coverage and retained bytes/canvases) with the image. Mesh/shader `isReady()` alone cannot qualify map imagery.
+
+## Confirmed CPU work
+
+A separate ~10-second CDP trace includes main/GPU/worker tracks. A crafting-sequence main task lasts 287.282 ms, starting 2,817.170 ms after Craft input and 4,016.615 ms before atlas input. Disjoint sampled buckets include 138.757 ms under `canCraftRecipe`, 21.873 ms at `getBoundingClientRect`, 8.984 ms GC and 117.744 ms other work. These are sampled attribution, not nested timings to add or calibrated costs; the dispatch event alone does not identify the exact clicked element.
+
+Material-name lookup called `productionItem()` for each candidate, rebuilding the entire recipe-derived ID list each time. The repair scans **one fresh ID snapshot** and constructs its already-validated candidates with the same factory. Public validation, candidate precedence, display names/case, unknown errors, registry replacement, direct edits, retirement and co-products are tested. There is no persistent cache or invalidation contract. Removing proven redundant work is not a measured FPS improvement.
+
+A different 579.45 ms startup task contains ~550 ms of `V8.InvokeApiInterruptCallbacks`; it is unsuitable application-bottleneck evidence. Worker/GPU durations are not summed into the main click. The earlier 1,349.9 ms stall in `docs/performance/SAVE_PACING_2026-12-31.md` remains unattributed; this audit does not claim to eliminate it.
+
+## Failure ledger and scope
+
+- Initial desktop worker aiming reaches a conveyor instead. Its actual floating line card stays separate from the tool dock; current worker-specific rich statistics remain unverified.
+- Lifecycle 01 queries Connections as a button instead of a tab; 02 tries Done while Craft stays open. Corrected runs use native tab/Close build menu. Failed artifacts remain failed.
+- Touch 01 is interrupted in setup after detecting prior cleanup still active. No paid work occurs; accepted fixed samples precede that brief overlap. Later accepted runs are sequential.
+- Three 404s are QA telemetry probes for source `PersonalStarship.ts`, `WorldManager.ts` and `playerStore.ts`, not missing game textures.
+- Initial connection unit assertions assume jsdom hides closed-details descendants and use an unsupported query option. Corrected tests assert disclosure state/emissions; browser QA owns geometry.
+
+Near-ship/Pioneer coexistence, physical devices, calibrated performance, mature-colony stress and exhaustive map detail are outside this bounded pass unless separately evidenced. Final candidate review, tests and publication identity follow after validation.

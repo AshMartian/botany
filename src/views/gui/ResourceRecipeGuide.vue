@@ -6,6 +6,7 @@ import { ingredientId } from '@/models/machines/FactoryBays';
 import { gatheringAdvice } from '@/models/machines/AutomationGuidance';
 import { getItemDisplayName } from '@/models/inventory/ItemIconRegistry';
 import { CraftingRegistry, recipeOutputs } from '@/models/building/CraftingRecipe';
+import { FabricationCatalog } from '@/models/building/FabricationCatalog';
 import { orderRecipes } from '@/models/building/BuildJourney';
 import ResourceItemIcon from './ResourceItemIcon.vue';
 import QuantityControl from './QuantityControl.vue';
@@ -35,7 +36,7 @@ const knownRecipes = computed(() => [
   ...buildings.availableRecipes,
   ...CraftingRegistry.getAllRecipes().filter(
     (r) =>
-      (r.poweredOnly || r.requiresFactory) &&
+      (r.poweredOnly || r.requiresFactory || r.automationOnly) &&
       !buildings.availableRecipes.some((available) => available.id === r.id)
   ),
 ]);
@@ -59,9 +60,10 @@ function step(item: string, amount: number): Step {
       (r) =>
         !r.poweredOnly &&
         !r.requiresFactory &&
+        !r.automationOnly &&
         buildings.canCraftRecipe(r.id, Math.min(100, Math.ceil(need / recipeOutputs(r)[id]))).ok
     ) ??
-    choices.find((r) => !r.poweredOnly && !r.requiresFactory) ??
+    choices.find((r) => !r.poweredOnly && !r.requiresFactory && !r.automationOnly) ??
     choices[0];
   return {
     item: id,
@@ -86,7 +88,21 @@ const valid = computed(
     current.value.batches >= 1 &&
     current.value.batches <= 100
 );
-const industrial = computed(() => !!(recipe.value?.poweredOnly || recipe.value?.requiresFactory));
+const machineOnly = computed(
+  () =>
+    !!(recipe.value?.poweredOnly || recipe.value?.requiresFactory || recipe.value?.automationOnly)
+);
+const machineOrder = computed(() => {
+  const r = recipe.value;
+  return r?.automationOnly
+    ? FabricationCatalog.handRequirement(
+        r,
+        Infinity,
+        () => true,
+        (id) => buildings.availableBlueprints.find((bp) => bp.id === id)?.name ?? id
+      )
+    : undefined;
+});
 const permission = computed(() =>
   recipe.value && valid.value
     ? buildings.canCraftRecipe(recipe.value.id, current.value.batches)
@@ -161,7 +177,7 @@ async function craft() {
     saving.value ||
     !props.enabled ||
     materials.pending ||
-    industrial.value ||
+    machineOnly.value ||
     !permission.value?.ok ||
     !recipe.value ||
     !current.value
@@ -226,7 +242,10 @@ async function craft() {
       <p v-if="recipe?.requiresBuildingId === 'refinery_01'" role="note">
         Choose the output at a Refinery. Load the inputs there or connect a conveyor.
       </p>
-      <p v-else-if="industrial" role="note">
+      <p v-else-if="machineOrder" role="note">
+        {{ machineOrder }} Collect the output from its buffer.
+      </p>
+      <p v-else-if="machineOnly" role="note">
         Industrial process only. Configure this recipe in a powered industrial factory bay<span
           v-if="recipe.batchPowerKw"
         >
@@ -282,11 +301,11 @@ async function craft() {
           ? 'Available includes pack and nearby storage.'
           : 'Using your pack only.'
       }}</small>
-      <p v-if="message || saving || !permission?.ok" role="status">
+      <p v-if="message || saving || (!machineOnly && !permission?.ok)" role="status">
         {{ saving ? 'Saving craft…' : message || permission?.reason }}
       </p>
       <button
-        v-if="!industrial"
+        v-if="!machineOnly"
         type="button"
         class="craft"
         :data-testid="'ingredient-craft-' + recipe.id"

@@ -72,7 +72,9 @@ const saving = ref(''),
   message = ref('');
 const recipes = computed(() =>
   orderRecipes(
-    buildings.availableRecipes.filter((r) => !r.retired && !r.poweredOnly && !r.requiresFactory)
+    buildings.availableRecipes.filter(
+      (r) => !r.retired && !r.poweredOnly && !r.requiresFactory && !r.automationOnly
+    )
   )
 );
 const check = (id: string) => buildings.canCraftRecipe(id, count.value);
@@ -99,8 +101,21 @@ const visible = computed(() =>
   )
 );
 const {
-  root, dock, anchor, focusFallback, current: infoId, open: infoOpen, inspect, enter, leave,
-  close: closeInfo, pin, ingredient, ingredientPending, showIngredient, returnToItem,
+  root,
+  dock,
+  anchor,
+  focusFallback,
+  current: infoId,
+  open: infoOpen,
+  inspect,
+  enter,
+  leave,
+  close: closeInfo,
+  pin,
+  ingredient,
+  ingredientPending,
+  showIngredient,
+  returnToItem,
 } = useCatalogDetails({
   panelId: () => 'craft-info-' + props.owner,
   busy: () => !!saving.value,
@@ -165,7 +180,6 @@ defineExpose({ reveal, blocked });
 </script>
 <template>
   <section ref="root" class="craft-catalog" :data-craft-owner="owner" aria-label="Craft catalog">
-    <button v-if="owner === 'hub'" type="button" data-testid="catalog-recipes" @click="emit('book')">Recipe book</button>
     <div class="search-row">
       <label
         ><span class="sr-only">Search recipes</span
@@ -175,6 +189,17 @@ defineExpose({ reveal, blocked });
           placeholder="Search recipes"
           :disabled="blocked" /></label
       ><button
+        v-if="owner === 'hub'"
+        type="button"
+        class="recipe-book"
+        data-testid="catalog-recipes"
+        aria-label="Recipe book"
+        title="Recipe book"
+        @click="emit('book')"
+      >
+        <WorldBuildIcon name="supply" />Book
+      </button>
+      <button
         class="filter-button"
         type="button"
         aria-label="Recipe filters"
@@ -237,7 +262,10 @@ defineExpose({ reveal, blocked });
           :disabled="blocked"
           :data-testid="'inspect-recipe-' + r.id"
           :aria-label="'Recipe book: ' + r.name"
-          @click="closeInfo(); emit('book', r.id)"
+          @click="
+            closeInfo();
+            emit('book', r.id);
+          "
         >
           <WorldBuildIcon name="supply" />
         </button>
@@ -363,6 +391,20 @@ button {
   border-radius: 6px;
   cursor: pointer;
 }
+.recipe-book {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 44px;
+  height: 44px;
+  box-sizing: border-box;
+  padding: 0;
+}
+.recipe-book :deep(svg) {
+  width: 16px;
+  height: 16px;
+}
 .filter-button {
   width: 44px;
   height: 44px;
@@ -417,13 +459,16 @@ button {
 }
 .recipe-select {
   display: grid;
-  grid-template-rows: 72px 44px;
+  grid-template-rows: 44px 42px;
   align-items: center;
   width: 100%;
   padding: 0 3px;
   border: 0;
   background: transparent;
   text-align: center;
+}
+.recipe-select .caption {
+  -webkit-line-clamp: 2;
 }
 .recipe-visual {
   position: relative;
@@ -432,8 +477,8 @@ button {
   min-width: 0;
 }
 .recipe-visual :deep(img) {
-  width: 58px;
-  height: 58px;
+  width: 40px;
+  height: 40px;
   background: transparent;
 }
 .recipe-visual b {

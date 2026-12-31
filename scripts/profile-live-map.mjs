@@ -438,6 +438,10 @@ async function trial(spec, artifact, assets, output, hostGuard, onBrowser) {
       LIVE_MAP_PROTOCOL.phases.pan,
       Array.from({ length: 8 }, (_, i) => () => pan(i % 2 ? 1 : -1))
     );
+    // Opening optional controls is setup, outside the measured water-input phase.
+    const planning = app.page.locator('.water-settings > summary');
+    if ((await planning.count()) && !(await planning.evaluate((el) => el.parentElement.open)))
+      await planning.click();
     const slider = app.page.locator('#future-water');
     await runPhase(
       app.page,
