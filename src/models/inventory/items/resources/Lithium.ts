@@ -1,0 +1,22 @@
+import { Resource, InventoryItemDefinition, getItemIconById } from '@/models/inventory';
+
+export class Lithium extends Resource implements InventoryItemDefinition {
+  constructor(quantity = 1) {
+    super({
+      quantity,
+      id: 'lithium',
+      name: 'Lithium',
+      iconPath: getItemIconById('lithium'),
+      stackable: true,
+      maxStackSize: 30,
+      type: 'metal',
+      consumable: false,
+    });
+  }
+  public override getColor() {
+    return '#b1f4d9';
+  }
+  public override getDescription() {
+    return 'Refine wet regolith for trace lithium. Install a grid battery at a Power Pylon.';
+  }
+}

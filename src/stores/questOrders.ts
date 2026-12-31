@@ -1,4 +1,5 @@
 import { CraftingRegistry } from '@/models/building/CraftingRecipe';
+import { isWetFallback } from '@/models/machines/Refinery';
 import { automaticRecipes } from '@/models/QuestProgress';
 import type { WorldPoint } from '@/models/machines/Spatial';
 import {
@@ -66,7 +67,7 @@ export function questOrders(veins: Partial<Record<string, WorldPoint>>) {
           if (running) return recipe === units[site.id].recipeId;
           // Respect the player's decision to preserve water.
           return (
-            units[site.id]?.refinery?.allowRegolith !== false || !('water' in recipeInputs(recipe))
+            units[site.id]?.refinery?.allowRegolith !== false || !isWetFallback(recipe)
           );
         })
         .map((recipe) => {

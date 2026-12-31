@@ -10,4 +10,5 @@ export { FrozenCO2 } from './FrozenCO2';
 export { IronOre } from './IronOre';
 export { SilicaOre } from './SilicaOre';
 
+export { Lithium } from './Lithium';
 export { Aluminium } from './Aluminium';

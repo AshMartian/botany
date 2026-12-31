@@ -60,6 +60,12 @@ async function setup(page: Page, mode: 'quick' | 'structure') {
     const z = b.placedBuildings.find((s: any) => s.id === target).position;
     const point = { x: a.x * 0.35 + z.x * 0.65, z: a.z * 0.35 + z.z * 0.65 };
     const clearPoint = { x: a.x * 0.6 + z.x * 0.4, z: a.z * 0.6 + z.z * 0.4 };
+    const beltA = b.placedBuildings.find((s: any) => s.id === crossA)?.position;
+    const beltB = b.placedBuildings.find((s: any) => s.id === crossB)?.position;
+    const beltPoint =
+      beltA && beltB
+        ? { x: beltA.x * 0.75 + beltB.x * 0.25, z: beltA.z * 0.75 + beltB.z * 0.25 }
+        : undefined;
     if (mode === 'quick') b.enterWorldBuild();
     else b.openConstruction('pipe_joint_01');
     return {
@@ -68,6 +74,7 @@ async function setup(page: Page, mode: 'quick' | 'structure') {
       line: plan.lines[0].id,
       point,
       clearPoint,
+      beltPoint,
       lineCount: mode === 'quick' ? 3 : 2,
     };
   }, mode);
@@ -90,6 +97,107 @@ async function screenPoint(page: Page, point: { x: number; z: number }) {
     return { x: projected.x, y: projected.y };
   }, point);
 }
+
+test('a selected extractor can join an existing pipe and cancellation preserves the draft', async ({
+  page,
+}, info) => {
+  test.setTimeout(240_000);
+  const shortTouch = process.env.COMPACT_PIPE_SHORT === '1';
+  if (shortTouch) await page.setViewportSize({ width: 820, height: 600 });
+  const ids = await setup(page, 'quick');
+  const second = await page.evaluate(async () => {
+    const path = '/src/stores/buildingStore.ts';
+    const b = (await import(path)).useBuildingStore();
+    const id = (window as any).__GAME_DEBUG__.placeBuildingNearPlayer('water_extractor_01', -7, 1);
+    await b.saveIrrigation([id]);
+    return id;
+  });
+  const ui = page.getByTestId('world-build-view');
+  let tool = ui.getByRole('button', { name: 'Pipe', exact: true }).first();
+  if (!(await tool.isVisible())) {
+    await ui.getByRole('button', { name: /^Site tools/ }).click();
+    tool = ui.getByRole('menuitem', { name: 'Pipe', exact: true });
+  }
+  await tool.click();
+  const source = ui.getByLabel('Line source');
+  await source.click();
+  await page.locator(`[role="option"][data-value="${second}"]`).click();
+  await expect(source).toHaveAttribute('data-value', second);
+  await page.waitForTimeout(1000);
+  let point = await screenPoint(page, ids.clearPoint);
+  if (shortTouch) await page.touchscreen.tap(point.x, point.y);
+  else await page.mouse.click(point.x, point.y);
+  await expect(page.getByTestId('junction-pipe-count')).toBeVisible();
+  await expect(ui).toContainText('then review the cost');
+  await expect(page.getByTestId('junction-branch-cost')).toContainText('paid separately');
+  await ui.getByRole('button', { name: 'Cancel fitting' }).click();
+  await expect(source).toHaveAttribute('data-value', second);
+  point = await screenPoint(page, ids.clearPoint);
+  if (shortTouch) await page.touchscreen.tap(point.x, point.y);
+  else await page.mouse.click(point.x, point.y);
+  await expect(page.getByTestId('world-place')).toBeEnabled();
+  await page.screenshot({ path: info.outputPath('branch-preview.png') });
+  await page.getByTestId('world-place').click();
+  await expect(source).toHaveAttribute('data-value', second, { timeout: 20_000 });
+  await expect(page.getByTestId('world-connect')).toBeEnabled();
+  await page.getByTestId('world-connect').click();
+  await expect
+    .poll(
+      () =>
+        page.evaluate(async () => {
+          const path = '/src/stores/sitePlanStore.ts';
+          return (await import(path)).useSitePlanStore().lines.length;
+        }),
+      { timeout: 20_000 }
+    )
+    .toBe(4);
+  const connected = await page.evaluate(async (id) => {
+    const path = '/src/stores/sitePlanStore.ts';
+    const plan = (await import(path)).useSitePlanStore();
+    return plan.lines.some(
+      (line: any) => line.kind === 'pipe' && (line.from === id || line.to === id)
+    );
+  }, second);
+  expect(connected).toBe(true);
+});
+
+test('double-clicking a pipe or conveyor opens its editor', async ({ page }, info) => {
+  test.setTimeout(240_000);
+  const ids = await setup(page, 'quick');
+  const ui = page.getByTestId('world-build-view');
+  let tool = ui.getByRole('button', { name: 'Pipe', exact: true }).first();
+  if (!(await tool.isVisible())) {
+    await ui.getByRole('button', { name: 'Site tools', exact: true }).click();
+    tool = ui.getByRole('menuitem', { name: 'Pipe', exact: true });
+  }
+  await tool.click();
+  await page.waitForTimeout(1000);
+  const before = await page.evaluate(async (id) => {
+    const path = '/src/stores/sitePlanStore.ts';
+    return JSON.stringify((await import(path)).useSitePlanStore().lines.find((line: any) => line.id === id));
+  }, ids.line);
+  const point = await screenPoint(page, ids.clearPoint);
+  await page.mouse.dblclick(point.x, point.y, { delay: 100 });
+  await expect(ui.getByRole('button', { name: 'Remove', exact: true })).toBeVisible();
+  await expect(page.getByTestId('world-connect')).toHaveCount(0);
+  expect(await page.evaluate(async (id) => {
+    const path = '/src/stores/sitePlanStore.ts';
+    return JSON.stringify((await import(path)).useSitePlanStore().lines.find((line: any) => line.id === id));
+  }, ids.line)).toBe(before);
+  await page.screenshot({ path: info.outputPath('double-click-editor.png') });
+  let conveyor = ui.getByRole('button', { name: 'Conveyor', exact: true }).first();
+  if (!(await conveyor.isVisible())) {
+    await ui.getByRole('button', { name: /^Site tools/ }).click();
+    conveyor = ui.getByRole('menuitem', { name: 'Conveyor', exact: true });
+  }
+  await conveyor.click();
+  if (!ids.beltPoint) throw Error('Missing conveyor fixture');
+  const belt = await screenPoint(page, ids.beltPoint);
+  await page.mouse.dblclick(belt.x, belt.y, { delay: 100 });
+  await expect(ui.getByRole('button', { name: 'Remove', exact: true })).toBeVisible();
+  await expect(ui).toContainText('Conveyor');
+  await page.screenshot({ path: info.outputPath('double-click-conveyor.png') });
+});
 
 for (const entry of [
   { name: 'quick pipe tap', mode: 'quick' as const, touch: false },

@@ -8,6 +8,7 @@ import { questReward } from '@/models/QuestProgress';
 import { levels, milestones, parts } from '@/models/ColonyUnlocks';
 import WorldBuildIcon from './WorldBuildIcon.vue';
 import QuestIcon from './QuestIcon.vue';
+import PassiveExperiencePanel from './PassiveExperiencePanel.vue';
 
 const colony = useColonyStore(),
   guidance = useGuidanceStore(),
@@ -55,6 +56,7 @@ const remaining = computed(
     </div>
     <div class="scroll" :key="tab">
       <template v-if="tab === 'unlocks'">
+        <PassiveExperiencePanel />
         <details>
           <summary>How XP works · {{ colony.lifetimeXP }} lifetime XP</summary>
           <p>
@@ -321,5 +323,9 @@ p {
   small {
     max-width: 78px;
   }
+}
+@media (orientation: landscape) and (max-height: 460px) {
+  .stats { padding-block: 4px; }
+  .meter progress { margin: 3px 0; }
 }
 </style>

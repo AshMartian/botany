@@ -18,13 +18,14 @@ import { materialId } from '@/models/machines/MaterialAccess';
 import { onFreightRoad, stopInUse } from '@/models/machines/FreightOrders';
 import { pilotedExcavator } from '@/models/machines/ExcavatorDrive';
 import { salvageQuote, type RecoveryMode } from '@/models/machines/Recovery';
+import { GRID_BATTERY } from '@/models/machines/FactoryEnergy';
 import { EXPANSION_COST } from '@/models/machines/FactoryBays';
 import { productionItem, usedCapacity, type ProductionState } from '@/models/machines/Production';
 import { localPosition, worldPosition, type WorldPoint } from '@/models/machines/Spatial';
 import WorldManager from '@/models/terrain/WorldManager';
 
 export function recoveryPaidMaterials(site: PlacedBuildingData, production: ProductionState) {
-  let paid = { ...site.paidMaterials };
+  const paid = { ...site.paidMaterials };
   // A crafted kit is itself the recorded payment. Use only its own one-kit
   // recipe, never the retail building price or an inferred legacy bill.
   const recipe = CraftingRegistry.getById('craft_' + site.blueprintId.replace(/_01$/, '_kit'));
@@ -38,6 +39,15 @@ export function recoveryPaidMaterials(site: PlacedBuildingData, production: Prod
   }
   if (production.units[site.id]?.expanded)
     for (const [item, q] of Object.entries(EXPANSION_COST)) paid[item] = (paid[item] ?? 0) + q;
+  if (
+    site.blueprintId === GRID_BATTERY.host &&
+    production.units[site.id]?.reserveKwh !== undefined
+  ) {
+    for (const [id, count] of Object.entries(GRID_BATTERY.cost)) {
+      const name = productionItem(id).name;
+      paid[name] = (paid[name] ?? 0) + count;
+    }
+  }
   return paid;
 }
 
@@ -279,6 +289,7 @@ export const useRecoveryStore = defineStore('recovery', {
                         condition: unit?.condition,
                         energyWh: unit?.energyWh,
                         chargeKwh: unit?.meter?.chargeKwh,
+                        reserveKwh: unit?.reserveKwh,
                         ...(unit?.expanded ? { expanded: true as const } : {}),
                       }
                     : undefined;

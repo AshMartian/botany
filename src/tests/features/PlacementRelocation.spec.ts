@@ -60,6 +60,17 @@ afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
+it('fits a no-earthworks pipe junction between nearby outdoor replicators without overlapping them', () => {
+  const buildings = useBuildingStore();
+  buildings.placedBuildings = [site('left', -2.25, 6), site('right', 2.25, 6)];
+  const validate = (placement as any).validatePosition.bind(placement);
+  const junction = BuildRegistry.getById('pipe_joint_01')!;
+  expect(validate(junction, new Vector3(0, 0, 6))).toBe(true);
+  expect(validate(junction, new Vector3(0.3, 0, 6))).toBe(false);
+  // Earthworking machines retain the terrain-vertex margin.
+  buildings.placedBuildings = [site('left', 0, 6)];
+  expect(validate(design, new Vector3(3.5, 0, 6))).toBe(false);
+});
 it('places a pipe fitting without earthworks in an excavated sector but still protects its support', () => {
   const buildings = useBuildingStore(),
     production = useProductionStore();
@@ -128,6 +139,26 @@ it('suggests clear ground within reach, consumes repeat yaw once, and never redi
   expect(placement.placementYaw).toBe(0);
   vi.stubGlobal('terrainManager', { sampleHeightAtEngine: () => null });
   expect(placement.suggestAim(design, proposal)).toBeNull();
+});
+it('rechecks reach and operator clearance without moving the drone preview', async () => {
+  const buildings = useBuildingStore();
+  buildings.openConstruction(design.id);
+  buildings.selectBlueprintToBuild(design.id);
+  buildings.worldAim = { x: 0, z: 6 };
+  await vi.waitFor(() => expect(placement.getGhostMesh()).not.toBeNull());
+  const foot = scene.getMeshByName('playerFoot_' + user);
+  if (!foot) throw Error('Missing operator');
+  const check = (z: number) => {
+    foot.position.z = z;
+    scene.onBeforeRenderObservable.notifyObservers(scene);
+    expect(buildings.worldAim).toEqual({ x: 0, z: 6 });
+    expect(placement.getGhostMesh()?.position.z).toBe(6);
+    return buildings.placementBlock;
+  };
+  expect(check(6)).toMatch(/Too close/);
+  expect(check(8.1)).toBe('');
+  expect(check(21)).toMatch(/Outside reach/);
+  expect(check(11)).toBe('');
 });
 it('revalidates the exact saved location, including plans and support, in the current engine frame', () => {
   const buildings = useBuildingStore(),

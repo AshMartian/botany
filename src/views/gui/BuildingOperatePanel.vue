@@ -14,6 +14,8 @@ import { useBuildingInspectorStore } from '@/stores/buildingInspectorStore';
 import { inspectorCapabilities } from '@/models/machines/BuildingCapabilities';
 import { describeQueue } from './replicatorQueue';
 import BuildingProductionStatus from './BuildingProductionStatus.vue';
+import GridBattery from './GridBattery.vue';
+import { GRID_BATTERY } from '@/models/machines/FactoryEnergy';
 import WorldStation from './WorldStation.vue';
 import BuildingCraftPanel from './BuildingCraftPanel.vue';
 import BuildingSdkPanel from './BuildingSdkPanel.vue';
@@ -104,6 +106,7 @@ const queue = computed(() =>
       >
         <WorldBuildIcon name="build" /> Draft 1 × {{ suggestion.name }}
       </button>
+      <GridBattery v-if="site.blueprintId === GRID_BATTERY.host" :key="site.id" :id="site.id" />
       <StorageTargets v-if="site.blueprintId === 'storage_depot_01'" :id="site.id" overview />
       <BuildingProductionStatus v-if="!caps.excavator" :site="site" /><ServicePanel
         v-if="serviceFirst"

@@ -44,6 +44,7 @@ const icons = {
   mix: 'M8 3h8v3H8zM9 6v5l-5 7a2 2 0 0 0 2 3h12a2 2 0 0 0 2-3l-5-7V6m-8.5 9h11M10 18h.01m4-1h.01',
   supply: 'M6 3h9l4 4v14H6V3Zm9 0v5h4M9 11h7m-7 4h7m-7 3h4',
   connect: 'm10 7 2-2a5 5 0 1 1 7 7l-2 2m-3 3-2 2a5 5 0 1 1-7-7l2-2m1 6 8-8',
+  battery: 'M3 6h16v12H3zM22 10v4M12 8l-4 5h5l-3 3',
   power: 'M12 2v9m5.5-6a8.5 8.5 0 1 1-11 0',
   rooms: 'M3 3h18v18H3zM3 12h5m4-9v5m0 4v9m0-9h9',
   transfer: 'M3 8h17m-4-4 4 4-4 4M21 16H4m4-4-4 4 4 4',

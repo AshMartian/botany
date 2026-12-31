@@ -251,12 +251,14 @@ export function debitConstructionMaterials(
     if (
       kit.condition !== undefined ||
       kit.energyWh !== undefined ||
+      kit.reserveKwh !== undefined ||
       kit.expanded ||
       kit.chargeKwh !== undefined
     ) {
       const unit = unitFor(draft.production, identity.id);
       if (kit.condition !== undefined) unit.condition = kit.condition;
       if (kit.energyWh !== undefined) unit.energyWh = kit.energyWh;
+      if (kit.reserveKwh !== undefined) unit.reserveKwh = kit.reserveKwh;
       if (kit.expanded) {
         unit.expanded = true;
         unit.bays = emptyBays(true);

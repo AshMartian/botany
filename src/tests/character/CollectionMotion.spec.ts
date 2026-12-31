@@ -171,3 +171,57 @@ it.each([-0.2, -0.1, 0])(
     }
   }
 );
+
+it.each([-0.2, 0, 0.2])(
+  'keeps accepted recovery continuous while walking on grade %s',
+  async (grade) => {
+    let clock = 1;
+    vi.spyOn(performance, 'now').mockImplementation(() => clock);
+    const rig = await collectionRig({ width: 130, hips: 80, arms: 130 }, grade);
+    try {
+      const result = rig.request(true);
+      let previousOffset: number | undefined;
+      let maxStep = 0;
+      for (let ms = 0; ms <= 700; ms += 10) {
+        clock = 1 + ms;
+        rig.reset();
+        const travel = Math.max(0, ms - 380) * 0.003;
+        rig.root.position.z += travel;
+        rig.root.position.y -= grade * travel;
+        const baseY = rig.root.position.y;
+        rig.motion();
+        const offset = rig.root.position.y - baseY;
+        if (ms >= 390 && previousOffset !== undefined)
+          maxStep = Math.max(maxStep, Math.abs(offset - previousOffset));
+        previousOffset = offset;
+        if (ms === 510) expect(rig.snapshot()?.phase).toBe('recover');
+        expect(rig.handClearance()).toBeGreaterThan(0.005);
+        rig.scene.onAfterRenderObservable.notifyObservers(rig.scene);
+      }
+      expect(await result).toBe(true);
+      expect(maxStep).toBeLessThan(0.04);
+      expect(rig.snapshot()).toBeNull();
+    } finally {
+      rig.dispose();
+    }
+  }
+);
+
+it.each([80, 100, 130])('reaches downhill native ground with chassis width %s', async (width) => {
+  let clock = 1;
+  vi.spyOn(performance, 'now').mockImplementation(() => clock);
+  const rig = await collectionRig({ width, hips: 210 - width, arms: width }, 0.2, -0.92, 0.63, 0);
+  rig.hit.pickedMesh = rig.scene.getMeshByName('audit-slope');
+  try {
+    const result = rig.request(true);
+    for (let ms = 0; ms < 700; ms += 10) {
+      clock = 1 + ms;
+      rig.reset();
+      rig.motion();
+      rig.scene.onAfterRenderObservable.notifyObservers(rig.scene);
+    }
+    expect(await result).toBe(true);
+  } finally {
+    rig.dispose();
+  }
+});

@@ -98,6 +98,8 @@ export class ConstructionView {
   private yaw = 0;
   private radius = 30;
   private manual = false;
+  /** Only intentional translations lead the operator. Framing cancels the previous destination. */
+  onPan?: (point?: Point2) => void;
   get userAdjusted() {
     return this.manual;
   }
@@ -250,6 +252,7 @@ export class ConstructionView {
     };
   }
   frame(p: Point2 = this.home, radius = 30, top = false) {
+    this.onPan?.();
     this.manual = false;
     this.target = { x: p.x, z: p.z };
     // Fit the same working area on portrait screens without clipping the room handles.
@@ -260,6 +263,7 @@ export class ConstructionView {
   }
   /** Show the order and its live path in the area left between the toolbar and inspector. */
   frameHaul(points: Point2[], stacked: boolean, branch = false) {
+    this.onPan?.();
     if (!points.length) return;
     const w = window.innerWidth * this.width,
       h = window.innerHeight;
@@ -293,6 +297,7 @@ export class ConstructionView {
   }
   // On narrow displays leave the fitting between the toolbar and the dock.
   frameJunction(point: Point2) {
+    this.onPan?.();
     this.radius = window.innerHeight > window.innerWidth ? 11 : 14;
     this.pitch = 0.83;
     const offset = this.radius * (window.innerHeight > window.innerWidth ? 0.19 : 0.095);
@@ -306,6 +311,7 @@ export class ConstructionView {
     this.frameStructure(point,yaw,16);
   }
   frameStructure(point: Point2, yaw: number, size: number) {
+    this.onPan?.();
     const h = window.innerHeight;
     const stacked = this.width > 0.99;
     this.pitch = 1.34;
@@ -382,12 +388,14 @@ export class ConstructionView {
   /** CSS drag delta. With a pointer, anchor the ground under its previous position. */
   pan(dx: number, dy: number, x?: number, y?: number) {
     const anchor = this.anchor(x, y);
-    if (x !== undefined && y !== undefined && this.hold(anchor, x + dx, y + dy)) return;
-    const s = (2 * this.radius * Math.tan(0.94 / 2)) / window.innerHeight,
-      along = dy / Math.sin(this.pitch),
-      c = Math.cos(this.yaw),
-      t = Math.sin(this.yaw);
-    this.shift(s * (-dx * c + along * t), s * (dx * t + along * c));
+    if (!(x !== undefined && y !== undefined && this.hold(anchor, x + dx, y + dy))) {
+      const s = (2 * this.radius * Math.tan(0.94 / 2)) / window.innerHeight,
+        along = dy / Math.sin(this.pitch),
+        c = Math.cos(this.yaw),
+        t = Math.sin(this.yaw);
+      this.shift(s * (-dx * c + along * t), s * (dx * t + along * c));
+    }
+    if (dx || dy) this.onPan?.(this.target);
   }
   project(point: Point2, height = 0, ground?: number) {
     const viewport = this.camera.viewport.toGlobal(window.innerWidth, window.innerHeight);
