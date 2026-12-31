@@ -751,13 +751,8 @@ export default class BuildingPlacementService {
 
     let earthworks = { regolithNeeded: 0, regolithYield: 0 };
 
-    const pipeFitting =
-      this.currentBlueprint.id === 'pipe_joint_01' &&
-      overlappingPipes(
-        this.lastHitGroundPoint,
-        this.buildingStore.placedBuildings,
-        useProductionStore().data.lines ?? []
-      ).length > 0;
+    // A compact pipe fitting rests on the existing surface and never flattens it.
+    const pipeFitting = this.currentBlueprint.id === 'pipe_joint_01';
     if (this.lastHitChunkId && !pipeFitting) {
       const innerRadius = this.currentBlueprint.footprintRadius ?? 2.2;
       const blendRadius = innerRadius + 2.5;
@@ -915,16 +910,7 @@ export default class BuildingPlacementService {
       // Native flattening cannot rebase the immutable heights behind a CSG sector.
       // Include the blend skirt and shared-vertex guard, even for deep tunnels.
       const earthworksRadius = (bp.footprintRadius ?? 2.2) + 2.5 + WorldManager.chunkSize / 127;
-      const fitting =
-        bp.id === 'pipe_joint_01' &&
-        !completing &&
-        probeExclusion === undefined &&
-        !this.buildingStore.worldBuild?.moving &&
-        overlappingPipes(
-          target,
-          this.buildingStore.placedBuildings,
-          useProductionStore().data.lines ?? []
-        ).length > 0;
+      const fitting = bp.id === 'pipe_joint_01';
       if (
         !fitting &&
         isExcavatedSector(excavation, global.x, global.z, earthworksRadius, activeOreFrame())
@@ -1017,7 +1003,7 @@ export default class BuildingPlacementService {
       // Ground-level modules need one terrain vertex-spacing between their
       // foundations. Deck modules do not perform earthworks and keep tight spacing.
       const clearance =
-        foundationId || (completing && vehicle)
+        bp.id === 'pipe_joint_01' || foundationId || (completing && vehicle)
           ? BUILDING_CLEARANCE_MARGIN
           : WorldManager.chunkSize / 127;
       if (
@@ -1230,6 +1216,8 @@ export default class BuildingPlacementService {
     const { x, y, z } = b.position;
     const ground = window.terrainManager?.sampleHeightAtEngine(x, z);
     if (!ground || b.foundationId) return;
+    if (b.blueprintId === 'pipe_joint_01')
+      return { change: undefined, yieldQty: 0, flatten: undefined };
     const radius = workRadius(b);
     const terrain = TerrainModificationManager.getInstance();
     terrain.setScene(this.scene);
@@ -1375,7 +1363,7 @@ export default class BuildingPlacementService {
         foundationId: this.foundationId,
         ...(cuts.length ? { pipeSplice: cuts } : {}),
         flattenTerrain:
-          chunkId && !cuts.length
+          chunkId && this.currentBlueprint.id !== 'pipe_joint_01'
             ? () => {
                 const modManager = TerrainModificationManager.getInstance();
                 modManager.setScene(this.scene);

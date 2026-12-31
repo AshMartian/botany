@@ -11,6 +11,7 @@ import { useInventoryStore } from '@/stores/inventoryStore';
 import { useUtilityStore } from '@/stores/utilityStore';
 import { automationFlow } from '@/models/machines/AutomationFlow';
 import {
+  advanceProduction,
   newProduction,
   productionItem,
   restoreProduction,
@@ -90,6 +91,70 @@ function lineSignal() {
     circuits: new Map(),
   }).lines.get('feed');
 }
+
+it('makes wire from a water-fed regolith refinery and an automatic conveyor', () => {
+  const colony = useColonyStore();
+  const pump = {
+    ...tank,
+    id: 'pump',
+    blueprintId: 'water_extractor_01',
+    position: { x: 0, y: 0, z: 0 },
+  };
+  const junction = {
+    ...tank,
+    id: 'junction',
+    blueprintId: 'pipe_joint_01',
+    position: { x: 4, y: 0, z: 0 },
+  };
+  const plant = { ...sites[1], position: { x: 8, y: 0, z: 0 } };
+  const bench = {
+    ...tank,
+    id: 'bench',
+    blueprintId: 'replicator_01',
+    position: { x: 16, y: 0, z: 0 },
+  };
+  const network = [pump, junction, plant, bench];
+  const state = newProduction();
+  const mill = unitFor(state, plant.id),
+    replicator = unitFor(state, bench.id);
+  mill.stock.regolith = 30;
+  mill.refinery = { auto: true, goal: 'iron', allowRegolith: true };
+  replicator.goal = { recipeId: 'craft_wire', batches: 1, remaining: 1, routes: [] };
+  state.lines = [
+    { ...pipe(), id: 'pump-run', from: pump.id, to: junction.id },
+    { ...pipe(), id: 'feed', from: junction.id, to: plant.id },
+    {
+      ...pipe(),
+      id: 'iron-belt',
+      kind: 'belt',
+      from: plant.id,
+      to: bench.id,
+      item: 'iron',
+      auto: true,
+    },
+  ];
+  for (let i = 0; i < 300; i++)
+    advanceProduction(
+      state,
+      network,
+      () => 1,
+      {},
+      undefined,
+      undefined,
+      1,
+      1,
+      undefined,
+      undefined,
+      refineryWater(state, network, colony, () => 1)
+    );
+  expect(state.completed.refine_iron).toBe(2);
+  expect(state.completed.craft_wire).toBe(1);
+  expect(replicator.goal?.remaining).toBe(0);
+  // The automatic refinery may prefill one litre for its next wet batch.
+  expect(Object.values(colony.data.spent).reduce((sum, amount) => sum + amount, 0)).toBe(
+    2 + (mill.stock.water ?? 0)
+  );
+});
 it('feeds a refinery from a powered extractor through a junction and refunds an interrupted draw', () => {
   const c = useColonyStore();
   const pump = {
