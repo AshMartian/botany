@@ -4,7 +4,7 @@ import { realpathSync } from 'node:fs';
 import sirv from 'sirv';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import { createColonies } from '../../shared/colonies.mjs';
+import { createColonies } from '../../../src/server/colonies.mjs';
 
 const [root, port] = process.argv.slice(2);
 const colonies = createColonies(process.env.TERRAFORM_COLONY_DB ?

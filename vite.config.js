@@ -10,7 +10,7 @@ export default defineConfig({
     {
       name: 'shared-colony-development-api',
       async configureServer(server) {
-        const { createColonies } = await import('./scripts/shared/colonies.mjs');
+        const { createColonies } = await import('./src/server/colonies.mjs');
         const colonies = createColonies({ filename: process.env.TERRAFORM_COLONY_DB || path.join(server.config.root, 'node_modules/.terraform-colonies/dev.sqlite') });
         server.middlewares.use((req,res,next) => {
           void colonies.handle(req,res).then((handled) => { if (!handled) next(); }).catch(next);

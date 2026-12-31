@@ -4,7 +4,7 @@ import { createServer } from 'node:http';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { createColonies } from './colonies.mjs';
+import { createColonies } from '../../src/server/colonies.mjs';
 
 async function host(filename, now) {
   const colonies = createColonies({ filename, now });
