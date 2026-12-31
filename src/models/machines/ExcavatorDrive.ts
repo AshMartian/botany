@@ -149,20 +149,39 @@ export function driveTracks(
 export function deploymentIssue(
   p: WorldPoint,
   ground: DriveGround,
-  state: ProductionState
+  state: ProductionState,
+  plannedQuarry = false
 ): string {
   if (![p.x, p.y, p.z].every(Number.isFinite)) return UNLOADED;
   if (!ground.clear(p, 2)) return 'Move clear of people, buildings and routes';
   const y = ground.drive.sample(p);
   if (y === null) return UNLOADED;
   if (Math.abs(y - p.y) > 0.16) return ROUGH;
-  for (let i = 0; i < 8; ++i) {
-    const angle = (i * Math.PI) / 4;
-    const h = ground.drive.sample({ x: p.x + 2 * Math.sin(angle), z: p.z + 2 * Math.cos(angle) });
+  let gx = 0,
+    gz = 0;
+  if (plannedQuarry) {
+    const sides = [
+      { x: p.x + 2, z: p.z },
+      { x: p.x - 2, z: p.z },
+      { x: p.x, z: p.z + 2 },
+      { x: p.x, z: p.z - 2 },
+    ].map((q) => ground.drive.sample(q));
+    if (sides.some((q) => q === null)) return UNLOADED;
+    gx = (sides[0]! - sides[1]!) / 4;
+    gz = (sides[2]! - sides[3]!) / 4;
+    if (Math.hypot(gx, gz) > TRACKS.maxGrade) return ROUGH;
+  }
+  for (let i = 0; i < 8; i++) {
+    const angle = (i * Math.PI) / 4,
+      dx = 2 * Math.sin(angle),
+      dz = 2 * Math.cos(angle);
+    const h = ground.drive.sample({ x: p.x + dx, z: p.z + dz });
     if (h === null) return UNLOADED;
-    if (Math.abs(h - y) > 0.32) return 'Find flatter ground to deploy';
+    if (Math.abs(h - (y + gx * dx + gz * dz)) > (plannedQuarry ? 0.16 : 0.32))
+      return plannedQuarry ? 'Find stable ground to deploy' : 'Find flatter ground to deploy';
   }
   if (
+    !plannedQuarry &&
     intersectsExcavationSupport(state.excavation, [
       { x: p.x, z: p.z, top: y, bottom: y - 40, radius: 2.7 },
     ])

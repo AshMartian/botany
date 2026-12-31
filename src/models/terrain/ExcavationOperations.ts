@@ -1,3 +1,4 @@
+import { compactQuarryColumns } from './QuarryColumns';
 import {
   measureVolumeCutRegions,
   settleVolumePatches,
@@ -10,7 +11,7 @@ import {
   isExcavation,
   isSavedVolumePatch,
   isVolumeBrush,
-  MAX_EXCAVATION_CUTS,
+  withinExcavationCutBudget,
   MAX_EXCAVATION_PATCHES,
   MAX_EXCAVATION_VOLUME,
   REGOLITH_VOLUME,
@@ -84,17 +85,25 @@ export function applyExcavation(
       (sectors.has(sectorId(candidate)) && sectors.get(sectorId(candidate)) !== candidate.key)
     )
       throw new Error('Conflicting excavation sector.');
-    const source = existing ?? candidate;
+    const originalSource = existing ?? candidate;
+    const source =
+      candidate.origin.y < originalSource.origin.y
+        ? { ...originalSource, origin: { ...originalSource.origin, y: candidate.origin.y } }
+        : originalSource;
     const voids = voidsFor(source);
     const preview = previewVolumeCutSummary(source, brush, voids);
     if (preview.updatedPatch === source) continue;
-    if (source.cuts.length >= MAX_EXCAVATION_CUTS)
+    const barrier = Math.max(0, ...(source.settlements ?? []).map((e) => e.afterCut));
+    const cuts = brush.quarryColumn
+      ? compactQuarryColumns(preview.updatedPatch.cuts, barrier)
+      : preview.updatedPatch.cuts;
+    if (!withinExcavationCutBudget(cuts))
       throw new Error('Excavation sector reached its cut limit.');
     for (const [id, volume] of Object.entries(
       measureVolumeCutRegions(source, brush, regions, voids, partitionRegions)
     ))
       removedRegions[id] = (removedRegions[id] ?? 0) + volume;
-    nextPatches[candidate.key] = { ...source, cuts: preview.updatedPatch.cuts };
+    nextPatches[candidate.key] = { ...source, cuts };
     sectors.set(sectorId(candidate), candidate.key);
     removedVolume += preview.removedVolume;
   }

@@ -187,3 +187,16 @@ it('writes a single anchor after validation and never restores a removed or stal
   expect(await db.get(store, rig.id)).toBeUndefined();
   db.close();
 });
+
+it('deploys a planned quarry rig on a stable descent while rejecting rough gaps and steep faces', () => {
+  const p = { x: 0, y: -12, z: 10 },
+    state = newProduction(),
+    ground = road();
+  ground.drive.sample = (q) => -12 - (q.z - 10) * 0.32;
+  expect(deploymentIssue(p, ground, state, true)).toBe('');
+  expect(deploymentIssue(p, ground, state)).not.toBe('');
+  ground.drive.sample = (q) => -12 - (q.z - 10) * 0.6;
+  expect(deploymentIssue(p, ground, state, true)).not.toBe('');
+  ground.drive.sample = (q) => (q.x > 1 ? null : -12);
+  expect(deploymentIssue(p, ground, state, true)).toMatch(/loaded/i);
+});

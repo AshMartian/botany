@@ -1,0 +1,41 @@
+import { applyExcavation, stabilizeExcavation } from './ExcavationOperations';
+import { buildVolumePatch, measureCutColumns } from './VolumeKernel';
+import { terrainWork } from './TerrainWork';
+import type { ExcavationJob, ExcavationJobValue } from './ExcavationJob';
+/** Pure worker entry. No scene, Pinia, storage, player input or resource grants. */
+export function computeExcavation<J extends ExcavationJob>(job: J): ExcavationJobValue<J> {
+  let value: unknown;
+  if (job.kind === 'cut') {
+    const result = terrainWork('cut', () =>
+      applyExcavation(
+        job.state,
+        job.patches,
+        job.brush,
+        job.manual,
+        job.regions,
+        (p) => job.voids[p.key] ?? [],
+        true
+      )
+    );
+    const rootVolumes: Record<string, number> = {};
+    if (result.removedVolume > 1e-6 && job.columns?.length) {
+      for (const patch of job.patches) {
+        const prior = job.state.patches[patch.key] ?? patch;
+        if (result.state.patches[patch.key] === prior) continue;
+        const losses = terrainWork('roots', () =>
+          measureCutColumns(prior, job.brush, job.columns!, job.voids[patch.key] ?? [])
+        );
+        job.columns.forEach(({ id }, i) => (rootVolumes[id] = (rootVolumes[id] ?? 0) + losses[i]));
+      }
+    }
+    value = { ...result, rootVolumes };
+  } else if (job.kind === 'support')
+    value = terrainWork('support', () => stabilizeExcavation(job.state, job.seeds, job.id));
+  else
+    value = terrainWork('mesh', () =>
+      Object.fromEntries(
+        job.patches.map((p) => [p.key, buildVolumePatch(p, job.voids[p.key] ?? [])])
+      )
+    );
+  return value as ExcavationJobValue<J>;
+}

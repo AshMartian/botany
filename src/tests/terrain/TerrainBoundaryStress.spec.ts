@@ -55,9 +55,11 @@ describe('terrain workface stress and boundary invariants', () => {
     { yaw: 0, far: 0 },
     { yaw: Math.PI / 4, far: 0 },
     { yaw: 0, far: 64 },
+    { yaw: 0, far: 64, profile: 'rough-v1' as const },
+    { yaw: Math.PI / 4, far: 0, profile: 'rough-v1' as const },
   ])(
-    'conserves an entire deep seam bench with $far distant saved sectors and yaw $yaw',
-    ({ yaw, far }) => {
+    'conserves a deep $profile seam bench with $far distant saved sectors and yaw $yaw',
+    ({ yaw, far, profile }) => {
       const source = { x: 8, y: 0, z: 3 },
         sectors = [patch(0, 0), patch(1, 0), patch(0, 1), patch(1, 1)];
       let state = newExcavation();
@@ -94,7 +96,13 @@ describe('terrain workface stress and boundary invariants', () => {
           result = applyExcavation(
             state,
             touched,
-            { id: `stroke-${i}`, center: stroke.center, radius: stroke.radius, axis: stroke.axis },
+            {
+              id: `stroke-${i}`,
+              profile,
+              center: stroke.center,
+              radius: stroke.radius,
+              axis: stroke.axis,
+            },
             false
           );
         durations.push(performance.now() - began);
@@ -145,7 +153,7 @@ describe('terrain workface stress and boundary invariants', () => {
       if (process.env.TERRAIN_STRESS_OUTPUT) {
         mkdirSync(process.env.TERRAIN_STRESS_OUTPUT, { recursive: true });
         writeFileSync(
-          `${process.env.TERRAIN_STRESS_OUTPUT}/bench-${far}-${yaw.toFixed(2)}.json`,
+          `${process.env.TERRAIN_STRESS_OUTPUT}/bench-${far}-${yaw.toFixed(2)}-${profile ?? 'legacy'}.json`,
           JSON.stringify(metrics, null, 2)
         );
       }

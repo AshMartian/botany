@@ -18,6 +18,7 @@ import ServicePanel from './ServicePanel.vue';
 import RecoveryPanel from './RecoveryPanel.vue';
 import RecoveryActions from './RecoveryActions.vue';
 import TransitDesigner from './TransitDesigner.vue';
+import QuarryManage from './QuarryManage.vue';
 import { district } from '@/services/DistrictRoutes';
 const props = defineProps<{ site: PlacedBuildingData }>();
 const production = useProductionStore();
@@ -83,6 +84,7 @@ const pending = ref(false);
       <p v-else>Maximum upgrade reached.</p>
       <p v-if="buildings.placementError" role="status">{{ buildings.placementError }}</p>
     </section>
+    <QuarryManage v-if="site.blueprintId==='excavator_01'" :site="site" />
     <TransitDesigner v-if="district(site)" :site="site" />
     <details>
       <summary>Recover and dismantle</summary>

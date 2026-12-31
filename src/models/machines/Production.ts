@@ -1,3 +1,4 @@
+import { quarryPlanIssue, type QuarryPlan } from '@/models/terrain/QuarryPlan';
 import { recoverSoil, validResidue, type Residue } from './RegolithRecovery';
 import { factoryRewardUnits } from '@/models/PassiveExperience';
 import { planGoals, finishGoalBatch, validateGoal } from './ProductionGoals';
@@ -48,12 +49,7 @@ import { finishBuildFreight, validBuildFreight, type BuildFreight } from './Buil
 import { validUpcoming, type SupplyOrder } from './FactoryBays';
 import { allocateLoads } from './FactoryJunctions';
 import type { Operate, ToolSession } from './ToolControl';
-import {
-  advanceIndustry,
-  PLANET_INDUSTRY,
-  planetIndustry,
-  bufferMismatch,
-} from './PlanetIndustry';
+import { advanceIndustry, PLANET_INDUSTRY, planetIndustry, bufferMismatch } from './PlanetIndustry';
 import { validQuarryOrders, type QuarryOrders } from './QuarryOrders';
 import { bill } from '@/models/building/BuildObject';
 import { validRoads, type RoadNetwork } from '@/models/building/RoadNetwork';
@@ -184,7 +180,10 @@ export interface ProductionSite {
   rotation?: { x: number; y: number; z: number; w: number };
 }
 export interface ExcavationWorkResult {
+  /** Transient worker wait: keep the completed powered cycle, no output or wear. */
+  pending?: boolean;
   scoop?: BackhoeScoop;
+  resourceKey?: string;
   itemReady: boolean;
   worked: boolean;
   status: string;
@@ -207,7 +206,7 @@ export interface ProductionNavigation {
   mineOre?: (
     site: ProductionSite,
     state: ProductionState
-  ) => { itemId?: OreItemId; status: string };
+  ) => { itemId?: OreItemId; status: string; pending?: boolean };
 }
 export interface ProductionUnit extends ServiceVehicle, FreightOrder {
   /** Unused powered extractor throughput accumulated for a connected refinery. */
@@ -243,6 +242,8 @@ export interface ProductionUnit extends ServiceVehicle, FreightOrder {
   status?: string;
   excavationPlan?: { mode: 'quarry' | 'tunnel'; yaw: number; pitch: number };
   excavationScoop?: BackhoeScoop;
+  quarryPlan?: QuarryPlan;
+  excavationResourceKey?: string;
   excavationWorkState?: 'working' | 'blocked' | 'complete';
   excavationWorkKey?: string;
   excavationOrderStamp?: string;
@@ -862,7 +863,9 @@ export function advanceProduction(
             bufferCapacity(endpoint.blueprintId) - internalStock(unitFor(state, endpoint.id)),
         };
       };
-      drive.environment.obstacles.push(...drillApproaches(sites, state, navigation, unit.motion?.position ?? drive.home));
+      drive.environment.obstacles.push(
+        ...drillApproaches(sites, state, navigation, unit.motion?.position ?? drive.home)
+      );
       const sourceBorer = state.units[unit.sourceId ?? '']?.borer;
       const reserveWh = sourceBorer?.truckId === site.id ? BORE_SERVICE_WH : 0;
       if (!unit.motion?.bore && advanceRoverService(unit, drive, pads, serviceBudgets, reserveWh)) {
@@ -1058,7 +1061,13 @@ export function advanceProduction(
             : null;
       if (kind === 'regolith' && deposit)
         (state.groundCapacity ??= {})[deposit.key] ??= deposit.capacity;
-      if (!deposit || deposit.left < 1) {
+      const plannedQuarry =
+        kind === 'regolith' &&
+        unit.quarryPlan &&
+        unit.excavationPlan?.mode !== 'tunnel' &&
+        !control?.shot;
+      let resourceKey = deposit?.key;
+      if (!plannedQuarry && (!deposit || deposit.left < 1)) {
         unit.status = 'Deposit exhausted · relocate to fresh stock';
         unit.progress = 0;
         continue;
@@ -1083,17 +1092,30 @@ export function advanceProduction(
         unit.status = `Collecting ${kind}`;
       if (unit.progress + 1e-9 < (kind === 'regolith' ? BACKHOE_CYCLE_SECONDS : 10)) continue;
       if (control?.shot) {
-        control.result = navigation?.operate?.(site, state, control.shot) ?? { status: 'Tool unavailable' };
+        control.result = navigation?.operate?.(site, state, control.shot) ?? {
+          status: 'Tool unavailable',
+        };
         unit.status = control.result.status;
+        if (control.result.pending) {
+          unit.progress = BACKHOE_CYCLE_SECONDS;
+          continue;
+        }
         unit.progress = 0;
         if (!control.result.credited) continue;
       } else if (kind === 'regolith' && navigation?.excavate) {
         const work = navigation.excavate(site, state);
         if (typeof work === 'object') {
+          if (work.pending) {
+            unit.progress = BACKHOE_CYCLE_SECONDS;
+            unit.status = work.status;
+            continue;
+          }
           // One complete powered bucket cycle, even when its rock is still fractional.
           // A cut cannot trigger twelve more cuts on the following one-second tick.
           unit.progress = 0;
           unit.status = work.status;
+          resourceKey = work.resourceKey ?? resourceKey;
+          if (work.resourceKey) unit.excavationResourceKey = work.resourceKey;
           unit.excavationWorkKey = work.key;
           unit.excavationScoop = work.scoop;
           unit.excavationWorkState =
@@ -1112,7 +1134,7 @@ export function advanceProduction(
       storeOutput(unit, output, 1);
       wear(unit, 100 / 720);
       const ledger = kind === 'regolith' ? state.groundSpent : polar;
-      ledger[deposit.key] = (ledger[deposit.key] ?? 0) + 1;
+      if (resourceKey) ledger[resourceKey] = (ledger[resourceKey] ?? 0) + 1;
       unit.progress = 0;
     }
   }
@@ -1354,6 +1376,13 @@ export function restoreProduction(value: unknown): ProductionState {
         unit.excavationPlan.pitch > 60)
     )
       throw new Error('Invalid excavation work order.');
+    if (
+      unit.excavationResourceKey !== undefined &&
+      (typeof unit.excavationResourceKey !== 'string' || unit.excavationResourceKey.length > 256)
+    )
+      throw Error('Invalid excavation resource address.');
+    if (unit.quarryPlan !== undefined && quarryPlanIssue(unit.quarryPlan))
+      throw new Error('Invalid quarry boundary.');
     if (unit.excavationScoop !== undefined && !validBackhoeScoop(unit.excavationScoop))
       throw new Error('Invalid excavation scoop receipt.');
     if (

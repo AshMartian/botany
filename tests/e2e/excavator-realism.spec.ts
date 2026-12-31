@@ -1,3 +1,4 @@
+import { assertTerrainAlbedo } from './helpers/terrainAlbedo';
 import { test, expect } from '@playwright/test';
 import fs from 'node:fs';
 import { captureUi, countUiClicks } from './helpers/uiAudit';
@@ -265,6 +266,7 @@ test('backhoe executes separate shallow powered strokes, pauses and restores its
   // The contextual glance follows the player's own gaze, independently of
   // the declared review camera. Look away normally before framing the work.
   await lookAway();
+  await assertTerrainAlbedo(page, info, 'backhoe');
   // The first working frame proves arm motion, not the resulting excavation.
   // Observe the actual paused cuts from a declared review-camera fixture;
   // aiming at the workface keeps the contextual machine card off that result.

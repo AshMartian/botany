@@ -1,3 +1,7 @@
+import { physicalBore } from '@/services/BorerCut';
+import { ExcavationPending } from '@/services/ExcavationJobs';
+import type { ExcavationService } from '@/services/ExcavationService';
+import { newExcavation } from '@/models/terrain/ExcavationState';
 import { describe, expect, it, vi } from 'vitest';
 import {
   BORE_HOLD,
@@ -183,4 +187,38 @@ it('protects an open quarry and offers a nearby clear compass bearing without co
   expect(() => test(0)).toThrow(/Open cut at entrance .*150°.*Kit retained/);
   expect(test(atlasBearing(150)).x).toBeCloseTo(3);
   expect(area.excavation.patches.face.cuts).toHaveLength(1);
+});
+
+it('waits for an actual pending terrain job without stopping automatic TBM guidance or paying an uncommitted stroke', () => {
+  const { area, rig } = mine();
+  rig.auto = true;
+  const previous = window.terrainManager;
+  window.terrainManager = {
+    sampleHeightAtEngine: () => ({ y: 8 }),
+  } as unknown as typeof window.terrainManager;
+  const savedOre = JSON.stringify(area.ore),
+    savedTrail = JSON.stringify(rig.trail);
+  const cut = vi
+    .fn()
+    .mockImplementationOnce(() => {
+      throw new ExcavationPending();
+    })
+    .mockImplementationOnce(() => ({ state: newExcavation(), removedVolume: 0 }));
+  const adapter = physicalBore({ supports: () => [], cut } as unknown as ExcavationService, area);
+  try {
+    expect(advanceBorer(area, 'dock', rig, 1, undefined, adapter)).toBe(false);
+    expect(rig.auto).toBe(true);
+    expect(rig.strokes).toBe(0);
+    expect(JSON.stringify(rig.trail)).toBe(savedTrail);
+    expect(JSON.stringify(area.ore)).toBe(savedOre);
+    expect(area.excavation).toBeUndefined();
+    expect(advanceBorer(area, 'dock', rig, 1, undefined, adapter)).toBe(true);
+    expect(cut.mock.calls[0][4]).toBe(cut.mock.calls[1][4]);
+    expect(rig.strokes).toBe(1);
+    expect(rig.trail).toHaveLength(2);
+    expect(rig.auto).toBe(true);
+    expect(JSON.stringify(area.ore)).toBe(savedOre);
+  } finally {
+    window.terrainManager = previous;
+  }
 });

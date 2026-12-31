@@ -47,6 +47,8 @@ export async function ready(page: Page) {
   await page.waitForFunction(
     () =>
       window.scene.isReady() &&
+      !window.scene.metadata?.excavationWorker?.pendingJobs &&
+      !window.scene.metadata?.excavationViewPending &&
       window.scene.meshes
         .filter(
           (m) => (m.metadata?.volumetricTerrain || m.metadata?.excavationDetail) && m.isEnabled()

@@ -73,3 +73,25 @@ describe('performance capture lifecycle', () => {
     expect(usePerformanceStore().recording).toBe(false);
   });
 });
+
+it('keeps stopped worker diagnostics detached and labels terrain asset health separately from frame CPU', () => {
+  scene.metadata = {
+    excavationWorker: {
+      completed: 2,
+      pendingJobs: 0,
+      failed: 0,
+      maxElapsedMs: 700,
+      lastElapsedMs: 700,
+      phases: {},
+    },
+  };
+  service.start();
+  frame(100);
+  frame(120);
+  service.stop();
+  const snapshot = service.snapshot();
+  expect(snapshot.terrainWorker?.maxElapsedMs).toBe(700);
+  expect(snapshot.terrainAssets).toEqual({ expected: 6, observed: 0, ready: 0, failed: 0 });
+  scene.metadata.excavationWorker.maxElapsedMs = 1400;
+  expect(service.snapshot().terrainWorker?.maxElapsedMs).toBe(700);
+});
