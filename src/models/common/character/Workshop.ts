@@ -1,4 +1,4 @@
-import { fitShell, shellDefaults } from './BodyParts';
+import { contourDefaults, contours, fitShell, shellDefaults } from './BodyParts';
 export const dimensions = {
   width: 'Chest width',
   depth: 'Chest depth',
@@ -108,6 +108,18 @@ export function equipment(level: number, dug: boolean, green: boolean, landed: b
 
 export type Frame = ReturnType<typeof factoryBody>;
 type Equipment = ReturnType<typeof equipment>;
+
+// The suit's chest emitter casts the local light. Use the same regional
+// override and power bounds as the rendered shell, including unsaved previews.
+export function signalLamp(data: Partial<Frame>) {
+  const [, min, max] = contours.brightness;
+  const value = data.brightness ?? contourDefaults.brightness;
+  const power = Number.isFinite(value)
+    ? Math.min(max, Math.max(min, value))
+    : contourDefaults.brightness;
+  const hex = [data.chest_light, data.light].find((c) => c && /^#[0-9a-f]{6}$/i.test(c));
+  return { hex: hex || colors.light, strength: power / 100 };
+}
 
 // Only include appearance fields. Keep the stored favorite intact when a colony
 // hasn't earned all its parts yet.

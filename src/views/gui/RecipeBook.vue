@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, ref, watch } from 'vue';
+import { manualCraft } from './manualCraft';
 import { useBuildingStore } from '@/stores/buildingStore';
 import { useMaterialStore } from '@/stores/materialStore';
 import { type IBuildObject } from '@/models/building/BuildObject';
@@ -9,6 +10,7 @@ import ResourceItemIcon from './ResourceItemIcon.vue';
 import BlueprintTurntable from './BlueprintTurntable.vue';
 import RecipeMachines from './RecipeMachines.vue';
 import WorldBuildIcon from './WorldBuildIcon.vue';
+import BuildAction from './BuildAction.vue';
 import { useFabrication, type BookPage } from './useFabrication';
 
 const props = defineProps<{
@@ -90,12 +92,7 @@ function followPart() {
   const part = nextPart.value;
   if (!disabled.value && part) pages.value = [{ item: part.id, need: part.amount }];
 }
-// Offer a smaller immediate craft only for an automatically suggested quantity.
-// An explicit order from the stepper or the catalog stays exact.
-const craftCount = computed(() => {
-  if (!page.value.need || page.value.batches || recipe.value?.automationOnly) return batches.value;
-  return bill.value?.readyBatches || batches.value;
-});
+const craftCount = computed(() => check.value?.amount || batches.value);
 // Warn before turning material already counted in the structure quote into parts.
 const competing = computed(() => {
   if (!props.target || !recipe.value || filled.value) return [];
@@ -130,7 +127,7 @@ const required = computed(() =>
     : undefined
 );
 const check = computed(() =>
-  recipe.value ? buildings.canCraftRecipe(recipe.value.id, craftCount.value) : undefined
+  recipe.value ? manualCraft(recipe.value, batches.value) : undefined
 );
 const filled = computed(
   () => page.value.need !== undefined && short.value === 0 && !page.value.batches
@@ -385,6 +382,15 @@ function stationLabel(r: ICraftingRecipe) {
             </div>
             <div class="stepper">
               <button
+                type="button"
+                title="Reset to one batch"
+                aria-label="Reset recipe to one batch"
+                :disabled="disabled || batches === 1"
+                @click="changeBatches(1 - batches)"
+              >
+                <WorldBuildIcon name="cancel" />
+              </button>
+              <button
                 @click="changeBatches(-1)"
                 :disabled="disabled || batches === 1"
                 aria-label="Fewer batches"
@@ -516,22 +522,23 @@ function stationLabel(r: ICraftingRecipe) {
       </div>
       <div class="actions">
         <template v-if="recipe && handCraftable && !targetQuote?.funded">
-          <button
+          <BuildAction
             class="cta"
             v-if="!filled"
             data-testid="book-craft"
+            :title="check?.title"
             :disabled="disabled || !check?.ok"
             @click="make"
           >
             <WorldBuildIcon name="build" />Craft {{ recipe.outputQuantity * craftCount }}
             {{ catalog.name(item) }}{{ craftCount < batches ? ' now' : '' }}
-          </button>
+          </BuildAction>
           <small v-if="!filled && !check?.ok">{{ check?.reason }}</small>
           <small v-else-if="!filled && craftCount < batches"
             >{{ craftCount }} of {{ batches }} batches ready</small
           >
         </template>
-        <button
+        <BuildAction
           class="cta"
           v-if="target && targetQuote?.funded"
           data-testid="book-preview"
@@ -539,7 +546,7 @@ function stationLabel(r: ICraftingRecipe) {
           @click="emit('preview', target.id)"
         >
           Preview {{ target.name }}
-        </button>
+        </BuildAction>
         <button
           class="cta"
           v-else-if="filled && nextPart"
@@ -805,6 +812,7 @@ footer {
   border-color: #65cfe9;
 }
 .yield {
+  flex-wrap: wrap;
   justify-content: space-between;
   gap: 10px;
   border-top: 1px solid var(--line);
@@ -817,7 +825,7 @@ footer {
   gap: 0;
 }
 .stepper button {
-  min-width: 40px;
+  min-width: 44px;
   justify-content: center;
   padding: 0;
   font-size: 20px;
@@ -893,7 +901,7 @@ footer {
   flex: 1;
   min-height: 44px;
 }
-.actions .cta:hover:enabled {
+.actions .cta:not(.build-command):hover:enabled {
   background: #b3f2ff;
   color: #0a2534;
 }

@@ -158,7 +158,7 @@ function drop(event: PointerEvent) {
       />
       <button
         class="action"
-        v-if="!machines.isMachineEnabled(siteId)"
+        v-if="machines.manuallyDisabled[siteId]"
         @click="machines.toggleMachineEnabled(siteId)"
       >
         <WorldBuildIcon name="power" /> Power on
