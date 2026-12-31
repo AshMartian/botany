@@ -90,6 +90,7 @@ export interface BuildObjectOptions {
 export interface IBuildObject {
   /** Transient scale for a recovered upgraded structure's placement preview. */
   previewPowerpackModules?: number;
+  previewFactoryExpansion?: boolean | number;
   previewScale?: { width: number; height: number };
   floorPlan?: FloorPlan;
   id: string;

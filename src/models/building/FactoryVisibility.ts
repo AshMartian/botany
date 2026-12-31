@@ -1,6 +1,6 @@
 import { AbstractMesh, Camera, Matrix, Scene, TransformNode, Vector3 } from '@babylonjs/core';
 
-import { extension } from './FactoryLayout';
+import { floorExtension } from './FactoryLayout';
 interface Room {
   root: TransformNode;
   doors: TransformNode[];
@@ -111,7 +111,7 @@ function install(scene: Scene, rooms: Map<TransformNode, Room>) {
         continue;
       root.computeWorldMatrix().invertToRef(inverse);
       Vector3.TransformCoordinatesToRef(cam.globalPosition, inverse, eye);
-      const extra = root.metadata?.expanded ? extension : 0;
+      const extra = floorExtension(root.metadata?.expanded);
       if (
         Math.abs(eye.x) > 6.14 + extra - pad ||
         Math.abs(eye.z) > 5.13 - pad ||

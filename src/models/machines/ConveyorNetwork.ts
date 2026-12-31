@@ -177,7 +177,7 @@ export interface ConveyorDraft
 export function liveConveyorContext(state: ProductionState, origin: Point2) {
   return {
     origin,
-    expanded: (id: string) => !!state.units[id]?.expanded,
+    expanded: (id: string) => state.units[id]?.expanded ?? false,
     ground: (x: number, z: number) => globalThis.terrainManager?.sampleHeightAtEngine(x, z)?.y,
   };
 }

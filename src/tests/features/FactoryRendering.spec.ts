@@ -1,3 +1,4 @@
+import { openFactoryRoof } from '@/services/DroneHighlight';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import {
   AbstractMesh,
@@ -198,4 +199,20 @@ it('opens only the selected factory at long range and shares one visual inlet ac
   expect(inlet[0].isVisible).toBe(false);
   expect(scene.getMeshByName('drone-cutaway')).toBeNull();
   expect(scene.getMeshByName('drone-glow')).toBeNull();
+});
+
+it('keeps a live cutaway open across paid shell replacements and restores the latest shell', async () => {
+  const root = createPlacedArcology(scene, 'placed_growing', 'industrial_factory', true);
+  for (const m of root.getChildMeshes()) m.metadata = { ...m.metadata, buildingId: 'growing' };
+  const close = openFactoryRoof(scene, 'growing');
+  arrangeFactory(root, emptyBays(2), 2);
+  for (const m of root.getChildMeshes()) m.metadata = { ...m.metadata, buildingId: 'growing' };
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  const shells = root.getChildMeshes(true).filter((m) => m.name.includes('_industrial_factory_'));
+  expect(shells.length).toBeGreaterThan(0);
+  expect(shells.every((m) => !m.isVisible)).toBe(true);
+  expect(scene.meshes.some((m) => m.name === 'drone-cutaway' && !m.isDisposed())).toBe(true);
+  close();
+  expect(shells.every((m) => m.isVisible)).toBe(true);
+  expect(scene.meshes.some((m) => m.name === 'drone-cutaway')).toBe(false);
 });

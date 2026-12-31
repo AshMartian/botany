@@ -13,7 +13,7 @@ export interface PackedBuilding {
   upgradeLevel?: number;
   condition?: number;
   energyWh?: number;
-  expanded?: true;
+  expanded?: true | number;
   chargeKwh?: number;
   reserveKwh?: number;
   powerpackModules?: number;
@@ -85,9 +85,14 @@ function validKit(c: RecoveryClaim, kit: PackedBuilding) {
     optionalAmount(kit.energyWh, 200) &&
     (kit.energyWh === undefined || c.blueprintId === 'hauler_01') &&
     (kit.expanded === undefined ||
-      (kit.expanded === true && c.blueprintId === 'industrial_factory_01')) &&
+      ((kit.expanded === true ||
+        (Number.isInteger(kit.expanded) &&
+          Number(kit.expanded) >= 1 &&
+          Number(kit.expanded) <= 8)) &&
+        c.blueprintId === 'industrial_factory_01')) &&
     validResidue(kit.residue) &&
-    (kit.residue === undefined || ['refinery_01','industrial_factory_01','replicator_01'].includes(c.blueprintId)) &&
+    (kit.residue === undefined ||
+      ['refinery_01', 'industrial_factory_01', 'replicator_01'].includes(c.blueprintId)) &&
     (kit.powerpackModules !== undefined
       ? c.blueprintId === POWERPACK.host && validPowerpack(kit)
       : kit.reserveKwh === undefined ||

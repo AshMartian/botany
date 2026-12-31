@@ -248,7 +248,7 @@ export interface ProductionUnit extends ServiceVehicle, FreightOrder {
   reserveKwh?: number;
   automatic?: true;
   bays?: (FactoryBay | null)[];
-  expanded?: boolean;
+  expanded?: boolean | number;
   meter?: FactoryMeter;
   belts?: FactoryBelt[];
   stock: Record<string, number>;
@@ -1447,7 +1447,7 @@ export function restoreProduction(value: unknown): ProductionState {
     throw new Error('Invalid recovery-cache save.');
   const drillLoads = new Map<string, number>();
   for (const [unitId, unit] of Object.entries(state.units)) {
-    if (!record(unit) || (unit.meter !== undefined && !validMeter(unit.meter)))
+    if (!record(unit) || (unit.meter !== undefined && !validMeter(unit.meter, unit.bays?.length ?? 8)))
       throw new Error('Invalid production unit.');
     if (
       unit.powerpackModules !== undefined

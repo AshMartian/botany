@@ -155,3 +155,19 @@ it('bills the sending plant once per external conveyor and never charges a stopp
   expect(paused.belt('a', belt)).toBe(false);
   expect(paused.line(external.id)).toBe(false);
 });
+
+it('continues powering a new section after its first metered tick and a reload', () => {
+  const state = newProduction();
+  const unit = unitFor(state, 'a');
+  unit.expanded = 2;
+  unit.bays = emptyBays(2);
+  unit.bays[8] = { kind: 'press', recipeId: 'craft_wire', batches: 1, progress: 0 };
+  unit.stock = { iron: 2 };
+  state.lines = [line('sun', 'a')];
+  step(state, 1);
+  expect(unit.meter?.powered).toContain(8);
+  const restored = restoreProduction(JSON.parse(JSON.stringify(state)));
+  step(restored, 25);
+  expect(restored.units.a.stock.wire).toBe(3);
+  expect(restoreProduction(JSON.parse(JSON.stringify(restored))).units.a.stock.wire).toBe(3);
+});

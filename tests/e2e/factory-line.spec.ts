@@ -2,6 +2,12 @@ import { chooseOption } from './helpers/selection';
 import { chooseStructure, chooseWorldTool, surfaceClick } from './helpers/construction';
 import { test, expect, type Page } from '@playwright/test';
 
+async function selectFactoryBay(page: Page, index: number) {
+  const bay = page.getByTestId('factory-bay-' + index);
+  if (!(await bay.isVisible())) await page.getByTestId('factory-vacant').locator('summary').click();
+  await bay.click();
+}
+
 // Structure placements use CSS coordinates within the 14 m construction radius.
 test.use({ viewport: { width: 1280, height: 820 } });
 async function setup(page: Page, extra: Record<string, number> = {}) {
@@ -94,7 +100,7 @@ test('two paid factories turn regolith into wire over a saved conveyor', async (
   await cable(turbine, source, 1);
   await cable(other, destination, 2);
   await pin(destination).click();
-  await control('bay-4').click();
+  await selectFactoryBay(page, 4);
   await control('kind-press').click();
   await control('install').click();
   await expect(control('recipe')).toHaveAttribute('data-value', 'craft_wire');
@@ -109,7 +115,7 @@ test('two paid factories turn regolith into wire over a saved conveyor', async (
   await pin(destination).click();
   await action('Full console ↗').click();
   await expect(world).toBeHidden();
-  await control('bay-4').click();
+  await selectFactoryBay(page, 4);
   await control('bays').scrollIntoViewIfNeeded();
   await page.screenshot({ path: info.outputPath('console-order.png') });
   await expect(control('collect-wire')).toBeVisible({ timeout: 95000 });
@@ -176,7 +182,7 @@ test('two paid factories turn regolith into wire over a saved conveyor', async (
   await expect.poll(ledger).toEqual(expected);
   await openWorld();
   await pin(destination).click();
-  await control('bay-4').click();
+  await selectFactoryBay(page, 4);
   await expect(control('collect-wire')).toBeEnabled();
   await control('bays').scrollIntoViewIfNeeded();
   await page.screenshot({ path: info.outputPath('world-saved.png') });
@@ -254,7 +260,7 @@ test('paid floor layout, switches and paused cargo survive reload and resume pro
   await expect(control('move')).toBeDisabled();
   await expect.poll(async () => (await ledger()).pose.z).toBeCloseTo(-2.2, 0);
   const pose = (await ledger()).pose;
-  await control('bay-7').click();
+  await selectFactoryBay(page, 7);
   await control('kind-press').click();
   await control('install').click();
   await expect(control('recipe')).toHaveAttribute('data-value', 'craft_wire');
@@ -269,7 +275,7 @@ test('paid floor layout, switches and paused cargo survive reload and resume pro
   await expect(beltPower).toContainText('Turn on');
   await expect.poll(inventory).toEqual(before.map((v: number, i: number) => v - [12, 7, 1][i]));
 
-  await control('bay-0').click();
+  await selectFactoryBay(page, 0);
   await control('batches').fill('2');
   await control('load-regolith').click();
   await expect(control('buffer')).toContainText('6 / 192');
@@ -295,7 +301,7 @@ test('paid floor layout, switches and paused cargo survive reload and resume pro
   await expect.poll(ledger).toEqual(persisted);
   await openWorld();
   await openFloor();
-  await control('bay-7').click();
+  await selectFactoryBay(page, 7);
   await expect(control('power')).toContainText('Turn on');
   await control('power').click();
   await control('order').click();
@@ -378,7 +384,7 @@ test('drone labels and live factory split and merge controls', async ({ page }, 
   await world.getByTestId('install-line').click();
   await expect(control('bays')).toContainText('2 / 6 fitted');
   await control('load-regolith').click();
-  await control('bay-4').click();
+  await selectFactoryBay(page, 4);
   await world.getByRole('group', { name: 'Choose a machine' }).getByText('Component press').click();
   await control('install').click();
   await expect(control('bays')).toContainText('3 / 6 fitted');
@@ -394,14 +400,16 @@ test('drone labels and live factory split and merge controls', async ({ page }, 
       )
     )
     .toBe(true);
+  await world.locator('[data-machine-hit="4"]').hover();
   await expect(port(4)).toContainText('Press 5');
-  const pressRow = world.locator('[data-counterpart="4"]');
+  const pressRow = world.getByTestId('factory-streams').locator('[data-counterpart="4"]');
   await world.locator('[data-machine-hit="4"]').hover();
   await expect(pressRow).toHaveClass(/lit/);
   await pressRow.hover();
   await expect(port(4)).toHaveClass(/lit/);
   await port(4).hover();
   await page.screenshot({ path: info.outputPath('floor.png') });
+  await world.locator('[data-machine-hit="0"]').hover();
   await port(0).click();
   await port(4).click();
   await world.getByTestId('floor-connect').click();
@@ -411,6 +419,7 @@ test('drone labels and live factory split and merge controls', async ({ page }, 
   await expect(split).toContainText('100%');
   await split.getByRole('slider').first().press('PageUp');
   await expect(split).toContainText('90%');
+  await world.locator('[data-machine-hit="0"]').hover();
   await belt.click();
   await world.getByRole('button', { name: 'Merge', exact: true }).click();
   await port(-1).click();
@@ -418,19 +427,22 @@ test('drone labels and live factory split and merge controls', async ({ page }, 
   const merge = world.getByTestId('floor-merge');
   await merge.getByLabel('merge priority Bay 1').selectOption('2');
   await expect(merge.getByLabel('merge priority Bay 1')).toBeEnabled();
+  await world.locator('[data-machine-hit="0"]').hover();
   await belt.click();
   await expect(split).toContainText('90%');
   await expect(merge.getByLabel('merge priority Bay 1')).toHaveValue('2');
+  await world.locator('[data-machine-hit="0"]').hover();
   await expect(world.locator('[data-floor-belt="0>4:iron"]')).toContainText('×1', {
     timeout: 35000,
   });
-  await port(4).hover();
+  await world.locator('[data-machine-hit="0"]').hover();
   await expect(belt).toContainText('Mill 1 → Press 4');
   await belt.hover();
-  const routeRow = world.locator('[data-counterpart="0>3:iron"]');
+  const routeRow = world.getByTestId('factory-streams').locator('[data-counterpart="0>3:iron"]');
   await expect(routeRow).toHaveClass(/lit/);
-  await expect(routeRow).toBeInViewport();
+  await world.getByTestId('factory-streams').locator('details summary').first().click();
   await routeRow.hover();
+  await expect(routeRow).toBeInViewport();
   await expect(belt).toHaveClass(/lit/);
   await expect
     .poll(() =>
@@ -444,9 +456,10 @@ test('drone labels and live factory split and merge controls', async ({ page }, 
   await page.screenshot({ path: info.outputPath('junction.png') });
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(port(0)).toBeInViewport();
-  await port(-1).click({ trial: true, timeout: 5000 });
+  await port(0).click({ trial: true, timeout: 5000 });
   await page.screenshot({ path: info.outputPath('portrait.png') });
   await page.setViewportSize({ width: 1280, height: 820 });
+  await world.locator('[data-machine-hit="4"]').hover();
   await port(4).click();
   await world.getByText('Press 5 settings', { exact: true }).click();
   await expect(control('bay-4')).toHaveAttribute('aria-pressed', 'true');
@@ -461,6 +474,7 @@ test('drone labels and live factory split and merge controls', async ({ page }, 
   await expect(world).toHaveAttribute('data-camera', 'drone');
   await pin(id).click();
   await world.getByTestId('open-factory-routing').click();
+  await world.locator('[data-machine-hit="0"]').hover();
   await belt.click();
   await expect(split).toContainText('90%');
   await expect(merge.getByLabel('merge priority Bay 1')).toHaveValue('2');
@@ -499,7 +513,7 @@ test('spins fiber and supplies a factory by conveyor to build an Atmospheric Exc
   const turbine = await place('wind_turbine_01', 710, 247);
   await cable(turbine, factory, 1);
   await pin(factory).click();
-  await control('bay-4').click();
+  await selectFactoryBay(page, 4);
   await control('kind-assembler').click();
   await control('install').click();
   await expect(control('recipe').locator('option[value="spin_fiber"]')).toHaveCount(0);
@@ -513,7 +527,7 @@ test('spins fiber and supplies a factory by conveyor to build an Atmospheric Exc
   await world.getByTestId('world-connect').click();
   await expect(world.locator('[data-route]')).toHaveCount(2);
   await pin(factory).click();
-  await control('bay-4').click();
+  await selectFactoryBay(page, 4);
   await control('buffer').scrollIntoViewIfNeeded();
   await page.screenshot({ path: info.outputPath('assembly.png') });
   const ledger = () =>

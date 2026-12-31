@@ -1,3 +1,4 @@
+import { floorExtension } from './FactoryLayout';
 import { syncPowerpack } from './PowerpackModel';
 import { printArmFor } from './ProductionRig';
 import { modularTower } from './ModularTower';
@@ -80,6 +81,12 @@ export async function createBuildingModel(
 
   if (type === 'powerpack' && blueprint.previewPowerpackModules && prefix.startsWith('ghost_'))
     syncPowerpack(root, { powerpackModules: blueprint.previewPowerpackModules });
+  if (
+    type === 'industrial_factory' &&
+    blueprint.previewFactoryExpansion &&
+    prefix.startsWith('ghost_')
+  )
+    root.scaling.x = (12.8 + 2 * floorExtension(blueprint.previewFactoryExpansion)) / 12.8;
   if (type === 'replicator') printArmFor(root);
   const materials = new Set<Material>();
   let bottom = Infinity;
@@ -101,6 +108,10 @@ export async function createBuildingModel(
     materials.forEach((material) => material.dispose(false, false))
   );
   if (blueprint.previewScale && prefix.startsWith('ghost_'))
-    root.scaling.set(blueprint.previewScale.width, blueprint.previewScale.height, blueprint.previewScale.width);
+    root.scaling.set(
+      blueprint.previewScale.width,
+      blueprint.previewScale.height,
+      blueprint.previewScale.width
+    );
   return root;
 }
