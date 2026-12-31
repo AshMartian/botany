@@ -1,4 +1,7 @@
 <script setup lang="ts">
+import { conveyorSites,networkSpan } from '@/models/machines/ConveyorNetwork';
+import { conveyorSeconds } from '@/models/machines/ConveyorRouting';
+import WorldManager from '@/models/terrain/WorldManager';
 import { computed, ref, watch } from 'vue';
 import { useSitePlanStore } from '@/stores/sitePlanStore';
 import { useBuildingStore } from '@/stores/buildingStore';
@@ -28,7 +31,7 @@ const title = computed(() => {
   return gasPipe(l)
     ? gases[l.item].name
     : l.kind === 'belt'
-      ? getItemDisplayName(l.item)
+      ? (l.auto ? 'Auto' : getItemDisplayName(l.item))
       : l.kind === 'pipe'
         ? 'Water'
         : 'Power';
@@ -59,6 +62,7 @@ function priority(i: number, e: Event) {
 const rows = computed(() => {
   const sites = buildings.placedBuildings,
     all = new Map(sites.map((s) => [s.id, s]));
+  for (const s of conveyorSites(production.data,WorldManager.getSpatialOrigin())) all.set(s.id,s);
   const draft = new Map(props.lines.map((l, i) => [l.id, policy.value[i]]));
   const lines = pending.value
     ? plan.lines.map((l) => (draft.has(l.id) ? { ...l, split: draft.get(l.id) } : l))
@@ -93,7 +97,7 @@ const rows = computed(() => {
         ? flow(l.from, l.to)
         : kind === 'wire'
           ? (energy?.wireKw?.get(l.id) ?? 0)
-          : ((meter?.drive ?? 0) * 60) / BELT_TRAVEL;
+          : ((meter?.drive ?? 0) * 60) / (networkSpan(data,l) ? conveyorSeconds(l) : BELT_TRAVEL);
     const unit = water
       ? ' L/min'
       : kind === 'wire'

@@ -1,0 +1,356 @@
+import { expect, it } from 'vitest';
+import { AutomationRegistry } from '@/models/machines/AutomationSDK';
+import { FixedAutomation } from '@/models/machines/MachineAutomation';
+import { conveyorCargo, conveyorPaths } from '@/models/machines/ConveyorNetwork';
+import { planConveyors, spanDemand } from '@/models/machines/ConveyorRouting';
+import { dispatchFactoryEnergy } from '@/models/machines/FactoryEnergy';
+import { computePowerGridStats } from '@/stores/machineStore';
+import { advanceTransfers } from '@/models/machines/TransferFlow';
+import { freightDispatch } from '@/models/machines/FreightDispatch';
+import { goalBelt, goalIncoming, goalReserve } from '@/models/machines/GoalFreight';
+import { storageBalance } from '@/models/machines/StorageGoals';
+import {
+  newProduction,
+  restoreProduction,
+  unitFor,
+  type ProductionSite,
+  type ProductionState,
+} from '@/models/machines/Production';
+import type { SiteLine } from '@/models/building/SitePlan';
+import { automationFlow } from '@/models/machines/AutomationFlow';
+
+const edge = (from: string, to: string): SiteLine => ({
+  id: from + to,
+  kind: 'belt',
+  from,
+  to,
+  fromPort: 'buffer',
+  toPort: 'buffer',
+  bends: [],
+  auto: true,
+  item: 'iron',
+  progress: 0,
+  sections: 1,
+  surveyLength: 8,
+  reserve: 0,
+  fast: false,
+  paused: false,
+});
+const site = (id: string, blueprintId = 'storage_depot_01'): ProductionSite => ({
+  id,
+  blueprintId,
+  position: { x: 0, y: 0, z: 0 },
+});
+function network() {
+  let state = newProduction();
+  const sites = [
+    site('a'),
+    site('b'),
+    site('x', 'replicator_01'),
+    site('y', 'replicator_01'),
+    site('z', 'replicator_01'),
+  ];
+  const live = new Map(sites.map((s) => [s.id, s]));
+  state.conveyorJunctions = ['j', 'k'].map((id, i) => ({
+    id,
+    globalPosition: { x: i * 8, y: 0.29, z: 0 },
+  }));
+  state.lines = [
+    edge('a', 'j'),
+    edge('b', 'j'),
+    edge('j', 'k'),
+    edge('k', 'x'),
+    edge('k', 'y'),
+    edge('k', 'z'),
+    edge('k', 'j'),
+  ];
+  const unit = (id: string) => unitFor(state, id);
+  unit('a').stock = { iron: 6, regolith: 8 };
+  unit('b').stock = { silicon: 6 };
+  Object.assign(unit('x'), { recipeId: 'craft_wire', batches: 1 });
+  Object.assign(unit('y'), { recipeId: 'craft_silicon_wafer', batches: 1 });
+  return {
+    get state() {
+      return state;
+    },
+    unit,
+    live,
+    sites,
+    line(id: string) {
+      const l = state.lines?.find((l) => l.id === id);
+      if (!l) throw Error('Missing span ' + id);
+      return l;
+    },
+    site(id: string) {
+      const s = live.get(id);
+      if (!s) throw Error('Missing source ' + id);
+      return s;
+    },
+    reload() {
+      state = restoreProduction(JSON.parse(JSON.stringify(state)));
+    },
+    tick(n = 1, off = '', grid = 1) {
+      for (let i = 0; i < n; i++)
+        advanceTransfers(state, live, (s) => (s.id === off ? 0 : 1), grid);
+    },
+  };
+}
+it('moves mixed parcels to different queued consumers along three actual legs without routing through cycles or idle receivers', () => {
+  const n = network();
+  const preview = planConveyors(n.state, n.live, () => 1, 1);
+  expect(preview.loads).toHaveLength(1);
+  expect(preview.available.get('jk')).toEqual(new Set(['iron', 'silicon']));
+  expect(spanDemand(n.state, n.sites, n.line('jk'), 'iron')).toBe(2);
+  expect(spanDemand(n.state, n.sites, n.line('jk'), 'regolith')).toBe(0);
+  expect(preview.loads[0].path).toEqual(['aj', 'jk', 'kx']);
+  expect(n.unit('a').stock.iron).toBe(6);
+  n.tick();
+  expect(conveyorCargo(n.state, 'aj')).toMatchObject({
+    from: 'a',
+    to: 'x',
+    item: 'iron',
+    progress: 0.25,
+  });
+  expect(n.unit('a').stock.iron).toBe(5);
+  expect(spanDemand(n.state, n.sites, n.line('jk'), 'iron')).toBe(1);
+  expect(n.unit('x').stock.iron).toBeUndefined();
+  expect(n.state.units.j).toBeUndefined();
+  expect(n.state.units.k).toBeUndefined();
+  const flow = automationFlow({
+    data: n.state,
+    sites: n.sites,
+    disabled: {},
+    circuits: new Map(),
+    efficiency: 1,
+    stored: {},
+    level: 1,
+  });
+  expect(flow.lines.get('aj')).toMatchObject({ state: 'running', speed: 0.25 });
+  n.tick(3);
+  expect(conveyorCargo(n.state, 'jk')).toMatchObject({ progress: 0 });
+  n.reload();
+  n.tick(4);
+  expect(conveyorCargo(n.state, 'kx')).toMatchObject({ progress: 0 });
+  expect(n.unit('x').stock.iron).toBeUndefined();
+  n.tick();
+  expect(n.state.conveyorParcels?.map((p) => p.item)).toEqual(['iron', 'silicon']);
+  n.tick(50);
+  expect(n.unit('x').stock).toEqual({ iron: 2 });
+  expect(n.unit('y').stock).toEqual({ silicon: 2 });
+  expect(n.unit('z').stock).toEqual({});
+  expect(n.unit('a').stock).toEqual({ iron: 4, regolith: 8 });
+  expect(n.unit('b').stock).toEqual({ silicon: 4 });
+  expect(n.state.conveyorParcels).toEqual([]);
+  expect(conveyorPaths(n.state, 'a', 'iron').every((path) => path.length === 3)).toBe(true);
+});
+it('reserves against legacy Auto, planned supply and rover commitments once across reload', () => {
+  const n = network();
+  n.unit('x').stock.iron = 1;
+  n.unit('b').stock = { iron: 3 };
+  const direct = {
+    ...edge('b', 'x'),
+    fromPort: undefined,
+    toPort: undefined,
+    surveyLength: undefined,
+    progress: 3,
+  };
+  n.state.lines?.push(direct);
+  const route = { from: 'a', to: 'x', item: 'iron', amount: 1 };
+  n.unit('x').goal = { recipeId: 'craft_wire', batches: 1, remaining: 1, routes: [route] };
+  const truck = site('truck', 'hauler_01');
+  n.unit('truck').autopilot = true;
+  expect(goalBelt(n.state, 'a', 'x', 'iron', false, n.sites)).toBe(true);
+  n.tick();
+  n.reload();
+  expect(goalIncoming(n.state, 'x', 'iron')).toBe(1);
+  expect(goalReserve([route], 'a', 'iron', n.state)).toBe(0);
+  expect(n.unit('b').stock.iron).toBe(3);
+  expect(freightDispatch(n.state, [...n.sites, truck], truck).job).toBeUndefined();
+  n.line('jk').paused = true;
+  expect(goalBelt(n.state, 'a', 'x', 'iron')).toBe(false);
+  expect(goalBelt(n.state, 'a', 'x', 'iron', true)).toBe(true);
+  n.tick(10);
+  n.line('jk').paused = false;
+  n.tick(12);
+  expect(n.unit('x').stock.iron).toBe(2);
+  expect(n.unit('x').goal?.routes[0].amount).toBe(0);
+  expect(goalIncoming(n.state, 'x', 'iron')).toBe(0);
+  const noGoal = network();
+  noGoal.unit('x').stock.iron = 1;
+  noGoal.unit('b').stock = { iron: 2 };
+  noGoal.state.lines?.push(direct);
+  noGoal.tick(16);
+  expect(noGoal.unit('x').stock.iron).toBe(2);
+  expect(noGoal.unit('b').stock.iron).toBe(2);
+});
+it.each(['pause', 'queue', 'full', 'offline'])(
+  'holds a %s receiver while releasing the shared trunk for another job',
+  (reason) => {
+    const n = network();
+    n.tick();
+    if (reason === 'pause') n.line('kx').paused = true;
+    if (reason === 'queue') n.unit('x').recipeId = 'craft_silicon_wafer';
+    if (reason === 'full') n.unit('x').stock = { regolith: 64 };
+    n.tick(42, reason === 'offline' ? 'x' : '');
+    n.reload();
+    expect(n.unit('y').stock.silicon).toBe(2);
+    expect(n.unit('x').stock.iron).toBeUndefined();
+    expect(n.unit('a').stock.iron).toBe(5);
+    expect(conveyorCargo(n.state, 'kx')).toMatchObject({ item: 'iron', to: 'x' });
+    expect(n.state.conveyorParcels).toHaveLength(1);
+    n.line('kx').paused = false;
+    n.unit('x').recipeId = 'craft_wire';
+    n.unit('x').stock = {};
+    n.tick(24);
+    expect(n.unit('x').stock.iron).toBe(2);
+    expect(n.unit('a').stock.iron).toBe(4);
+  }
+);
+it('uses fair turns under repeated one-item supply, then honors priority, manual edge filters, Keep, pause, power and recovery', () => {
+  const n = network();
+  for (const id of ['x', 'y', 'z']) n.site(id).blueprintId = 'storage_depot_01';
+  n.unit('a').stock = { iron: 0 };
+  n.unit('b').stock = {};
+  for (let i = 0; i < 9; i++) {
+    n.unit('a').stock.iron++;
+    n.tick(12);
+    n.reload();
+  }
+  for (const id of ['x', 'y', 'z']) expect(n.unit(id).stock.iron).toBe(3);
+  n.line('ky').split = { priority: 2, weight: 60 };
+  n.line('kx').split = { priority: 1, weight: 40 };
+  n.line('kz').split = { priority: 2, weight: 0 };
+  Object.assign(n.line('jk'), { auto: false, item: 'silicon', reserve: 1 });
+  n.unit('a').stock = { iron: 6, silicon: 2 };
+  n.tick(2, '', 0);
+  n.tick(2, 'a');
+  n.state.recovery = {
+    'building:a': {
+      phase: 'reserved',
+      id: 'building:a',
+      buildingId: 'a',
+      blueprintId: 'storage_depot_01',
+      position: { x: 0, y: 0, z: 0 },
+      stock: {},
+    },
+  };
+  n.tick(2);
+  delete n.state.recovery;
+  expect(n.unit('a').stock.silicon).toBe(2);
+  n.tick(28);
+  expect(n.unit('y').stock.silicon).toBe(1);
+  expect(n.unit('a').stock).toEqual({ iron: 6, silicon: 1 });
+});
+it('respects unknown runtime capabilities and rejects raw processor inputs, protected queued work and dedicated factory inlets', () => {
+  const n = network();
+  class Receiver extends FixedAutomation {
+    availability(_s: ProductionSite, _u: unknown, state: Readonly<ProductionState>) {
+      return state.completed.disabled ? 'Locked' : undefined;
+    }
+  }
+  AutomationRegistry.register('custom-network-receiver', new Receiver([], { iron: 1 }));
+  try {
+    n.site('x').blueprintId = 'custom-network-receiver';
+    n.site('a').blueprintId = 'replicator_01';
+    Object.assign(n.unit('a'), {
+      recipeId: 'craft_wire',
+      batches: 1,
+      upcoming: [{ recipeId: 'craft_wire', batches: 2 }],
+      stock: { iron: 6, regolith: 8 },
+    });
+    n.unit('b').stock = {};
+    n.tick(16);
+    expect(n.unit('a').stock.iron).toBe(6);
+    n.unit('a').produced = { iron: 1 };
+    n.tick(16);
+    expect(n.unit('a').stock.iron).toBe(6);
+    n.unit('a').stock.iron = 7;
+    n.state.completed.disabled = 1;
+    n.tick(16);
+    expect(n.unit('a').stock.iron).toBe(7);
+    n.state.completed.disabled = 0;
+    n.tick(16);
+    expect(n.unit('x').stock).toEqual({ iron: 1 });
+    expect(n.unit('a').stock).toEqual({ iron: 6, regolith: 8 });
+    n.site('y').blueprintId = 'industrial_factory_01';
+    n.site('y').factoryLayout = 1;
+    Object.assign(n.unit('y'), {
+      bays: [{ kind: 'mill', recipeId: 'craft_silicon_wafer', batches: 1, received: {} }],
+      belts: [{ from: 1, to: 0, item: 'silicon' }],
+    });
+    n.unit('b').stock = { silicon: 5 };
+    n.tick(24);
+    expect(n.unit('y').stock).toEqual({});
+    expect(n.unit('b').stock.silicon).toBe(5);
+  } finally {
+    AutomationRegistry.unregister('custom-network-receiver');
+  }
+});
+it('charges grid and factory motors for real spans and holds an unpowered factory order', () => {
+  const n = network();
+  const factory = n.site('x');
+  factory.blueprintId = 'industrial_factory_01';
+  factory.factoryLayout = 1;
+  const energy = dispatchFactoryEnergy(n.state, n.sites, {});
+  expect(n.unit('x').meter?.demandKw).toBe(1);
+  expect(energy.line('kx')).toBe(false);
+  expect(
+    computePowerGridStats(n.sites, {}, undefined, n.state.lines, n.state).totalDemandKw
+  ).toBeGreaterThanOrEqual(7);
+  advanceTransfers(n.state, n.live, () => 1, 1, energy);
+  expect(n.unit('a').stock.iron).toBe(6);
+});
+it('credits standing storage goals on pickup, with no second dispatch or delivery to another depot', () => {
+  const n = network();
+  n.site('a').blueprintId = 'replicator_01';
+  n.site('x').blueprintId = 'storage_depot_01';
+  n.site('z').blueprintId = 'storage_depot_01';
+  const storage = { id: 'x', target: 1 };
+  const route = { from: 'a', to: 'x', item: 'wire', amount: 1 };
+  Object.assign(n.unit('a'), {
+    recipeId: 'craft_wire',
+    stock: { wire: 4 },
+    goal: { recipeId: 'craft_wire', batches: 1, remaining: 1, storage, routes: [route] },
+  });
+  n.unit('b').stock = {};
+  n.tick(3);
+  expect(storageBalance(n.state, storage, 'wire')).toMatchObject({
+    incoming: 1,
+    needed: 0,
+    stored: 0,
+  });
+  n.tick(30);
+  expect(n.unit('x').stock.wire).toBe(1);
+  expect(n.unit('a').stock.wire).toBe(3);
+  expect(n.unit('z').stock).toEqual({});
+});
+it('fails closed on duplicate span occupancy, loops, damaged progress or fake junction inventory', () => {
+  const n = network();
+  n.tick();
+  const parcel = n.state.conveyorParcels?.[0];
+  if (!parcel) throw Error('No cargo dispatched');
+  for (const invalid of [
+    [parcel, parcel],
+    [{ ...parcel, path: ['aj', 'jk', 'kj', 'jk', 'kx'] }],
+    [{ ...parcel, progress: 1.3 }],
+  ])
+    expect(() => restoreProduction({ ...n.state, conveyorParcels: invalid })).toThrow(/conveyor/);
+  n.unit('k');
+  expect(() => n.reload()).toThrow(/conveyor/);
+});
+
+it('honors a weighted split over repeated pickups and spills past a paused outlet', () => {
+  const n = network();
+  for (const id of ['x', 'y']) n.site(id).blueprintId = 'storage_depot_01';
+  n.unit('b').stock = {};
+  n.unit('a').stock = { iron: 12 };
+  n.line('kx').split = { weight: 75, priority: 1 };
+  n.line('ky').split = { weight: 25, priority: 1 };
+  n.tick(150);
+  expect(n.unit('x').stock.iron).toBe(9);
+  expect(n.unit('y').stock.iron).toBe(3);
+  n.line('kx').paused = true;
+  n.unit('a').stock.iron = 2;
+  n.tick(24);
+  expect(n.unit('y').stock.iron).toBe(5);
+});

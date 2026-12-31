@@ -1,3 +1,4 @@
+import { conveyorPaths } from './ConveyorNetwork';
 import { automationCapability } from './MachineAutomation';
 import { CraftingRegistry } from '../building/CraftingRecipe';
 import type { SiteLine } from '../building/SitePlan';
@@ -21,13 +22,8 @@ export function goalBelt(
   const compatible = !sites || (!!source && !!destination &&
     (output === undefined || output.includes(item)) &&
     automationCapability(destination.blueprintId).accepts(item));
-  return !!state.lines?.some(
-    (line) =>
-      line.kind === 'belt' &&
-      line.from === from &&
-      line.to === to &&
-      ((line.auto && compatible) || (!line.auto && line.item === item)) &&
-      (includeClosed || (!line.paused && line.split?.weight !== 0))
+  return conveyorPaths(state, from, item, includeClosed).some(
+    (path) => path[path.length - 1].to === to && (compatible || path.every((l) => !l.auto))
   );
 }
 
@@ -64,7 +60,7 @@ export function goalIncoming(state: ProductionState, to: string, item: string) {
   return Object.values(state.units).reduce(
     (count, u) =>
       count + (u.destinationId === to && u.cargo?.itemId === item ? u.cargo.quantity : 0),
-    0
+    state.conveyorParcels?.filter((p) => p.to === to && p.item === item).length ?? 0
   );
 }
 
@@ -98,16 +94,23 @@ export function goalReserve(routes: GoalRoute[], from: string, item: string, sta
   const remaining = routes.map((route) => ({ ...route }));
   // Cargo already left its source. Match it to the receiving goal exactly
   // once, preferring its original source before a later reassignment.
-  if (state) for (const unit of Object.values(state.units)) {
-    if (!unit.cargo || !unit.destinationId) continue;
-    let loaded = unit.cargo.quantity;
-    for (const exact of [true, false]) for (const route of remaining) {
-      if (!loaded || route.to !== unit.destinationId || route.item !== unit.cargo.itemId ||
-          (route.from === unit.sourceId) !== exact) continue;
-      const count = Math.min(loaded, route.amount);
-      route.amount -= count;
-      loaded -= count;
+  function subtract(from: string | undefined, to: string, cargo: string, loaded: number) {
+    for (const exact of [true, false])
+      for (const route of remaining) {
+        if (!loaded || route.to !== to || route.item !== cargo || (route.from === from) !== exact)
+          continue;
+        const count = Math.min(loaded, route.amount);
+        route.amount -= count;
+        loaded -= count;
+      }
+  }
+  if (state) {
+    for (const unit of Object.values(state.units)) {
+      if (unit.cargo && unit.destinationId)
+        subtract(unit.sourceId, unit.destinationId, unit.cargo.itemId, unit.cargo.quantity);
     }
+    for (const parcel of state.conveyorParcels ?? [])
+      subtract(parcel.from, parcel.to, parcel.item, 1);
   }
   if (pending) for (const [key, quantity] of pending) {
     let count = quantity;

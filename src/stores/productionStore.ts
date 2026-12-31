@@ -1,3 +1,9 @@
+import {
+  conveyorAvailability,
+  liveConveyorContext,
+  networkSpan,
+} from '@/models/machines/ConveyorNetwork';
+import { explicitConveyor } from '@/models/building/ConveyorGeometry';
 import { AutomationRegistry } from '@/models/machines/AutomationSDK';
 import { newAutoBeltIssue } from '@/models/machines/BeltRoutePolicy';
 import { checkTarget, refreshStorageGoal } from '@/models/machines/StorageGoals';
@@ -806,7 +812,9 @@ export const useProductionStore = defineStore('production', {
         auto,
         fast,
         reserve,
-        bends: input.bends.map(({ x, z }) => ({ x, z })),
+        fromPort: input.fromPort,
+        toPort: input.toPort,
+        bends: input.bends.map(({ x, y, z }) => ({ x, y, z })),
       };
       return (await this.supplyWorksite(id, line)) ? id : undefined;
     },
@@ -824,7 +832,18 @@ export const useProductionStore = defineStore('production', {
               useBuildingStore().placedBuildings,
               WorldManager.getSpatialOrigin()
             );
-            const q = quoteLine(initial, sites, allLines(state));
+            if (networkSpan(state, initial))
+              throw Error('Build this junction connection directly.');
+            const q = quoteLine(
+              initial,
+              sites,
+              allLines(state),
+              '',
+              liveConveyorContext(state, WorldManager.getSpatialOrigin())
+            );
+            const unavailable =
+              initial.kind === 'belt' && conveyorAvailability(state, initial, sites);
+            if (unavailable) throw Error(unavailable);
             if (q.issue) throw Error(q.issue);
             const autoIssue = newAutoBeltIssue(initial, sites);
             if (autoIssue) throw Error(autoIssue);
@@ -834,7 +853,14 @@ export const useProductionStore = defineStore('production', {
               )
             )
               throw Error('Port being dismantled.');
-            const line = { ...initial, id, sections: q.sections, progress: 0, paused: false };
+            const line = {
+              ...initial,
+              id,
+              sections: q.sections,
+              surveyLength: explicitConveyor(initial) ? q.length : undefined,
+              progress: 0,
+              paused: false,
+            };
             if (!validLine(line, productionItemIds())) throw Error('Check the line settings.');
             (state.lineSites ??= {})[id] = {
               line,

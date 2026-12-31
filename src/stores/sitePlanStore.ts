@@ -1,3 +1,14 @@
+import {
+  assignedCargo,
+  conveyorAvailability,
+  liveConveyorContext,
+  networkSpan,
+  pruneJunctions,
+  quoteConveyor,
+  sameConveyor,
+  type ConveyorDraft,
+} from '@/models/machines/ConveyorNetwork';
+import { explicitConveyor } from '@/models/building/ConveyorGeometry';
 import { newAutoBeltIssue } from '@/models/machines/BeltRoutePolicy';
 import { allLines, planningSites } from '@/models/machines/Worksite';
 import WorldManager from '@/models/terrain/WorldManager';
@@ -44,7 +55,76 @@ export const useSitePlanStore = defineStore('sitePlan', {
       buildings.activeTab = 'plan';
       buildings.enterBuildMode();
     },
+    quoteConveyor(draft: ConveyorDraft) {
+      const state = useProductionStore().data;
+      return quoteConveyor(
+        state,
+        useBuildingStore().placedBuildings,
+        draft,
+        liveConveyorContext(state, WorldManager.getSpatialOrigin())
+      );
+    },
+    async commitConveyor(input: ConveyorDraft) {
+      const production = useProductionStore();
+      if (this.pending || !production.ready) return false;
+      const draft: ConveyorDraft = JSON.parse(JSON.stringify(input));
+      const preview = this.quoteConveyor(draft);
+      if (preview.issue) {
+        this.message = preview.issue;
+        return false;
+      }
+      this.pending = true;
+      try {
+        const ok = await production.transact((transaction) => {
+          const state = transaction.production;
+          const quote = quoteConveyor(
+            state,
+            useBuildingStore().placedBuildings,
+            draft,
+            liveConveyorContext(state, WorldManager.getSpatialOrigin()),
+            () => generateUUID()
+          );
+          if (quote.issue) throw Error(quote.issue);
+          if (
+            JSON.stringify(preview.cost) !== JSON.stringify(quote.cost) ||
+            JSON.stringify(preview.path) !== JSON.stringify(quote.path)
+          )
+            throw Error('Survey changed. Check the route again.');
+          const next = {
+            lines: quote.lines,
+            conveyorJunctions: quote.junctions,
+            conveyorParcels: quote.parcels,
+          };
+          if (Object.keys(quote.cost).length) payConstruction(transaction, quote.cost);
+          Object.assign(state, next);
+          if (quote.changed.length > 1) delete state.conveyorShares;
+          return draft.expected ? 'Line updated.' : 'Line connected.';
+        });
+        this.message = production.message;
+        return ok;
+      } finally {
+        this.pending = false;
+      }
+    },
     async commitLine(input: LineDraft, editId = '') {
+      const expected = editId ? this.lines.find((l) => l.id === editId) : undefined;
+      if (
+        input.kind === 'belt' &&
+        (explicitConveyor(input) ||
+          (expected && explicitConveyor(expected)) ||
+          networkSpan(useProductionStore().data, input))
+      ) {
+        if (editId && !expected) {
+          this.message = 'Reopen this line before editing.';
+          return false;
+        }
+        return this.commitConveyor({
+          ...input,
+          from: { site: input.from, port: input.fromPort },
+          to: { site: input.to, port: input.toPort },
+          expected,
+        });
+      }
       // Freeze the quote before the inventory lock. Never put Vue proxies in IndexedDB.
       const draft: LineDraft = {
         kind: input.kind,
@@ -72,6 +152,18 @@ export const useSitePlanStore = defineStore('sitePlan', {
           if (!sites.some((b) => b.id === draft.from) || !sites.some((b) => b.id === draft.to))
             throw Error('Plan the run until both ports are built.');
           if (quote.issue) throw new Error(quote.issue);
+          if (draft.kind === 'belt') {
+            const issue = conveyorAvailability(state.production, draft, sites);
+            if (issue) throw Error(issue);
+            if (
+              expected &&
+              !sameConveyor(
+                lines.find((l) => l.id === editId),
+                expected
+              )
+            )
+              throw Error('Belt changed.');
+          }
           const autoIssue = !editId && newAutoBeltIssue(draft, sites);
           if (autoIssue) throw new Error(autoIssue);
           if (
@@ -129,16 +221,7 @@ export const useSitePlanStore = defineStore('sitePlan', {
         const ok = await production.transact(({ production: state }) => {
           const lines = state.lines ?? [];
           const line = lines.find((l) => l.id === expected.id);
-          if (
-            !line ||
-            line.kind !== 'belt' ||
-            line.from !== expected.from ||
-            line.to !== expected.to ||
-            line.item !== expected.item ||
-            !!line.auto !== !!expected.auto ||
-            line.fast !== expected.fast ||
-            line.reserve !== expected.reserve
-          )
+          if (!line || !sameConveyor(line, expected))
             throw Error('Belt changed. Check its current settings.');
           if (
             [line.from, line.to].some(
@@ -157,7 +240,15 @@ export const useSitePlanStore = defineStore('sitePlan', {
             useBuildingStore().placedBuildings,
             WorldManager.getSpatialOrigin()
           );
-          const quote = quoteLine(next, sites, allLines(state), line.id);
+          const unavailable = conveyorAvailability(state, next, sites);
+          if (unavailable) throw Error(unavailable);
+          const quote = quoteLine(
+            next,
+            sites,
+            allLines(state),
+            line.id,
+            liveConveyorContext(state, WorldManager.getSpatialOrigin())
+          );
           if (quote.issue) throw Error(quote.issue);
           if (!validLine(next, productionItemIds())) throw Error('Check the belt settings.');
           if (
@@ -376,7 +467,13 @@ export const useSitePlanStore = defineStore('sitePlan', {
           const index = lines.findIndex((l) => l.id === id);
           if (index < 0) throw new Error('This line no longer exists.');
           if (remove) {
+            if (assignedCargo(production, id))
+              throw Error('Wait for assigned cargo before removing this belt.');
+            if (expected && expected.kind === 'belt' && !sameConveyor(lines[index], expected))
+              throw Error('Belt changed.');
             const [removed] = lines.splice(index, 1);
+            pruneJunctions(production);
+            if (removed.kind === 'belt') delete production.conveyorShares;
             rebalance(lines, removed);
             return 'Line removed.';
           }

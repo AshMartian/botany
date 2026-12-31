@@ -1,4 +1,7 @@
 <script setup lang="ts">
+import { conveyorSites } from '@/models/machines/ConveyorNetwork';
+import WorldManager from '@/models/terrain/WorldManager';
+
 import { computed, onBeforeUnmount, ref, toRaw, watch } from 'vue';
 import { BuildRegistry } from '@/models/building/BuildRegistry';
 import { connects } from '@/models/building/TransitPlan';
@@ -70,7 +73,7 @@ function load() {
     activeFor(target.value) ??
     (!plan && other.value
       ? districtRoutes(
-          sites.value,
+          [...sites.value,...conveyorSites(production.data,WorldManager.getSpatialOrigin())],
           ground,
           plans.value,
           production.data.lines,
@@ -116,7 +119,7 @@ let retry: ReturnType<typeof setTimeout>;
 const preview = computed(() => {
   void refresh.value;
   return planRoute(
-    sites.value,
+    [...sites.value,...conveyorSites(production.data,WorldManager.getSpatialOrigin())],
     ground,
     draft.value,
     plans.value,
@@ -196,7 +199,7 @@ async function apply(reset = false) {
         return 'Automatic routing restored.';
       }
       const { link, error } = planRoute(
-        sites.value,
+        [...sites.value,...conveyorSites(state,WorldManager.getSpatialOrigin())],
         ground,
         plan,
         rest,

@@ -1,3 +1,5 @@
+import { conveyorSites, conveyorAvailability, liveConveyorContext } from './ConveyorNetwork';
+import { explicitConveyor } from '../building/ConveyorGeometry';
 import { structureUpgrade } from '@/models/building/StructureUpgrades';
 import { lineCost, quoteLine, rebalance, validLine, type SiteLine } from '../building/SitePlan';
 import type { PlacedBuildingData } from '@/stores/buildingStore';
@@ -113,6 +115,7 @@ export function planningSites(
   const known = new Set(sites.map((s) => s.id));
   return [
     ...sites,
+    ...conveyorSites(state, origin).filter((s) => !known.has(s.id)),
     ...Object.values(state.worksites ?? {})
       .filter((w) => !known.has(w.building.id))
       .map((w) => localBuilding(w, origin)),
@@ -162,7 +165,13 @@ export function commissionLines(
       )
     )
       continue;
-    const q = quoteLine(line, planningSites(state, sites, origin), state.lines ?? []);
+    const all = planningSites(state, sites, origin);
+    const q = quoteLine(line, all, state.lines ?? [], '', liveConveyorContext(state, origin));
+    const unavailable = line.kind === 'belt' && conveyorAvailability(state, line, all);
+    if (unavailable) {
+      order.issue = unavailable;
+      continue;
+    }
     // A relocated endpoint may use less of a paid run, just like editing a live line.
     // Keep the original paid sections and never commission an unfunded extension.
     if (q.issue || q.sections > line.sections) {
@@ -170,6 +179,7 @@ export function commissionLines(
       continue;
     }
     const lines = (state.lines ??= []);
+    if (explicitConveyor(line)) line.surveyLength = q.length;
     lines.push(line);
     rebalance(lines, line);
     delete state.lineSites?.[line.id];

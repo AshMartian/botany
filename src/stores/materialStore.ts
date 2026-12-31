@@ -1,4 +1,5 @@
 import { credit, repay, type Debits, copy } from '@/models/machines/ConstructionHistory';
+import { settleSurveys } from '@/models/machines/Relocation';
 import type { ConstructionPaymentReceipt } from '@/models/machines/ConstructionPayment';
 import { defineStore } from 'pinia';
 import { withConstructionMutex } from '@/models/machines/ConstructionMutex';
@@ -152,6 +153,7 @@ export const useMaterialStore = defineStore('materials', {
         for (const old of receipts) {
           const receipt = draft.constructionPayments?.[old.id];
           if (!receipt) continue;
+          if (durable.has(receipt.id)) settleSurveys(draft.production, receipt);
           // Undo stages a conditional credit. Pay it only if the inverse
           // pose/deletion was durably applied before interruption.
           if (durable.has(receipt.id) !== receipt.id.startsWith('undo-'))
@@ -184,6 +186,7 @@ export const useMaterialStore = defineStore('materials', {
         validate?: (production: ProductionDraft['production']) => string | null;
         replay?: { undo: boolean; debits: Debits; validate: (draft: ProductionDraft) => void };
         capture?: (receipt: Debits) => void;
+        surveys?: ConstructionPaymentReceipt['surveys'];
       },
       persist: () => Promise<void>,
       exists: (id: string) => Promise<boolean>
@@ -237,6 +240,11 @@ export const useMaterialStore = defineStore('materials', {
                 );
                 payment.capture?.({ personal: receipt.personal, storage: receipt.storage });
               }
+              if (payment.surveys && Object.keys(payment.surveys).length) {
+                const receipt = draft.constructionPayments?.[payment.id];
+                if (!receipt) throw Error('Missing movement receipt.');
+                receipt.surveys = copy(payment.surveys);
+              }
               return (
                 'Construction paid directly from inventory and enabled Storage Zones within ' +
                 STORAGE_ACCESS_RADIUS +
@@ -275,6 +283,7 @@ export const useMaterialStore = defineStore('materials', {
             }
             const closed = await update((draft) => {
               const held = draft.constructionPayments?.[payment.id];
+              if (held) settleSurveys(draft.production, held);
               if (held && replay?.undo) {
                 refundConstructionMaterials(
                   draft,

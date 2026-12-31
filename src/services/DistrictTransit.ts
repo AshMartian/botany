@@ -1,3 +1,5 @@
+import { conveyorSites } from '@/models/machines/ConveyorNetwork';
+import WorldManager from '@/models/terrain/WorldManager';
 import { indexTransit } from '@/models/building/TransitQueries';
 import { localRoads } from './RoadWorks';
 import { roadBarriers } from './RoadSurvey';
@@ -685,7 +687,7 @@ export function startDistrictTransit(scene: Scene) {
     if (signature !== stamp || edited) {
       survey = [];
       const links = districtRoutes(
-        nearby,
+        [...nearby, ...conveyorSites(production.data, WorldManager.getSpatialOrigin())],
         (x, z) => {
           const y = height(x, z);
           survey.push([x, z, y]);

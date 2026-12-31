@@ -77,6 +77,10 @@ export interface SiteLine extends LineDraft {
   sections: number;
   /** Committed survey metres for offscreen travel. Recompute from live geometry on edit. */
   surveyLength?: number;
+  /** Tapped spans split actual material credit. Never spend rounded display sections twice. */
+  paidSections?: number;
+  /** Metres of existing terrain-following deck beyond an old horizontal bill. */
+  inheritedRise?: number;
   progress: number;
   paused: boolean;
   status?: string;
@@ -154,11 +158,24 @@ export function validLine(l: SiteLine, items: string[]) {
     Number.isInteger(l.sections) &&
     l.sections > 0 &&
     l.sections <= Math.ceil(lineTools[l.kind].range / lineTools[l.kind].step) &&
+    (l.paidSections === undefined ||
+      (explicitConveyor(l) &&
+        Number.isFinite(l.paidSections) &&
+        l.paidSections > 0 &&
+        l.paidSections < 7 &&
+        l.paidSections < l.sections + 1)) &&
+    (l.inheritedRise === undefined ||
+      (l.paidSections !== undefined &&
+        Number.isFinite(l.inheritedRise) &&
+        l.inheritedRise >= 0 &&
+        l.inheritedRise <= lineTools.belt.range)) &&
     (l.surveyLength === undefined ||
       (explicitConveyor(l) &&
         Number.isFinite(l.surveyLength) &&
         l.surveyLength >= 0.5 &&
-        l.surveyLength <= l.sections * lineTools.belt.step)) &&
+        l.surveyLength <= l.sections * lineTools.belt.step + 1e-6 &&
+        l.surveyLength <=
+          (l.paidSections ?? l.sections) * lineTools.belt.step + (l.inheritedRise ?? 0) + 1e-6)) &&
     typeof l.paused === 'boolean' &&
     (l.auto === undefined || (l.kind === 'belt' && typeof l.auto === 'boolean')) &&
     typeof l.fast === 'boolean' &&
@@ -241,8 +258,13 @@ export function quoteLine(
   const deck = explicit && a && b ? conveyorPath(line, a, b, context) : [];
   const path = explicit ? deck : runPath(line.kind, points);
   const length = legs.reduce((n, d) => n + d, 0);
-  const sections = Math.ceil(length / tool.step);
-  const add = Math.max(0, sections - (previous?.sections ?? 0));
+  // World/engine round trips introduce sub-micrometre noise at exact section boundaries.
+  const sections = Math.ceil((length - (explicit ? 1e-6 : 0)) / tool.step);
+  const paid = previous?.paidSections;
+  const add =
+    paid === undefined
+      ? Math.max(0, sections - (previous?.sections ?? 0))
+      : Math.max(0, Math.ceil((length - (previous?.inheritedRise ?? 0) - 1e-6) / tool.step - paid));
   const cost = lineCost(line.kind, add);
   function issue() {
     if (editId && (!previous || previous.kind !== line.kind))
@@ -362,6 +384,9 @@ export function quoteLine(
     length,
     cost,
     sections: Math.max(sections, previous?.sections ?? 0),
+    ...(paid === undefined
+      ? {}
+      : { paidSections: paid + add, inheritedRise: previous?.inheritedRise }),
     issue: issue(),
   };
 }

@@ -1,3 +1,4 @@
+import { conveyorSites } from '@/models/machines/ConveyorNetwork';
 import { moveCost, moveIssue } from '@/models/machines/Relocation';
 import {
   allLines,
@@ -1022,7 +1023,8 @@ export default class BuildingPlacementService {
         this.buildingStore.placedBuildings,
         moving,
         WorldManager.getSpatialOrigin(),
-        target
+        target,
+        Quaternion.FromEulerAngles(0, yaw, 0)
       );
       if (this.routeConflict) return false;
     }
@@ -1062,7 +1064,11 @@ export default class BuildingPlacementService {
         );
         if (quote.issue) return this.blocked(quote.issue);
       }
-      const nodes = new Map(placedBuildings.map((s) => [s.id, s.position]));
+      const endpoints = [
+        ...placedBuildings,
+        ...conveyorSites(useProductionStore().data, WorldManager.getSpatialOrigin()),
+      ];
+      const nodes = new Map(endpoints.map((s) => [s.id, s.position]));
       const candidate: Obstacle[] = [];
       if (lines.some(explicitConveyor))
         addStructure(candidate, {
@@ -1073,7 +1079,7 @@ export default class BuildingPlacementService {
           floorPlan: bp.floorPlan,
         });
       const decks = candidate.length
-        ? conveyorLayouts(placedBuildings, lines, {
+        ? conveyorLayouts(endpoints, lines, {
             expanded: (id) => useProductionStore().data.units[id]?.expanded === true,
             ground: (x, z) => window.terrainManager?.sampleHeightAtEngine(x, z)?.y,
           })

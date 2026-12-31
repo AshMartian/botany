@@ -92,6 +92,7 @@ import {
   type OreState,
   type OreItemId,
 } from '@/models/terrain/UndergroundOre';
+import { validNetwork, type ConveyorNode, type ConveyorParcel } from './ConveyorNetwork';
 import { advanceTransfers } from './TransferFlow';
 import { validLine, type SiteLine } from '@/models/building/SitePlan';
 import { validRecovery, type RecoveryClaim } from './Recovery';
@@ -258,6 +259,9 @@ export interface ProductionState {
   biology?: Biosphere;
   version: 1;
   lines?: SiteLine[];
+  conveyorJunctions?: ConveyorNode[];
+  conveyorParcels?: ConveyorParcel[];
+  conveyorShares?: Record<string, number>;
   transitPlans?: RoutePlan[];
   roads?: RoadNetwork;
   excavation?: ExcavationState;
@@ -1185,6 +1189,8 @@ export function restoreProduction(value: unknown): ProductionState {
       new Set(state.lines.map((l) => l.id)).size !== state.lines.length)
   )
     throw new Error('Invalid site plan.');
+  if (!validNetwork(state, productionItemIds()))
+    throw Error('Invalid conveyor network. Cargo retained for recovery.');
   if (!validLineSites(state, productionItemIds())) throw Error('Invalid planned connection.');
   if (!validWorksites(state.worksites, productionItemIds()))
     throw Error('Invalid construction site.');

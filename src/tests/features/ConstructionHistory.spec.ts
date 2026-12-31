@@ -441,3 +441,129 @@ test('undoing an excavator move cannot orphan a successor paid by another sessio
   expect(b.undoLabel).toMatch(/^Undo move/);
   db.close();
 });
+
+test('verified conveyor move, undo and redo keep the same load, edit credit and receipt across a crash', async () => {
+  const { moveIssue, settleSurveys } = await import('@/models/machines/Relocation');
+  const { worldPosition } = await import('@/models/machines/Spatial');
+  vi.stubGlobal('terrainManager', { sampleHeightAtEngine: () => ({ y: 0 }) });
+  try {
+    await add(9);
+    const b = useBuildingStore(),
+      p = useProductionStore();
+    const { id } = await build();
+    const origin = WorldManager.getSpatialOrigin();
+    await p.transact(({ production }) => {
+      const base = {
+        kind: 'belt' as const,
+        fromPort: 'buffer',
+        toPort: 'buffer',
+        item: 'iron',
+        auto: true,
+        reserve: 0,
+        fast: false,
+        paused: false,
+        sections: 1,
+        progress: 0,
+        bends: [],
+        surveyLength: 8,
+      };
+      production.conveyorJunctions = [
+        { id: 'j', globalPosition: worldPosition({ position: { x: 8, y: 0.29, z: 5 } }, origin) },
+      ];
+      production.lines = [
+        { ...base, id: 'first', from: id, to: 'j', progress: 2, paidSections: 1 },
+        { ...base, id: 'last', from: 'j', to: 'depot' },
+      ];
+      production.conveyorParcels = [
+        {
+          from: id,
+          to: 'depot',
+          item: 'iron',
+          auto: true,
+          path: ['first', 'last'],
+          leg: 0,
+          progress: 0.5,
+        },
+      ];
+      return '';
+    });
+    b.placedBuildings.push({
+      ...b.placedBuildings[0],
+      id: 'depot',
+      blueprintId: 'storage_depot_01',
+      position: { x: 16, y: 0, z: 5 },
+      globalPosition: undefined,
+    });
+    const move = { id, planned: false };
+    const check = (length: number) => {
+      expect(p.data.lines?.[0].surveyLength).toBeCloseTo(length);
+      expect(p.data.lines?.[0]).toMatchObject({
+        id: 'first',
+        from: id,
+        to: 'j',
+        paidSections: 1,
+        progress: 2,
+      });
+      expect(p.data.conveyorParcels).toMatchObject([
+        { progress: 0.5, leg: 0, from: id, item: 'iron' },
+      ]);
+    };
+    begin(move);
+    expect(await b.confirmPlacement(new Vector3(-2, 0, 5), turn, flat)).toBe(false);
+    expect(await b.confirmPlacement(new Vector3(6, 3, 5), turn, flat)).toBe(false);
+    b.cancelPlacement();
+    check(8);
+    expect(total()).toBe(6);
+    begin(move);
+    expect(await b.confirmPlacement(new Vector3(1, 0, 5), turn, flat), b.placementError ?? '').toBe(
+      true
+    );
+    check(7);
+    expect(await b.undoConstruction()).toMatchObject({ id });
+    check(8);
+    expect(await b.redoConstruction()).toMatchObject({ id });
+    check(7);
+    expect(total()).toBe(5);
+    // Recreate the interruption immediately after a successful pose write.
+    const key = b.placedBuildings[0].moveReceipt;
+    if (!key || !p.data.lines) throw Error('Missing move receipt');
+    const surveys = {};
+    const old = { ...p.data, lines: p.data.lines.map((l) => ({ ...l, surveyLength: 8 })) };
+    expect(
+      moveIssue(old, b.placedBuildings, move, origin, { x: 1, y: 0, z: 5 }, turn, surveys)
+    ).toBe('');
+    const receipt = {
+      id: key,
+      buildingId: key,
+      playerId: player,
+      personal: [],
+      storage: [],
+      surveys,
+    };
+    await p.transact(({ production }) => {
+      if (!production.lines) throw Error('Lost attached line');
+      production.lines[0].surveyLength = 8;
+      return '';
+    });
+    const inv = await openDB('game-inventory');
+    await inv.put('player-inventories', { [key]: receipt }, CONSTRUCTION_PAYMENTS_KEY);
+    inv.close();
+    await init();
+    await init();
+    const restored = useProductionStore().data;
+    if (!restored.lines) throw Error('Lost attached line');
+    expect(restored.lines[0].surveyLength).toBeCloseTo(7);
+    expect(restored.lines[0].paidSections).toBe(1);
+    expect(restored.conveyorParcels).toMatchObject([{ progress: 0.5, leg: 0, from: id }]);
+    expect(total()).toBe(5);
+    expect(await useInventoryStore().readConstructionPayments()).toEqual({});
+    expect(useBuildingStore().undoLabel).toBe('');
+    const newer = restored.lines[0];
+    newer.surveyLength = 8;
+    newer.bends = [{ x: 4, y: 1, z: 0 }];
+    settleSurveys(restored, receipt);
+    expect(newer.surveyLength).toBe(8);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});

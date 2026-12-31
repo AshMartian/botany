@@ -1,9 +1,36 @@
+import type { ConstructionPaymentReceipt } from './ConstructionPayment';
+import type { SiteLine } from '../building/SitePlan';
+import { liveConveyorContext } from './ConveyorNetwork';
+import { explicitConveyor } from '../building/ConveyorGeometry';
 import { quoteLine } from '../building/SitePlan';
 import type { PlacedBuildingData } from '@/stores/buildingStore';
 import type { ProductionState } from './Production';
 import { allLines, planningSites, type Worksite } from './Worksite';
 import { stopInUse } from './FreightOrders';
 import type { Point2 } from './Spatial';
+
+function surveyKey(line: SiteLine) {
+  return JSON.stringify([
+    line.id,
+    line.from,
+    line.to,
+    line.fromPort,
+    line.toPort,
+    line.bends.map((p) => [p.x, p.y, p.z]),
+    line.sections,
+    line.paidSections,
+    line.inheritedRise,
+    line.surveyLength,
+  ]);
+}
+export function settleSurveys(state: ProductionState, receipt: ConstructionPaymentReceipt) {
+  if (!receipt.surveys) return;
+  for (const line of allLines(state)) {
+    const entry = receipt.surveys[line.id];
+    if (entry && explicitConveyor(line) && entry.before === surveyKey(line))
+      line.surveyLength = entry.length;
+  }
+}
 
 export interface MoveTarget {
   id: string;
@@ -25,7 +52,9 @@ export function moveIssue(
   placed: PlacedBuildingData[],
   move: MoveTarget,
   origin: Point2,
-  point?: Point2
+  point?: Point2 & { y?: number },
+  rotation?: PlacedBuildingData['rotation'],
+  surveys?: ConstructionPaymentReceipt['surveys']
 ) {
   const { id, planned } = move;
   const job = state.worksites?.[id];
@@ -72,12 +101,21 @@ export function moveIssue(
   const attached = lines.filter((l) => l.from === id || l.to === id);
   if (attached.length) {
     const sites = planningSites(state, placed, origin).map((s) =>
-      s.id === id ? { ...s, position: { ...s.position, x: point.x, z: point.z } } : s
+      s.id === id
+        ? {
+            ...s,
+            globalPosition: undefined,
+            rotation: rotation ?? s.rotation,
+            position: { x: point.x, y: point.y ?? s.position.y, z: point.z },
+          }
+        : s
     );
     for (const line of attached) {
-      const quote = quoteLine(line, sites, lines, line.id);
+      const quote = quoteLine(line, sites, lines, line.id, liveConveyorContext(state, origin));
       if (quote.issue) return quote.issue;
-      if (quote.sections > line.sections) return 'Move closer or extend the connection first.';
+      if (Object.keys(quote.cost).length) return 'Move closer or extend the connection first.';
+      if (surveys && explicitConveyor(line))
+        surveys[line.id] = { before: surveyKey(line), length: quote.length };
     }
   }
   return '';

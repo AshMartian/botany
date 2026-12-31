@@ -1,4 +1,14 @@
-import { goalBelt, goalBeltAllows, goalInputs, goalReserve, goalRouteKey, manualGoalLimit, storageGoal } from './GoalFreight';
+import { conveyorPaths, networkSpan } from './ConveyorNetwork';
+import { automationCapability } from './MachineAutomation';
+import {
+  goalBelt,
+  goalBeltAllows,
+  goalInputs,
+  goalReserve,
+  goalRouteKey,
+  manualGoalLimit,
+  storageGoal,
+} from './GoalFreight';
 import { goalRoutes, type GoalRoute } from './GoalRoutes';
 import { REFINERY, refineryIntake } from './Refinery';
 import { atmosphericProcess } from './AtmosphericProcessing';
@@ -185,6 +195,7 @@ function commitments(
     add(space, id, count);
   };
   const trucks = [...live.values()].filter((s) => s.blueprintId === 'hauler_01' && s.id !== ownId);
+  for (const p of state.conveyorParcels ?? []) reserve(p.to, p.item, 1);
   // Loaded trucks still own real cargo even outside the local site list.
   for (const u of Object.values(state.units)) {
     if (u.cargo && u.destinationId) reserve(u.destinationId, u.cargo.itemId, u.cargo.quantity);
@@ -275,7 +286,7 @@ function connections(
       link(u.sourceId, u.itemId, u.destinationId);
   }
   for (const line of state.lines ?? []) {
-    if (line.kind !== 'belt') continue;
+    if (line.kind !== 'belt' || networkSpan(state, line)) continue;
     const a = live.get(line.from),
       b = live.get(line.to);
     const items =
@@ -297,6 +308,54 @@ function connections(
       link(a.id, item, b.id);
       if (depot(b) && produces(a, item)) outputDepots.add(target);
       if (depot(a)) inputs.push({ dest: a, reserve: line.reserve });
+    }
+  }
+  // Account for the two real docks of a shared path. A junction has no
+  // inventory to offer a rover, nor can a rover bypass a closed outlet.
+  const starts = new Set(
+    state.lines?.filter((l) => networkSpan(state, l) && live.has(l.from)).map((l) => l.from)
+  );
+  for (const from of starts) {
+    const a = live.get(from);
+    if (!a) continue;
+    const producer = automationCapability(a.blueprintId);
+    for (const item of new Set(productionItemIds())) {
+      for (const path of conveyorPaths(state, from, item, true)) {
+        if (path.length < 2) continue;
+        const to = path[path.length - 1].to,
+          b = live.get(to);
+        const auto = path.some((l) => !!l.auto);
+        if (
+          !b ||
+          (auto &&
+            (!automationCapability(b.blueprintId).accepts(item) ||
+              (producer.fixedOutputs && producer.outputs() && !producer.outputs()?.includes(item))))
+        )
+          continue;
+        const reserve = Math.max(...path.map((l) => l.reserve));
+        if (!goalBeltAllows(state, { ...path[0], to, item, auto, reserve }, item)) continue;
+        outlets.add(key(from, item));
+        const target = key(to, item);
+        const inputs = inputBelts.get(target) ?? [];
+        inputBelts.set(target, inputs);
+        if (
+          !(power?.(a) ?? 1) ||
+          !(power?.(b) ?? 1) ||
+          path.some(
+            (l) =>
+              l.paused ||
+              l.split?.weight === 0 ||
+              (energy && (isModular(live.get(l.from)) || isModular(live.get(l.to)))
+                ? !energy.line(l.id)
+                : gridEfficiency <= 0)
+          )
+        )
+          continue;
+        link(from, item, to);
+        if (depot(b) && produces(a, item)) outputDepots.add(target);
+        if (depot(a) && !inputs.some((input) => input.dest === a))
+          inputs.push({ dest: a, reserve });
+      }
     }
   }
   // A directed return belt or a repeating manual route could send the

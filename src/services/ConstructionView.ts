@@ -464,11 +464,14 @@ export class ConstructionView {
     // The caller coalesces pointer motion. Never traverse the scene on idle frames.
     const hit = this.scene.pickWithRay(
       this.ray(x, y),
-      (m) => m.isEnabled() && m.isVisible && !!(m.metadata?.buildingId || m.metadata?.siteLineId)
+      (m) =>
+        m.isEnabled() &&
+        m.isVisible &&
+        !!(m.metadata?.buildingId || m.metadata?.siteLineId || m.metadata?.conveyorJunctionId)
     );
     const meta = hit?.pickedMesh?.metadata;
     return {
-      site: meta?.buildingId as string | undefined,
+      site: (meta?.conveyorJunctionId ?? meta?.buildingId) as string | undefined,
       line: meta?.siteLineId as string | undefined,
       point: hit?.pickedPoint
         ? { x: hit.pickedPoint.x, y: hit.pickedPoint.y, z: hit.pickedPoint.z }
