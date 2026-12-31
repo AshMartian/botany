@@ -50,6 +50,9 @@ import { useInventoryStore } from '@/stores/inventoryStore';
 import { useProductionStore } from '@/stores/productionStore';
 import { useColonyStore } from '@/stores/colonyStore';
 import { useUtilityStore } from '@/stores/utilityStore';
+import { useRecoveryStore } from '@/stores/recoveryStore';
+import { usePlaytestStore } from '@/stores/playtestStore';
+import type { PlaytestRecord } from '@/models/machines/OnboardingMetrics';
 import { useQuarryStore } from '@/stores/quarryStore';
 
 vi.mock('@/services/BuildingPlacementService', () => ({ historyPlacementIssue: () => '' }));
@@ -580,3 +583,217 @@ it.each(['accepted', 'uncertain'])(
     }
   }
 );
+
+it('declines dismantling after an admitted peer fills the depot and still checkpoints', async () => {
+  await place(site('depot', 'storage_depot_01', 14));
+  const held = gate(),
+    release = gate(),
+    recovery = useRecoveryStore();
+  const deposit = peer.withRoomCommand(async (owner) => {
+    const db = peer.database(inventorySchema, owner);
+    const saved = await db.get('player-inventories', 'terraform-production-v1');
+    unitFor(saved, 'depot').stock.iron = 1;
+    await db.put('player-inventories', saved, 'terraform-production-v1', 'production');
+    held.signal();
+    await release.wait;
+  });
+  await held.wait;
+  expect(recovery.blocked('depot', 'salvage')).toBe('');
+  const removal = recovery.dismantle('depot');
+  expect(recovery.busy).toBe(true);
+  release.signal();
+  await deposit;
+  expect(await removal).toBe(false);
+  expect(recovery.message).toContain('Empty the stock');
+  const p = useProductionStore().data;
+  expect(p.units.depot.stock.iron).toBe(1);
+  expect(p.recovery?.['building:depot']).toBeUndefined();
+  expect(useBuildingStore().sitesById.has('depot')).toBe(true);
+  expect(useInventoryStore().items).toEqual([]);
+  await checkpoint(() => undefined);
+});
+
+for (const command of ['water', 'dismantle', 'pricing', 'trade'] as const)
+  it.each(['accepted', 'rejected', 'uncertain'])(
+    'holds ' + command + ' effects through admission and receipt (%s)',
+    async (outcome) => {
+      await place(
+        site('tank', TANK, 14),
+        site('home', 'habitat_dome_01', -14),
+        site('pad', 'landing_pad_01', 0, 16),
+        { ...site('depot', 'storage_depot_01', 20), paidMaterials: { Iron: 2 } }
+      );
+      const p = useProductionStore(),
+        b = useBuildingStore(),
+        r = useRecoveryStore(),
+        c = useColonyStore(),
+        u = useUtilityStore();
+      expect(
+        await c.edit((d) => {
+          d.stored.tank = 3;
+        })
+      ).toBe(true);
+      const held = gate(),
+        release = gate();
+      intercept = async (send) => {
+        const response = outcome === 'rejected' ? await refuse() : await send();
+        held.signal();
+        await release.wait;
+        if (outcome === 'uncertain') throw Error('Lost reply');
+        return response;
+      };
+      const actions = {
+        water: () => u.transfer('tank', 'bottle', 1),
+        trade: () => p.configureTrade('pad', 'silicon', 'depot', 'depot', false),
+        dismantle: () => r.dismantle('depot'),
+        pricing: () => b.setFurniturePricing('home', 'components'),
+      };
+      const action = actions[command]().catch(() => false);
+      const busy = () =>
+        ({ water: u.busy, trade: p.busy, dismantle: r.busy, pricing: b.isPlacementPending })[
+          command
+        ];
+      const check = (ok = false) => {
+        expect(c.data.stored.tank).toBe(ok && command === 'water' ? 2 : 3);
+        expect(useInventoryStore().getItemById('water')?.quantity ?? 0).toBe(
+          ok && command === 'water' ? 1 : 0
+        );
+        expect(b.sitesById.has('depot')).toBe(!(ok && command === 'dismantle'));
+        expect(b.sitesById.get('home')?.fabPricing).toBe(
+          ok && command === 'pricing' ? 'components' : undefined
+        );
+        expect(!!p.data.trades?.pad).toBe(ok && command === 'trade');
+        if (!ok)
+          expect([p.message, r.message, u.message].join(' ')).not.toMatch(
+            /Dismantled|Paid trade saved|Received/
+          );
+      };
+      expect(busy()).toBe(true);
+      await held.wait;
+      expect(busy()).toBe(true);
+      check();
+      release.signal();
+      expect(await action).toBe(outcome === 'accepted');
+      expect(busy()).toBe(false);
+      check(outcome === 'accepted');
+      expect(gameSaves().unavailable).toBe(outcome === 'uncertain');
+      if (outcome === 'uncertain') await expect(flushSaves()).rejects.toThrow();
+    }
+  );
+
+it('pins a paid preview through admission and receipt and rechecks its quote', async () => {
+  await grant(9);
+  const b = begin(),
+    held = gate(),
+    release = gate();
+  intercept = async (send) => {
+    const reply = await send();
+    held.signal();
+    await release.wait;
+    return reply;
+  };
+  const pose = new Vector3(4, 0, 3),
+    quote = { ...flat, regolithNeeded: 1 };
+  const request = b.confirmPlacement(pose, turn, quote);
+  const switchTool = () => {
+    expect(b.isPlacementPending).toBe(true);
+    b.cancelPlacement();
+    b.selectBlueprintToBuild('storage_depot_01');
+    expect(b.selectedBlueprintId).toBe('replicator_01');
+  };
+  switchTool();
+  pose.x = 100;
+  quote.regolithNeeded = 4;
+  await held.wait;
+  switchTool();
+  expect(total()).toBe(9);
+  release.signal();
+  expect(await request).toBe(true);
+  expect(b.placedBuildings[0]).toMatchObject({
+    blueprintId: 'replicator_01',
+    position: { x: 4, z: 3 },
+  });
+  expect(total()).toBe(5);
+  expect(b.isPlacementPending).toBe(false);
+  begin();
+  expect(await b.confirmPlacement(position, turn, { ...flat, revalidate: () => false })).toBe(
+    false
+  );
+  expect(b.placementError).toContain('Review');
+  expect(total()).toBe(5);
+  expect(b.placedBuildings).toHaveLength(1);
+});
+
+it('exports clean shared feedback read-only, merges unrelated samples and fences replaced measurements', async () => {
+  const play = usePlaytestStore(),
+    key = 'terraform-playtest-v1';
+  expect(await play.start()).toBe(true);
+  const peerEdit = (edit: (row: PlaytestRecord) => void) =>
+    peer.withRoomCommand(async (owner) => {
+      const db = peer.database(inventorySchema, owner);
+      const row = await db.readJSON<PlaytestRecord>(key, 'playtest');
+      if (!row) throw Error('Missing fixture record');
+      edit(row);
+      await db.saveJSON(key, row, 'playtest');
+    });
+  await peerEdit((row) => {
+    row.feedback = 'Peer text';
+  });
+  const clicked = vi
+    .spyOn(HTMLAnchorElement.prototype, 'click')
+    .mockImplementation(() => undefined);
+  const create = vi.fn(() => 'blob:fixture');
+  vi.stubGlobal(
+    'URL',
+    class extends URL {
+      static createObjectURL = create;
+      static revokeObjectURL = () => undefined;
+    }
+  );
+  let commits = 0;
+  intercept = (send) => {
+    commits++;
+    return send();
+  };
+  await play.download();
+  expect(clicked).toHaveBeenCalledTimes(1);
+  expect(commits).toBe(0);
+  expect(play.record?.feedback).toBe('Peer text');
+  play.editFeedback('My draft');
+  await peerEdit((row) => {
+    row.foregroundSeconds = 12;
+  });
+  expect(await play.persist()).toBe(true);
+  expect(play.record).toMatchObject({ feedback: 'My draft', foregroundSeconds: 12 });
+  play.editFeedback('Unsent');
+  await peerEdit((row) => {
+    row.feedback = 'Competing';
+  });
+  expect(await play.persist()).toBe(false);
+  expect(play.conflict).toBe('Competing');
+  expect(play.record?.feedback).toBe('Unsent');
+  if (!play.record) throw Error('Missing measurement.');
+  const old = play.record.id;
+  await peerEdit((row) => {
+    row.id = 'replacement';
+    row.foregroundSeconds = 0;
+    row.feedback = 'Fresh';
+  });
+  const pending = play.tick(2, true);
+  play.tick(4, true);
+  await pending;
+  await play.drainSamples();
+  expect(play.priorDraft).toEqual({ id: old, feedback: 'Unsent' });
+  expect(play.record).toMatchObject({ id: 'replacement', foregroundSeconds: 0, feedback: 'Fresh' });
+  intercept = refuse;
+  expect(await play.start()).toBe(false);
+  expect(play.record?.id).toBe('replacement');
+  intercept = pass;
+  await play.tick(1, true);
+  await enter();
+  expect(usePlaytestStore().record).toMatchObject({
+    id: 'replacement',
+    foregroundSeconds: 1,
+    feedback: 'Fresh',
+  });
+});

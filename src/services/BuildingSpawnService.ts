@@ -25,6 +25,21 @@ import { placedStructure } from './IndustrialInstances';
 import WorldManager from '@/models/terrain/WorldManager';
 import { registerObjectShadow } from '@/models/scene/ObjectShadows';
 
+// Match retained sites once, leaving only removals. Room watchers need no
+// visitor because the authoritative view alone spawns additions.
+export function removedSites<T extends { id: string }>(
+  previous: readonly T[],
+  current: readonly T[],
+  visit?: (site: T, prior?: T) => void
+) {
+  const prior = new Map(previous.map((site) => [site.id, site]));
+  for (const site of current) {
+    visit?.(site, prior.get(site.id));
+    prior.delete(site.id);
+  }
+  return prior.keys();
+}
+
 export default class BuildingSpawnService {
   private static spawnedRoots = new Map<string, TransformNode>();
   private static pendingSpawns = new Map<string, symbol>();
@@ -319,14 +334,14 @@ export default class BuildingSpawnService {
           { immediate: true }
         );
         home.onDisposeObservable.addOnce(() => stop());
-        mountDomeFurniture(home, buildingData);
+        mountDomeFurniture(
+          home,
+          () => buildingStore.sitesById?.get(buildingData.id) ?? buildingData
+        );
       }
       if (structureUpgrade(buildingData)) {
         const stop = watch(
-          () =>
-            structureUpgrade(
-              buildingStore.placedBuildings.find((s) => s.id === buildingData.id) ?? buildingData
-            ),
+          () => structureUpgrade(buildingStore.sitesById?.get(buildingData.id) ?? buildingData),
           (stage) => {
             if (stage) instanceRoot.scaling.set(stage.width, stage.height, stage.width);
           },

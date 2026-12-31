@@ -19,10 +19,10 @@
       <template v-if="claim.phase === 'reserved'"
         ><button
           :disabled="recovery.busy"
-          @click="recovery.recover(claim.buildingId, claim.kit ? 'pack' : 'salvage')"
+          @click="recovery.recover(claim.buildingId, claim.kit ? 'pack' : 'salvage').catch(() => false)"
         >
           {{ claim.kit ? 'Complete packing' : 'Complete dismantling' }}</button
-        ><button :disabled="recovery.busy" @click="recovery.cancel(claim.id)">
+        ><button :disabled="recovery.busy" @click="recovery.cancel(claim.id).catch(() => recovery.message = 'Could not keep this structure. Try again.')">
           Keep structure
         </button></template
       >

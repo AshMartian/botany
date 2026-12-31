@@ -262,6 +262,7 @@ export const useProductionStore = defineStore('production', {
       room?: RoomOwner
     ): Promise<boolean> {
       this.pending++;
+      if (!quiet) this.message = '';
       try {
         // Include publication in the owning command. An acknowledgement
         // replay can hydrate newer production before its root resolves.
@@ -278,7 +279,11 @@ export const useProductionStore = defineStore('production', {
               this.data = state;
             });
           }
-          if (!quiet || !result.success) this.message = result.message;
+          if (!result.success) this.message = result.message;
+          else if (!quiet)
+            afterCommit(owner, () => {
+              this.message = result.message;
+            });
           return result.success;
         }, room);
       } catch (error) {

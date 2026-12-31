@@ -26,7 +26,7 @@ watch(() => props.buildingId, reset);
 async function confirm() {
   if (!choice.value || disabled.value) return;
   const id = props.buildingId;
-  const ok = await recovery.recover(id, choice.value);
+  const ok = await recovery.recover(id, choice.value).catch(() => false);
   if (props.buildingId === id) {
     reset();
     if (!ok) error.value = recovery.message;

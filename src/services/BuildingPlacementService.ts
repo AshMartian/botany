@@ -505,6 +505,7 @@ export default class BuildingPlacementService {
   }
 
   private updatePlacement(): void {
+    if (this.buildingStore.isPlacementPending) return;
     if (
       !this.currentBlueprint ||
       !this.placementRay ||
@@ -1434,7 +1435,41 @@ export default class BuildingPlacementService {
               useProductionStore().data.lines ?? []
             ).map((line) => JSON.parse(JSON.stringify(line)))
           : [];
+      const blueprint = this.currentBlueprint;
+      const yaw = this.currentRotationY;
+      const foundation = this.foundationId;
+      const quoted = this.lastEarthworks;
       const earthworks = {
+        // The room may have refreshed structures, terrain or lines during
+        // admission. Price the frozen target again before taking materials.
+        revalidate: () => {
+          if (
+            this.scene.isDisposed ||
+            this.currentBlueprint !== blueprint ||
+            this.currentRotationY !== yaw ||
+            !this.hasValidRayHit ||
+            this.foundationId !== foundation ||
+            this.lastHitChunkId !== chunkId ||
+            !this.lastHitGroundPoint.equals(groundPoint) ||
+            (foundation && !this.buildingStore.sitesById.has(foundation))
+          )
+            return false;
+          this.clearEarthworksDebounce();
+          this.evaluateEarthworksNow();
+          if (!this.buildingStore.canPlace || quoted !== this.lastEarthworks) return false;
+          return (
+            blueprint.id !== 'pipe_joint_01' ||
+            !!this.buildingStore.worldBuild?.moving ||
+            JSON.stringify(cuts) ===
+              JSON.stringify(
+                overlappingPipes(
+                  groundPoint,
+                  this.buildingStore.placedBuildings,
+                  useProductionStore().data.lines ?? []
+                )
+              )
+          );
+        },
         regolithNeeded: this.lastEarthworks.regolithNeeded,
         regolithYield: this.lastEarthworks.regolithYield,
         foundationId: this.foundationId,
@@ -1470,6 +1505,11 @@ export default class BuildingPlacementService {
             (site) => !prior.has(site.id) && site.blueprintId === 'pipe_joint_01'
           );
           if (hub) await this.buildingStore.finishPipeSplice(hub.id);
+        })
+        .catch((error) => {
+          if (!this.scene.isDisposed && this.currentBlueprint === blueprint)
+            this.buildingStore.placementError =
+              error instanceof Error ? error.message : 'Placement failed. Try again.';
         });
     } else {
       console.log('Cannot confirm placement: Position invalid or no blueprint.');

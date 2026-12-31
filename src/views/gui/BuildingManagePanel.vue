@@ -11,7 +11,6 @@ import type { PlacedBuildingData } from '@/stores/buildingStore';
 import { BuildRegistry } from '@/models/building/BuildRegistry';
 import { recoveryPreview } from './recoveryPreview';
 import { useProductionStore } from '@/stores/productionStore';
-import { useRecoveryStore } from '@/stores/recoveryStore';
 import MachineIdentity from './MachineIdentity.vue';
 import BuildingSdkPanel from './BuildingSdkPanel.vue';
 import ServicePanel from './ServicePanel.vue';
@@ -25,8 +24,7 @@ const props = defineProps<{ site: PlacedBuildingData }>();
 const emit = defineEmits<{ console: [id: string] }>();
 const production = useProductionStore();
 const quote = computed(() => recoveryPreview(props.site, production.data));
-const recovery = useRecoveryStore(),
-  buildings = useBuildingStore();
+const buildings = useBuildingStore();
 const current = computed(() => structureUpgrade(props.site));
 const next = computed(() => nextStructureUpgrade(props.site));
 function efficiency(stage: NonNullable<typeof current.value>) {
@@ -103,7 +101,6 @@ const pending = ref(false);
         </RecoveryActions>
       </template>
       <p v-else role="alert">Check the payment record before dismantling.</p>
-      <p role="status">{{ recovery.message }}</p>
     </details>
     <RecoveryPanel />
   </section>

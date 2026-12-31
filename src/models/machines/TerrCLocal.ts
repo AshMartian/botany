@@ -6,7 +6,7 @@ import type {
 } from './Production';
 import { localPosition, worldPosition, type WorldPoint } from './Spatial';
 import { groundDistance, segmentClear, type GroundEnvironment } from './GroundNavigation';
-import { Quaternion } from '@babylonjs/core';
+import { Quaternion } from '@babylonjs/core/Maths/math.vector';
 import { BuildRegistry } from '../building/BuildRegistry';
 export const TERR_C_RADIUS = 64;
 export interface TerrCLocal {

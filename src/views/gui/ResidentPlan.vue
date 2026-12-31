@@ -91,6 +91,7 @@ async function saveItems(next: Item[], undo = false) {
   }
   const previous = items.value;
   busy.value = true;
+  notice.value = 'Saving…';
   try {
     if (!(await buildings.refurnish(props.site.id, next))) {
       notice.value = buildings.placementError || 'Could not save furniture.';
@@ -98,6 +99,8 @@ async function saveItems(next: Item[], undo = false) {
     }
     undoDome.value = undo ? undefined : previous;
     notice.value = undo ? 'Edit undone' : 'Furniture saved';
+  } catch (error) {
+    notice.value = error instanceof Error ? error.message : 'Furniture not saved. Try again.';
   } finally {
     busy.value = false;
   }

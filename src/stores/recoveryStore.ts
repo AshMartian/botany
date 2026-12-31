@@ -1,4 +1,5 @@
-import { withSharedMutation, type RoomOwner } from '@/services/shared/SharedActions';
+import { gameSaves } from '@/services/GameSaves';
+import { afterCommit, withSharedMutation, type RoomOwner } from '@/services/shared/SharedActions';
 import { pendingWater } from '@/models/machines/UtilityTransfers';
 import { pruneJunctions } from '@/models/machines/ConveyorNetwork';
 import { FARM } from '@/models/machines/Irrigation';
@@ -254,10 +255,11 @@ export const useRecoveryStore = defineStore('recovery', {
       return this.recover(id, 'salvage', room);
     },
     async recover(id: string, mode: RecoveryMode, parent?: RoomOwner): Promise<boolean> {
-      return withSharedMutation(async (room) => {
-        if (this.busy) return false;
-        this.busy = true;
-        try {
+      if (this.busy) return false;
+      this.busy = true;
+      this.message = '';
+      try {
+        return await withSharedMutation(async (room) => {
           const p = useProductionStore(),
             b = useBuildingStore();
           if (!p.ready && !(await p.load(undefined, room))) throw new Error(p.message);
@@ -283,8 +285,10 @@ export const useRecoveryStore = defineStore('recovery', {
                     r.id === source.upgradeReceipt ||
                     r.storage.some((debit) => debit.source === id)
                 )
-              )
-                throw new Error('Reload to settle outstanding construction payments first.');
+              ) {
+                this.message = 'Reload to settle outstanding construction payments first.';
+                return false;
+              }
               if (
                 !(await p.transact(
                   ({ production, colony }) => {
@@ -355,21 +359,26 @@ export const useRecoveryStore = defineStore('recovery', {
                   undefined,
                   room
                 ))
-              )
-                throw new Error(p.message);
+              ) {
+                // A declined plan staged nothing. Throwing inside constructionLock
+                // would poison both the room owner and subsequent checkpoints.
+                this.message = p.message;
+                return false;
+              }
               if (!(await b.removeBuilding(id, key, room)))
                 throw new Error(b.placementError ?? 'Structure removal was not saved.');
               return this.finish(key, room);
             },
             room
           );
-        } catch (error) {
-          this.message = error instanceof Error ? error.message : String(error);
-          return false;
-        } finally {
-          this.busy = false;
-        }
-      }, parent);
+        }, parent);
+      } catch (error) {
+        this.message = error instanceof Error ? error.message : String(error);
+        if (parent || gameSaves().roomRevision !== undefined) throw error;
+        return false;
+      } finally {
+        this.busy = false;
+      }
     },
     async finish(key: string, room?: RoomOwner): Promise<boolean> {
       const p = useProductionStore(),
@@ -422,10 +431,10 @@ export const useRecoveryStore = defineStore('recovery', {
         undefined,
         room
       );
-      if (success) {
-        if (machine.activeBuildingId === pending.buildingId) machine.closeMachine();
-      }
-      this.message = p.message;
+      afterCommit(room, () => {
+        if (success && machine.activeBuildingId === pending.buildingId) machine.closeMachine();
+        this.message = p.message;
+      });
       return success;
     },
     async reconcile(room?: RoomOwner) {
@@ -467,7 +476,9 @@ export const useRecoveryStore = defineStore('recovery', {
           },
           room
         );
-        this.message = p.message;
+        afterCommit(room, () => {
+          this.message = p.message;
+        });
         return success;
       }, parent);
     },

@@ -99,7 +99,11 @@ export async function hydrateRecords(
 
 // Pass immutable inputs or compute a change from the latest owned snapshot.
 // A deletion remains authoritative because migration is never rerun.
-export async function updateRecord<T>(key: string, edit: (saved?: T) => T | undefined) {
+export const unchangedRecord = Symbol('unchanged record');
+export async function updateRecord<T>(
+  key: string,
+  edit: (saved?: T) => T | undefined | typeof unchangedRecord
+) {
   const validator = validatorFor(key);
   if (!validator || key === COLONY_KEY || validator === 'starship')
     throw Error('Invalid game record key.');
@@ -108,6 +112,7 @@ export async function updateRecord<T>(key: string, edit: (saved?: T) => T | unde
     const result = await client.database(inventorySchema, owner).transaction(async (tx) => {
       const previous = await tx.readJSON<T>(key, validator);
       const value = edit(previous);
+      if (value === unchangedRecord) return previous;
       if (value === undefined) {
         if (previous !== undefined) await tx.deleteJSON(key);
       } else if (value !== previous || typeof value === 'object') {

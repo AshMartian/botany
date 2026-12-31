@@ -147,7 +147,7 @@
         }}
       </button>
     </form>
-    <p v-if="feedback || production.message" role="status" aria-live="polite">
+    <p v-if="feedback || production.message" ref="actionStatus" role="status" aria-live="polite">
       {{ feedback || production.message }}
     </p>
   </MachineJobPanel>
@@ -157,7 +157,7 @@ import MachineJobPanel from './MachineJobPanel.vue';
 import IconSelect, { type IconSelectOption } from './IconSelect.vue';
 import ResourceItemIcon from './ResourceItemIcon.vue';
 import WorldBuildIcon from './WorldBuildIcon.vue';
-import { computed, ref, watch } from 'vue';
+import { computed, nextTick, ref, watch } from 'vue';
 import { useProductionStore } from '@/stores/productionStore';
 import { useBuildingStore } from '@/stores/buildingStore';
 import { useMachineStore } from '@/stores/machineStore';
@@ -182,6 +182,7 @@ const production = useProductionStore(),
   repeat = ref(false);
 const pendingAction = ref<'' | 'save' | 'pause' | 'recover'>(''),
   feedback = ref('');
+const actionStatus = ref<HTMLElement>();
 const busyHere = computed(() => pendingAction.value !== '');
 const offerOptions = computed<IconSelectOption[]>(() => [
   {
@@ -332,6 +333,10 @@ async function act(
           : 'Trade action could not be confirmed. Review cargo before retrying.';
   } finally {
     pendingAction.value = '';
+  }
+  if (kind === 'save') {
+    await nextTick();
+    if (site.value?.id === id) actionStatus.value?.scrollIntoView?.({ block: 'nearest' });
   }
 }
 function saveTrade() {

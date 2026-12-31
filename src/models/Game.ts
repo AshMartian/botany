@@ -59,7 +59,7 @@ import regolithCollector from '@/services/RegolithCollector';
 import * as CANNON from 'cannon';
 
 import { startIrrigation } from '@/services/IrrigationService';
-import BuildingSpawnService from '@/services/BuildingSpawnService';
+import BuildingSpawnService, { removedSites } from '@/services/BuildingSpawnService';
 import PlayerInitService from '@/services/PlayerInitService';
 import { startSharedView } from '@/services/shared/SharedView';
 import CrosshairInitService from '@/services/CrosshairInitService';
@@ -242,29 +242,21 @@ export default class Game {
       (newBuildings, oldBuildings) => {
         if (!oldBuildings) return;
 
-        const newlyAdded = newBuildings.filter(
-          (newB) => !oldBuildings.some((oldB) => oldB.id === newB.id)
-        );
-
         // Room hydration owns read-only spawning. Local undo and dismantle can
         // remove an ID before hydration sees it, so still clean up removals.
-        if (newlyAdded.length > 0 && gameSaves().roomRevision === undefined) {
-          console.log(`[Watcher] Detected ${newlyAdded.length} new buildings to spawn.`);
-          newlyAdded.forEach((buildingData) => {
-            BuildingSpawnService.spawnSingleBuilding(this.scene!, buildingStore, buildingData);
-          });
-        }
-
-        const removed = oldBuildings.filter(
-          (oldB) => !newBuildings.some((newB) => newB.id === oldB.id)
+        const scene = this.scene;
+        if (!scene || scene.isDisposed) return;
+        const removed = removedSites(
+          oldBuildings,
+          newBuildings,
+          gameSaves().roomRevision === undefined
+            ? (site, prior) => {
+                if (!prior)
+                  void BuildingSpawnService.spawnSingleBuilding(scene, buildingStore, site);
+              }
+            : undefined
         );
-
-        if (removed.length > 0) {
-          console.log(`[Watcher] Detected ${removed.length} removed buildings to despawn.`);
-          removed.forEach((buildingData) => {
-            BuildingSpawnService.despawnSingleBuilding(this.scene!, buildingData.id);
-          });
-        }
+        for (const id of removed) BuildingSpawnService.despawnSingleBuilding(scene, id);
       }
     );
     new Doors();

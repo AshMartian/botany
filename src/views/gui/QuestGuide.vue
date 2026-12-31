@@ -6,6 +6,7 @@ import { useBuildingStore } from '@/stores/buildingStore';
 import { useMachineStore } from '@/stores/machineStore';
 import { useInventoryStore } from '@/stores/inventoryStore';
 import { useNavigationStore } from '@/stores/navigationStore';
+import { sharedActive } from '@/services/shared/WorldScope';
 import { usePlaytestStore } from '@/stores/playtestStore';
 import { useSupplyStore } from '@/stores/supplyStore';
 import { useColonyStore } from '@/stores/colonyStore';
@@ -28,6 +29,15 @@ const guidance = useGuidanceStore(),
 const inventory = useInventoryStore();
 const playtest = usePlaytestStore(),
   supply = useSupplyStore();
+const playtestPanel = ref<HTMLDetailsElement>();
+async function showPlaytestResult(action: Promise<unknown>) {
+  const panel = playtestPanel.value;
+  const id = playtest.record?.id;
+  await action;
+  await nextTick();
+  if (panel?.open && panel === playtestPanel.value && id === playtest.record?.id)
+    panel.querySelector('[role="alert"]')?.scrollIntoView?.({ block: 'nearest' });
+}
 const colony = useColonyStore();
 const search = ref('');
 const filter = ref<'all' | 'main' | 'optional' | 'milestones'>('all');
@@ -729,21 +739,30 @@ defineExpose({ dismissInfo });
             assumes irrigation is paused.
           </p>
         </details>
-        <details class="colony-context" data-testid="local-playtest">
-          <summary>Local playtest record</summary>
+        <details ref="playtestPanel" class="colony-context" data-testid="local-playtest">
+          <summary>{{ sharedActive() ? 'Shared playtest record' : 'Local playtest record' }}</summary>
           <p>
             Foreground time: {{ duration(playtest.record?.foregroundSeconds ?? 0) }}. Existing
-            progress is a baseline, never a zero-second lesson. Records stay in this browser.
+            progress is a baseline, never a zero-second lesson. {{ sharedActive() ? 'Everyone in this colony can read and edit this record.' : 'Records stay in this browser.' }}
           </p>
           <label v-if="playtest.record"
             >What was unclear?<textarea
-              v-model="playtest.record.feedback"
+              :value="playtest.record.feedback"
+              :disabled="playtest.starting"
+              @input="playtest.editFeedback(($event.target as HTMLTextAreaElement).value)"
               maxlength="1000"
-              @change="playtest.persist()"
+              @change="showPlaytestResult(playtest.persist())"
             /></label
-          ><button type="button" @click="playtest.download()">Export playtest JSON</button
-          ><button type="button" @click="playtest.start()">Start a new measurement</button>
-          <p v-if="playtest.storageMessage">{{ playtest.storageMessage }}</p>
+          >
+          <p v-if="playtest.conflict != null" role="alert">
+            Feedback changed. Saved text: “{{ playtest.conflict }}”. Edit your draft to merge it.
+          </p>
+          <p v-if="playtest.priorDraft" role="status">
+            Unsaved text from the previous measurement: {{ playtest.priorDraft.feedback }}
+          </p>
+          <button type="button" :disabled="!playtest.record || playtest.starting || playtest.conflict != null" @click="showPlaytestResult(playtest.download())">Export playtest JSON</button>
+          <button type="button" :disabled="playtest.starting" @click="showPlaytestResult(playtest.start())">{{ playtest.starting ? 'Starting…' : 'Start a new measurement' }}</button>
+          <p v-if="playtest.storageMessage && !playtest.starting" role="alert">{{ playtest.storageMessage }}</p>
         </details>
       </article>
       <p v-else class="empty-list">No objectives are available yet.</p>

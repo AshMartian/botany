@@ -21,7 +21,7 @@ import { useTerrainStore, type TerrainChunkData } from '@/stores/terrainStore';
 import { usePlayerStore } from '@/stores/playerStore';
 import { newProduction, type ProductionState } from '@/models/machines/Production';
 import WorldManager from '@/models/terrain/WorldManager';
-import BuildingSpawnService from '@/services/BuildingSpawnService';
+import BuildingSpawnService, { removedSites } from '@/services/BuildingSpawnService';
 
 export async function startSharedView(scene: Scene) {
   if (!sharedActive()) return;
@@ -67,26 +67,22 @@ export async function startSharedView(scene: Scene) {
         .database(buildingSchema, room)
         .getAll<PlacedBuildingData>('placed-structures', 'buildings');
       if (!current()) return;
-      const old = new Map(buildings.placedBuildings.map((s) => [s.id, s]));
-      for (const site of saved) {
+      const removed = removedSites(buildings.placedBuildings, saved, (site, prior) => {
         if (site.globalPosition) {
           const p = WorldManager.toEngine(
             new Vector3(site.globalPosition.x, site.globalPosition.y, site.globalPosition.z)
           );
           site.position = { x: p.x, y: p.y, z: p.z };
         }
-        const prior = old.get(site.id);
         if (
           prior &&
           (JSON.stringify(prior.floorPlan) !== JSON.stringify(site.floorPlan) ||
             JSON.stringify(prior.foundationFootprint) !== JSON.stringify(site.foundationFootprint))
         )
           BuildingSpawnService.despawnSingleBuilding(scene, site.id);
-      }
+      });
       buildings.placedBuildings = saved;
-      for (const prior of old.values())
-        if (!saved.some((s) => s.id === prior.id))
-          BuildingSpawnService.despawnSingleBuilding(scene, prior.id);
+      for (const id of removed) BuildingSpawnService.despawnSingleBuilding(scene, id);
       await BuildingSpawnService.spawnPlacedBuildings(scene, buildings, true);
     }
     if (!current() || !changed('terrain-chunks')) return;

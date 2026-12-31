@@ -1906,6 +1906,7 @@ async function historyStep(redo: boolean) {
     return;
   }
   historyPending.value = true;
+  message.value = 'Saving changes…';
   try {
     const result = await (redo ? buildings.redoConstruction() : buildings.undoConstruction());
     historyPending.value = false;
@@ -1913,9 +1914,12 @@ async function historyStep(redo: boolean) {
       message.value = buildings.placementError || 'Cannot reverse this change.';
       return;
     }
+    message.value = '';
     inspect(result.removed ? '' : result.id);
     receipt.value = !result.removed && !result.planned;
     refresh();
+  } catch (error) {
+    message.value = error instanceof Error ? error.message : 'Change not saved. Try again.';
   } finally {
     historyPending.value = false;
   }

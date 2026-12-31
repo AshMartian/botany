@@ -19,7 +19,7 @@ import {
 import type { Item } from '@/models/building/InteriorLayout';
 import { useBuildingStore, type PlacedBuildingData } from '@/stores/buildingStore';
 import { useColonyStore } from '@/stores/colonyStore';
-import BuildingSpawnService from '@/services/BuildingSpawnService';
+import BuildingSpawnService, { removedSites } from '@/services/BuildingSpawnService';
 import { crewRoute, rooms } from '@/services/CrewRoute';
 import { SOL, type Resident } from '@/services/Residents';
 
@@ -194,3 +194,65 @@ it('mounts actual custom pieces only in close interiors and preserves them throu
     engine.dispose();
   }
 });
+
+it('keeps an existing dome bound to the current room site across snapshot replacements and shell swaps', async () => {
+  const engine = new NullEngine(),
+    scene = new Scene(engine);
+  const store = useBuildingStore(),
+    original = dome();
+  store.placedBuildings = [original];
+  const pieces = () => scene.meshes.filter((mesh) => mesh.metadata?.domeFurniture);
+  try {
+    await BuildingSpawnService.spawnSingleBuilding(scene, store, store.placedBuildings[0], true);
+    const root = scene.transformNodes.find((node) => node.metadata?.buildingId === original.id);
+    const shell = root?.getChildMeshes().find((mesh) => mesh.metadata?.glazedHabitat);
+    if (!root || !shell) throw Error('Missing dome shell.');
+    shell.setEnabled(false);
+    expect(pieces()).toHaveLength(0);
+    store.placedBuildings = [dome()];
+    await BuildingSpawnService.spawnPlacedBuildings(scene, store, true);
+    store.placedBuildings[0].domeFurniture = [items[0]];
+    await nextTick();
+    const before = pieces();
+    expect(before.length).toBeGreaterThan(0);
+    shell.setEnabled(true);
+    expect(before.every((mesh) => mesh.isDisposed())).toBe(true);
+    shell.setEnabled(false);
+    expect(pieces()).toHaveLength(before.length);
+    store.placedBuildings = [{ ...dome(), domeFurniture: [] }];
+    await nextTick();
+    expect(pieces()).toHaveLength(0);
+    expect(root.isDisposed()).toBe(false);
+    expect(scene.transformNodes.find((n) => n.metadata?.buildingId === original.id)).toBe(root);
+  } finally {
+    engine.dispose();
+  }
+});
+
+it.each([false, true])(
+  'matches a large room in linear ID reads, including optional solo spawns (changed=%s)',
+  (changed) => {
+    let reads = 0;
+    const list = (start: number) =>
+      Array.from({ length: 1000 }, (_, i) => ({
+        get id() {
+          reads++;
+          return String(i + start);
+        },
+      }));
+    const old = list(0),
+      next = list(changed ? 10 : 0);
+    const expected = changed ? Array.from({ length: 10 }, (_, i) => String(i)) : [];
+    expect([...removedSites(old, next)]).toEqual(expected);
+    expect(reads).toBeLessThanOrEqual(3000);
+    reads = 0;
+    const additions: string[] = [];
+    expect([
+      ...removedSites(old, next, (site, prior) => {
+        if (!prior) additions.push(site.id);
+      }),
+    ]).toEqual(expected);
+    expect(additions).toEqual(expected.map((id) => String(1000 + Number(id))));
+    expect(reads).toBeLessThanOrEqual(4000);
+  }
+);

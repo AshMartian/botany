@@ -1,4 +1,5 @@
 import { useColonyStore } from '@/stores/colonyStore';
+import { checkpoint } from '@/services/MissionCheckpoint';
 import { hydrateRecords } from '@/services/GameRecords';
 import { seedSites, freshStorage, failRecord } from '@/tests/persistence/gameStorage';
 import 'fake-indexeddb/auto';
@@ -114,4 +115,25 @@ it('retains the entire reservation and live disabled state when dismantling clea
   expect(useProductionStore().data.recovery?.[key].phase).toBe('ready');
   expect(useColonyStore().data.disabled[source.id]).toBeUndefined();
   expect(useColonyStore().data.names[source.id]).toBeUndefined();
+});
+
+it('declines a stale empty-buffer preview without poisoning solo checkpoints', async () => {
+  const recovery = useRecoveryStore();
+  const p = useProductionStore();
+  const empty = p.data;
+  expect(
+    await p.transact(({ production }) => {
+      production.units.salvage = { stock: { iron: 1 }, batches: 0, progress: 0 };
+      return '';
+    })
+  ).toBe(true);
+  p.data = empty;
+  expect(recovery.blocked(source.id, 'salvage')).toBe('');
+  expect(await recovery.dismantle(source.id)).toBe(false);
+  expect(recovery.message).toContain('Empty the stock');
+  expect(useBuildingStore().placedBuildings).toHaveLength(1);
+  expect(await p.load()).toBe(true);
+  expect(p.data.units.salvage.stock.iron).toBe(1);
+  expect(p.data.recovery?.['building:salvage']).toBeUndefined();
+  await checkpoint(() => undefined);
 });

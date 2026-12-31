@@ -60,7 +60,12 @@ export function startColonyExperience() {
         const blueprint = buildings.selectedBlueprintId ?? '';
         after((ok) => {
           if (client !== gameSaves()) return;
-          if (ok) constructionCredit(blueprint, 'build');
+          if (!ok) return;
+          const award = () => {
+            if (client === gameSaves()) void constructionCredit(blueprint, 'build');
+          };
+          if (args[3]) args[3].afterCommit(award);
+          else award();
         });
       }
       if (name === 'applyHistory') {

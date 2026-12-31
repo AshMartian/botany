@@ -445,7 +445,7 @@ export const useMachineStore = defineStore('machine', {
 
       if (actionId === 'dismantle') {
         const recovery = useRecoveryStore();
-        const success = await recovery.dismantle(buildingId);
+        const success = await recovery.dismantle(buildingId).catch(() => false);
         this.lastActionMessage = recovery.message;
         if (success && this.activeBuildingId === buildingId) this.closeMachine();
         return recovery.message;
