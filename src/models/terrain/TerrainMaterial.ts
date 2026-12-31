@@ -1,3 +1,4 @@
+import { finishTerrainLightDefines, terrainLightDefaults } from './TerrainLightDefines';
 import { TERRAIN_BIOME_GLSL } from './TerrainSurfaceStyle';
 import { marsSky } from '../scene/MarsSky';
 import { sunDirection } from '../scene/SunShadows';
@@ -50,6 +51,10 @@ const BIOME_TEXTURE_PATHS = {
 // subpixel stability when the floating origin changes.
 const tracks = Array.from({ length: 6 }, (_, i) => 'tbBay' + i);
 class TerrainBiomeDefines extends MaterialDefines {
+  constructor(maximum: number) {
+    super();
+    Object.assign(this, terrainLightDefaults(maximum));
+  }
   public TERRAIN_BIOME = true;
   public TERRAIN_VOLUME = false;
 }
@@ -93,7 +98,14 @@ export class TerrainBiomePlugin extends MaterialPluginBase {
     splatMap: RawTexture,
     polarMap: RawTexture
   ) {
-    super(material, 'TerrainBiome', 200, new TerrainBiomeDefines(), true, false);
+    super(
+      material,
+      'TerrainBiome',
+      200,
+      new TerrainBiomeDefines(material.maxSimultaneousLights),
+      true,
+      false
+    );
     // Adjacent native/CSG meshes share this material and its cached effect.
     // Register before enabling so Babylon calls the per-draw binding path.
     this.registerForExtraEvents = true;
@@ -116,6 +128,7 @@ export class TerrainBiomePlugin extends MaterialPluginBase {
     defines.TERRAIN_VOLUME = !!(
       mesh.metadata?.volumetricTerrain || mesh.metadata?.excavationDetail
     );
+    finishTerrainLightDefines(defines);
   }
 
   public getAttributes(attributes: string[], _scene: Scene, mesh: AbstractMesh): void {

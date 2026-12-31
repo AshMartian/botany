@@ -166,3 +166,33 @@ export async function stopTerrainCapture(
     await expect(perf).toBeFocused();
   }
 }
+
+/** Read-only cache oracle, outside performance capture. Equivalent Boolean light
+ * flags must not create a second terrain program just because insertion moved. */
+export async function assertTerrainShaderCache(page: Page, info: TestInfo, label: string) {
+  const keys: string[] = await page.evaluate(() =>
+    Object.keys((window.scene.getEngine() as any)._compiledEffects).filter((key) =>
+      key.includes('#define TERRAIN_BIOME\n')
+    )
+  );
+  const groups = new Map<string, string[]>();
+  for (const key of keys) {
+    const lines = key.split('\n');
+    const lighting =
+      /^#define (?:LIGHT|POINTLIGHT|DIRLIGHT|SPOTLIGHT|HEMILIGHT|AREALIGHT|CLUSTLIGHT)\d+$/;
+    const normalized = lines
+      .filter((line) => !lighting.test(line))
+      .concat(lines.filter((line) => lighting.test(line)).sort())
+      .join('\n');
+    const group = groups.get(normalized) ?? [];
+    group.push(key);
+    groups.set(normalized, group);
+  }
+  const duplicates = [...groups.values()].filter((group) => group.length > 1);
+  fs.writeFileSync(
+    info.outputPath(label + '-shader-cache.json'),
+    JSON.stringify({ keys, duplicates }, null, 2)
+  );
+  expect(keys.length).toBeGreaterThan(0);
+  expect(duplicates, 'Equivalent lighting-flag order must reuse the terrain shader').toEqual([]);
+}

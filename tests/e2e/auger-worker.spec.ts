@@ -1,5 +1,6 @@
 import {
   assertTerrainAlbedo,
+  assertTerrainShaderCache,
   startTerrainCapture,
   stopTerrainCapture,
 } from './helpers/terrainAlbedo';
@@ -87,6 +88,7 @@ test('auger worker cuts irregular ground across a patch corner and restores exac
     .toBeGreaterThan(before.excavation?.removedVolume ?? 0);
   await ready(page);
   await stopTerrainCapture(page, info, 'terrain-performance-first');
+  await assertTerrainShaderCache(page, info, 'first');
   console.log('AUGER_QA first cut', info.project.name);
   await assertTerrainAlbedo(page, info, 'auger-cut');
   const first = await snapshot(page);
@@ -145,6 +147,7 @@ test('auger worker cuts irregular ground across a patch corner and restores exac
     .toBeGreaterThan(first.excavation.removedVolume);
   await ready(page);
   await stopTerrainCapture(page, info, 'terrain-performance-repeat');
+  await assertTerrainShaderCache(page, info, 'repeat');
   await assertTerrainAlbedo(page, info, 'auger-overlap');
   const final = await snapshot(page);
   expect(

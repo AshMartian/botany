@@ -1,3 +1,4 @@
+import { finishTerrainLightDefines, terrainLightDefaults } from '../terrain/TerrainLightDefines';
 import {
   AbstractMesh,
   Color3,
@@ -137,7 +138,11 @@ class SurfaceLighting extends MaterialPluginBase {
       material,
       'SurfaceLighting',
       160,
-      { TT_SURFACE_RIM: false, TT_SOLAR_MIRROR: false },
+      {
+        TT_SURFACE_RIM: false,
+        TT_SOLAR_MIRROR: false,
+        ...terrainLightDefaults(material.maxSimultaneousLights),
+      },
       true,
       true
     );
@@ -151,6 +156,7 @@ class SurfaceLighting extends MaterialPluginBase {
   prepareDefines(defines: MaterialDefines & { TT_SURFACE_RIM: boolean; TT_SOLAR_MIRROR: boolean }) {
     defines.TT_SURFACE_RIM = this.rim;
     defines.TT_SOLAR_MIRROR = this.reflector;
+    finishTerrainLightDefines(defines);
   }
 
   getUniforms() {
