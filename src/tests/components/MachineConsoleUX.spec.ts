@@ -380,7 +380,7 @@ it('keeps pack and dismantle confirmations exclusive and cancels back to both ch
   await fireEvent.click(view.getByRole('button', { name: 'Dismantle' }));
   await fireEvent.click(view.getByRole('button', { name: 'Confirm dismantle' }));
   expect(perform).toHaveBeenCalledWith(site.id, 'salvage');
-  await fireEvent.click(view.getByRole('button', { name: 'Pack to move' }));
+  await fireEvent.click(await view.findByRole('button', { name: 'Pack to move' }));
   await fireEvent.click(view.getByRole('button', { name: 'Pack kit' }));
   expect(perform).toHaveBeenCalledWith(site.id, 'pack');
 });
