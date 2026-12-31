@@ -384,6 +384,9 @@ const routeDirty = computed(
       draft.value.to !== saved.value.to ||
       JSON.stringify(draft.value.bends) !== JSON.stringify(saved.value.bends))
 );
+const lineDirty = computed(() => !!saved.value && (routeDirty.value ||
+  draft.value.item !== saved.value.item || draft.value.reserve !== saved.value.reserve ||
+  draft.value.fast !== saved.value.fast || !!draft.value.auto !== !!saved.value.auto));
 const routing = computed(() => mode.value === draft.value.kind);
 const pickingPorts = computed(() => routing.value || mode.value === 'haul');
 const tool = computed(() => lineTools[draft.value.kind]);
@@ -473,7 +476,7 @@ const packOnly = computed(() => !materials.useStorage && Object.keys(cost.value)
 const needsConcrete = computed(
   () => isPad.value && !!measure.value && materials.count('Concrete') < (cost.value.Concrete ?? 0)
 );
-const fitting = ref<{ line: SiteLine; merge: boolean }>();
+const fitting = ref<{ line: SiteLine; merge: boolean; previous?: LineDraft }>();
 const designHeader = computed(
   () => mode.value === 'structure' && !marketOpen.value && !fitting.value && !moving.value
 );
@@ -537,6 +540,25 @@ const fittingQuote = computed(() => {
     plan.lines
   );
 });
+// Quote the branch against the proposed split before charging for the fitting.
+// The branch itself is still reviewed and paid separately after installation.
+const fittingBranchQuote = computed(() => {
+  const tap = fitting.value, pos = buildings.worldAim;
+  if (!tap?.previous || !pos || !pipeCuts.value.length) return;
+  const hub = { id: 'preview-fitting', blueprintId: 'pipe_joint_01', position: { ...pos, y: 0 } };
+  const split = pipeJunctionQuote(hub, buildings.placedBuildings, plan.lines, pipeCuts.value);
+  if (split.issue) return;
+  const removed = new Set(split.splits.map((s) => s.original.id));
+  const lines = [...layoutLines.value.filter((line) => !removed.has(line.id)), ...split.splits.flatMap((s) => [s.first, s.second])];
+  const branch = { ...copy(tap.previous), ...(tap.merge ? { to: hub.id } : { from: hub.id }) };
+  return quoteLine(branch, [...routeSites.value, hub], lines);
+});
+const fittingTotal = computed(() => {
+  const total = { ...cost.value };
+  for (const [item, amount] of Object.entries(fittingBranchQuote.value?.cost ?? {}))
+    total[item] = (total[item] ?? 0) + amount;
+  return total;
+});
 // A preview can become affordable while its ghost stays at the same world point.
 watch(
   () => buildings.isPlacing && materials.canFund(cost.value),
@@ -567,6 +589,7 @@ const readyToBuild = computed(
     buildings.canPlan &&
     !sizing.value &&
     materials.canFund(cost.value) &&
+    (!fitting.value?.previous || (!!fittingBranchQuote.value && !fittingBranchQuote.value.issue && materials.canFund(fittingTotal.value))) &&
     (!(fitting.value || pipeCuts.value.length) ||
       (!!fittingQuote.value && !fittingQuote.value.issue))
 );
@@ -588,7 +611,7 @@ const hubKind = computed(() =>
       ? 'wire'
       : undefined
 );
-function continueBranch(kind: LineKind, hub: string, merge: boolean) {
+function continueBranch(kind: LineKind, hub: string, merge: boolean, previous?: LineDraft) {
   if (locked.value) return;
   const fluid = plan.lines.find((l) => l.kind === kind && (l.from === hub || l.to === hub));
   if (!openConnection(kind)) return;
@@ -596,9 +619,12 @@ function continueBranch(kind: LineKind, hub: string, merge: boolean) {
   branch.value = { hub, merge };
   if (merge) draft.value.to = hub;
   else draft.value.from = hub;
+  if (previous) {
+    draft.value = { ...copy(previous), ...(merge ? { to: hub } : { from: hub }) };
+  }
   fitConnections();
 }
-async function attach(line: SiteLine, hub: string, merge: boolean) {
+async function attach(line: SiteLine, hub: string, merge: boolean, previous?: LineDraft) {
   const station = find(hub);
   const cuts =
     station && line.kind === 'pipe'
@@ -610,26 +636,40 @@ async function attach(line: SiteLine, hub: string, merge: boolean) {
     ? await plan.insertPipeJunction(cuts, hub)
     : await plan.insertJunction(line, hub);
   if (!buildings.worldBuild) return;
-  if (ok) continueBranch(line.kind, hub, merge);
+  if (ok) continueBranch(line.kind, hub, merge, previous);
   else {
     edit(line);
     message.value = plan.message + ' Original line retained. Retry with the installed fitting.';
   }
 }
-function beginBranch(merge: boolean, existing = false, picked?: { line: SiteLine; point: Point2 }) {
+function beginBranch(
+  merge: boolean,
+  existing = false,
+  picked?: { line: SiteLine; point: Point2; previous?: LineDraft }
+) {
   const line = picked?.line ?? saved.value;
   if (!line || locked.value || !buildings.worldBuild) return;
   if (existing && relay.value) return continueBranch(line.kind, relay.value.id, merge);
-  if (waitingHub.value) return void attach(line, waitingHub.value.id, merge);
+  if (waitingHub.value) return void attach(line, waitingHub.value.id, merge, picked?.previous);
   const type = junctionBlueprint(line.kind),
     cut = tapPoint(line, buildings.placedBuildings, picked?.point);
   if (!type || !cut) return;
   chooseBlueprint(type);
-  fitting.value = { line: copy(line), merge };
+  fitting.value = { line: copy(line), merge, previous: picked?.previous };
   buildings.worldBuild.junctionLine = line.id;
   void position(cut.point);
-  view?.frameHaul(cut.points, !inspectorLayout?.matches);
+  const selected = picked?.previous && find(picked.previous.from || picked.previous.to);
+  view?.frameHaul(selected ? [...cut.points, selected.position] : cut.points, !inspectorLayout?.matches);
   refresh();
+}
+function cancelFitting() {
+  const tap = fitting.value;
+  if (!tap) return;
+  if (!tap.previous) return edit(tap.line);
+  const previous = copy(tap.previous);
+  change('pipe');
+  draft.value = previous;
+  fitConnections();
 }
 function branchPort(id: string) {
   const op = branch.value;
@@ -661,6 +701,12 @@ const preview = computed(() => {
     return [...polygon, polygon[0]];
   }
   if (fitting.value) {
+    const previous = fitting.value.previous, target = buildings.worldAim;
+    if (previous && target) {
+      const start = previous.from ? find(previous.from)?.position : target;
+      const end = previous.to ? find(previous.to)?.position : target;
+      if (start && end) return linePath(previous, start, end);
+    }
     const l = fitting.value.line,
       start = find(l.from),
       end = find(l.to);
@@ -2216,8 +2262,9 @@ watch(
           if (site.blueprintId === 'pipe_joint_01' && cuts.length) {
             void buildings.finishPipeSplice(site.id).then(async (ok) => {
               if (!buildings.worldBuild) return;
-              if (ok && tap) continueBranch('pipe', site.id, tap.merge);
-              else {
+              if (ok && tap) {
+                continueBranch('pipe', site.id, tap.merge, tap.previous);
+              } else {
                 inspect(site.id);
                 if (ok) {
                   await nextTick();
@@ -2285,6 +2332,10 @@ const placementHint = computed(() => {
     return { label: 'Line changed', reason: 'Line changed. Reopen it to place a fitting.' };
   if (fittingQuote.value?.issue)
     return { label: 'Check fitting', reason: fittingQuote.value.issue };
+  if (fitting.value?.previous && fittingBranchQuote.value?.issue)
+    return { label: 'Check connection', reason: fittingBranchQuote.value.issue };
+  if (fitting.value?.previous && fittingBranchQuote.value && !materials.canFund(fittingTotal.value))
+    return { label: 'Need supplies', reason: 'Supply enough materials for both the junction and the later connection.' };
   if (!buildings.worldAim)
     return {
       label: 'Choose a site',
@@ -2365,7 +2416,9 @@ const guidance = computed(() => {
     if (ice.value)
       return 'Tap a brighter blue cell for more water. Pumps in one cell share its ice.';
     if (fitting.value)
-      return 'Drag along the line or tap a bend. Install here to keep both ends connected.';
+      return fitting.value.previous
+        ? 'Install the junction, then review the cost of connecting your selected machine.'
+        : 'Drag along the line or tap a bend. Install here to keep both ends connected.';
     if (pipeCuts.value.length) return 'Build to connect the overlapping pipes.';
     if (moving.value) return 'Ready to move';
     return plannable.value ? 'Plan can queue supplies and dispatch Terr-D.' : 'Confirm to place.';
@@ -2402,6 +2455,7 @@ interface Gesture {
   camera: 'pan' | 'orbit' | 'pick';
   pin?: string;
   line?: string;
+  doubleLine?: string;
   ambiguousPipe?: boolean;
   bend?: number;
   roadHandle?: string;
@@ -2486,11 +2540,11 @@ watch([inspecting, cameraMode], clearHover);
 
 // Accept the nearest unambiguous pipe even when a crossing conveyor is above it.
 // Dragging remains a camera/route gesture.
-function nearbyPipe(x: number, y: number) {
+function nearbyRoute(x: number, y: number, kinds: readonly LineKind[]) {
   if (!view) return;
   const matches: { id: string; distance: number }[] = [];
   for (const line of plan.lines) {
-    if (line.kind !== 'pipe') continue;
+    if (!kinds.includes(line.kind)) continue;
     const a = find(line.from),
       b = find(line.to);
     if (!a || !b) continue;
@@ -2516,9 +2570,18 @@ function nearbyPipe(x: number, y: number) {
   if (matches[1] && matches[1].distance - matches[0].distance < 4) return { ambiguous: true };
   return matches[0] ? { id: matches[0].id, ambiguous: false } : undefined;
 }
+let lastRunTap: { id: string; x: number; y: number; at: number } | undefined;
 function down(e: PointerEvent) {
   toolsOpen.value = false;
   if (locked.value || !view || !controls || e.button > 2) return;
+  // Resolve a double click on release so a subsequent drag remains a drag.
+  const doubleLine = (
+    e.button === 0 &&
+    e.pointerType !== 'touch' &&
+    lastRunTap &&
+    performance.now() - lastRunTap.at < 650 &&
+    Math.hypot(e.clientX - lastRunTap.x, e.clientY - lastRunTap.y) < 8
+  ) ? lastRunTap.id : undefined;
   stopHover();
   surfaceElement.value?.focus({ preventScroll: true });
   if (gesture && e.pointerType !== 'touch') return;
@@ -2552,23 +2615,33 @@ function down(e: PointerEvent) {
     mode.value === 'pipe' &&
     !pin &&
     !directPipe &&
-    !draft.value.from &&
-    !draft.value.to &&
+    !(draft.value.from && draft.value.to) &&
     !editId.value
-      ? nearbyPipe(e.clientX, e.clientY)
+      ? nearbyRoute(e.clientX, e.clientY, ['pipe'])
+      : undefined;
+  const nearBelt =
+    mode.value === 'belt' && !pin && !draft.value.from && !draft.value.to && !editId.value
+      ? nearbyRoute(e.clientX, e.clientY, ['belt'])
+      : undefined;
+  const nearInspect =
+    mode.value === 'inspect' && !pin && !picked?.line
+      ? nearbyRoute(e.clientX, e.clientY, ['pipe', 'belt'])
       : undefined;
   gesture = {
     pointer: e.pointerId,
+    doubleLine,
     x: e.clientX,
     y: e.clientY,
     camera,
     pin,
     line:
       mode.value === 'inspect'
-        ? picked?.line
+        ? (picked?.line ?? nearInspect?.id)
         : mode.value === 'pipe'
           ? (directPipe ?? nearPipe?.id)
-          : undefined,
+          : mode.value === 'belt'
+            ? nearBelt?.id
+            : undefined,
     ambiguousPipe: nearPipe?.ambiguous,
     corner: hit?.corner !== undefined ? Number(hit.corner) : undefined,
     originalCorner: hit?.corner !== undefined ? corners.value[Number(hit.corner)] : undefined,
@@ -2712,6 +2785,15 @@ function up(e: PointerEvent, cancel = false) {
   const g = gesture;
   if (!g || g.pointer !== e.pointerId) return;
   if (cancel) return cancelGesture();
+  if (g.doubleLine && !g.moved) {
+    const line = plan.lines.find((run) => run.id === g.doubleLine);
+    lastRunTap = undefined;
+    if (line && (line.kind === 'pipe' || line.kind === 'belt')) {
+      cancelGesture();
+      edit(line);
+      return;
+    }
+  }
   clearTimeout(holdTimer);
   gesture = undefined;
   if (g.previewing) return clearHover();
@@ -2721,6 +2803,9 @@ function up(e: PointerEvent, cancel = false) {
   if (g.camera !== 'pick' || !view || floorOpen.value) return;
   const hit = target(e);
   const p = mode.value === 'road' ? roadTarget(e, g) : ground(e);
+  if (!g.moved && g.line && e.pointerType !== 'touch')
+    lastRunTap = { id: g.line, x: e.clientX, y: e.clientY, at: performance.now() };
+  else lastRunTap = undefined;
   if (mode.value === 'road') {
     const node = hit?.roadPin !== undefined ? roads.value?.pins[Number(hit.roadPin)] : undefined;
     if (!g.moved && (node?.label === 'A' || node?.label === 'B')) return;
@@ -2794,12 +2879,21 @@ function up(e: PointerEvent, cancel = false) {
       !g.pin &&
       g.line &&
       p &&
-      !draft.value.from &&
-      !draft.value.to &&
+      !(draft.value.from && draft.value.to) &&
       !editId.value
     ) {
       const line = plan.lines.find((item) => item.id === g.line && item.kind === 'pipe');
-      if (line) return beginBranch(false, false, { line, point: p });
+      if (line) {
+        const previous = draft.value.from || draft.value.to ? copy(draft.value) : undefined;
+        if (
+          previous &&
+          (gasPipe(line) ? line.item : 'water') !== (gasPipe(previous) ? previous.item : 'water')
+        ) {
+          message.value = 'Choose the same fluid as the existing pipe.';
+          return;
+        }
+        return beginBranch(!!previous?.from, false, { line, point: p, previous });
+      }
     }
     // A source tap can relayout the destination labels before pointer-up.
     // Only a real drag may also choose a second port in the same gesture.
@@ -2982,6 +3076,11 @@ function key(e: KeyboardEvent) {
   if (routing.value && e.code === 'Escape') {
     e.preventDefault();
     backFromConnection();
+    return;
+  }
+  if (fitting.value && e.code === 'Escape') {
+    e.preventDefault();
+    cancelFitting();
     return;
   }
   if (moving.value && e.key === 'Escape') {
@@ -3952,7 +4051,10 @@ onBeforeUnmount(() => {
           <span v-if="pipeCuts.length" data-testid="junction-pipe-count"
             >Connect {{ pipeCuts.length }} {{ pipeCuts.length === 1 ? 'pipe' : 'pipes' }}</span
           >
-          <button :disabled="locked" @click="edit(fitting.line)">Cancel fitting</button>
+          <span v-if="fitting.previous && fittingBranchQuote && !fittingBranchQuote.issue" data-testid="junction-branch-cost">
+            · Then connect {{ name(fitting.previous.from || fitting.previous.to) }} · {{ Object.entries(fittingBranchQuote.cost).map(([item, amount]) => amount + ' ' + item).join(', ') || 'no extra materials' }} (paid separately)
+          </span>
+          <button :disabled="locked" @click="cancelFitting">Cancel fitting</button>
         </div>
         <div v-else class="row designs">
           <span v-if="pipeCuts.length" data-testid="junction-pipe-count" role="status"
@@ -4270,7 +4372,7 @@ onBeforeUnmount(() => {
               @click="backFromConnection"
             >
               {{
-                saved && draft.kind === 'belt' ? (routeDirty ? 'Discard route' : 'Done') : 'Cancel'
+                saved ? ((draft.kind === 'belt' ? routeDirty : lineDirty) ? 'Discard route' : 'Done') : 'Cancel'
               }}
             </button>
             <button
@@ -4288,7 +4390,7 @@ onBeforeUnmount(() => {
                 endsChosen &&
                 (!dispatchItem || funded || saved) &&
                 !ghostEnds &&
-                (!saved || saved.kind !== 'belt' || routeDirty)
+                (!saved || (saved.kind === 'belt' ? routeDirty : lineDirty))
               "
               :class="{ primary: funded }"
               data-testid="world-connect"
