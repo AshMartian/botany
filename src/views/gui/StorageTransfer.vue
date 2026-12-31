@@ -35,6 +35,9 @@ const stock = computed(() => ({
 }));
 const generator = computed(() => props.site.blueprintId === METHANE_GENERATOR.host);
 const items = computed(() =>
+  ['freezer_01','restaurant_01','grocery_01'].includes(props.site.blueprintId) ? ['food'] :
+  props.site.blueprintId === 'hydroponics_01' ? ['food','biomass'] :
+  props.site.blueprintId === 'digester_01' ? ['water','biomass','food','nutrients','methane'] :
   generator.value ? Object.keys(METHANE_GENERATOR.fuel) :
   props.site.blueprintId === 'rover_pad_01'
     ? ['maintenance_kit']

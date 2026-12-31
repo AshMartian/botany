@@ -128,7 +128,8 @@ function spanMeter(
       s === a ? 'source' : 'destination'
     );
     if (reason) return stop(reason);
-    if (!directMotor && !capability.conveyorTransit && !power(s)) return stop('Port offline');
+    if ((!directMotor || s.blueprintId === 'freezer_01') && !capability.conveyorTransit && !power(s))
+      return stop('Port offline');
   }
   if (dedicated ? !energy.line(line.id) : grid <= 0) return stop('Belt unpowered');
   return { drive: beltSpeed(line, dedicated ? 1 : grid), status: 'Moving' };

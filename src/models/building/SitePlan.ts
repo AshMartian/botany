@@ -102,6 +102,7 @@ export function wireRelay(id?: string) {
 }
 export function port(kind: LineKind, id: string, source: boolean, item = 'water') {
   if (kind === 'belt') return allowsConveyorPort(id, source);
+  if (kind === 'pipe' && id === 'digester_01') return source && item === 'methane';
   if (kind === 'pipe' && id === METHANE_GENERATOR.host) return !source && generatorFuel(item);
   if (kind === 'pipe' && isGas(item)) return gasPorts.includes(id);
   if (kind === 'pipe')

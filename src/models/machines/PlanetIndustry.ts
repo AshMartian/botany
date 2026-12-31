@@ -82,14 +82,20 @@ export const industryPurpose = (s: PlanetIndustry) =>
 /** Specialised receiving buffers accept one item across packs, belts and freight. */
 export function requiredBufferItem(blueprintId?: string) {
   if (blueprintId === 'rover_pad_01') return 'maintenance_kit';
+  if (blueprintId && ['freezer_01', 'restaurant_01', 'grocery_01'].includes(blueprintId))
+    return 'food';
   return blueprintId ? planetIndustry(blueprintId)?.item : undefined;
 }
 
 export function bufferMismatch(blueprintId: string, item: string) {
   if (blueprintId === METHANE_GENERATOR.host && !generatorFuel(item))
     return 'Load Methane and Oxygen only.';
+  if (blueprintId === 'hydroponics_01') return 'Garden outlet only.';
+  if (blueprintId === 'digester_01' && !['water', 'food', 'biomass'].includes(item))
+    return 'Load water, biomass or food.';
   const expected = requiredBufferItem(blueprintId);
   if (!expected || item === expected) return;
+  if (expected === 'food') return 'Load food only.';
   if (blueprintId === 'rover_pad_01') return 'Service depots accept Maintenance Kits only.';
   return `${planetIndustry(blueprintId)?.name} accepts only ${expected.replaceAll('_', ' ')}.`;
 }

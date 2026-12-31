@@ -42,7 +42,7 @@ const p = useProductionStore(),
   inspector = useBuildingInspectorStore();
 const state = computed(() => inspector.session(props.site.id));
 // Crop panels show their own costs and outputs. Recovery and power details live in Manage.
-const cropPanel = computed(() => [FARM, COMPOSTER].includes(props.site.blueprintId));
+const cropPanel = computed(() => [FARM, COMPOSTER, 'freezer_01','grocery_01','restaurant_01','digester_01'].includes(props.site.blueprintId));
 const caps = computed(() => inspectorCapabilities(props.site));
 // Initial charging priority is stable throughout a visit; background ticks do not reorder controls.
 const serviceFirst = ref(

@@ -24,6 +24,8 @@ export function usedCapacity(unit?: ProductionUnit): number {
 export function bufferCapacity(blueprintId: string): number {
   if (blueprintId === METHANE_GENERATOR.host) return METHANE_GENERATOR.reserveCycles * 3;
   if (blueprintId === 'industrial_factory_01') return 192;
+  if (blueprintId === 'freezer_01') return 48;
+  if (['restaurant_01', 'grocery_01', 'hydroponics_01'].includes(blueprintId)) return 8;
   if (blueprintId === 'rover_pad_01') return 16;
   return blueprintId === 'storage_depot_01'
     ? 240

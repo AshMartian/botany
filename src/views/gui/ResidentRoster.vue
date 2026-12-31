@@ -69,6 +69,7 @@ import { useColonyStore } from '@/stores/colonyStore';
 import {
   type Resident,
   BLOCK,
+  MEAL_RETURN,
   SOL,
   duty,
   duties,
@@ -106,6 +107,16 @@ async function change(r: Resident) {
 }
 function current(r: Resident) {
   if (!r.home) return 'Displaced';
+  if (r.meal) {
+    const elapsed = data.clock - r.meal.started;
+    if (r.meal.takeaway)
+      return !r.meal.served
+        ? 'To grocery'
+        : elapsed < MEAL_RETURN
+          ? 'Taking food home'
+          : 'Eating at home';
+    return !r.meal.served ? 'To restaurant' : elapsed < MEAL_RETURN ? 'Dining' : 'Returning home';
+  }
   if (!props.powered) return 'Power outage';
   const { task, active, phase } = schedule(r, data.clock);
   if (task === 'patrol') return duties.patrol;

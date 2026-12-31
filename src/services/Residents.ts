@@ -1,6 +1,8 @@
 // Colony time advances once per simulation second. One sol lasts 288 seconds.
 export const BLOCK = 48;
 export const SOL = BLOCK * 6;
+export const MEAL_PICKUP = 16;
+export const MEAL_RETURN = BLOCK - MEAL_PICKUP;
 export const duties = {
   tend: 'Hydroponics',
   operate: 'Flight control',
@@ -25,6 +27,9 @@ export interface Resident {
   dome?: string;
   /** Untrusted until the live colony has checked access and staffing. */
   resumeDome?: string;
+  /** A paid portion supplies 300 simulation seconds, independently of the pantry. */
+  mealSeconds?: number;
+  meal?: { site: string; seat: number; started: number; served: boolean; takeaway: boolean };
   harvest: number;
   dispatch: number;
   charge: number;
@@ -90,6 +95,29 @@ export function restoreResidents(raw: unknown, count: number) {
       r.bed = item.bed;
       if (typeof item.dome === 'string' && item.dome) r.resumeDome = item.dome;
     }
+    if (Number.isInteger(item.mealSeconds) && item.mealSeconds > 0 && item.mealSeconds < 600)
+      r.mealSeconds = item.mealSeconds;
+    const trip = item.meal;
+    if (
+      r.home &&
+      trip &&
+      typeof trip.site === 'string' &&
+      trip.site &&
+      Number.isSafeInteger(trip.started) &&
+      trip.started >= 0 &&
+      typeof trip.served === 'boolean' &&
+      typeof trip.takeaway === 'boolean' &&
+      Number.isInteger(trip.seat) &&
+      trip.seat >= 0 &&
+      trip.seat < (trip.takeaway ? 2 : 4)
+    )
+      r.meal = {
+        site: trip.site,
+        seat: trip.seat,
+        started: trip.started,
+        served: trip.served,
+        takeaway: trip.takeaway,
+      };
     if (item.role === 'operate') r.role = 'operate';
     for (const k of [
       'nutrition',
@@ -192,7 +220,8 @@ export function liveShift(
   d: Population,
   powered: boolean,
   foodFraction: number,
-  waterFraction: number
+  waterFraction: number,
+  prepaid?: ReadonlySet<number>
 ) {
   const growers: Resident[] = [],
     operators: Resident[] = [];
@@ -200,24 +229,27 @@ export function liveShift(
   for (const r of d.residents) {
     const { task, active, phase } = schedule(r, d.clock);
     const inside = powered && !!r.home && active;
-    r.nutrition = limit(r.nutrition - 0.32 + 0.36 * foodFraction);
+    r.nutrition = limit(r.nutrition - 0.32 + 0.36 * (prepaid?.has(r.id) ? 1 : foodFraction));
     r.hydration = limit(r.hydration - 0.45 + 0.5 * waterFraction);
-    r.energy = limit(r.energy + (inside && task === 'rest' ? 1.6 : -0.13));
+    r.energy = limit(r.energy + (inside && !r.meal && task === 'rest' ? 1.6 : -0.13));
     r.social = limit(r.social - 0.08);
-    if (!inside) continue;
-    if (task === 'gather') {
+    const seated =
+      r.meal && !r.meal.takeaway && r.meal.served && d.clock - r.meal.started < MEAL_RETURN;
+    if (r.meal ? !seated : !inside) continue;
+    if (seated || task === 'gather') {
       r.social = limit(r.social + 0.46);
       if (r.dome && phase >= 18 && phase < 30) r.social = limit(r.social + 0.8);
-      const table = r.dome ?? r.home;
+      const table = r.meal?.site ?? r.dome ?? r.home;
       const friend = tables.get(table);
       if (friend) {
         const affinity = limit((r.bonds[friend.id] ?? 0) + 1);
         r.bonds[friend.id] = friend.bonds[r.id] = affinity;
-        r.social = limit(r.social + 1);
-        friend.social = limit(friend.social + 1);
+        const bonus = seated ? 1.8 : 1;
+        r.social = limit(r.social + bonus);
+        friend.social = limit(friend.social + bonus);
       } else tables.set(table, r);
     }
-    if (Math.min(r.energy, r.hydration, r.nutrition) < 10) continue;
+    if (r.meal || Math.min(r.energy, r.hydration, r.nutrition) < 10) continue;
     if (task === 'tend') growers.push(r);
     if (task === 'operate') operators.push(r);
   }

@@ -89,7 +89,11 @@ it('restricts kit placement to the matching kit, including on final payment', as
 });
 it('maps every stationary item buffer to a world delivery pin', () => {
   const stops = blueprints.filter((bp) => port('belt', bp.id, false)).map((bp) => bp.id);
-  expect(stops.sort()).toEqual(PRODUCTION_BLUEPRINTS.filter((id) => bufferCapacity(id) > 0).sort());
+  expect(port('belt', 'hydroponics_01', true)).toBe(true);
+  expect(port('belt', 'hydroponics_01', false)).toBe(false);
+  expect(stops.sort()).toEqual(
+    PRODUCTION_BLUEPRINTS.filter((id) => id !== 'hydroponics_01' && bufferCapacity(id) > 0).sort()
+  );
 });
 it('includes fill, on-hand concrete and batch leftovers in the plan', () => {
   const cost = { Concrete: 5, Iron: 1, Regolith: 7 };

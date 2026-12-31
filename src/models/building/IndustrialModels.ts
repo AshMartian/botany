@@ -1,3 +1,4 @@
+import { foodModels } from './FoodModels';
 import { airTerminal, carbonVault, solarMirror } from './PlanetIndustryModels';
 import {
   Color3,
@@ -957,6 +958,7 @@ const models = {
   pipe_joint: junction,
   hydroponics: greenhouse,
   storage_depot: storage,
+  ...foodModels,
   polar_harvester: harvester,
   landing_pad: landing,
 };

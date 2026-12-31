@@ -11,6 +11,7 @@ import {
   generatorRoom,
   methaneStatus,
 } from '@/models/machines/MethaneGenerator';
+import { advanceDigester, DIGESTER, nutrientReceivers } from './Digester';
 import { validSoyTray, type SoyTray } from '../biology/Soy';
 import { quarryPlanIssue, type QuarryPlan } from '@/models/terrain/QuarryPlan';
 import { recoverSoil, validResidue, type Residue } from './RegolithRecovery';
@@ -337,6 +338,11 @@ export const PRODUCTION_BLUEPRINTS = [
   'refinery_01',
   'excavator_01',
   'hauler_01',
+  'restaurant_01',
+  'grocery_01',
+  'freezer_01',
+  'digester_01',
+  'hydroponics_01',
   'storage_depot_01',
   'polar_harvester_01',
   'rover_pad_01',
@@ -345,11 +351,12 @@ export const PRODUCTION_BLUEPRINTS = [
   METHANE_GENERATOR.host,
 ] as const;
 export function productionItemIds(): string[] {
-  return [
+  return [...new Set([
     'survey_scout',
     'regolith',
     'soil',
     'soy_seed',
+    'food',
     'biomass',
     'mycelium_culture',
     'dome_spore',
@@ -358,7 +365,7 @@ export function productionItemIds(): string[] {
     ...new Set(CraftingRegistry.getAllRecipes().flatMap((r) => Object.keys(recipeOutputs(r)))),
     'water_ice',
     'frozen_co2',
-  ];
+  ])];
 }
 export function productionItem(id: string, quantity = 1): IInventoryItem {
   if (id === 'water_ice') return new WaterIce(quantity).serialize();
@@ -635,7 +642,7 @@ export function advanceProduction(
   planGoals(state, sites, power, origin, colonyLevel);
   advanceTransfers(state, live, power, gridEfficiency, energy, atTarget);
   advanceQuarryFreight(state, live);
-  advanceBiology(state, sites, power, origin, population);
+  advanceBiology(state, sites, power, origin, population, nutrientReceivers(state, sites));
   const pads: ServicePad[] = sites
     .filter(
       (s) =>
@@ -670,6 +677,11 @@ export function advanceProduction(
     if (site.blueprintId === 'replicator_01') migrateReplicatorRepeat(unit);
     if (site.blueprintId === METHANE_GENERATOR.host) {
       unit.status = power(site) ? methaneStatus(unit) : 'Paused';
+      continue;
+    }
+    if (site.blueprintId === 'hydroponics_01') continue;
+    if (['restaurant_01', 'grocery_01', 'freezer_01'].includes(site.blueprintId)) {
+      unit.status = !power(site) ? 'Offline' : unit.stock.food ? 'Stocked' : 'Need food';
       continue;
     }
     if (site.blueprintId === 'storage_depot_01') {
@@ -733,6 +745,10 @@ export function advanceProduction(
       }
       unit.status = 'Paused · standby or no power';
       for (const bay of unit.bays ?? []) if (bay?.batches) bay.status = unit.status;
+      continue;
+    }
+    if (site.blueprintId === DIGESTER) {
+      advanceDigester(unit, efficiency);
       continue;
     }
     if (

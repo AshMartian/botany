@@ -37,6 +37,7 @@ import WorldBuildIcon from './WorldBuildIcon.vue';
 import PlacementHeading from './PlacementHeading.vue';
 import { projectBoundary, siteBoundary } from '@/models/building/StructureBoundaries';
 import PlacementTurn from './PlacementTurn.vue';
+import { diningStatus } from '@/services/Dining';
 import { placementTurnKey } from '@/services/PlacementRotation';
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, toRaw, watch } from 'vue';
 import { ConstructionRunner } from '@/services/ConstructionRunner';
@@ -1997,11 +1998,21 @@ const footprint = computed(() => {
       ? blockers.length + ' structures too close'
       : (placementHint.value?.label ?? (stackTarget.value ? 'Stack' : 'Ready'));
   const reading = ice.value;
+  let coverage: string | undefined;
+  if (['restaurant_01','grocery_01'].includes(blueprint.value)) {
+    const venue = {
+      id: 'dining-preview', blueprintId: blueprint.value, position: { x: p.x, y, z: p.z },
+      rotation: { x: 0, y: Math.sin(yaw / 2), z: 0, w: Math.cos(yaw / 2) },
+    };
+    const nearby = buildings.placedBuildings.filter(s => s.id !== moving.value?.id);
+    const { homes } = diningStatus(venue, [...nearby, venue], [], colony.data.disabled);
+    coverage = homes ? homes + (homes === 1 ? ' home' : ' homes') + ' in reach' : 'No clear walk';
+  }
   const suffix = reading
     ? reading.left > 0
       ? reading.left.toFixed(1) + ' L'
       : '0 L'
-    : renewable.value ?? distance(home, p).toFixed(1) + ' m';
+    : coverage ?? renewable.value ?? distance(home, p).toFixed(1) + ' m';
   // A clearance warning has its own distance. Don't pair it with the unrelated
   // distance from the player, or shift the caption across the whole viewport.
   const caption = !reading && placementHint.value ? title : title + ' · ' + suffix;

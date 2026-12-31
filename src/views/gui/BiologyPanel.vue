@@ -5,10 +5,13 @@ import PlanterPanel from './PlanterPanel.vue';
 import SeedWorkbench from './SeedWorkbench.vue';
 import BioProgress from './BioProgress.vue';
 import ResourceItemIcon from './ResourceItemIcon.vue';
+import { organicRoom } from '@/models/machines/OrganicInlet';
+import { bufferCapacity } from '@/models/machines/FactoryFlow';
 import { progress as bioProgress } from '@/models/biology/Botany';
 import {
   LAB,
   COMPOSTER,
+  AWAIT_NUTRIENTS,
   MAT,
   DOME,
   GLASSHOUSE,
@@ -45,6 +48,8 @@ const samples = ['mycelium_culture', 'dome_spore'] as const;
 const stored = (item: string) => unit.value?.stock[item] ?? 0;
 const carried = (item: string) =>
   pack.items.reduce((n, i) => (i.id === item ? n + i.quantity : n), 0);
+const canLoad = (item: string) =>
+  carried(item) && organicRoom(COMPOSTER, unit.value?.stock, item, bufferCapacity(COMPOSTER)) > 0;
 const pending = ref(false),
   message = ref('');
 async function run(action: () => Promise<boolean>) {
@@ -159,12 +164,12 @@ function collect(item: (typeof samples)[number]) {
     </template>
     <template v-else-if="type === COMPOSTER">
       <div class="reclaim">
-        <div v-for="item in ['regolith', 'biomass', 'soil']" :key="item">
+        <div v-for="item in ['regolith', 'nutrients', 'biomass', 'soil']" :key="item">
           <div class="bio-metrics">
             <ResourceItemIcon :item="item" decorative /><b>{{ stored(item) }}</b>
           </div>
           <button
-            :disabled="pending || !(item === 'soil' ? stored(item) : carried(item))"
+            :disabled="pending || !(item === 'soil' ? stored(item) : canLoad(item))"
             :data-quest="item"
             @click="transfer(item, item === 'soil' ? 'withdraw' : 'deposit')"
           >
@@ -173,8 +178,11 @@ function collect(item: (typeof samples)[number]) {
         </div>
       </div>
       <progress max="8" :value="unit?.progress ?? 0" aria-label="Reclamation cycle" />
-      <small>1 regolith + 1 biomass or waste → 1 soil · 8 s</small>
-      <small>Habitat waste {{ (bio?.waste ?? 0).toFixed(1) }} / 24</small>
+      <small>Regolith + nutrients → 2 soil · biomass or waste → 1</small>
+      <small v-if="status === AWAIT_NUTRIENTS" role="status">
+        {{ status }} · Pause belt for waste
+      </small>
+      <small v-else>Habitat waste {{ (bio?.waste ?? 0).toFixed(1) }} / 24</small>
     </template>
     <template v-else>
       <div class="bio-metrics">
@@ -296,7 +304,7 @@ function collect(item: (typeof samples)[number]) {
 }
 .reclaim {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(122px, 1fr));
   gap: 6px;
 }
 .reclaim .bio-metrics {
