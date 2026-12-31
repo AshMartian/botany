@@ -11,6 +11,21 @@ const data =
   process.env.TERRAFORM_AGENT_DATA || path.join(homedir(), '.local/share/terraform-colony-agent');
 const config = JSON.parse(await fs.readFile(path.join(data, 'config.json'), 'utf8'));
 localURL(config.modelURL);
+if (config.modelHost !== 'existing-llama-swap')
+  throw Error('Only the configured shared llama-swap host is accepted.');
+const modelHealth = await fetch(config.modelURL.replace(/\/$/, '') + '/models', {
+  signal: AbortSignal.timeout(5000),
+}).catch((cause) => {
+  throw Error(
+    'Shared llama-swap is unreachable; restore the existing host before starting research.',
+    { cause }
+  );
+});
+if (!modelHealth.ok)
+  throw Error('Shared llama-swap is unavailable; no substitute model server will be started.');
+const sharedModels = await modelHealth.json();
+if (!(sharedModels.data || []).some((m) => m.id === config.model))
+  throw Error('Configured shared model alias is unavailable.');
 const episodes = Number(process.env.TERRAFORM_AGENT_EPISODES || 12);
 if (!Number.isInteger(episodes) || episodes < 1 || episodes > 48)
   throw Error('Episode limit must be 1–48.');
