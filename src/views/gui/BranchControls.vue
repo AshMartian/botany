@@ -105,7 +105,9 @@ const rows = computed(() => {
         : kind === 'belt'
           ? ' items/min'
           : ' units/min';
-    const rate = (amount < 0 ? '← ' : '') + Number(Math.abs(amount).toFixed(2)) + unit;
+    const rate = networkSpan(data, l)
+      ? 'Max ' + Math.floor(amount * 100) / 100 + unit
+      : (amount < 0 ? '← ' : '') + Number(Math.abs(amount).toFixed(2)) + unit;
     const status = l.paused
       ? 'Paused'
       : off[l.to] || off[l.from]
@@ -147,7 +149,7 @@ watch(
         :text="
           'Drag a slider to set its share. First is served before Normal, then Last. Equal priorities share by percentage. Unused capacity goes to open branches. Set 0% to close an outlet.' +
           (first.kind === 'belt'
-            ? ' Custom splits share one feed at the fastest available belt speed.'
+            ? ' Custom splits share one feed at the fastest available belt speed. Max is the span limit. Other belts and demand can slow delivery.'
             : '')
         "
       />

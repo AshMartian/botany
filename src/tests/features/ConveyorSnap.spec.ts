@@ -102,6 +102,10 @@ it('height changes are separate from Ground and explicit removal', async () => {
 it('separates full-drive span limits from live rates and unsurveyed fittings', () => {
   const short = { ...line, surveyLength: 6 };
   const long = { ...line, surveyLength: 12 };
+  expect(nominalRate(false, true, { ...line, surveyLength: 1 })).toBe('Max 60/min');
+  expect(nominalRate(true, true, { ...line, surveyLength: 1 })).toBe('Max 60/min');
+  expect(nominalRate(false, true, { ...line, surveyLength: 5 })).toBe('Max 20/min');
+  expect(nominalRate(false, true, { ...line, surveyLength: 14 })).toBe('Max 8.5/min');
   expect(nominalRate(false, true, short)).toBe('Max 20/min');
   expect(nominalRate(false, true, long)).toBe('Max 10/min');
   expect(nominalRate(true, true, long)).toBe('Max 20/min');

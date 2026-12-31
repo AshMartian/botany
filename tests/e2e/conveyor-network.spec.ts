@@ -15,7 +15,7 @@ async function launch(page: Page) {
   await expect(page.locator('#loading_overlay')).toBeHidden({ timeout: 60000 });
 }
 
-async function seed(page: Page, mode: 'repeat' | 'network' | 'silicon') {
+async function seed(page: Page, mode: 'repeat' | 'network' | 'silicon' | 'lost') {
   await page.route('**/mars/patch_*.raw', (r) =>
     r.fulfill({
       body: Buffer.alloc(128 * 128 * 2, 136),
@@ -34,8 +34,8 @@ async function seed(page: Page, mode: 'repeat' | 'network' | 'silicon') {
       debug.placeBuildingNearPlayer(type, x, z);
     const processor = 'replicator_01';
     const silicon = mode === 'silicon';
-    const source = add(-6, 6, silicon ? 'refinery_01' : undefined),
-      dest = add(6, 6, processor);
+    const source = add(mode === 'lost' ? -12 : -6, 6, silicon ? 'refinery_01' : undefined),
+      dest = mode === 'lost' ? add(16, 6, 'living_dome_01') : add(6, 6, processor);
     const second = mode === 'network' ? add(0, -6) : add(-6, -6);
     const target = mode === 'network' ? add(0, 18, processor) : add(6, -6, processor);
     const wind = add(-14, -4, 'wind_turbine_01');
@@ -57,7 +57,8 @@ async function seed(page: Page, mode: 'repeat' | 'network' | 'silicon') {
             }
           : unit({ iron: 24, wire: 18, regolith: 6 });
         s.units[second] = unit({ iron: 18, wire: 12 });
-        s.units[dest] = unit({}, silicon ? 'craft_silicon_wafer' : 'craft_wire', 1);
+        s.units[dest] =
+          mode === 'lost' ? unit({}) : unit({}, silicon ? 'craft_silicon_wafer' : 'craft_wire', 1);
         s.units[target] = mode === 'network' ? unit({}, 'craft_wire', 1) : unit({});
         return '';
       }))
@@ -96,7 +97,12 @@ async function state(page: Page) {
     const stores = (document.querySelector('#app') as any).__vue_app__.config.globalProperties
       .$pinia._s;
     const s = stores.get('production').data;
-    return { lines: s.lines ?? [], nodes: s.conveyorJunctions ?? [], units: s.units };
+    return {
+      lines: s.lines ?? [],
+      nodes: s.conveyorJunctions ?? [],
+      units: s.units,
+      parcels: s.conveyorParcels ?? [],
+    };
   });
 }
 async function runProduction(page: Page, id: string, item: string) {
@@ -196,6 +202,161 @@ for (const touch of [false, true])
       isMobile: touch,
       reducedMotion: 'reduce',
       viewport: touch ? { width: 390, height: 844 } : { width: 1280, height: 800 },
+    });
+    test('returns stranded cargo once after cancellation, save failure and retry', async ({
+      page,
+    }, info) => {
+      const ids = await seed(page, 'lost');
+      // Prepare paid spans and a real in-flight load, then close the receiver.
+      const paid = await page.evaluate(async ({ source, dest }) => {
+        const stores = (document.querySelector('#app') as any).__vue_app__.config.globalProperties
+          .$pinia._s;
+        const plan = stores.get('sitePlan'),
+          production = stores.get('production');
+        const path = '/src/models/';
+        const { default: world } = await import(path + 'terrain/WorldManager.ts');
+        const { worldPosition } = await import(path + 'machines/Spatial.ts');
+        const { newBiosphere, newHabitat } = await import(path + 'biology/Biosphere.ts');
+        const { injureDome } = await import(path + 'biology/DomeHealth.ts');
+        const start = stores
+          .get('building')
+          .placedBuildings.find((s: any) => s.id === source).position;
+        const x = start.x + 7;
+        const y = (window as any).terrainManager.sampleHeightAtEngine(x, start.z).y + 0.29;
+        const position = { x, y, z: start.z };
+        const point = worldPosition({ position }, world.getSpatialOrigin());
+        const belt = { bends: [], item: 'soil', auto: true, reserve: 0, fast: false };
+        if (
+          !(await production.transact(({ production: s }: any) => {
+            s.units[source].stock.soil = 1;
+            (s.biology ??= newBiosphere()).beds[dest] = newHabitat(dest);
+            return '';
+          }))
+        )
+          throw Error(production.message);
+        if (!(await plan.commitConveyor({ ...belt, from: { site: source }, to: { point } })))
+          throw Error(plan.message);
+        if (
+          !(await plan.commitConveyor({
+            ...belt,
+            from: { site: plan.lines[0].to },
+            to: { site: dest },
+          }))
+        )
+          throw Error(plan.message);
+        for (let i = 0; i < 10 && !production.data.conveyorParcels?.[0]?.leg; i++) {
+          while (production.busy) await new Promise((resolve) => setTimeout(resolve, 10));
+          await production.tick();
+        }
+        if (
+          !(await production.transact(({ production: s }: any) => {
+            injureDome(s.biology.beds[dest], 200);
+            return '';
+          }))
+        )
+          throw Error(production.message);
+        return production.data.conveyorParcels;
+      }, ids);
+      expect(paid).toMatchObject([{ from: ids.source, to: ids.dest, leg: 1, item: 'soil' }]);
+      const ui = controls(page, info, touch);
+      const count = await countUiClicks(page, 'pointerup');
+      await ui.activate(page.getByRole('button', { name: 'Configure in 3D' }));
+      await expect(ui.world).toHaveAttribute('data-camera', 'drone');
+      const action = ui.world.getByTestId('return-cargo');
+      const open = async () => {
+        const close = ui.button('Close building inspector');
+        if (touch && (await close.isVisible())) await ui.activate(close);
+        await ui.tap(await point(page, ids.source, 13, 0, true));
+        await expect(action).toContainText(/Return 1 Soil to Storage/);
+        await reachable(action);
+      };
+      await open();
+      await expect(ui.world).toContainText('Dome lost');
+      await reachable(ui.cargo);
+      await reachable(ui.button('Belt settings'));
+      await expect(ui.button('Belt settings')).toHaveText(/Max 5.4\/min/);
+      await ui.capture('held');
+      const entry = await count.count();
+      await ui.activate(ui.button('Back'));
+      await expect(action).toHaveCount(0);
+      await ui.capture('cancelled');
+      const before = await state(page);
+      expect(before.parcels).toEqual(paid);
+      expect(before.units[ids.source].stock.soil).toBe(0);
+      expect(before.units[ids.source].stock.wire + before.units[ids.second].stock.wire).toBe(25);
+      await open();
+      const header = ui.world.locator('.prompt').filter({ has: page.getByTestId('edit-route') });
+      const heldHeight = (await bounds(header)).height;
+      const held = await bounds(action);
+      const center = { x: held.x + held.width / 2, y: held.y + held.height / 2 };
+      // Gate and fail only the first write. Retry uses the real inventory lock.
+      await page.evaluate(() => {
+        const stores = (document.querySelector('#app') as any).__vue_app__.config.globalProperties
+          .$pinia._s;
+        const p = stores.get('production'),
+          plan = stores.get('sitePlan'),
+          transact = p.transact,
+          w = window as any;
+        w.returns = 0;
+        p.transact = async (...args: any[]) => {
+          if (plan.pending && !args[1] && ++w.returns === 1) {
+            await new Promise((resolve) => (w.releaseReturn = resolve));
+            p.message = 'Save failed. Retry.';
+            return false;
+          }
+          return transact(...args);
+        };
+      });
+      await ui.activate(action);
+      await expect(action).toBeDisabled();
+      await expect(action).toHaveText('Returning…');
+      await expect(ui.button('Add auto outlet')).toBeDisabled();
+      expect(await bounds(action)).toEqual(held);
+      expect((await bounds(header)).height).toBe(heldHeight);
+      await ui.capture('pending');
+      await ui.tap(center);
+      await page.keyboard.press('Escape');
+      await expect(action).toBeDisabled();
+      await page.evaluate(() => (window as any).releaseReturn());
+      await expect(action).toBeEnabled();
+      await reachable(action);
+      await ui.capture('failed');
+      expect((await bounds(header)).height).toBe(heldHeight);
+      expect(await bounds(action)).toEqual(held);
+      await expect(header).toContainText('Return failed');
+      await ui.activate(ui.button('Connection details'));
+      await expect(page.getByRole('tooltip')).toContainText('Save failed. Retry.');
+      await ui.capture('failed-detail');
+      await page.keyboard.press('Escape');
+      await expect(page.getByRole('tooltip')).toHaveCount(0);
+      expect((await state(page)).units[ids.source].stock).toEqual(before.units[ids.source].stock);
+      await ui.activate(action);
+      await expect(action).toHaveCount(0);
+      await expect(ui.world).toContainText('Cargo returned.');
+      expect(await page.evaluate(() => (window as any).returns)).toBe(2);
+      await ui.capture('returned');
+      expect((await bounds(header)).height).toBe(heldHeight);
+      // A second tap at the retry position must never hit another command.
+      expect(
+        await page.evaluate(({ x, y }) => !!document.elementFromPoint(x, y)?.closest('button'), center)
+      ).toBe(false);
+      await ui.activate(ui.button('Remove'));
+      await ui.activate(ui.button('Remove without refund'));
+      await expect.poll(async () => (await state(page)).lines.length).toBe(1);
+      await ui.capture('disconnected');
+      const total = await count.count();
+      await count.stop();
+      await launch(page);
+      await expect.poll(async () => (await state(page)).lines.length).toBe(1);
+      const after = await state(page);
+      expect(after.parcels).toHaveLength(0);
+      expect(after.units[ids.source].stock).toEqual({ ...before.units[ids.source].stock, soil: 1 });
+      expect(after.units[ids.dest].stock.soil ?? 0).toBe(0);
+      expect(after.units[after.nodes[0].id]).toBeUndefined();
+      await writeFile(
+        info.outputPath('receipt.json'),
+        JSON.stringify({ entry, total, heldHeight, center, paid, before, after })
+      );
     });
     test('installed Cargo keeps compact manual choices and a stable Saved header', async ({
       page,
@@ -938,9 +1099,23 @@ test('stale tap hides the failed survey and reselecting restores shared rates an
   await ui.connect.click();
   await expect(ui.dest).toHaveAttribute('data-value', '');
   await ui.button('Clear source').click();
+  // The projected tap lands just beyond a six-tick delivery distance.
+  // Check the real survey before asserting the standard and Fast limits.
+  await page.evaluate(() => {
+    const plan = (
+      document.querySelector('#app') as any
+    ).__vue_app__.config.globalProperties.$pinia._s.get('sitePlan');
+    plan.$onAction(({ name, after }: any) => {
+      if (name === 'quoteConveyor') after((quote: any) => ((window as any).survey = quote.length));
+    });
+  });
   await ui.tap(await point(page, ids.source, 6, 0, true));
   await ui.pin(ids.target).click();
-  await expect(settings).toContainText('Max 10/min');
+  const survey = await page.evaluate(() => (window as any).survey);
+  await writeFile(info.outputPath('survey.json'), JSON.stringify({ survey }));
+  expect(survey).toBeGreaterThan(12);
+  expect(survey).toBeLessThan(14);
+  await expect(settings).toContainText('Max 8.5/min');
   await page.evaluate(async () => {
     const plan = (
       document.querySelector('#app') as any
@@ -958,7 +1133,7 @@ test('stale tap hides the failed survey and reselecting restores shared rates an
   await expect(ui.world.getByTestId('line-materials')).toContainText('3/3');
   await settings.click();
   await chooseOption(ui.world.getByLabel('Rate', { exact: true }), 'true');
-  await expect(settings).toContainText('Max 20/min');
+  await expect(settings).toContainText('Max 15/min');
   await ui.capture('reselected');
   await ui.button('Cancel').click();
   const result = await state(page);

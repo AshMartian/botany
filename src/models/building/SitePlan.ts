@@ -383,6 +383,7 @@ export function quoteLine(
   }
   return {
     points,
+    deck,
     length,
     cost,
     sections: Math.max(sections, previous?.sections ?? 0),

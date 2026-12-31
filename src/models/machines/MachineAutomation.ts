@@ -127,8 +127,8 @@ class RefineryAutomation extends ProcessorAutomation {
   ambiguous() { return false; }
 }
 class HabitatAutomation extends FixedAutomation {
-  availability(site: ProductionSite, _unit: ProductionUnit | undefined, state: Readonly<ProductionState>, direction: 'source' | 'destination') {
-    return direction === 'destination' && state.biology?.beds[site.id]?.health === 0 ? 'Dome lost' : undefined;
+  permanentClosure(site: ProductionSite, state: Readonly<ProductionState>) {
+    return state.biology?.beds[site.id]?.health === 0 ? 'Dome lost' : undefined;
   }
 }
 class RestrictedSinkAutomation extends FixedAutomation {

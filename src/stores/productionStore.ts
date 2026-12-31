@@ -2,6 +2,8 @@ import {
   conveyorAvailability,
   liveConveyorContext,
   networkSpan,
+  surveySignature,
+  type ConveyorSurvey,
 } from '@/models/machines/ConveyorNetwork';
 import { explicitConveyor } from '@/models/building/ConveyorGeometry';
 import { quarryPlanIssue, type QuarryPlan } from '@/models/terrain/QuarryPlan';
@@ -831,7 +833,7 @@ export const useProductionStore = defineStore('production', {
         return 'Construction order saved.';
       });
     },
-    async planRun(input: LineDraft) {
+    async planRun(input: LineDraft, displayed?: ConveyorSurvey) {
       const id = 'site_link_' + makeRunId();
       const { kind, from, to, item, auto, fast, reserve } = input;
       const line = {
@@ -846,9 +848,23 @@ export const useProductionStore = defineStore('production', {
         toPort: input.toPort,
         bends: input.bends.map(({ x, y, z }) => ({ x, y, z })),
       };
-      return (await this.supplyWorksite(id, line)) ? id : undefined;
+      return (await this.supplyWorksite(id, line, undefined, displayed)) ? id : undefined;
     },
-    async supplyWorksite(id: string, initial?: Worksite | LineDraft, repair?: GroundRepair) {
+    async supplyWorksite(
+      id: string,
+      initial?: Worksite | LineDraft,
+      repair?: GroundRepair,
+      displayed?: ConveyorSurvey
+    ) {
+      const survey = (state: ProductionState, line: LineDraft) => {
+        const origin = WorldManager.getSpatialOrigin();
+        const sites = planningSites(state, useBuildingStore().placedBuildings, origin);
+        const q = quoteLine(line, sites, allLines(state), '', liveConveyorContext(state, origin));
+        return { sites, q, path: q.deck, length: q.length, cost: q.cost };
+      };
+      const accepted = initial && !('building' in initial) && explicitConveyor(initial)
+        ? surveySignature(displayed ?? survey(this.data, initial))
+        : undefined;
       const ok = await this.transact((draft) => {
         const state = draft.production;
         if (initial) {
@@ -857,20 +873,12 @@ export const useProductionStore = defineStore('production', {
             if (initial.building.id !== id) throw Error('Site changed.');
             (state.worksites ??= {})[id] = initial;
           } else {
-            const sites = planningSites(
-              state,
-              useBuildingStore().placedBuildings,
-              WorldManager.getSpatialOrigin()
-            );
             if (networkSpan(state, initial))
               throw Error('Build this junction connection directly.');
-            const q = quoteLine(
-              initial,
-              sites,
-              allLines(state),
-              '',
-              liveConveyorContext(state, WorldManager.getSpatialOrigin())
-            );
+            const current = survey(state, initial);
+            const { sites, q } = current;
+            if (accepted && surveySignature(current) !== accepted)
+              throw Error('Survey changed. Check the route again.');
             const unavailable =
               initial.kind === 'belt' && conveyorAvailability(state, initial, sites);
             if (unavailable) throw Error(unavailable);

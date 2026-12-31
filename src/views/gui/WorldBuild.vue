@@ -3,6 +3,7 @@ import { localPosition } from '@/models/machines/Spatial';
 import ConveyorHeight from './ConveyorHeight.vue';
 import { snapshot, useConveyorEditor } from './useConveyorEditor';
 import { conveyorPath, conveyorPorts, resolveConveyorPort } from '@/models/building/ConveyorGeometry';
+import { strandedCargo } from '@/models/machines/ConveyorRouting';
 import { stationName } from '@/models/machines/ConnectionReadout';
 import FlowGlyph from './FlowGlyph.vue';
 import { TouchActionGesture } from './TouchActionGesture';
@@ -423,7 +424,7 @@ const quote = computed(() => {
   const q = conveyor.quote.value;
   if (!q) return quoteLine(draft.value, routeSites.value, layoutLines.value, editId.value);
   // A plan uses the very same surveyed geometry. Only commissioning waits for both sites.
-  const issue = ghostEnds.value && canPlanLine.value && q.issue === 'Plan the run until both ports are built.'
+  const issue = ghostEnds.value && canPlanLine.value && q.waitingForPorts
     ? '' : q.issue;
   return { ...q, issue, points: conveyor.anchors.value };
 });
@@ -474,6 +475,31 @@ const canRouteNow = computed(
     !blockedAutoBelt.value
 );
 const glance = useMachineGlanceStore();
+const stranded = computed(() =>
+  saved.value?.kind === 'belt' && !routeEditing.value && !routeDirty.value
+    ? strandedCargo(production.data, buildings.placedBuildings, saved.value.id)
+    : undefined
+);
+const returning = ref(false);
+const returnFailure = ref('');
+watch(editId, () => { returnFailure.value = ''; });
+async function returnCargo() {
+  const load = stranded.value;
+  if (locked.value || returning.value || !load || load.issue) return;
+  const id = editId.value;
+  returning.value = true;
+  try {
+    returnFailure.value = '';
+    const ok = await plan.returnCargo(load.parcel);
+    if (editId.value === id) {
+      // Keep the retry target still. Full transaction errors belong in Connection details.
+      if (!ok) returnFailure.value = plan.message;
+      message.value = ok ? plan.message : 'Return failed';
+    }
+  } finally {
+    returning.value = false;
+  }
+}
 const lineState = computed(() => glance.network.lines.get(editId.value));
 const measure = computed(() =>
   drawing.value ? outline.value?.shape : (sizing.value?.shape ?? pad.value)
@@ -1151,6 +1177,7 @@ const splitSource = computed(() => {
   return undefined;
 });
 function addBelt(line: SiteLine) {
+  if (locked.value) return;
   continueBranch('belt', line.from, false);
   draft.value.item = line.item;
   draft.value.fromPort = line.fromPort;
@@ -2173,7 +2200,9 @@ async function queueRun() {
   planningRun.value = true;
   let id: string | undefined;
   try {
-    id = await production.planRun(belt ? conveyor.line.value : draft.value);
+    id = belt
+      ? await production.planRun(conveyor.line.value, conveyor.quote.value)
+      : await production.planRun(draft.value);
   } finally {
     planningRun.value = false;
   }
@@ -4556,10 +4585,10 @@ onBeforeUnmount(() => {
           />
         </div>
         <div class="row" v-if="saved && !routeEditing && !routeDirty && (splitSource || saved.kind === 'belt')">
-          <button v-if="splitSource" data-testid="edit-split" @click="inspect(splitSource)">
+          <button v-if="splitSource" data-testid="edit-split" :disabled="locked" @click="inspect(splitSource)">
             Adjust split
           </button>
-          <button v-if="saved.kind === 'belt'" @click="addBelt(saved)">
+          <button v-if="saved.kind === 'belt'" :disabled="locked" @click="addBelt(saved)">
             Add {{ saved.auto ? 'auto' : getItemDisplayName(saved.item) }} outlet
           </button>
         </div>
@@ -4603,7 +4632,7 @@ onBeforeUnmount(() => {
             @highlight="lightSite"
           />
           <p v-if="(endsChosen || recheck) && quote.issue && !blockedAutoBelt" class="outline-error" role="status">
-            {{ quote.issue }}
+            {{ quote.issue }} {{ stranded?.issue }}
           </p>
           <button v-if="suggestion" @click="placeEndpoint(suggestion.id)">
             <WorldBuildIcon name="place" />Place {{ suggestion.name }}
@@ -4636,7 +4665,7 @@ onBeforeUnmount(() => {
             </button>
             <InfoTooltip
               label="How automatic cargo works"
-              :text="'Auto moves source outputs needed by connected destinations. Storage supplies requested stock. Choose an item for manual cargo.' + (cargoAvailability ? ' ' + cargoAvailability : '')"
+              :text="'Auto moves source outputs needed by connected destinations. Storage supplies requested stock. Choose an item for manual cargo. Max is the span limit. Other belts and demand can slow delivery.' + (cargoAvailability ? ' ' + cargoAvailability : '')"
             />
           </div>
           <p
@@ -4796,6 +4825,16 @@ onBeforeUnmount(() => {
               }}
             </button>
             <button
+              v-if="stranded"
+              type="button"
+              class="return-cargo"
+              data-testid="return-cargo"
+              :disabled="locked || returning || !!stranded.issue"
+              v-on="beltAction('returnCargo', returnCargo)"
+            >
+              {{ returning ? 'Returning…' : 'Return 1 ' + getItemDisplayName(stranded.parcel.item) + ' to ' + (stranded.source ? stationName(stranded.source, colony.data.names) : 'source') }}
+            </button>
+            <button
               v-if="endsChosen && (!dispatchItem || funded || saved) && canPlanLine"
               data-testid="plan-run"
               v-on="beltAction('queueRun', queueRun)"
@@ -4825,8 +4864,8 @@ onBeforeUnmount(() => {
           </div>
         </div>
         <div class="row line-state" v-if="saved && !routeEditing && !routeDirty">
-          <span v-if="lineState" data-testid="route-reading">{{ lineState.label }}</span>
-          <InfoTooltip v-if="lineState" label="Connection details" :text="lineState.detail" />
+          <span v-if="lineState && lineState.label !== quote.issue" data-testid="route-reading">{{ lineState.label }}</span>
+          <InfoTooltip v-if="lineState" label="Connection details" :text="returnFailure || lineState.detail" />
           <button
             @click="updateLine()"
             :disabled="locked"
@@ -4837,7 +4876,7 @@ onBeforeUnmount(() => {
           </button>
           <button
             @click="removing ? updateLine(true) : (removing = true)"
-            :disabled="locked"
+            :disabled="locked || !!stranded"
             :aria-label="removing ? 'Remove without refund' : 'Remove'"
             title="Remove"
           >
@@ -5720,6 +5759,14 @@ footer :deep(.row + .row),
 .line-actions button {
   touch-action: manipulation;
   flex: 1 1 auto;
+}
+.world .line-actions:has(.return-cargo) > button:first-child {
+  flex: 0 0 80px;
+}
+.world .line-actions button.return-cargo {
+  font-size: 14px;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 .line-actions button:only-child {
   flex: 0 0 auto;

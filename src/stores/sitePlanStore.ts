@@ -6,8 +6,11 @@ import {
   pruneJunctions,
   quoteConveyor,
   sameConveyor,
+  surveySignature,
   type ConveyorDraft,
+  type ConveyorParcel,
 } from '@/models/machines/ConveyorNetwork';
+import { returnStrandedCargo } from '@/models/machines/ConveyorRouting';
 import { explicitConveyor } from '@/models/building/ConveyorGeometry';
 import { newAutoBeltIssue } from '@/models/machines/BeltRoutePolicy';
 import { allLines, planningSites } from '@/models/machines/Worksite';
@@ -85,10 +88,7 @@ export const useSitePlanStore = defineStore('sitePlan', {
             () => generateUUID()
           );
           if (quote.issue) throw Error(quote.issue);
-          if (
-            JSON.stringify(preview.cost) !== JSON.stringify(quote.cost) ||
-            JSON.stringify(preview.path) !== JSON.stringify(quote.path)
-          )
+          if (surveySignature(preview) !== surveySignature(quote))
             throw Error('Survey changed. Check the route again.');
           const next = {
             lines: quote.lines,
@@ -450,6 +450,22 @@ export const useSitePlanStore = defineStore('sitePlan', {
           delete line.status;
           line.progress = 0;
           return 'Gas direction updated.';
+        });
+        this.message = production.message;
+        return ok;
+      } finally {
+        this.pending = false;
+      }
+    },
+    async returnCargo(parcel: ConveyorParcel) {
+      const production = useProductionStore();
+      if (this.pending || !production.ready) return false;
+      const shown = { ...parcel, path: [...parcel.path] };
+      this.pending = true;
+      try {
+        const ok = await production.transact(({ production: state }) => {
+          returnStrandedCargo(state, useBuildingStore().placedBuildings, shown);
+          return 'Cargo returned.';
         });
         this.message = production.message;
         return ok;

@@ -331,6 +331,8 @@ it('fails closed on duplicate span occupancy, loops, damaged progress or fake ju
   if (!parcel) throw Error('No cargo dispatched');
   for (const invalid of [
     [parcel, parcel],
+    [{ ...parcel, id: '' }],
+    [parcel, { ...parcel, from: 'b', to: 'y', path: ['bj', 'jk', 'ky'], leg: 2 }],
     [{ ...parcel, path: ['aj', 'jk', 'kj', 'jk', 'kx'] }],
     [{ ...parcel, progress: 1.3 }],
   ])
@@ -592,4 +594,173 @@ it('keeps a direct outlet on its factory pack during a grid outage after a sibli
   expect(direct.progress).toBe(0);
   expect(factory.stock.iron).toBe(1);
   expect(n.state.conveyorParcels ?? []).toHaveLength(0);
+});
+
+it.each(['iron', 'water'])(
+  'reserves the last depot slot for a loaded %s rover across reload',
+  (itemId) => {
+    const n = network();
+    n.site('x').blueprintId = 'storage_depot_01';
+    n.state.lines = [edge('a', 'j'), edge('j', 'x'), edge('b', 'x')];
+    n.unit('a').stock = { iron: 2 };
+    n.unit('b').stock = { iron: 2 };
+    n.unit('x').stock = { wire: 239 };
+    n.line('bx').progress = 3;
+    Object.assign(n.unit('truck'), {
+      destinationId: 'x',
+      cargo: { itemId, quantity: 1, remaining: 0 },
+    });
+    n.reload();
+    n.tick(10);
+    expect(n.unit('x').stock).toEqual({ wire: 239 });
+    expect(n.unit('a').stock.iron).toBe(2);
+    expect(n.unit('b').stock.iron).toBe(2);
+    expect(n.state.conveyorParcels ?? []).toHaveLength(0);
+    n.unit('x').stock.wire--;
+    n.tick(8);
+    expect(n.unit('x').stock).toEqual({ wire: 238, iron: 1 });
+    expect(n.unit('a').stock.iron).toBe(1);
+    expect(n.unit('b').stock.iron).toBe(2);
+  }
+);
+
+it.each(['iron', 'water'])(
+  'a parcel reserves the last slot before manual %s pickup, including reload and unload',
+  async (itemId) => {
+    const { advanceProduction } = await import('@/models/machines/Production');
+    const n = network();
+    const truck = site('truck', 'hauler_01');
+    const sites = [truck, n.site('a'), n.site('b'), n.site('x')];
+    sites.forEach((s, i) => (s.position.x = i * 12));
+    n.site('x').blueprintId = 'storage_depot_01';
+    n.state.lines = [edge('a', 'j'), edge('j', 'x')];
+    n.unit('a').stock = { iron: 1 };
+    n.unit('b').stock = { [itemId]: 3 };
+    n.unit('x').stock = { wire: 239 };
+    n.tick();
+    n.line('jx').paused = true;
+    Object.assign(n.unit('truck'), { sourceId: 'b', destinationId: 'x', itemId });
+    const run = (seconds: number) => {
+      for (let i = 0; i < seconds; i++)
+        advanceProduction(
+          n.state,
+          sites,
+          () => 1,
+          {},
+          {
+            engineOrigin: { x: 0, z: 0 },
+            ground: { sample: () => 0, obstacles: [] },
+          }
+        );
+    };
+    n.reload();
+    run(45);
+    expect(n.unit('truck').status).toMatch(/full/);
+    expect(n.unit('truck').cargo).toBeUndefined();
+    expect(n.unit('b').stock[itemId]).toBe(3);
+    n.unit('x').stock.wire -= 2;
+    run(1);
+    expect(n.unit('truck').cargo?.quantity).toBe(2);
+    n.reload();
+    run(45);
+    expect(n.unit('truck').cargo).toBeUndefined();
+    expect(n.unit('x').stock[itemId]).toBe(2);
+    n.line('jx').paused = false;
+    run(6);
+    expect(n.unit('x').stock.iron).toBe(itemId === 'iron' ? 3 : 1);
+    expect(n.state.conveyorParcels).toHaveLength(0);
+  }
+);
+
+it.each([
+  [1, false, 1, 1],
+  [1, true, 1, 1],
+  [5, false, 1, 3],
+  [5, true, 1, 2],
+  [5, false, 0.75, 4],
+  [6, false, 1, 3],
+  [12, true, 1, 3],
+  [12, false, 1, 6],
+] as const)(
+  'span at %im, fast=%s, grid=%f takes %i ticks then releases the slot',
+  async (surveyLength, fast, grid, ticks) => {
+    const { conveyorRate } = await import('@/views/gui/ConveyorRates');
+    const n = network();
+    const first = { ...edge('a', 'j'), surveyLength, fast };
+    n.site('x').blueprintId = 'storage_depot_01';
+    n.state.lines = [first, { ...edge('j', 'x'), surveyLength: 1, fast: true }];
+    n.unit('a').stock = { iron: 3 };
+    n.tick(1, '', 0);
+    expect(conveyorRate(0, first)).toBe(0);
+    expect(n.unit('a').stock.iron).toBe(3);
+    n.tick(ticks, '', grid);
+    expect(n.state.conveyorParcels?.[0].leg).toBe(1);
+    expect(n.unit('x').stock.iron).toBeUndefined();
+    expect(conveyorRate(grid * (fast ? 2 : 1), first)).toBe(60 / ticks);
+    n.tick(1, '', grid);
+    expect(n.unit('x').stock.iron).toBe(1);
+    expect(n.unit('a').stock.iron).toBe(2); // Next outlet is still reserved at dispatch.
+    n.tick(1, '', grid);
+    expect(n.unit('a').stock.iron).toBe(1);
+  }
+);
+
+it('restores only the original factory buffer after an unknown receiver closes permanently', async () => {
+  const { returnStrandedCargo } = await import('@/models/machines/ConveyorRouting');
+  let lost = false;
+  class Receiver extends FixedAutomation {
+    permanentClosure() {
+      return lost ? 'Terminal closed' : undefined;
+    }
+  }
+  const blueprint = 'temporary-recovery-test';
+  AutomationRegistry.register(blueprint, new Receiver([], { iron: 1 }));
+  try {
+    const n = network();
+    n.site('x').blueprintId = blueprint;
+    n.site('a').blueprintId = 'industrial_factory_01';
+    const factory = n.unit('a');
+    factory.stock = { iron: 1 };
+    factory.produced = { iron: 1 };
+    n.state.lines = [edge('a', 'j'), edge('j', 'x')];
+    n.tick();
+    const parcel = n.state.conveyorParcels?.[0];
+    if (!parcel) throw Error('No load');
+    lost = true;
+    const recover = () => returnStrandedCargo(n.state, n.sites, parcel);
+    expect(() => returnStrandedCargo(n.state, [n.site('x')], parcel)).toThrow(/unavailable/);
+    factory.stock.wire = 191;
+    factory.belts = [{ from: 0, to: -1, item: 'wire', cargo: { quantity: 1, progress: 0 } }];
+    expect(recover).toThrow(/space/);
+    expect(factory.stock.iron).toBe(0);
+    factory.stock.wire--;
+    recover();
+    expect(factory.stock).toEqual({ iron: 1, wire: 190 });
+    expect(factory.produced.iron).toBe(1);
+    expect(factory.belts[0].cargo?.quantity).toBe(1);
+    expect(n.state.conveyorParcels).toHaveLength(0);
+  } finally {
+    AutomationRegistry.unregister(blueprint);
+  }
+});
+
+it('a direct timer carries excess drive and cannot spend the final slot before a loaded rover', () => {
+  const n = network();
+  n.site('x').blueprintId = 'storage_depot_01';
+  const direct = { ...edge('a', 'x'), progress: 3.75 };
+  n.state.lines = [direct];
+  n.unit('x').stock = { wire: 239 };
+  n.unit('a').stock = { iron: 2 };
+  Object.assign(n.unit('truck'), {
+    destinationId: 'x',
+    cargo: { itemId: 'water', quantity: 1, remaining: 0 },
+  });
+  n.tick();
+  expect(direct.progress).toBe(3.75);
+  expect(n.unit('a').stock.iron).toBe(2);
+  n.unit('x').stock.wire--;
+  n.tick();
+  expect(direct.progress).toBeCloseTo(0.75);
+  expect(n.unit('x').stock.iron).toBe(1);
+  expect(n.unit('a').stock.iron).toBe(1);
 });

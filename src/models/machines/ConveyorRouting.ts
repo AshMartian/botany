@@ -1,3 +1,4 @@
+import { v4 as generateUUID } from 'uuid';
 import { resolveConveyorPort } from '../building/ConveyorGeometry';
 import { BELT_TRAVEL, beltSpeed, lineTools, type SiteLine } from '../building/SitePlan';
 import { forkKey } from './BranchFlow';
@@ -12,7 +13,7 @@ import {
 } from './ConveyorNetwork';
 import type { FactoryAllocation } from './FactoryEnergy';
 import { bufferCapacity, usedCapacity } from './FactoryFlow';
-import { goalIncoming, settleGoalDelivery, storageGoal } from './GoalFreight';
+import { goalIncoming, settleGoalDelivery, storageGoal, unreservedSpace } from './GoalFreight';
 import { goalRoutes } from './GoalRoutes';
 import { automationCapability } from './MachineAutomation';
 import type { ProductionSite, ProductionState } from './Production';
@@ -23,11 +24,74 @@ interface Meter {
   drive: number;
   status: string;
 }
-export function incomingParcels(state: ProductionState, id: string) {
-  return state.conveyorParcels?.filter((p) => p.to === id).length ?? 0;
-}
 export function conveyorSeconds(line: SiteLine) {
   return ((line.surveyLength ?? lineTools.belt.step) * BELT_TRAVEL) / lineTools.belt.step;
+}
+
+const completionTolerance = 1e-9;
+
+/** Service ceiling of one occupied span. Excess motion is discarded on exit.
+ * Upstream reservations and downstream holds can reduce route throughput. */
+export function spanRateLimit(line: SiteLine, drive: number) {
+  if (drive <= 0) return 0;
+  const ticks = Math.ceil(((1 - completionTolerance) * conveyorSeconds(line)) / drive);
+  return 60 / Math.max(1, ticks);
+}
+
+// Each final span can have only one reserved delivery, even when the
+// physical parcel is stalled on an earlier leg.
+export function strandedCargo(
+  state: ProductionState,
+  built: readonly ProductionSite[],
+  last: string
+) {
+  const parcel = state.conveyorParcels?.find((p) => p.path[p.path.length - 1] === last);
+  if (!parcel) return;
+  const receiver = built.find((s) => s.id === parcel.to);
+  if (!receiver || !automationCapability(receiver.blueprintId).permanentClosure(receiver, state))
+    return;
+  const source = built.find((s) => s.id === parcel.from);
+  const first = state.lines?.find((l) => l.id === parcel.path[0]);
+  const issue =
+    !source ||
+    !first ||
+    !state.units[parcel.from] ||
+    automationCapability(source.blueprintId).conveyorTransit ||
+    state.recovery?.['building:' + parcel.from]?.phase === 'reserved' ||
+    !resolveConveyorPort(source, true, first.fromPort) ||
+    automationCapability(source.blueprintId).availability(
+      source,
+      state.units[source.id],
+      state,
+      'source'
+    )
+      ? 'Source unavailable.'
+      : unreservedSpace(state, source) < 1
+        ? 'Free one space at the source.'
+        : '';
+  return { parcel, source, issue };
+}
+
+export function returnStrandedCargo(
+  state: ProductionState,
+  built: readonly ProductionSite[],
+  shown: ConveyorParcel
+) {
+  const current = strandedCargo(state, built, shown.path[shown.path.length - 1]);
+  const signature = (p: ConveyorParcel) =>
+    JSON.stringify([p.id, p.from, p.to, p.item, p.auto, p.path, p.leg, p.progress]);
+  if (!current || signature(current.parcel) !== signature(shown))
+    throw Error('Cargo changed. Check the belt again.');
+  if (current.issue) throw Error(current.issue);
+  const p = current.parcel;
+  const line = state.lines?.find((l) => l.id === p.path[p.leg]);
+  if (!line) throw Error('Belt unavailable.');
+  const stock = state.units[p.from].stock;
+  stock[p.item] = (stock[p.item] ?? 0) + 1;
+  state.conveyorParcels = state.conveyorParcels?.filter((other) => other !== p);
+  line.progress = 0;
+  delete line.drive;
+  delete line.status;
 }
 
 function spanMeter(
@@ -88,9 +152,7 @@ export function conveyorDemand(
   return Math.max(
     0,
     Math.min(
-      bufferCapacity(destination.blueprintId) -
-        usedCapacity(unit) -
-        incomingParcels(state, destination.id),
+      unreservedSpace(state, destination),
       target.requested(destination, unit, item, atTarget) -
         goalIncoming(state, destination.id, item)
     )
@@ -163,11 +225,10 @@ function destinationIssue(
     unit = state.units[dest.id];
   const reason = target.reason(dest, unit, atTarget);
   if (reason) return reason;
-  if (
-    usedCapacity(unit) + (delivery ? 0 : incomingParcels(state, dest.id)) >=
-    bufferCapacity(dest.blueprintId)
-  )
-    return 'Destination full';
+  const space = delivery
+    ? bufferCapacity(dest.blueprintId) - usedCapacity(unit)
+    : unreservedSpace(state, dest);
+  if (space < 1) return 'Destination full';
   if (auto) {
     const requested = delivery
       ? target.requested(dest, unit, item, atTarget)
@@ -348,7 +409,7 @@ export function pickupConveyors(state: ProductionState, plan: ReturnType<typeof 
   state.conveyorShares = plan.shares;
   for (const p of plan.loads) {
     state.units[p.from].stock[p.item]--;
-    (state.conveyorParcels ??= []).push(p);
+    (state.conveyorParcels ??= []).push({ ...p, id: generateUUID() });
   }
 }
 
@@ -364,7 +425,7 @@ export function advanceParcels(
     if (!line || !line.drive) return true;
     p.progress = Math.min(1, p.progress + line.drive / conveyorSeconds(line));
     line.progress = Math.min(BELT_TRAVEL - 1e-9, p.progress * BELT_TRAVEL);
-    if (p.progress < 1 - 1e-9) return true;
+    if (p.progress < 1 - completionTolerance) return true;
     if (p.leg === p.path.length - 1) {
       const receiver = live.get(p.to);
       const issue = deliveryIssue(state, p, receiver, atTarget);

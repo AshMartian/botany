@@ -1,3 +1,4 @@
+import { bufferCapacity, usedCapacity } from './FactoryFlow';
 import { conveyorPaths } from './ConveyorNetwork';
 import { automationCapability } from './MachineAutomation';
 import { CraftingRegistry } from '../building/CraftingRecipe';
@@ -56,12 +57,19 @@ export function goalBeltAllows(state: ProductionState, line: SiteLine, item: str
   return missing > 0 && missing > goalIncoming(state, to, item);
 }
 
-export function goalIncoming(state: ProductionState, to: string, item: string) {
+export function goalIncoming(state: ProductionState, to: string, item?: string) {
   return Object.values(state.units).reduce(
     (count, u) =>
-      count + (u.destinationId === to && u.cargo?.itemId === item ? u.cargo.quantity : 0),
-    state.conveyorParcels?.filter((p) => p.to === to && p.item === item).length ?? 0
+      count + (u.destinationId === to && u.cargo && (!item || u.cargo.itemId === item) ? u.cargo.quantity : 0),
+    state.conveyorParcels?.filter((p) => p.to === to && (!item || p.item === item)).length ?? 0
   );
+}
+
+/** Space for a new physical commitment. FreightDispatch maintains its own
+ * projected ledger. Already-loaded deliveries use physical room at unload,
+ * so they never debit themselves or deadlock on an older overbooked save. */
+export function unreservedSpace(state: ProductionState, site: ProductionSite) {
+  return bufferCapacity(site.blueprintId) - usedCapacity(state.units[site.id]) - goalIncoming(state, site.id);
 }
 
 export function manualGoalRoute(state: ProductionState, from: string, to: string, item: string) {

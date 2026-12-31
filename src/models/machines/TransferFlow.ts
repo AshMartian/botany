@@ -2,15 +2,14 @@ import { explicitConveyor, resolveConveyorPort } from '../building/ConveyorGeome
 import { beltSourceAvailable } from './BeltSource';
 import { automationCapability } from './MachineAutomation';
 import { goalRoutes } from './GoalRoutes';
-import { goalIncoming, settleGoalDelivery } from './GoalFreight';
+import { goalIncoming, settleGoalDelivery, unreservedSpace } from './GoalFreight';
 import { beltLimits } from './BeltRoutePolicy';
 import { recordTurn } from './ConveyorForks';
-import { advanceParcels, planConveyors, pickupConveyors, incomingParcels } from './ConveyorRouting';
+import { advanceParcels, planConveyors, pickupConveyors } from './ConveyorRouting';
 import { DOME, MAT } from '../biology/Biosphere';
 import { BELT_TRAVEL, beltSpeed, beltAccepts, port, type SiteLine } from '../building/SitePlan';
 import { gasPipe } from './PipeMedia';
 import { forkKey, routeShares, type Sink } from './BranchFlow';
-import { bufferCapacity, usedCapacity } from './FactoryFlow';
 import type { FactoryAllocation } from './FactoryEnergy';
 import type { ProductionState, ProductionSite } from './Production';
 import { PIPE } from './Irrigation';
@@ -118,7 +117,7 @@ export function transferFlow(
     pipes = new Map<string, SiteLine[]>();
   const actualLines = new Map((state.lines ?? []).map((line) => [line.id, line]));
   const room = (s: ProductionSite) =>
-    usedCapacity(state.units[s.id]) + incomingParcels(state, s.id) < bufferCapacity(s.blueprintId);
+    unreservedSpace(state, s) > 0;
   const unavailable = (s: ProductionSite) =>
     state.recovery?.['building:' + s.id]?.phase === 'reserved';
   for (const l of state.lines ?? []) {
@@ -381,7 +380,7 @@ export function advanceTransfers(...args: Parameters<typeof transferFlow>) {
       line.drive = 0;
       continue;
     }
-    if (usedCapacity(receiver) + incomingParcels(state, b.id) >= bufferCapacity(b.blueprintId)) {
+    if (unreservedSpace(state, b) < 1) {
       line.status = 'Destination full';
       line.drive = 0;
       continue;

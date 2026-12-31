@@ -50,6 +50,8 @@ export interface ConveyorNode {
   globalPosition: WorldPoint;
 }
 export interface ConveyorParcel {
+  /** Older loads may lack an ID. Every new pickup gets one, even on an identical path. */
+  id?: string;
   from: string;
   to: string;
   item: string;
@@ -118,9 +120,11 @@ export function validNetwork(state: ProductionState, items: string[]) {
     nodes.add(node.id);
   }
   const lines = new Map(state.lines?.map((l) => [l.id, l]));
+  const ids = new Set<string>();
   for (const p of state.conveyorParcels ?? []) {
     if (
       !p ||
+      (p.id !== undefined && (typeof p.id !== 'string' || !p.id.trim() || ids.has(p.id))) ||
       !Array.isArray(p.path) ||
       p.path.length < 2 ||
       !items.includes(p.item) ||
@@ -135,6 +139,7 @@ export function validNetwork(state: ProductionState, items: string[]) {
       nodes.has(p.to)
     )
       return false;
+    if (p.id) ids.add(p.id);
     const seen = new Set([p.from]);
     let at = p.from;
     for (const [index, id] of p.path.entries()) {
@@ -240,6 +245,14 @@ function splitCargo(state: ProductionState, first: SiteLine, second: SiteLine, r
   }
 }
 
+export type ConveyorSurvey = Pick<ReturnType<typeof quoteConveyor>, 'path' | 'cost' | 'length'>;
+
+/** Snapshot before waiting for the transaction, including the actual deck
+ * rather than just section count (a lateral move may have the same bill). */
+export function surveySignature({ path, cost, length }: ConveyorSurvey) {
+  return JSON.stringify([path, length, cost]);
+}
+
 const stale = 'Belt changed. Select it again.';
 /** Pure draft. Preview IDs are local to this disposable graph. Only the locked
  * transaction calls this with a durable ID allocator. */
@@ -263,6 +276,7 @@ export function quoteConveyor(
     path: WorldPoint[] = [],
     cost: Record<string, number> = {};
   let line: SiteLine | undefined;
+  let waitingForPorts = false;
   const previous = lines.find((l) => l.id === draft.expected?.id);
   const site = (id: string) => sites.find((s) => s.id === id);
   const planned = (id: string) =>
@@ -383,7 +397,7 @@ export function quoteConveyor(
     const a = site(run.from),
       b = site(run.to);
     if (!a || !b) throw Error(stale);
-    path = conveyorPath(run, a, b, context);
+    path = quote.deck;
     const fittings = junctions.length - (state.conveyorJunctions?.length ?? 0);
     cost = lineCost('belt', (quote.cost.Iron ?? 0) + fittings);
     if (quote.issue) throw Error(quote.issue);
@@ -415,8 +429,10 @@ export function quoteConveyor(
       if (!validLine(span, items)) throw Error('Check the belt settings.');
       const issue = conveyorAvailability(state, span, sites);
       if (issue) throw Error(issue);
-      if (planned(span.from) || planned(span.to))
+      if (planned(span.from) || planned(span.to)) {
+        waitingForPorts = true;
         throw Error('Plan the run until both ports are built.');
+      }
     }
     pruneJunctions(graph);
     if (!validNetwork(graph, items)) throw Error('Check the cargo path.');
@@ -429,6 +445,7 @@ export function quoteConveyor(
   }
   return {
     issue,
+    waitingForPorts,
     length,
     sections,
     cost,

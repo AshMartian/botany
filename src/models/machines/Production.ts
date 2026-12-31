@@ -2,7 +2,7 @@ import { quarryPlanIssue, type QuarryPlan } from '@/models/terrain/QuarryPlan';
 import { recoverSoil, validResidue, type Residue } from './RegolithRecovery';
 import { factoryRewardUnits } from '@/models/PassiveExperience';
 import { planGoals, finishGoalBatch, validateGoal } from './ProductionGoals';
-import { manualGoalLimit, settleGoalDelivery } from './GoalFreight';
+import { manualGoalLimit, settleGoalDelivery, unreservedSpace } from './GoalFreight';
 import { advanceDrill, drillApproaches, validDrill, type OreDrill } from './OreDrill';
 import { chartAt, projectTerrain, unprojectTerrain } from '@/models/terrain/PlanetTopology';
 import { registerSavedGeology } from '@/models/terrain/GeologyRegistration';
@@ -858,13 +858,16 @@ export function advanceProduction(
             capacity: stockSize(work.delivered) + Math.max(0, remaining),
           };
         }
+        const buffer = unitFor(state, endpoint.id);
+        const pickup = endpoint.id === unit.destinationId && !unit.cargo;
         return {
           id: endpoint.id,
           position: worldPosition(endpoint, navigation.engineOrigin),
           dock: haulDock(endpoint, live, navigation.engineOrigin),
-          stock: unitFor(state, endpoint.id).stock,
-          capacity:
-            bufferCapacity(endpoint.blueprintId) - internalStock(unitFor(state, endpoint.id)),
+          stock: buffer.stock,
+          capacity: pickup
+            ? stockSize(buffer.stock) + unreservedSpace(state, endpoint)
+            : bufferCapacity(endpoint.blueprintId) - internalStock(buffer),
         };
       };
       drive.environment.obstacles.push(

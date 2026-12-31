@@ -163,6 +163,7 @@ it('maps a moving load onto the second cut span, preserves progress on edit, blo
   expect(await p.load()).toBe(true);
   const parcel = p.data.conveyorParcels?.[0];
   assert(parcel);
+  expect(parcel.id).toBe(loaded.id);
   expect(parcel.leg).toBe(2);
   expect(parcel.progress).toBeCloseTo((loaded.progress * 11 - 6) / 5);
   const last = plan.lines.find((l) => l.id === parcel.path[2]);
@@ -404,3 +405,183 @@ it.each([false, true])(
     expect(total).toBe(1);
   }
 );
+
+it.each([
+  [0, 9],
+  [7, 0],
+])(
+  'rejects a Plan that moved from 7m to (%i,%i) while waiting without staging materials',
+  async (dx, dz) => {
+    const { p, plan } = await setup();
+    const buildings = useBuildingStore();
+    const destination = site('end', 0, 7);
+    buildings.placedBuildings = [site('a', 0), site('b', 16), site('fund', -7, 6), destination];
+    const draft = { ...plan.lines[0], to: 'end' };
+    const inv = useInventoryStore();
+    const { productionItem } = await import('@/models/machines/Production');
+    expect(await inv.addItem('tap', productionItem('wire', 2))).toBe(2);
+    const before = JSON.stringify([p.data, inv.items]);
+    const request = p.planRun(draft);
+    destination.position.x = -dx;
+    destination.position.z = dz;
+    expect(await request).toBeUndefined();
+    expect(p.message).toMatch(/Survey changed/);
+    expect(JSON.stringify([p.data, inv.items])).toBe(before);
+    const id = await p.planRun(draft);
+    assert(id, p.message);
+    expect(p.data.lineSites?.[id].line.surveyLength).toBe(Math.hypot(dx, dz));
+    expect(p.data.lineSites?.[id].required.wire).toBe(dz === 9 ? 2 : 1);
+  }
+);
+
+async function stranded() {
+  const { DOME, newBiosphere, newHabitat } = await import('@/models/biology/Biosphere');
+  const { injureDome } = await import('@/models/biology/DomeHealth');
+  const { plan, p } = await setup();
+  const buildings = useBuildingStore();
+  const built = [
+    site('a', 0),
+    { ...site('b', 32), blueprintId: DOME },
+    site('c', 5, 8),
+    site('fund', -7, 6),
+  ];
+  buildings.placedBuildings = built;
+  await buildings.saveIrrigation(built.map((s) => s.id));
+  expect(await plan.changeLine(plan.lines[0].id, true)).toBe(true);
+  expect(await plan.commitConveyor(direct), plan.message).toBe(true);
+  expect(await plan.commitConveyor(tap(plan.lines[0])), plan.message).toBe(true);
+  expect(
+    await p.transact(({ production }) => {
+      unitFor(production, 'a').stock = { soil: 1 };
+      const bio = (production.biology = newBiosphere());
+      bio.beds.b = newHabitat('b');
+      assert(production.lines);
+      production.lines[2].paused = true;
+      for (let i = 0; i < 4; i++) advanceProduction(production, built, () => 1, {});
+      production.lines[1].paused = true;
+      return '';
+    }),
+    p.message
+  ).toBe(true);
+  const paused = p.data.conveyorParcels?.[0];
+  assert(paused);
+  expect(paused.leg).toBe(1);
+  expect(await plan.returnCargo(paused)).toBe(false);
+  expect(p.data.conveyorParcels).toEqual([paused]);
+  expect(
+    await p.transact(({ production }) => {
+      assert(production.lines && production.biology);
+      production.lines[1].paused = false;
+      injureDome(production.biology.beds.b, 200);
+      for (let i = 0; i < 12; i++) advanceProduction(production, built, () => 1, {});
+      return '';
+    }),
+    p.message
+  ).toBe(true);
+  expect(await p.load()).toBe(true);
+  expect(p.data.biology?.beds.b.health).toBe(0);
+  expect(p.data.conveyorParcels).toEqual([paused]);
+  return { p, plan, paused };
+}
+
+it('returns the exact held load once, then allows disconnect and dismantling the dead receiver', async () => {
+  const { useRecoveryStore } = await import('@/stores/recoveryStore');
+  const { p, plan, paused } = await stranded();
+  const recovery = useRecoveryStore();
+  expect(paused.id).toBeTruthy();
+  expect(await recovery.dismantle('b')).toBe(false);
+  expect(await plan.changeLine(paused.path[1], true)).toBe(false);
+  expect(await plan.returnCargo({ ...paused, id: 'another' })).toBe(false);
+  expect(await plan.returnCargo({ ...paused, progress: 0 })).toBe(false);
+  expect(p.data.units.a.stock.soil).toBe(0);
+  const request = plan.returnCargo(paused);
+  expect(await plan.returnCargo(paused)).toBe(false);
+  expect(await request, plan.message).toBe(true);
+  expect(await p.load()).toBe(true);
+  expect(await plan.returnCargo(paused)).toBe(false);
+  expect(p.data.conveyorParcels).toHaveLength(0);
+  expect(p.data.units.a.stock.soil).toBe(1);
+  expect(p.data.units.b.stock.soil ?? 0).toBe(0);
+  expect(p.data.units[plan.lines[0].to]).toBeUndefined();
+  expect(plan.lines[1].progress).toBe(0);
+  expect(await plan.changeLine(paused.path[1], true)).toBe(true);
+  expect(await recovery.dismantle('b'), recovery.message).toBe(true);
+  expect(useBuildingStore().placedBuildings.some((s) => s.id === 'b')).toBe(false);
+});
+
+it('rechecks source room and preserves legacy cargo across a losing capacity race', async () => {
+  const { p, plan, paused } = await stranded();
+  const fill = p.transact(({ production }) => {
+    production.units.a.stock = { iron: 239 };
+    Object.assign(unitFor(production, 'truck'), {
+      destinationId: 'a',
+      cargo: { itemId: 'water', quantity: 1, remaining: 0 },
+    });
+    return '';
+  });
+  const request = plan.returnCargo(paused);
+  expect(await fill).toBe(true);
+  expect(await request).toBe(false);
+  expect(plan.message).toMatch(/space/);
+  expect(await p.load()).toBe(true);
+  expect(p.data.units.a.stock).toEqual({ iron: 239 });
+  expect(p.data.conveyorParcels).toEqual([paused]);
+  expect(
+    await p.transact(({ production }) => {
+      assert(production.conveyorParcels);
+      delete production.conveyorParcels[0].id;
+      delete production.units.truck;
+      production.units.a.stock.iron++;
+      return '';
+    })
+  ).toBe(true);
+  expect(await p.load()).toBe(true);
+  const legacy = p.data.conveyorParcels?.[0];
+  assert(legacy);
+  expect(await plan.returnCargo(legacy)).toBe(false);
+  expect(p.data.units.a.stock).toEqual({ iron: 240 });
+  expect(
+    await p.transact(({ production }) => {
+      production.units.a.stock.iron--;
+      return '';
+    })
+  ).toBe(true);
+  expect(await plan.returnCargo(paused)).toBe(false);
+  expect(await plan.returnCargo(legacy)).toBe(true);
+  expect(p.data.units.a.stock).toEqual({ iron: 239, soil: 1 });
+});
+
+it('accepts the displayed survey between unfinished ports and rejects a stale displayed quote', async () => {
+  const { p, plan } = await setup();
+  const origin = WorldManager.getSpatialOrigin();
+  const from = 'site_ghost_a',
+    to = 'site_ghost_b';
+  for (const [id, x] of [
+    [from, 0],
+    [to, 8],
+  ] as const) {
+    const b = site(id, x, -12);
+    expect(
+      await p.supplyWorksite(id, {
+        building: {
+          ...b,
+          globalPosition: worldPosition(b, origin),
+          paidMaterials: { Iron: 2, Regolith: 2 },
+        },
+        required: { iron: 2, regolith: 2 },
+        delivered: {},
+        fill: 0,
+      }),
+      p.message
+    ).toBe(true);
+  }
+  const q = plan.quoteConveyor({ ...direct, from: { site: from }, to: { site: to } });
+  expect(q.waitingForPorts).toBe(true);
+  assert(q.line);
+  expect(await p.planRun(q.line, { ...q, cost: {} })).toBeUndefined();
+  expect(p.message).toMatch(/Survey changed/);
+  const id = await p.planRun(q.line, q);
+  assert(id, p.message);
+  expect(await p.load()).toBe(true);
+  expect(p.data.lineSites?.[id].required).toEqual({ wire: 1, iron: 1 });
+});
