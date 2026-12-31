@@ -68,19 +68,21 @@ for (const touch of [false, true]) {
       await expect(atlas).toBeVisible();
       const land = atlas.getByRole('button', { name: 'Land here', exact: true });
       const risk = atlas.locator('.atlas-sidebar section').first().getByRole('checkbox');
-      // The suggested site can be above the planning waterline. Raise the
-      // preview level so the real flood acknowledgment is also exercised.
-      await expect(atlas.getByRole('combobox', { name: 'Suggested landing region' })).toBeVisible();
-      if (!(await risk.isVisible())) {
-        const details = atlas.locator('summary').filter({ hasText: 'Planning water' });
-        await activate(details);
-        const level = atlas.locator('#future-water');
-        const width = await level.evaluate((el) => el.clientWidth);
-        const position = { x: width - 5, y: 8 };
-        if (touch) await level.tap({ position });
-        else await level.click({ position });
-        await activate(details);
-      }
+      // Suggestions depend on an optional elevation overview. At the highest
+      // planning waterline even an unverified site needs acknowledgement.
+      const details = atlas.locator('summary').filter({ hasText: 'Planning water' });
+      await activate(details);
+      const level = atlas.locator('#future-water');
+      const width = await level.evaluate((el) => el.clientWidth);
+      const position = { x: width - 5, y: 8 };
+      if (touch) await level.tap({ position });
+      else await level.click({ position });
+      await expect(level).toHaveValue('512');
+      await activate(details);
+      await expect(risk).toHaveAccessibleName(
+        /Accept future flood exposure|Land with unverified elevation/
+      );
+      console.log('Landing acknowledgement', await risk.locator('..').innerText());
       await expect(land).toBeDisabled();
       await activate(risk);
       await expect(land).toBeEnabled();
