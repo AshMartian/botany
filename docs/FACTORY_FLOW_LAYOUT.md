@@ -17,3 +17,23 @@ Expansion refuses occupied space, intersecting foreign utilities or roads, insuf
 Use `scripts/qa/scenarios/factory-flow-layout.mjs` with `--variant=compact`, `rotated` or `spread`. Each run declares fixture funding and location, uses normal controls for power, line installation, two paid sections, a new machine, invalid-move recovery, real-time production and collection, and checks the floor after reload. Evidence is retained under `playtest-results/colony/` and is intentionally excluded from commits. These prepared layouts are feature evidence, not funded fresh-save strategy or device-performance claims.
 
 The final QA handoff records actual runs, input counts, reviewed views, independent UI verdict and release revisions.
+
+Verified on 2026-12-31 with one QA owner at 16.875° N, 106.875° W. The compact and rotated factory/power pair was 20 m apart. The spread layout used two 17.205 m wire spans through a pylon, with 0.400 m and 0.365 m height differences. These are prepared fixtures with declared pack funding, not fresh-save affordability or strategy comparisons.
+
+| Claim | Passing evidence under `/mnt/sammy/qa/factory-flow-layout/colony/` |
+| --- | --- |
+| Compact paid expansion, production, collection and reload | `factory-flow-compact-05` |
+| Spread layout, real touch input, production and reload | `factory-flow-touch-spread-02` |
+| Six assembly cells, eighteen belts, power/input recovery and reload | `factory-busy-recovery-01` |
+| Whole status words, six physical bodies and one-hop callouts | `factory-busy-visual-01` |
+| Selected-route task label, toolbar and actual taps at 390/320 px | `factory-touch-review-01` |
+| Rotated expanded factory: invalid → valid preview → cancel, unchanged anchor/resources and reload | `factory-move-02` |
+| Third paid section while editing, automatic reframing, visible Bay 17 and reload to 24 bays | `factory-expansion-view-01` |
+
+The UI audit returned **Pass** after independently inspecting desktop, landscape, portrait and selected-route states. It confirmed a one-action layout entry from a selected factory, a two-action immediate task choice, visible exact expansion costs, preserved picker/cancel state, working Feed/Send and six production rows replacing eighteen permanently displayed belt cards. Fixed review findings included the hidden phone glyph, oversized header, squeezed selected-task label, split status words, buried expansion control and empty-bay navigation.
+
+Earlier failed artifacts remain alongside the passing continuations. They include setup/inspection-script failures, an asynchronous assertion race, the old eight-bay power-meter validation limit, and the underpowered busy fixture. The busy recovery used its exact exported save, paused unused cells/belts and loaded missing inputs through ordinary controls, with no new grants or save edits. The corrected cutaway uses shell membership rather than a building-name substring, preserving actual machine geometry.
+
+The largest supported floor has unit coverage for nonoverlapping mounts, valid saved power readings, equipment visibility from its outer wing and a usable placement reach beyond the operator-clearance boundary. Browser acceptance exercised up to 24 bays, not a funded 64-bay campaign. Machine-position undo/redo, committed whole-factory Move undo/redo, upper stories and physical-device performance are not claimed.
+
+Validation included TypeScript, 121 tests on the combined main revision, the focused 11-test rendering/stream/reach suite, the colony-runner option checks and the independent UI review. The release publisher performs its full candidate validation before local-main integration and serving.

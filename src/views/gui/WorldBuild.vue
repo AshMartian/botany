@@ -3368,7 +3368,9 @@ function workingWidth() {
   // The hidden command panel shares the catalog's inset, even during fly-in and drag.
   return (panel.getBoundingClientRect().left - 12) / innerWidth;
 }
-watch([mode, floorOpen, marketOpen, flowOpen, colonyOverview], resize, { flush: 'post' });
+watch([mode, floorOpen, marketOpen, flowOpen, colonyOverview,
+  () => station.value?.factoryLayout === 1 ? production.data.units[station.value.id]?.expanded : undefined,
+], resize, { flush: 'post' });
 let resetMenuLens: (() => void) | undefined;
 function frameMenu() {
   resetMenuLens?.();

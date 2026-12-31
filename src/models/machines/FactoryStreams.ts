@@ -16,7 +16,8 @@ export function factoryStreams(
   );
   const covered = new Set<number>();
   function add(index: number) {
-    const bay = bays[index]!;
+    const bay = bays[index];
+    if (!bay) return;
     const recipe = bay.recipeId && CraftingRegistry.getById(bay.recipeId);
     const outputs = recipe ? Object.keys(possibleOutputs(recipe)) : [];
     for (const item of outputs.length ? outputs : ['unassigned']) {
@@ -25,7 +26,7 @@ export function factoryStreams(
         steps: new Set<number>(),
         routes: new Set<string>(),
       };
-      function visit(i: number) {
+      const visit = (i: number) => {
         if (group.steps.has(i)) return;
         group.steps.add(i);
         covered.add(i);
@@ -33,7 +34,7 @@ export function factoryStreams(
           group.routes.add(beltKey(belt));
           if (belt.from >= 0 && bays[belt.from]) visit(belt.from);
         }
-      }
+      };
       visit(index);
       belts
         .filter((b) => b.from === index && b.to === -1)
@@ -43,18 +44,18 @@ export function factoryStreams(
   }
   terminals.forEach(add);
   configured.filter((i) => !covered.has(i)).forEach(add);
-  return [...groups.values()].map(group => {
+  return [...groups.values()].map((group) => {
     const steps: number[] = [];
     const seen = new Set<number>();
     function visit(i: number) {
       if (seen.has(i)) return;
       seen.add(i);
-      for (const belt of belts.filter(b => b.to === i))
+      for (const belt of belts.filter((b) => b.to === i))
         if (group.steps.has(belt.from)) visit(belt.from);
       steps.push(i);
     }
     // Keep parallel producers in bay order, with upstream work before its consumers.
-    [...group.steps].sort((a,b) => a-b).forEach(visit);
-    return { item: group.item, steps, routes: belts.filter(b => group.routes.has(beltKey(b))) };
+    [...group.steps].sort((a, b) => a - b).forEach(visit);
+    return { item: group.item, steps, routes: belts.filter((b) => group.routes.has(beltKey(b))) };
   });
 }

@@ -126,7 +126,7 @@ let restore: (() => void) | undefined, clear: (() => void) | undefined;
 // The same keys drive mesh highlights, callouts, ratio controls and the route list.
 // Moving the pointer never changes the editing selection.
 let dismissTimer: ReturnType<typeof setTimeout> | undefined;
-function highlight(id = '', _reveal = false) {
+function highlight(id = '') {
   clearTimeout(dismissTimer);
   if (!id) {
     dismissTimer = setTimeout(() => applyHighlight(''), 200);
@@ -285,7 +285,7 @@ const floor = computed(() => {
           stroke="transparent"
           stroke-width="15"
           pointer-events="stroke"
-          @mouseenter="highlight(l.id, true)"
+          @mouseenter="highlight(l.id)"
           @mouseleave="highlight()"
           @pointerdown.stop
           @click="reset(l.id)"
@@ -302,7 +302,7 @@ const floor = computed(() => {
           fill="transparent"
           :stroke="highlighted === String(p.i) ? '#63ffce' : 'transparent'"
           stroke-width="2"
-          @mouseenter="highlight(String(p.i), true)"
+          @mouseenter="highlight(String(p.i))"
           @mouseleave="highlight()"
           @pointerdown.stop
           @click="p.available && pick(p.i)"
@@ -324,9 +324,9 @@ const floor = computed(() => {
         :aria-pressed="from === p.i || to === p.i"
         :disabled="pending || !p.available"
         @pointerdown.stop
-        @mouseenter="highlight(String(p.i), true)"
+        @mouseenter="highlight(String(p.i))"
         @mouseleave="highlight()"
-        @focus="highlight(String(p.i), true)"
+        @focus="highlight(String(p.i))"
         @blur="highlight()"
         @click="pick(p.i)"
       >
@@ -336,7 +336,7 @@ const floor = computed(() => {
         v-for="l in floor.lines.filter((l) => revealed.has(l.id))"
         :key="l.id"
         :data-floor-belt="l.id"
-        @mousemove="highlight(l.id, true)"
+        @mousemove="highlight(l.id)"
         class="belt-tag"
         :class="{ lit: highlighted === l.id }"
         :style="{ ...floor.tags.get(l.id)?.style, color: l.color }"
@@ -345,9 +345,9 @@ const floor = computed(() => {
         :aria-pressed="key === l.id"
         :disabled="pending"
         @pointerdown.stop
-        @mouseenter="highlight(l.id, true)"
+        @mouseenter="highlight(l.id)"
         @mouseleave="highlight()"
-        @focus="highlight(l.id, true)"
+        @focus="highlight(l.id)"
         @blur="highlight()"
         @click="reset(l.id)"
       >
@@ -379,9 +379,6 @@ const floor = computed(() => {
           { value: 'layout', label: 'Floor & machines', icon: 'factoryFloor' },
         ]"
       />
-      <button v-if="selected || from !== undefined" :disabled="pending" @click="reset()">
-        New belt
-      </button>
     </div>
     <FactoryBays
       v-if="task === 'layout'"
@@ -447,6 +444,7 @@ const floor = computed(() => {
           </button>
           <button :disabled="pending" @click="disconnect(selected)">Disconnect</button>
         </div>
+        <button class="new-belt" :disabled="pending" @click="reset()">New belt</button>
       </template>
       <template v-else-if="from !== undefined">
         <b>{{ short(from) }} → {{ to === undefined ? 'Choose a lit receiver' : short(to) }}</b>
@@ -682,9 +680,6 @@ const floor = computed(() => {
 .floor-layer svg [pointer-events] {
   cursor: pointer;
 }
-</style>
-
-<style scoped>
 .streams {
   display: flex;
   flex-direction: column;
@@ -719,7 +714,10 @@ const floor = computed(() => {
   border-bottom: 1px solid #284859;
   background: transparent;
 }
-.stream button > span { min-width: 0; flex: 1; }
+.stream button > span {
+  min-width: 0;
+  flex: 1;
+}
 .stream button > small {
   flex-shrink: 0;
   overflow-wrap: normal;
@@ -752,11 +750,12 @@ const floor = computed(() => {
   min-height: 44px;
   text-align: left;
 }
-</style>
-
-<style scoped>
 .routing .task-bar {
   flex-wrap: nowrap;
+}
+.routing .new-belt {
+  width: fit-content;
+  min-height: 44px;
 }
 .task-bar > button {
   flex: 0 0 auto;

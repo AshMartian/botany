@@ -94,7 +94,10 @@ export function historyPlacementIssue(site: PlacedBuildingData): string {
 const MAX_CAMERA_RAY_DISTANCE = 35;
 const MIN_PLAYER_PLACEMENT_DIST = 2.0;
 export const MAX_PLAYER_PLACEMENT_DIST = 14.0;
-export const placementReach = (b: IBuildObject) => (b.floorPlan ? 18 : MAX_PLAYER_PLACEMENT_DIST);
+export const placementReach = (b: IBuildObject) => b.floorPlan ? 18
+  : b.id === 'industrial_factory_01' && b.previewFactoryExpansion
+    ? Math.max(MAX_PLAYER_PLACEMENT_DIST, (b.footprintRadius ?? 6.3) + 8)
+    : MAX_PLAYER_PLACEMENT_DIST;
 const RAYCAST_THROTTLE_MS = 50; // Fallback throttle when TerrainManager is unavailable
 const CAMERA_POS_EPSILON_SQ = 1e-5;
 const CAMERA_DIR_EPSILON_SQ = 1e-6;

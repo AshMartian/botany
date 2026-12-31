@@ -1,3 +1,4 @@
+import { exerciseExpandedMove } from './factory-move.mjs';
 import { readFile } from 'node:fs/promises';
 import { transform } from 'esbuild';
 import { chooseOption } from '../ui-select.mjs';
@@ -17,7 +18,9 @@ export default function scenario(options = {}) {
     layout: [
       { name: 'factory', blueprint: 'industrial_factory_01', x: 0, z: 18, yaw },
       { name: 'power', blueprint: 'wind_turbine_01', x: variant === 'spread' ? 28 : 0, z: -2 },
-      ...(variant === 'spread' ? [{name:'pylon', blueprint:'power_pylon_01', x:14, z:8}] : []),
+      ...(variant === 'spread'
+        ? [{ name: 'pylon', blueprint: 'power_pylon_01', x: 14, z: 8 }]
+        : []),
     ],
     async run(qa) {
       const { page, aliases } = qa;
@@ -39,12 +42,19 @@ export default function scenario(options = {}) {
       await qa.checkpoint('colony-oblique');
       await qa.view('overview');
       const ui = await qa.world();
-      const powerLinks = variant === 'spread' ? [['power','pylon'],['pylon','factory']] : [['power','factory']];
+      const powerLinks =
+        variant === 'spread'
+          ? [
+              ['power', 'pylon'],
+              ['pylon', 'factory'],
+            ]
+          : [['power', 'factory']];
       for (const pair of powerLinks) {
         await qa.tool('Wire');
         for (const name of pair) {
           const pin = ui.locator('[data-pin=' + JSON.stringify(aliases[name]) + ']');
-          await pin.focus(); await press(pin);
+          await pin.focus();
+          await press(pin);
         }
         await press(ui.getByTestId('world-connect'));
       }
@@ -132,9 +142,16 @@ export default function scenario(options = {}) {
         }
       );
       await qa.checkpoint('immediate-connections');
-      const visibleNewBay = await page.evaluate(() => window.scene.meshes.filter(m => m.metadata?.factoryBay === 8 && m.isVisible && m.isEnabled()).map(m => ({name:m.name, position:m.getAbsolutePosition().asArray()})));
+      const visibleNewBay = await page.evaluate(() =>
+        window.scene.meshes
+          .filter((m) => m.metadata?.factoryBay === 8 && m.isVisible && m.isEnabled())
+          .map((m) => ({ name: m.name, position: m.getAbsolutePosition().asArray() }))
+      );
       qa.check('new-bay-visible-in-3d', visibleNewBay.length > 0, visibleNewBay);
-      if (!touch) { await ui.locator('[data-machine-hit="8"]').hover(); await qa.checkpoint('new-section-machine'); }
+      if (!touch) {
+        await ui.locator('[data-machine-hit="8"]').hover();
+        await qa.checkpoint('new-section-machine');
+      }
       qa.check(
         'streams-lead-with-wire',
         await page
@@ -250,40 +267,7 @@ export default function scenario(options = {}) {
       await page.getByTestId('factory-collect-wire').click();
       await qa.waitFor((s) => s.production.units[aliases.factory].stock.wire === 0);
       await qa.checkpoint('collected-wire');
-      if (variant === 'rotated') {
-        await page.getByTestId('building-inspector').getByRole('tab', {name: 'Manage', exact: true}).click();
-        const beforeMove = await qa.state();
-        await ui.getByTestId('move-structure').click();
-        await qa.view('overview');
-        const preview = await page.evaluate(() => {
-          const b=window.__colonyStores().get('building');
-          const bp=b.availableBlueprints.find(bp => bp.id === b.selectedBlueprintId);
-          const configured=b.configuredBlueprint(bp);
-          return {shape:configured.foundationFootprint, expanded:configured.previewFactoryExpansion};
-        });
-        qa.check('move-preview-uses-expanded-floor', preview.expanded === 2 && Math.abs(preview.shape.width - 20.8) < 0.01, preview);
-        async function pickGround(x,z) {
-          const point=await page.evaluate(({x,z}) => {
-            const scene=window.scene, camera=scene.activeCamera, V=camera.position.constructor, M=scene.getTransformMatrix().constructor;
-            const y=window.terrainManager.sampleHeightAtEngine(x,z)?.y;
-            const p=V.Project(new V(x,y,z),M.Identity(),scene.getTransformMatrix(),camera.viewport.toGlobal(innerWidth,innerHeight));
-            return {x:p.x,y:p.y};
-          },{x,z});
-          await page.mouse.click(point.x,point.y);
-        }
-        const power=beforeMove.sites.find(s=>s.id===aliases.power);
-        await pickGround(power.position.x,power.position.z);
-        await page.waitForTimeout(300);
-        qa.check('move-rejects-occupied-space', await ui.getByTestId('world-place').isDisabled(), true);
-        await qa.checkpoint('move-invalid');
-        const player=beforeMove.game.playerPosition;
-        await pickGround(player.x + 13.4, player.z);
-        await page.waitForFunction(() => { const b=window.__colonyStores().get('building'); return b.canPlace || b.canPlan; },null,{timeout:10000});
-        await qa.checkpoint('move-valid-preview');
-        await page.keyboard.press('Escape');
-        const afterMove=await qa.state();
-        qa.check('move-cancel-preserves-factory', JSON.stringify(beforeMove.sites.find(s=>s.id===aliases.factory)) === JSON.stringify(afterMove.sites.find(s=>s.id===aliases.factory)) && qty(beforeMove,'regolith') === qty(afterMove,'regolith'), {before:beforeMove.sites, after:afterMove.sites});
-      }
+      if (variant === 'rotated') await exerciseExpandedMove(qa);
       qa.note(
         'Prepared funding and shell placement. Module and machine costs, production, invalid move recovery and collection used ordinary controls. No fresh-save strategy claim.'
       );
