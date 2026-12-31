@@ -1,5 +1,11 @@
+import { ensureCSupply } from './conveyor-cycle.mjs';
+import { connectionQuote, verifyConnectionPayment } from './conveyor-common.mjs';
 // Prepared colony: inventory/layout assistance ends before run().
 export default function scenario(options = {}) {
+  if (options.readout === 'true')
+    throw Error(
+      'Use conveyor-ui.mjs with the exact resulting save/report for the dedicated readout phase'
+    );
   const pilot = options.pilot === 'true';
   return {
     mode: 'fixture',
@@ -81,115 +87,6 @@ export default function scenario(options = {}) {
         );
         await cap(label);
       }
-      async function normalReading(target, approach = false) {
-        await qa.walk();
-        const augerSlot = await page.evaluate(
-          () => window.__colonyStores().get('inventory').getItemById('auger').position.index
-        );
-        await a(
-          page.locator(
-            '.hotbar-slot[data-inventory-index=' + JSON.stringify(String(augerSlot)) + ']'
-          )
-        );
-        const aimTrace = [];
-        for (let step = 0; step < 25; step++) {
-          const aim = await page.evaluate((target) => {
-            const stores = window.__colonyStores(),
-              actual = stores.get('machineGlance').target;
-            const site = stores.get('building').placedBuildings.find((s) => s.id === target);
-            const ray = window.scene.activeCamera.getForwardRay(),
-              p = ray.origin,
-              f = ray.direction;
-            const dx = site.position.x - p.x,
-              dy = site.position.y + 1.8 - p.y,
-              dz = site.position.z - p.z;
-            let yaw = Math.atan2(dx, dz) - Math.atan2(f.x, f.z);
-            yaw = Math.atan2(Math.sin(yaw), Math.cos(yaw));
-            const pitch =
-              Math.asin(Math.max(-1, Math.min(1, dy / Math.hypot(dx, dy, dz)))) - Math.asin(f.y);
-            return {
-              actual,
-              near: stores.get('machineGlance').near,
-              yaw,
-              pitch,
-              average: window.average || 1,
-              foot: window.__GAME_DEBUG__.getState().playerPosition,
-            };
-          }, id[target]);
-          aimTrace.push(aim);
-          qa.log('normal-aim-observation', { target, step, ...aim });
-          if (aim.actual === id[target] && (!approach || aim.near)) break;
-          if (approach && aim.actual === id[target] && !aim.near) {
-            if (qa.touch) {
-              const box = await page.locator('#controller_box_move').boundingBox();
-              const x = box.x + box.width / 2,
-                y = box.y + box.height / 2;
-              const session = await page.context().newCDPSession(page);
-              try {
-                await session.send('Input.dispatchTouchEvent', {
-                  type: 'touchStart',
-                  touchPoints: [{ x, y, id: 9 }],
-                });
-                await session.send('Input.dispatchTouchEvent', {
-                  type: 'touchMove',
-                  touchPoints: [{ x, y: y - 45, id: 9 }],
-                });
-                await page.waitForTimeout(550);
-                await session.send('Input.dispatchTouchEvent', {
-                  type: 'touchEnd',
-                  touchPoints: [],
-                });
-              } finally {
-                await session.detach();
-              }
-            } else await qa.holdKey('KeyW', 550);
-            await page.waitForTimeout(250);
-            continue;
-          }
-          const dx = Math.max(-150, Math.min(150, (aim.yaw / (0.004 * aim.average)) * 0.65)),
-            dy = Math.max(-80, Math.min(80, (-aim.pitch / (0.004 * aim.average)) * 0.65));
-          const size = page.viewportSize();
-          await qa.drag(size.width * 0.52, size.height * 0.48, dx, dy, !qa.touch);
-          await page.waitForTimeout(250);
-        }
-        const reading = page.getByTestId('machine-glance');
-        await reading.waitFor({ state: 'visible' });
-        const readingProof = await reading.evaluate((el) => {
-          const r = el.getBoundingClientRect(),
-            t = document.querySelector('.tool-overlay').getBoundingClientRect();
-          return {
-            text: el.innerText,
-            inside: r.x >= 0 && r.y >= 0 && r.right <= innerWidth && r.bottom <= innerHeight,
-            outsideDock: !el.closest('.gameplay-action-dock'),
-            toolClear: !(
-              r.left < t.right &&
-              t.left < r.right &&
-              r.top < t.bottom &&
-              t.top < r.bottom
-            ),
-            overflow: el.scrollWidth - el.clientWidth,
-          };
-        });
-        check(
-          'normal-camera-aim-auger-reading-clear',
-          aimTrace.at(-1).actual === id[target] &&
-            readingProof.inside &&
-            readingProof.outsideDock &&
-            readingProof.toolClear &&
-            readingProof.overflow <= 1,
-          { aimTrace, readingProof }
-        );
-        const tool = page.locator('.tool-title');
-        if ((await tool.getAttribute('aria-expanded')) === 'false') await a(tool);
-        await a(page.getByRole('slider', { name: 'Dig radius', exact: true }));
-        await cap('normal-aim-with-auger-' + target);
-        if (approach)
-          check(
-            'busy-reading-has-real-stats',
-            aimTrace.at(-1).near && readingProof.text.split('\n').length > 5,
-            readingProof
-          );
-      }
       if (!qa.resumed || !(await state()).production.units[id.miner]?.oreDepositId) {
         await qa.view('overview');
         await cap('overview');
@@ -246,6 +143,10 @@ export default function scenario(options = {}) {
         ['pylon', 'refinery'],
         ['pylon', 'processor'],
       ]) {
+        if (from === 'pylon' && to === 'miner') {
+          await ensureCSupply(qa);
+          continue;
+        }
         if (
           ((await state()).production.lines ?? []).some(
             (l) => l.kind === 'wire' && l.from === id[from] && l.to === id[to]
@@ -259,45 +160,9 @@ export default function scenario(options = {}) {
         await choose(ui.getByRole('combobox', { name: 'Line source', exact: true }), id[from]);
         await choose(ui.getByRole('combobox', { name: 'Line destination', exact: true }), id[to]);
         const connect = ui.getByTestId('world-connect');
-        if (from === 'pylon' && to === 'miner' && !(await connect.isEnabled())) {
-          check(
-            'straight-wire-obstacle-refused',
-            (await ui.innerText()).includes('Add a bend around Replicator'),
-            await ui.innerText()
-          );
-          await cap('wire-obstacle');
-          const point = await page.evaluate((pylon) => {
-            const s = window.scene,
-              c = s.activeCamera,
-              V = c.position.constructor,
-              M = s.getTransformMatrix().constructor,
-              p = window
-                .__colonyStores()
-                .get('building')
-                .placedBuildings.find((x) => x.id === pylon).position;
-            const v = V.Project(
-              new V(
-                p.x + 2,
-                window.terrainManager.sampleHeightAtEngine(p.x + 2, p.z + 8).y,
-                p.z + 8
-              ),
-              M.Identity(),
-              s.getTransformMatrix(),
-              c.viewport.toGlobal(innerWidth, innerHeight)
-            );
-            return {
-              x: v.x,
-              y: v.y,
-              clear: !!document.elementFromPoint(v.x, v.y)?.closest('[data-testid="world-ground"]'),
-            };
-          }, id.pylon);
-          check('bend-pick-has-clear-ground', point.clear, point);
-          if (qa.touch) await page.touchscreen.tap(point.x, point.y);
-          else await page.mouse.click(point.x, point.y);
-          check('ordinary-bend-enables-wire', await connect.isEnabled(), await ui.innerText());
-          await cap('wire-obstacle-corrected');
-        }
+        const payment = await connectionQuote(qa, ui, 'wire', id[from], id[to]);
         await a(connect);
+        await verifyConnectionPayment(qa, payment);
         qa.log('paid-wire', { from, to });
       }
       const connectBelt = async (from, to) => {
@@ -313,7 +178,9 @@ export default function scenario(options = {}) {
         await qa.tool('Conveyor');
         await choose(ui.getByRole('combobox', { name: 'Line source', exact: true }), id[from]);
         await choose(ui.getByRole('combobox', { name: 'Line destination', exact: true }), id[to]);
+        const payment = await connectionQuote(qa, ui, 'belt', id[from], id[to]);
         await a(ui.getByTestId('world-connect'));
+        await verifyConnectionPayment(qa, payment);
         qa.log('paid-auto-belt', { from, to });
       };
       await connectBelt('storage', 'refinery');
@@ -338,11 +205,9 @@ export default function scenario(options = {}) {
         starved.production.units[id.processor]
       );
       await audit('waiting-for-iron');
-      if (options.readout === 'true') await normalReading('processor', true);
-      else
-        qa.note(
-          'Busy readout clearance is a separate retained-state gate; no claim from this material-flow trial.'
-        );
+      qa.note(
+        'Busy readout clearance is a separate retained-state gate; no claim from this material-flow trial.'
+      );
       await qa.inspect('refinery');
       await a(inspector.getByRole('button', { name: 'Batches', exact: true }));
       await a(inspector.getByRole('button', { name: 'Iron', exact: true }));
