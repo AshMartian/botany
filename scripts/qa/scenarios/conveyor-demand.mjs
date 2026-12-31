@@ -44,7 +44,7 @@ export default function scenario(options = {}) {
       const initialCompleted = (await qa.state()).production.completed;
       const wireTarget = (initialCompleted.craft_wire ?? 0) + 2;
       const waferTarget = (initialCompleted.craft_silicon_wafer ?? 0) + 2;
-      if (!qa.resumed) {
+      if (!qa.resumed || (await qa.state()).production.lines.filter(line => line.kind === 'belt').length < 2) {
         await qa.view('overview');
         await checkpoint('overview');
         await qa.view('orbit');
@@ -52,6 +52,9 @@ export default function scenario(options = {}) {
         await qa.view('ground');
         await checkpoint('ground');
         async function connect(kind, from, to) {
+          const existing = (await qa.state()).production.lines?.find(line => line.from === ids[from] && line.to === ids[to]);
+          if (existing) { qa.log('retain-paid-connection', { kind, from, to, line: existing }); return; }
+
           const ui = await qa.world();
           await qa.tool(kind);
           await chooseOption(
@@ -102,8 +105,8 @@ export default function scenario(options = {}) {
           { before: beforeCancel.inventory, after: cancelled.inventory }
         );
         await qa.view('overview');
-        await qa.place('power_pylon_01', { name: 'relayA', x: -8, z: 0 });
-        await qa.place('power_pylon_01', { name: 'relayB', x: 8, z: 0 });
+        if (!ids.relayA) await qa.place('power_pylon_01', { name: 'relayA', x: -8, z: 0 });
+        if (!ids.relayB) await qa.place('power_pylon_01', { name: 'relayB', x: 8, z: 0 });
         await connect('Wire', 'pylon', 'relayA');
         await connect('Wire', 'pylon', 'relayB');
         await connect('Wire', 'relayA', 'wire');
@@ -319,7 +322,7 @@ export default function scenario(options = {}) {
       await qa.view('orbit');
       await checkpoint('finished-oblique');
       qa.note(
-        'Fixture-funded feature trial; not fresh-save economy, optimal layout or physical-device performance evidence. Touch profiles use trusted taps for inspector actions and icon pickers, native form input, disclosed keyboard camera navigation and pointer-based paid relay placement.'
+        'Fixture-funded feature trial; not fresh-save economy, optimal layout or physical-device performance evidence. Touch profiles use trusted taps for inspector actions and icon pickers, native form input and disclosed keyboard camera navigation.'
       );
     },
     async afterReload(qa, before, after) {
