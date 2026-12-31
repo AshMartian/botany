@@ -35,6 +35,8 @@ it('uses ordered paid recipes, hides optional kits and excludes nonmanual/retire
     'refine_iron',
     'refine_silicon',
     'recover_aluminium',
+    'spin_fiber',
+    'laminate_membrane',
   ])
     expect(view.queryByTestId('recipe-card-' + id)).toBeNull();
   expect(view.queryByTestId('recipe-card-electrolyze_iron_oxide')).toBeNull();

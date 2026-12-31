@@ -74,7 +74,9 @@ const saving = ref(''),
   message = ref('');
 const recipes = computed(() =>
   orderRecipes(
-    buildings.availableRecipes.filter((r) => !r.retired && !r.poweredOnly && !r.requiresFactory)
+    buildings.availableRecipes.filter(
+      (r) => !r.retired && !r.poweredOnly && !r.requiresFactory && !r.automationOnly
+    )
   )
 );
 const check = useCraftOffers(() => count.value);
@@ -101,8 +103,21 @@ const visible = computed(() =>
   )
 );
 const {
-  root, dock, anchor, focusFallback, current: infoId, open: infoOpen, inspect, enter, leave,
-  close: closeInfo, pin, ingredient, ingredientPending, showIngredient, returnToItem,
+  root,
+  dock,
+  anchor,
+  focusFallback,
+  current: infoId,
+  open: infoOpen,
+  inspect,
+  enter,
+  leave,
+  close: closeInfo,
+  pin,
+  ingredient,
+  ingredientPending,
+  showIngredient,
+  returnToItem,
 } = useCatalogDetails({
   panelId: () => 'craft-info-' + props.owner,
   busy: () => !!saving.value,
@@ -176,6 +191,18 @@ defineExpose({ reveal, blocked });
           placeholder="Search recipes"
           :disabled="blocked" /></label
       ><button
+        v-if="owner === 'hub'"
+        type="button"
+        class="recipe-book"
+        :disabled="blocked"
+        data-testid="catalog-recipes"
+        aria-label="Recipe book"
+        title="Recipe book"
+        @click="emit('book')"
+      >
+        <WorldBuildIcon name="supply" />Book
+      </button>
+      <button
         class="filter-button"
         type="button"
         aria-label="Recipe filters"
@@ -184,18 +211,6 @@ defineExpose({ reveal, blocked });
         @click="filters = !filters"
       >
         <WorldBuildIcon name="settings" />
-      </button>
-      <button
-        v-if="owner === 'hub'"
-        class="filter-button"
-        type="button"
-        data-testid="catalog-recipes"
-        aria-label="Recipe book"
-        title="Recipe book"
-        :disabled="blocked"
-        @click="emit('book')"
-      >
-        <WorldBuildIcon name="supply" />
       </button>
     </div>
     <QuantityControl
@@ -251,7 +266,10 @@ defineExpose({ reveal, blocked });
           :disabled="blocked"
           :data-testid="'inspect-recipe-' + r.id"
           :aria-label="'Recipe book: ' + r.name"
-          @click="closeInfo(); emit('book', r.id)"
+          @click="
+            closeInfo();
+            emit('book', r.id);
+          "
         >
           <WorldBuildIcon name="supply" />
         </button>
@@ -280,6 +298,7 @@ defineExpose({ reveal, blocked });
       :dismissible="!ingredientPending && !saving"
       :anchor="anchor"
       :dock="dock"
+      :reading="!!ingredient"
       :focus-fallback="focusFallback"
       :label="info?.name || 'Recipe details'"
       :id="'craft-info-' + owner"
@@ -380,6 +399,24 @@ button {
   border-radius: 6px;
   cursor: pointer;
 }
+.recipe-book {
+  min-width: 44px;
+  gap: 6px;
+  white-space: nowrap;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: auto;
+  height: 44px;
+  box-sizing: border-box;
+  padding: 6px;
+}
+.recipe-book :deep(svg) {
+  flex: none;
+  width: 16px;
+  height: 16px;
+}
 .filter-button {
   width: 44px;
   height: 44px;
@@ -432,15 +469,20 @@ button {
 .selected {
   border-color: #81e4e0;
 }
+/* Two separate 44px targets need a clear details half above the shared
+   action row. The extra 2px keeps the ordinary center click out of Craft. */
 .recipe-select {
   display: grid;
-  grid-template-rows: 72px 44px;
+  grid-template-rows: 46px 44px;
   align-items: center;
   width: 100%;
   padding: 0 3px;
   border: 0;
   background: transparent;
   text-align: center;
+}
+.recipe-select .caption {
+  -webkit-line-clamp: 2;
 }
 .recipe-visual {
   position: relative;
@@ -449,8 +491,8 @@ button {
   min-width: 0;
 }
 .recipe-visual :deep(img) {
-  width: 58px;
-  height: 58px;
+  width: 40px;
+  height: 40px;
   background: transparent;
 }
 .recipe-visual b {

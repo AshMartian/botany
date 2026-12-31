@@ -81,6 +81,30 @@ it('shows industrial routes as information and never provides a manual bypass', 
   expect(view.getByRole('note')).toHaveTextContent('powered industrial factory bay · 24 kW');
   expect(craft).not.toHaveBeenCalled();
 });
+it('guides timed assembly and Replicator inputs without offering a portable craft', async () => {
+  const b = useBuildingStore();
+  b.availableRecipes = b.availableRecipes.filter(
+    (r) => r.id !== 'laminate_membrane' && r.id !== 'spin_fiber'
+  );
+  const craft = vi.spyOn(b, 'craftRecipe');
+  const stock = JSON.stringify(useInventoryStore().items);
+  const view = open('exchange_membrane', 1);
+  expect(view.getByRole('heading', { name: 'Exchange Membrane' })).toBeVisible();
+  expect(view.getByRole('note')).toHaveTextContent('Assembly cell');
+  expect(view.getByRole('note')).toHaveTextContent('Collect the output from its buffer.');
+  expect(view.queryByRole('status')).toBeNull();
+  expect(view.queryByTestId(/^ingredient-craft-/)).toBeNull();
+  await fireEvent.click(view.getByRole('button', { name: 'How to make Fiber Roll' }));
+  expect(view.getByRole('heading', { name: 'Fiber Roll' })).toBeVisible();
+  expect(view.getByRole('note')).toHaveTextContent('Queue this order at Replicator.');
+  expect(view.getByRole('note')).not.toHaveTextContent('industrial factory');
+  expect(view.queryByTestId(/^ingredient-craft-/)).toBeNull();
+  await fireEvent.click(view.getByRole('button', { name: 'Back to Exchange Membrane' }));
+  expect(view.getByRole('heading', { name: 'Exchange Membrane' })).toBeVisible();
+  expect(view.getByRole('spinbutton', { name: 'Ingredient batches' })).toHaveValue(1);
+  expect(craft).not.toHaveBeenCalled();
+  expect(JSON.stringify(useInventoryStore().items)).toBe(stock);
+});
 it('blocks duplicate crafts and navigation until the authoritative save settles', async () => {
   const inv = useInventoryStore(),
     player = usePlayerStore().selfPlayerId!;
