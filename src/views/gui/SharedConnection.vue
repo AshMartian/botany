@@ -4,7 +4,7 @@ import { sharedStatus } from '@/services/shared/SharedClient';
 import { sharedActive, leaveSharedColony } from '@/services/shared/WorldScope';
 import { useDialogFocus } from './useDialogFocus';
 const visible = ref(false);
-const dialog = ref<HTMLElement | null>(null);
+const dialog = ref<HTMLDialogElement | null>(null);
 const trap = useDialogFocus(visible, dialog);
 let timer: ReturnType<typeof setTimeout> | undefined;
 watch(
@@ -26,44 +26,67 @@ watch(
   },
   { immediate: true }
 );
-onBeforeUnmount(() => clearTimeout(timer));
+// Mount before the game controls. A modal blocks hit-testing outside its
+// panel, but window capture handlers would still receive game shortcuts.
+function isolate(event: KeyboardEvent) {
+  if (!visible.value) return;
+  event.stopImmediatePropagation();
+  if (event.type === 'keydown') trap(event);
+  if (!['Tab', 'Enter'].includes(event.key)) event.preventDefault();
+}
+window.addEventListener('keydown', isolate, true);
+window.addEventListener('keyup', isolate, true);
+watch(dialog, (panel) => panel?.showModal(), { flush: 'post' });
+onBeforeUnmount(() => {
+  clearTimeout(timer);
+  window.removeEventListener('keydown', isolate, true);
+  window.removeEventListener('keyup', isolate, true);
+});
 function retry() {
   location.reload();
 }
 </script>
 <template>
-  <div
-    v-if="visible"
-    ref="dialog"
-    tabindex="-1"
-    class="shared-recovery no_focus_game"
-    role="alertdialog"
-    aria-modal="true"
-    aria-label="Colony connection interrupted"
-    @keydown.stop="trap"
-    @pointerdown.stop
-  >
-    <div>
-      <h2>Colony connection interrupted</h2>
-      <p>
-        {{
-          sharedStatus.connection === 'offline'
-            ? sharedStatus.error
-            : 'Changes are paused until you reconnect.'
-        }}
-      </p>
-      <nav>
-        <button @click="retry">Reconnect</button
-        ><button @click="leaveSharedColony">Main menu</button>
-      </nav>
-    </div>
-  </div>
+  <Teleport to="body">
+    <dialog
+      v-if="visible"
+      ref="dialog"
+      tabindex="-1"
+      class="shared-recovery no_focus_game"
+      role="alertdialog"
+      aria-modal="true"
+      aria-label="Colony connection interrupted"
+      @cancel.prevent
+      @pointerdown.stop
+    >
+      <div>
+        <h2>Colony connection interrupted</h2>
+        <p>
+          {{
+            sharedStatus.connection === 'offline'
+              ? sharedStatus.error
+              : 'Changes are paused until you reconnect.'
+          }}
+        </p>
+        <nav>
+          <button @click="retry">Reconnect</button>
+          <button @click="leaveSharedColony">Main menu</button>
+        </nav>
+      </div>
+    </dialog>
+  </Teleport>
 </template>
 <style scoped>
 .shared-recovery {
   position: fixed;
   inset: 0;
-  z-index: 3000;
+  margin: 0;
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  max-height: none;
+  box-sizing: border-box;
+  border: none;
   display: grid;
   place-items: center;
   background: #06141bd9;
@@ -72,6 +95,9 @@ function retry() {
   text-transform: none;
   letter-spacing: normal;
   font-family: Arial, sans-serif;
+}
+.shared-recovery::backdrop {
+  background: transparent;
 }
 .shared-recovery > div {
   width: min(100%, 380px);

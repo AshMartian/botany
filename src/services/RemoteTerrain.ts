@@ -94,11 +94,27 @@ class TerrainCache {
   private next = 0;
   private clock = 0;
   private store;
-  private chunks;
+  private loading = new Map<string, symbol>();
+  private get chunks() {
+    return toRaw(this.store.chunks);
+  }
+
+  invalidate(keys?: ReadonlySet<string>) {
+    if (!keys) {
+      this.tiles.clear();
+      this.loading.clear();
+      this.pending.clear();
+      return;
+    }
+    for (const key of keys) {
+      this.tiles.delete(key);
+      this.pending.delete(key);
+      this.loading.delete(key);
+    }
+  }
 
   constructor(pinia: Pinia) {
     this.store = useTerrainStore(pinia);
-    this.chunks = toRaw(this.store.chunks);
   }
 
   private install(x: number, z: number, base: Float32Array, saved?: TerrainChunkData) {
@@ -141,24 +157,31 @@ class TerrainCache {
   }
 
   private async load(x: number, z: number, key: string, loaded?: Float32Array, room?: RoomOwner) {
-    const saved = toRaw(await this.store.loadPersistedChunk(key, false, room));
-    const source = await terrainBase(
-      x,
-      z,
-      size,
-      saved && validTerrainBase(saved.baseGrid) ? saved.baseGrid : loaded
-    );
-    // A player may have graded this chunk while the original was downloading.
-    const latest = this.chunks[key] ?? saved;
-    this.install(
-      x,
-      z,
-      validTerrainBase(latest?.baseGrid) ? latest.baseGrid : source,
-      latest ?? undefined
-    );
+    const token = Symbol(key);
+    this.loading.set(key, token);
+    try {
+      const saved = toRaw(await this.store.loadPersistedChunk(key, false, room));
+      const source = await terrainBase(
+        x,
+        z,
+        size,
+        saved && validTerrainBase(saved.baseGrid) ? saved.baseGrid : loaded
+      );
+      // A player may have graded this chunk while the original was downloading.
+      if (this.loading.get(key) !== token) return;
+      const latest = this.chunks[key] ?? saved;
+      this.install(
+        x,
+        z,
+        validTerrainBase(latest?.baseGrid) ? latest.baseGrid : source,
+        latest ?? undefined
+      );
+    } finally {
+      if (this.loading.get(key) === token) this.loading.delete(key);
+    }
   }
 
-  get(x: number, z: number): Tile | undefined {
+  get(x: number, z: number, schedule = true): Tile | undefined {
     if (!valid(x, z)) return;
     const key = `${x}_${z}`;
     const tile = this.tiles.get(key);
@@ -174,13 +197,17 @@ class TerrainCache {
       tile.used = ++this.clock;
       return tile;
     }
-    if (this.pending.has(key) || this.pending.size >= capacity) return;
+    if (!schedule || this.pending.has(key) || this.pending.size >= capacity) return;
     const loaded = globalThis.window?.terrainManager?.loadedChunks?.get(key)?.getBaseGrid?.();
     const lane = this.next++ % concurrency;
-    const task = this.lanes[lane]
-      .then(() => this.load(x, z, key, loaded))
+    const task: Promise<void> = this.lanes[lane]
+      .then(() => {
+        if (this.pending.get(key) === task) return this.load(x, z, key, loaded);
+      })
       .catch((error) => console.warn('Remote terrain unavailable', key, error))
-      .finally(() => this.pending.delete(key));
+      .finally(() => {
+        if (this.pending.get(key) === task) this.pending.delete(key);
+      });
     this.pending.set(key, task);
     this.lanes[lane] = task;
   }
@@ -208,7 +235,7 @@ class TerrainCache {
     // Capture before any await. Travel can dispose the active region while
     // the dispatch transaction is waiting for storage.
     const live = pin && globalThis.window?.terrainManager?.loadedChunks?.get(key)?.getBaseGrid?.();
-    let tile = this.get(x, z);
+    let tile = this.get(x, z, !room);
     if (!tile) {
       if (room) await this.load(x, z, key, live || undefined, room);
       else await this.pending.get(key);
@@ -225,6 +252,13 @@ class TerrainCache {
       tile = this.install(x, z, live, tile.saved);
     await this.pin(tile, room);
   }
+}
+
+export function invalidateRemoteTerrain(keys?: ReadonlySet<string>) {
+  const pinia = getActivePinia();
+  if (!pinia) return;
+  sessions.get(pinia)?.invalidate(keys);
+  if (!keys) sessions.delete(pinia);
 }
 
 function session() {

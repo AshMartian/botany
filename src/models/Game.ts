@@ -240,7 +240,9 @@ export default class Game {
     this.buildingWatcher = watch(
       () => [...buildingStore.placedBuildings],
       (newBuildings, oldBuildings) => {
-        if (!oldBuildings) return;
+        // The room hydrator owns model loading, including delayed legacy
+        // structures. A second writable spawn could supersede its token.
+        if (!oldBuildings || gameSaves().roomRevision !== undefined) return;
 
         const newlyAdded = newBuildings.filter(
           (newB) => !oldBuildings.some((oldB) => oldB.id === newB.id)

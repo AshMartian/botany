@@ -849,7 +849,7 @@ export function startPersonalStarship(scene: Scene): PersonalStarship {
         state.error = result.message;
         return false;
       }
-      production.data = result.production;
+      if (client.roomRevision === undefined) production.data = result.production;
       Object.assign(state, result.ship);
       return true;
     } catch {

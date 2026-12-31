@@ -127,7 +127,11 @@ export const useQuarryStore = defineStore('quarries', {
           }
           const ok = await production.transact(
             ({ production: state, colony }) => {
-              retireQuarries(colony, commissionQuarries(state, useBuildingStore().placedBuildings));
+              const sites = useBuildingStore().placedBuildings;
+              const successors = sites.some((site) => site.id === result.building.id)
+                ? sites
+                : [...sites, result.building];
+              retireQuarries(colony, commissionQuarries(state, successors));
               return '';
             },
             true,

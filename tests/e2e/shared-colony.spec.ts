@@ -790,3 +790,336 @@ for (const touch of [false, true]) {
     }
   );
 }
+
+test('delayed legacy models stay read-only and a replayed refill keeps an intervening peer deposit', async ({
+  browser,
+  baseURL,
+}, info) => {
+  const first = await browser.newPage({ baseURL }),
+    second = await browser.newPage({ baseURL });
+  const errors: string[] = [];
+  const depot = 'qa-legacy-depot';
+  const spawns = () => first.evaluate(() => (window as any).qaLoads);
+  try {
+    for (const page of [first, second]) {
+      page.on('pageerror', (err) => errors.push(err.message));
+      const raw = Buffer.alloc(128 * 128 * 2);
+      for (let i = 0; i < 128 * 128; i++) raw.writeUInt16LE(32768, 2 * i);
+      await page.route('https://ashmartian.com/mars/patch_*.raw', (route) =>
+        route.fulfill({ body: raw, contentType: 'application/octet-stream' })
+      );
+    }
+    // Delay the model itself, after the spawn service has issued its token.
+    await first.route('**/src/services/IndustrialInstances.ts*', async (route) => {
+      const response = await route.fetch();
+      const body = (await response.text()).replace(
+        /(async function placedStructure\([^)]*\)\s*\{)/,
+        "$1 if (prefix==='placed_qa-legacy-depot') { window.qaLoads.started++; await window.qaHold; }"
+      );
+      await route.fulfill({ response, body });
+    });
+    await first.goto('/');
+    await first.getByRole('button', { name: /play with friends/i }).click();
+    await first
+      .getByRole('button', { name: 'Create colony', exact: true })
+      .click({ noWaitAfter: true });
+    await first.waitForURL(/colony=/, { waitUntil: 'domcontentloaded' });
+    await ready(first);
+    const code = new URL(first.url()).searchParams.get('colony');
+    await second.goto('/?colony=' + code, { waitUntil: 'domcontentloaded' });
+    await ready(second);
+    for (const page of [first, second])
+      await page.evaluate(async () => {
+        const load = (p: string) => import(/* @vite-ignore */ p);
+        const w = window as any;
+        w.qaResume = (await load('/src/services/GameSaves.ts')).pausePeriodicWrites();
+        w.qaLoads = { started: 0, repairs: 0 };
+        w.qaHold = new Promise<void>((resolve) => {
+          w.qaRelease = resolve;
+        });
+        const store = (await load('/src/stores/buildingStore.ts')).useBuildingStore();
+        const save = store.saveAnchor;
+        store.saveAnchor = (...args: any[]) => {
+          w.qaLoads.repairs++;
+          return save(...args);
+        };
+      });
+    const position = (await state(first)).game.playerPosition;
+    await second.evaluate(
+      async ({ depot, position }) => {
+        const load = (p: string) => import(/* @vite-ignore */ p);
+        const { gameSaves, buildingSchema } = await load('/src/services/GameSaves.ts');
+        const player = (await load('/src/stores/inventoryStore.ts')).useInventoryStore()
+          .currentPlayerId;
+        const client = gameSaves();
+        await client.withRoomCommand((owner: unknown) =>
+          client.database(buildingSchema, owner).put('placed-structures', {
+            id: depot,
+            blueprintId: 'storage_depot_01',
+            placedByPlayerId: player,
+            position: { ...position, x: position.x + 10, y: 0 },
+            rotation: { x: 0, y: 0, z: 0, w: 1 },
+          })
+        );
+      },
+      { depot, position }
+    );
+    await expect.poll(async () => (await spawns()).started).toBeGreaterThan(0);
+    await first.evaluate(() => {
+      (window as any).qaRelease();
+    });
+    await expect
+      .poll(
+        async () =>
+          (await state(first)).sites.find((s: any) => s.id === 'qa-legacy-depot')?.anchorVersion
+      )
+      .toBe(2);
+    await supply(second, 'iron', 1);
+    await supply(first, 'methane', 1);
+    await supply(first, 'oxygen', 4);
+    expect(await spawns()).toEqual({ started: 1, repairs: 0 });
+    let attempts = 0,
+      deposit = false;
+    const receipts: string[] = [];
+    await first.route('**/api/colonies/*/commit', async (route) => {
+      const body = route.request().postDataJSON();
+      if (!body.patches.some((p: any) => String(p.key).endsWith('/terraform-personal-starship-v1')))
+        return route.continue();
+      const response = await route.fetch();
+      receipts.push(body.requestId);
+      if (++attempts === 1) {
+        deposit = await transfer(second, depot, 'iron', 1, 'deposit');
+        return route.abort('connectionclosed');
+      }
+      return route.fulfill({ response });
+    });
+    await first.getByRole('button', { name: /Refuel \+/ }).click();
+    await expect
+      .poll(() => pilot(first))
+      .toMatchObject({ fuel: 0.4, stored: 0.4, methane: 0, oxygen: 0 });
+    expect(attempts).toBe(2);
+    expect(new Set(receipts).size).toBe(1);
+    expect(deposit).toBe(true);
+    const stock = (await state(first)).production.units[depot]?.stock.iron;
+    expect(stock).toBe(1);
+    expect((await state(second)).production.units[depot]?.stock.iron).toBe(1);
+    expect(await spawns()).toEqual({ started: 1, repairs: 0 });
+    await captureUi(first, info, 'replayed-after-deposit');
+    console.log(
+      'Replay and model',
+      JSON.stringify({ attempts, deposit, stock, spawns: await spawns(), errors })
+    );
+    expect(errors).toEqual([]);
+  } finally {
+    await Promise.all([first.close(), second.close()]);
+  }
+});
+
+for (const touch of [false, true])
+  test(
+    'recovery interrupts Tracks, Dig and a picker on ' + (touch ? 'touch' : 'desktop'),
+    async ({ browser, baseURL }, info) => {
+      const page = await browser.newPage({
+        baseURL,
+        hasTouch: touch,
+        isMobile: touch,
+        viewport: touch ? { width: 390, height: 844 } : { width: 1280, height: 800 },
+      });
+      const errors: string[] = [],
+        inputs: string[] = [],
+        evidence: unknown[] = [];
+      const press = async (label: string, control: ReturnType<Page['locator']>) => {
+        if (touch) await control.tap({ noWaitAfter: true });
+        else await control.click({ noWaitAfter: true });
+        inputs.push((touch ? 'tap ' : 'click ') + label);
+      };
+      const key = async (name: string) => {
+        await page.keyboard.press(name);
+        inputs.push('key ' + name);
+      };
+      try {
+        page.on('pageerror', (error) => errors.push(error.message));
+        const raw = Buffer.alloc(128 * 128 * 2);
+        for (let i = 0; i < 128 * 128; i++) raw.writeUInt16LE(32768, i * 2);
+        await page.route('https://ashmartian.com/mars/patch_*.raw', (route) =>
+          route.fulfill({ body: raw, contentType: 'application/octet-stream' })
+        );
+        await page.goto('/');
+        await press('Play with friends', page.getByRole('button', { name: /play with friends/i }));
+        await press('Create', page.getByRole('button', { name: 'Create colony', exact: true }));
+        await page.waitForURL(/colony=/, { waitUntil: 'domcontentloaded' });
+        await ready(page);
+        const before = (await state(page)).player;
+        // Prepared materials and exact clear positions. Pay via real placement
+        // and retain both the bill and the post-payment pack across reloads.
+        for (const [blueprint, x, z] of [
+          ['wind_turbine_01', -12, -8],
+          ['wind_turbine_01', 12, -8],
+          ['excavator_01', 0, 7],
+        ] as const) {
+          await fundDesign(page, blueprint);
+          await page.evaluate(
+            async ({ blueprint, x, z }) => {
+              const load = (p: string) => import(/* @vite-ignore */ p);
+              const b = (await load('/src/stores/buildingStore.ts')).useBuildingStore();
+              const w = window as any;
+              const Vector3 = w.scene.activeCamera.position.constructor;
+              const pos = w.__GAME_DEBUG__.getState().playerPosition;
+              const y = w.terrainManager.sampleHeightAtEngine(pos.x + x, pos.z + z)?.y ?? pos.y;
+              const client = (await load('/src/services/GameSaves.ts')).gameSaves();
+              const ok = await client.withRoomCommand(async (owner: unknown) => {
+                b.selectBlueprintToBuild(blueprint);
+                await Promise.resolve();
+                b.setPlacementStatus(true);
+                return b.confirmPlacement(
+                  new Vector3(pos.x + x, y, pos.z + z),
+                  { x: 0, y: 0, z: 0, w: 1 },
+                  undefined,
+                  owner
+                );
+              });
+              if (!ok)
+                throw Error(
+                  b.placementError ||
+                    'Fixture placement failed for ' +
+                      blueprint +
+                      ' ' +
+                      JSON.stringify([
+                        b.isPlacing,
+                        b.canPlace,
+                        b.isPlacementPending,
+                        b.selectedBlueprintId,
+                      ])
+                );
+            },
+            { blueprint, x, z }
+          );
+        }
+        const paid = await state(page);
+        const rig = paid.sites.find((s: any) => s.blueprintId === 'excavator_01');
+        expect(rig.paidMaterials).toMatchObject({ Iron: 3, Wire: 2, Regolith: 2 });
+        const bills = (s: typeof paid) =>
+          s.sites.map(({ id, paidMaterials }: any) => ({ id, paidMaterials }));
+        for (const mode of ['tracks', 'dig', 'picker']) {
+          await page.evaluate(
+            (id) => (window as any).__GAME_DEBUG__.openMachineMenu(id, 'excavator_01'),
+            rig.id
+          );
+          if (mode === 'picker') {
+            await press(
+              'Collection target',
+              page.getByRole('combobox', { name: 'Collection target' })
+            );
+            await expect(page.getByRole('listbox')).toBeVisible();
+          } else {
+            await press('Drive', page.getByTestId('drive-terr-c'));
+            const tab = page.locator('#terr-c-mode-' + mode);
+            await press(mode, tab);
+            await expect(tab).toHaveAttribute('aria-selected', 'true');
+            await expect(
+              page.getByTestId('terr-c-control-status').filter({ hasText: 'Saving mode' })
+            ).toBeHidden();
+            if (mode === 'tracks') {
+              await page.keyboard.down('KeyW');
+              inputs.push('hold W');
+              await expect(page.locator('.drive-pad .KeyW')).toHaveAttribute(
+                'aria-pressed',
+                'true'
+              );
+            }
+          }
+          await captureUi(page, info, mode + '-active');
+          // Inject a terminal worker failure while the tool is open.
+          await page.evaluate(async () => {
+            const load = (p: string) => import(/* @vite-ignore */ p);
+            (await load('/src/services/GameSaves.ts')).gameSaves().close();
+            (await load('/src/services/shared/SharedActions.ts')).offline();
+            const w = window as any;
+            w.qaKeys = [];
+            window.addEventListener('keydown', (event) => w.qaKeys.push(event.code), true);
+          });
+          const modal = page.getByRole('alertdialog');
+          const retry = modal.getByRole('button', { name: 'Reconnect' }),
+            back = modal.getByRole('button', { name: 'Main menu' });
+          await expect(modal).toBeVisible();
+          await expect(retry).toBeFocused();
+          if (mode === 'tracks') {
+            await expect(page.locator('.drive-pad .KeyW')).toHaveAttribute('aria-pressed', 'false');
+            await page.keyboard.up('KeyW');
+            inputs.push('release W');
+          }
+          await key('Tab');
+          await expect(back).toBeFocused();
+          await key('Tab');
+          await expect(retry).toBeFocused();
+          await key('Shift+Tab');
+          await expect(back).toBeFocused();
+          await key('Tab');
+          await expect(retry).toBeFocused();
+          for (const k of ['Escape', 'KeyW', 'Space']) await key(k);
+          await expect(retry).toBeFocused();
+          const bounds = await modal.evaluate((e) => ({
+            topLayer: e.matches(':modal'),
+            locked: !!document.pointerLockElement,
+            keys: (window as any).qaKeys,
+            mode: document.querySelector('.terr-c-control [aria-selected=true]')?.id,
+            picker: !!document.querySelector('[role=listbox]'),
+            input: (window as any).__GAME_DEBUG__.getInputState(),
+            buttons: [...e.querySelectorAll('button')].map((b) => {
+              const { x, y, width, height } = b.getBoundingClientRect();
+              return {
+                label: b.textContent,
+                x,
+                y,
+                width,
+                height,
+                focused: document.activeElement === b,
+                hit: b.contains(document.elementFromPoint(x + width / 2, y + height / 2)),
+              };
+            }),
+          }));
+          evidence.push({ mode, bounds });
+          expect(bounds).toMatchObject({
+            topLayer: true,
+            locked: false,
+            keys: [],
+            input: { front: false, jump: false },
+            picker: mode === 'picker',
+          });
+          expect(bounds.buttons.every((b) => b.hit && b.height >= 44 && b.width >= 44)).toBe(true);
+          if (mode !== 'picker') expect(bounds.mode).toBe('terr-c-mode-' + mode);
+          if (mode === 'tracks')
+            await expect(page.locator('.drive-pad .KeyW')).toHaveAttribute('aria-pressed', 'false');
+          await captureUi(page, info, mode + '-offline');
+          const reload = page.waitForEvent('domcontentloaded');
+          await press(
+            mode === 'picker' ? 'Main menu' : 'Reconnect',
+            mode === 'picker' ? back : retry
+          );
+          await reload;
+          if (mode === 'picker') {
+            await expect(page.getByRole('button', { name: /play with friends/i })).toBeVisible();
+            expect(new URL(page.url()).searchParams.has('colony')).toBe(false);
+            await captureUi(page, info, 'menu-after-picker');
+          } else {
+            await ready(page);
+            const resumed = await state(page);
+            expect(resumed.player).toBe(before);
+            expect(bills(resumed)).toEqual(bills(paid));
+            expect(resumed.items).toEqual(paid.items);
+            evidence.push({
+              mode,
+              player: resumed.player,
+              bills: bills(resumed),
+              items: resumed.items,
+            });
+            await captureUi(page, info, mode + '-rejoined');
+          }
+        }
+        expect(errors).toEqual([]);
+      } finally {
+        console.log('Interruptions', JSON.stringify({ touch, inputs, evidence, errors }));
+        await page.close();
+      }
+    }
+  );

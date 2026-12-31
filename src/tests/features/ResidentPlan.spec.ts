@@ -51,15 +51,17 @@ it('swaps, undoes and resets dome bays from the live points and panel', async ()
   const colony = useColonyStore();
   await hit(0);
   await fireEvent.click(ui.getByText('Workstation'));
-  expect(colony.data.layouts.resident).toBe('1023');
+  await waitFor(() => expect(colony.data.layouts.resident).toBe('1023'));
   expect(surface.querySelector('[data-room="1"]')?.textContent).toContain('Hydroponics');
-  await fireEvent.click(ui.getByText('Undo'));
-  expect(colony.data.layouts.resident).toBe('0123');
+  await fireEvent.click(await ui.findByText('Undo'));
+  await waitFor(() => expect(colony.data.layouts.resident).toBe('0123'));
+  await ui.findByText('Swap undone');
   await hit(1);
   await hit(2);
-  expect(colony.data.layouts.resident).toBe('0213');
+  await waitFor(() => expect(colony.data.layouts.resident).toBe('0213'));
+  await ui.findByText('Rooms saved');
   await fireEvent.click(ui.getByText('Reset'));
-  expect(colony.data.layouts.resident).toBe('0123');
+  await waitFor(() => expect(colony.data.layouts.resident).toBe('0123'));
 });
 it('persists a refit on just the selected deck and restores it on Undo', async () => {
   const engine = new NullEngine(),

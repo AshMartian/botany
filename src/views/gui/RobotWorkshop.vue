@@ -663,7 +663,7 @@ watch(status, (message) => {
 const savedSection = ref<HTMLElement>();
 function jump(section?: HTMLElement) {
   section?.focus({ preventScroll: true });
-  section?.scrollIntoView?.({ block: 'nearest' });
+  section?.scrollIntoView?.({ block: 'start' });
 }
 
 // Keep one snapshot per committed change, not per drag event.
@@ -793,6 +793,9 @@ async function removeFavorite(item: Favorite) {
 }
 .milestones strong {
   color: #82e2d4;
+}
+.favorites h3 {
+  scroll-margin-top: 78px;
 }
 .favorites {
   border-top: 1px solid #385568;
@@ -996,6 +999,8 @@ input[type='range'] {
   input[type='range'] {
     min-height: 30px;
   }
+  nav button.quick,
+  nav button:nth-child(2),
   .favorites input,
   .favorites button {
     min-height: 44px;

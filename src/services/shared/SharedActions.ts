@@ -26,9 +26,11 @@ export function offline() {
 export type { RoomOwner };
 export function afterCommit(room: RoomOwner | undefined, publish: () => void) {
   if (!room) return publish();
-  const client = gameSaves();
+  const client = gameSaves(),
+    scene = globalThis.scene;
   room.afterCommit(() => {
-    if (client === gameSaves()) publish();
+    if (client === gameSaves() && (!scene || (scene === globalThis.scene && !scene.isDisposed)))
+      publish();
   });
 }
 export function withSharedMutation<T>(

@@ -75,7 +75,15 @@ it('restricts kit placement to the matching kit, including on final payment', as
   if (!kit) throw Error('Missing kit');
   expect(b.startPlacementFromInventory(kit.stackId, 'wind_turbine_01')).toBe(true);
   b.setPlacementStatus(true);
-  kit.placeableBlueprintId = 'solar_array_01';
+  expect(
+    await pack.withExclusiveAccess(player, async (commit) =>
+      commit(
+        pack.items.map((item) =>
+          item.stackId === kit.stackId ? { ...item, placeableBlueprintId: 'solar_array_01' } : item
+        )
+      )
+    )
+  ).toBe(true);
   expect(await b.confirmPlacement(Vector3.Zero(), Quaternion.Identity())).toBe(false);
   expect(pack.items).toHaveLength(2);
 });

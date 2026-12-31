@@ -179,14 +179,18 @@ it('uses the station controls to spend a saved inventory item, then honours the 
   expect(pack.items.some((i) => i.id === 'wire')).toBe(false);
   expect(pack.items.some((i) => i.id === 'iron')).toBe(true);
   const machines = useMachineStore();
-  machines.disabledBuildingIds.terminal = true;
+  expect(await machines.toggleMachineEnabled(terminal.id, false)).toBe(true);
   await production.tick();
   expect(production.data.units.terminal.stock.wire).toBe(1);
-  delete machines.disabledBuildingIds.terminal;
+  expect(await machines.toggleMachineEnabled(terminal.id, true)).toBe(true);
   await production.tick();
   const work = production.data.planetCycles?.terminal;
   expect(work).toBeGreaterThan(0);
-  useColonyStore().data.atmosphere.imported = AIR.importTarget;
+  expect(
+    await useColonyStore().edit((data) => {
+      data.atmosphere.imported = AIR.importTarget;
+    })
+  ).toBe(true);
   await production.tick();
   production.$reset();
   expect(await production.load()).toBe(true);

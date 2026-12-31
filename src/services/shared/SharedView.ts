@@ -6,6 +6,7 @@ import {
   Vector3,
   type Scene,
 } from '@babylonjs/core';
+import { invalidateRemoteTerrain } from '../RemoteTerrain';
 import { bindSharedView, sharedStatus } from './SharedClient';
 import { sharedActive } from './WorldScope';
 import { gameSaves, inventorySchema, buildingSchema, terrainSchema } from '../GameSaves';
@@ -32,7 +33,8 @@ export async function startSharedView(scene: Scene) {
     players = usePlayerStore();
   const visuals = new Map<string, { root: TransformNode; target: Vector3 }>();
   const client = gameSaves(),
-    player = players.selfPlayerId!;
+    player = players.selfPlayerId;
+  if (!player) throw Error('Missing colony player.');
   const current = () =>
     !scene.isDisposed && client === gameSaves() && player === players.selfPlayerId;
   const hydrate: RoomHydrate = async ({ reset, stores, terrainKeys }, room) => {
@@ -90,6 +92,7 @@ export async function startSharedView(scene: Scene) {
     if (!current() || !changed('terrain-chunks')) return;
     const keys = new Set(terrainKeys);
     const db = client.database(terrainSchema, room);
+    invalidateRemoteTerrain(reset ? undefined : keys);
     if (reset) terrain.chunks = {};
     else for (const key of keys) delete terrain.chunks[key];
     for (const chunk of window.terrainManager?.loadedChunks.values() ?? []) {

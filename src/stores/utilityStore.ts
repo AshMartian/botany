@@ -1,4 +1,5 @@
 import { withSharedMutation, type RoomOwner } from '@/services/shared/SharedActions';
+import type { ColonyData } from '@/models/ColonyState';
 import { waterContext } from '@/services/ColonySession';
 import { pendingWater } from '@/models/machines/UtilityTransfers';
 import { tankCapacity } from '@/models/building/StructureUpgrades';
@@ -12,6 +13,31 @@ import { consumeItems } from '@/models/machines/MaterialAccess';
 import { productionItem } from '@/models/machines/Production';
 import { waterAmount } from '@/models/machines/UtilityTransfers';
 import { surveyIntakeCells, TANK } from '@/models/machines/Irrigation';
+// Only solo needs a recoverable, cross-store reservation. In a room
+// capacity, extraction/debit, grant and XP must succeed as one draft.
+async function bottle(
+  room: RoomOwner,
+  litres: number,
+  xp: number,
+  debit: (data: ColonyData) => boolean
+) {
+  return useProductionStore().transact(
+    (draft) => {
+      const plan = planInventoryAddition(
+        draft.items,
+        productionItem('water', litres),
+        useInventoryStore().maxInventorySize
+      );
+      if (plan.added !== litres) throw Error('Clear inventory space and retry.');
+      if (!debit(draft.colony.data)) throw Error('Insufficient water.');
+      draft.items = plan.items;
+      draft.colony.stage({ xp: draft.colony.data.xp + xp });
+      return `Received ${litres} L bottled water.`;
+    },
+    undefined,
+    room
+  );
+}
 export const useUtilityStore = defineStore('utilities', {
   state: () => ({ busy: false, message: '' }),
   actions: {
@@ -157,28 +183,28 @@ export const useUtilityStore = defineStore('utilities', {
             if (!success) return false;
             return await this.applyCredits(room, token);
           }
-          const reserved = await c.edit(
-            (d) => {
-              if ((d.stored[id] ?? 0) + 1e-8 < litres) {
-                this.message = 'Not enough stored tank water.';
-                return false;
-              }
-              d.stored[id] = Math.max(0, d.stored[id] - litres);
-              d.waterOutbox[token] = { tankId: id, litres };
-            },
-            undefined,
-            undefined,
-            room
-          );
+          const debit = (d: ColonyData) => {
+            if ((d.stored[id] ?? 0) + 1e-8 < litres) {
+              this.message = 'Not enough stored tank water.';
+              return false;
+            }
+            d.stored[id] = Math.max(0, d.stored[id] - litres);
+            return true;
+          };
+          if (room) {
+            const ok = await bottle(room, litres, 0, debit);
+            this.message = useProductionStore().message;
+            return ok;
+          }
+          const reserved = await c.edit((d) => {
+            if (!debit(d)) return false;
+            d.waterOutbox[token] = { tankId: id, litres };
+          });
           if (!reserved) {
             this.message = c.message || this.message;
             return false;
           }
-          const delivered = await this.deliverOutbox(token, room);
-          // A shared reservation has no independent recipient. Never expose
-          // an undelivered outbox entry to the next player's tick.
-          if (!delivered) room?.fail(Error(this.message));
-          return delivered;
+          return await this.deliverOutbox(token);
         } catch (error) {
           this.message = error instanceof Error ? error.message : String(error);
           return false;
@@ -202,36 +228,36 @@ export const useUtilityStore = defineStore('utilities', {
           );
           if (!site) throw new Error('Extractor unavailable.');
           const token = generateUUID();
-          const reserved = await c.edit(
-            (d) => {
-              const cells = surveyIntakeCells(site, d.spent, waterContext(d));
-              if (cells.reduce((sum, cell) => sum + cell.left, 0) < 1 - 1e-9) {
-                this.message = 'Insufficient ice for a 1 L canister.';
-                return false;
-              }
-              let remaining = 1;
-              for (const cell of cells) {
-                const amount = Math.min(remaining, cell.left);
-                if (amount <= 1e-9) continue;
-                d.spent[cell.key] = (d.spent[cell.key] ?? 0) + amount;
-                remaining -= amount;
-                if (remaining <= 1e-9) break;
-              }
-              d.waterOutbox[token] = { tankId: id, litres: 1, xp: 1 };
-            },
-            undefined,
-            undefined,
-            room
-          );
+          const debit = (d: ColonyData) => {
+            const cells = surveyIntakeCells(site, d.spent, waterContext(d));
+            if (cells.reduce((sum, cell) => sum + cell.left, 0) < 1 - 1e-9) {
+              this.message = 'Insufficient ice for a 1 L canister.';
+              return false;
+            }
+            let remaining = 1;
+            for (const cell of cells) {
+              const amount = Math.min(remaining, cell.left);
+              if (amount <= 1e-9) continue;
+              d.spent[cell.key] = (d.spent[cell.key] ?? 0) + amount;
+              remaining -= amount;
+              if (remaining <= 1e-9) break;
+            }
+            return true;
+          };
+          if (room) {
+            const ok = await bottle(room, 1, 1, debit);
+            this.message = useProductionStore().message;
+            return ok;
+          }
+          const reserved = await c.edit((d) => {
+            if (!debit(d)) return false;
+            d.waterOutbox[token] = { tankId: id, litres: 1, xp: 1 };
+          });
           if (!reserved) {
             this.message = c.message || this.message;
             return false;
           }
-          const delivered = await this.deliverOutbox(token, room);
-          // A shared reservation has no independent recipient. Never expose
-          // an undelivered outbox entry to the next player's tick.
-          if (!delivered) room?.fail(Error(this.message));
-          return delivered;
+          return await this.deliverOutbox(token);
         } catch (error) {
           this.message = error instanceof Error ? error.message : String(error);
           return false;

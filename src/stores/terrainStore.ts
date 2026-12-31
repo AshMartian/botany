@@ -1,4 +1,4 @@
-import { withSharedMutation, type RoomOwner } from '@/services/shared/SharedActions';
+import { afterCommit, withSharedMutation, type RoomOwner } from '@/services/shared/SharedActions';
 import WorldManager from '@/models/terrain/WorldManager';
 // src/stores/terrainStore.ts
 import { toRaw } from 'vue';
@@ -122,7 +122,8 @@ async function patchChunk(
   room?: RoomOwner
 ) {
   const fallback = snapshot(initial);
-  return withSharedMutation(
+  const client = gameSaves();
+  const result = await withSharedMutation(
     (owner) =>
       getTerrainDB(owner).transaction(async (tx) => {
         const row = (await loadFromIndexedDB(fallback.chunkId, tx)) ?? fallback;
@@ -133,6 +134,14 @@ async function patchChunk(
       }),
     room
   );
+  // An idempotent replay may have installed a newer peer row. A cold
+  // streaming caller still needs the accepted chunk even without a mesh.
+  if (!room && client.roomRevision !== undefined) {
+    const latest = await loadFromIndexedDB(result.chunkId, client.database(terrainSchema));
+    if (!latest || client !== gameSaves()) throw Error('Terrain changed. Reload the chunk.');
+    return latest;
+  }
+  return result;
 }
 
 function applyVertices(chunk: TerrainChunkData, { updates, baseGrid }: TerrainEdits) {
@@ -303,12 +312,14 @@ export const useTerrainStore = defineStore('terrain', {
         await recordChange(tx);
         return { current, updatedAt: row.updatedAt };
       });
-      const chunk = this.chunks[chunkId];
-      const cached = chunk?.resourceNodes.find((entry) => entry.nodeId === nodeId);
-      if (cached) {
-        Object.assign(cached, saved.current);
-        this.lastUpdated = chunk.updatedAt = saved.updatedAt;
-      }
+      afterCommit(room, () => {
+        const chunk = this.chunks[chunkId];
+        const cached = chunk?.resourceNodes.find((entry) => entry.nodeId === nodeId);
+        if (cached) {
+          Object.assign(cached, saved.current);
+          this.lastUpdated = chunk.updatedAt = saved.updatedAt;
+        }
+      });
       return true;
     },
 
@@ -515,9 +526,11 @@ export const useTerrainStore = defineStore('terrain', {
         },
         room
       );
-      const current = this.chunks[chunkId] ?? pinned;
-      current.baseGrid = pinned.baseGrid;
-      this.chunks[chunkId] = current;
+      afterCommit(room, () => {
+        const current = this.chunks[chunkId] ?? pinned;
+        current.baseGrid = pinned.baseGrid;
+        this.chunks[chunkId] = current;
+      });
     },
 
     emptyChunk(chunkId: string): TerrainChunkData {
@@ -556,30 +569,30 @@ export const useTerrainStore = defineStore('terrain', {
         updates: updates.map((update) => ({ ...update, properties: { ...update.properties } })),
         baseGrid: baseGrid?.slice(),
       }));
-      const saved = await withSharedMutation(
-        (owner) =>
-          getTerrainDB(owner).transaction(async (tx) => {
-            const rows: TerrainChunkData[] = [];
-            for (const edit of owned) {
-              const row =
-                (await loadFromIndexedDB(edit.chunkId, tx)) ?? this.emptyChunk(edit.chunkId);
-              applyVertices(row, edit);
-              await tx.objectStore(STORE_NAME).put(row, row.chunkId);
-              rows.push(row);
-            }
-            await recordChange?.(tx);
-            return rows;
-          }),
-        room
-      );
-      for (const row of saved) {
-        const current = this.chunks[row.chunkId] ?? row;
-        current.vertexData = row.vertexData;
-        current.baseGrid = row.baseGrid;
-        current.heightRevision = (current.heightRevision ?? 0) + 1;
-        this.lastUpdated = current.updatedAt = row.updatedAt;
-        this.chunks[row.chunkId] = current;
-      }
+      await withSharedMutation(async (owner) => {
+        const saved = await getTerrainDB(owner).transaction(async (tx) => {
+          const rows: TerrainChunkData[] = [];
+          for (const edit of owned) {
+            const row =
+              (await loadFromIndexedDB(edit.chunkId, tx)) ?? this.emptyChunk(edit.chunkId);
+            applyVertices(row, edit);
+            await tx.objectStore(STORE_NAME).put(row, row.chunkId);
+            rows.push(row);
+          }
+          await recordChange?.(tx);
+          return rows;
+        });
+        afterCommit(owner, () => {
+          for (const row of saved) {
+            const current = this.chunks[row.chunkId] ?? row;
+            current.vertexData = row.vertexData;
+            current.baseGrid = row.baseGrid;
+            current.heightRevision = (current.heightRevision ?? 0) + 1;
+            this.lastUpdated = current.updatedAt = row.updatedAt;
+            this.chunks[row.chunkId] = current;
+          }
+        });
+      }, room);
     },
 
     async updateSplatBatch(
@@ -603,10 +616,12 @@ export const useTerrainStore = defineStore('terrain', {
         },
         room
       );
-      const current = this.chunks[chunkId] ?? saved;
-      current.splatOverrides = saved.splatOverrides;
-      this.lastUpdated = current.updatedAt = saved.updatedAt;
-      this.chunks[chunkId] = current;
+      afterCommit(room, () => {
+        const current = this.chunks[chunkId] ?? saved;
+        current.splatOverrides = saved.splatOverrides;
+        this.lastUpdated = current.updatedAt = saved.updatedAt;
+        this.chunks[chunkId] = current;
+      });
     },
 
     /**

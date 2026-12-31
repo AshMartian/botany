@@ -1,7 +1,7 @@
 import '@/stores/terrainStore';
 import { beforeEach, expect, it, vi } from 'vitest';
 import { createPinia, setActivePinia } from 'pinia';
-import { fireEvent, render } from '@testing-library/vue';
+import { fireEvent, render, waitFor } from '@testing-library/vue';
 import { nextTick } from 'vue';
 import WorldStation from '@/views/gui/WorldStation.vue';
 import ResourceItemIcon from '@/views/gui/ResourceItemIcon.vue';
@@ -84,11 +84,11 @@ it('uses the centered pause icon for existing standby, preserving progress, orde
   expect(view.getByTestId('production-flow').classList.contains('is-running')).toBe(true);
   await fireEvent.click(pause);
   expect(toggle).toHaveBeenCalledWith(site.id);
-  expect(machines.isMachineEnabled(site.id)).toBe(false);
+  await waitFor(() => expect(machines.isMachineEnabled(site.id)).toBe(false));
   expect(JSON.stringify(p.data)).toBe(before);
   expect(view.getByTestId('production-flow').classList.contains('is-running')).toBe(false);
   await fireEvent.click(view.getByRole('button', { name: /^Resume production$/ }));
-  expect(machines.isMachineEnabled(site.id)).toBe(true);
+  await waitFor(() => expect(machines.isMachineEnabled(site.id)).toBe(true));
   expect(JSON.stringify(p.data)).toBe(before);
 });
 

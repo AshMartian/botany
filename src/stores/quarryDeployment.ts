@@ -1,4 +1,4 @@
-import { withSharedMutation, type RoomOwner } from '@/services/shared/SharedActions';
+import { afterCommit, withSharedMutation, type RoomOwner } from '@/services/shared/SharedActions';
 import { v4 as uuid } from 'uuid';
 import { BuildRegistry } from '@/models/building/BuildRegistry';
 import { FabricationCatalog } from '@/models/building/FabricationCatalog';
@@ -102,12 +102,12 @@ export async function deployQuarry(
       };
       const paid = await materials.withConstructionPayment(
         { id: site.id, playerId, cost, center: anchor, storageOnly: automatic, validate: check },
-        () =>
+        (state) =>
           saveQuarryReplacement(
             site,
             (saved) => {
               // Authorization, terrain or a nearby structure may have changed while queued.
-              blocked = check(useProductionStore().data, saved);
+              blocked = check(state, saved);
               return blocked;
             },
             room
@@ -119,8 +119,10 @@ export async function deployQuarry(
       // a competing client's already paid site. Never publish an unsaved attempt.
       const building = paid ? site : await savedQuarryReplacement(previousId, room);
       if (!building) return { ok: false, message: blocked || materials.message };
-      if (!buildings.placedBuildings.some((s) => s.id === building.id))
-        buildings.placedBuildings.push(building);
+      afterCommit(room, () => {
+        if (!buildings.placedBuildings.some((s) => s.id === building.id))
+          buildings.placedBuildings.push(building);
+      });
       return { ok: true, building };
     } catch (error) {
       return {

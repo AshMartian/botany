@@ -564,7 +564,7 @@ it('vents hand-cut wafers at the player only after paying for the full batch', a
         editColony: async () => false,
         colony,
         client: (await import('@/services/GameSaves')).gameSaves(),
-      })
+      }, inventory.items)
     );
   expect((await buildings.craftRecipe(recipe, 2)).success).toBe(false);
   reject.mockRestore();

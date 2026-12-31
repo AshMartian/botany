@@ -1704,13 +1704,16 @@ export const useProductionStore = defineStore('production', {
               unit.status
             ))
         )
-          operator.value = {
-            id: session.id,
-            tool: session.tool,
-            result: advanced
-              ? (result ?? { status: unit?.status ?? 'Tool stopped' })
-              : { status: 'Stroke not saved · try again' },
-          };
+          afterCommit(room, () => {
+            if (operator.value !== session) return;
+            operator.value = {
+              id: session.id,
+              tool: session.tool,
+              result: advanced
+                ? (result ?? { status: unit?.status ?? 'Tool stopped' })
+                : { status: 'Stroke not saved · try again' },
+            };
+          });
       }
       const changed = advanced && publishTick ? publishTick.changed : [];
       if (advanced && publishTick) {

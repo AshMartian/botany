@@ -1,4 +1,5 @@
 import 'fake-indexeddb/auto';
+import {seedSites, freshStorage} from '../persistence/gameStorage';
 import { levelStart } from '@/models/ColonyLevels';
 import { beforeEach, expect, it, vi } from 'vitest';
 import { createPinia, setActivePinia } from 'pinia';
@@ -17,6 +18,7 @@ import { advanceProduction, newProduction, recipeInputs } from '@/models/machine
 import { SEEDER } from '@/models/machines/Irrigation';
 import { v4 } from 'uuid';
 
+freshStorage();
 let player: string;
 const site = (blueprintId: string) => ({
   id: 'station',
@@ -112,6 +114,7 @@ it('only feeds a powered bed with the can in hand, refunds failed saves and matu
   await inv.equipItem(player, can);
   expect(await feed()).toBe(false);
   buildings.placedBuildings.push({ ...site('solar_array_01'), id: 'generator' });
+  await seedSites(buildings.placedBuildings);
   vi.spyOn(buildings, 'saveIrrigation').mockRejectedValueOnce(new Error('quota'));
   expect(await feed()).toBe(false);
   expect(inv.getItemById('water')?.quantity).toBe(3);

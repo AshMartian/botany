@@ -329,6 +329,7 @@ async function refreshPack(
   });
   if (client !== gameSaves() || !current()) throw Error('Save connection changed.');
   publishPack(state, pack);
+  return pack.items;
 }
 // The revision distinguishes a local edit from another tab changing arbitrary
 // cells. It is written atomically with the affected rows, never in localStorage.
@@ -617,6 +618,7 @@ export const useInventoryStore = defineStore('inventory', {
         if (result.declined) return { success: false, message: result.message };
         if (owner.client !== gameSaves()) throw Error('Save connection changed.');
         afterCommit(owner.room, () => {
+          if (this.currentPlayerId !== player) return;
           if (result.colony) publishColony(owner.colony.data, result.colony);
           publishPack(this.$state, result.pack);
           const reloaded =
@@ -692,7 +694,8 @@ export const useInventoryStore = defineStore('inventory', {
       playerId: string,
       operation: (
         commit: (items: InventoryItemWithPosition[]) => Promise<boolean>,
-        owned: InventoryCommand
+        owned: InventoryCommand,
+        items: InventoryItemWithPosition[]
       ) => Promise<T>,
       room?: RoomOwner
     ): Promise<T> {
@@ -700,23 +703,33 @@ export const useInventoryStore = defineStore('inventory', {
         async (owned) => {
           const resolved = this.resolvePlayerId(playerId);
           const player = resolved.playerId;
-          if (!resolved.ok || !player) return operation(async () => false, owned);
+          if (!resolved.ok || !player) return operation(async () => false, owned, []);
           const db = getInventoryDB(owned.room);
-          await refreshPack(this.$state, player, owned.room);
+          // A nested pickup or craft must see the parent's provisional
+          // debits without exposing them in the confirmed pack.
+          const current = room
+            ? await db.transaction((tx) => readItems(tx.objectStore(STORE_NAME), player, this))
+            : await refreshPack(this.$state, player, owned.room);
           let open = true;
           try {
-            return await operation(async (nextItems) => {
-              if (!open) throw Error('Inventory command ended.');
-              const items = ownStacks(nextItems);
-              try {
-                const pack = await db.transaction((tx) => stageItems(tx, player, items));
-                afterCommit(owned.room, () => publishPack(this.$state, pack));
-                return true;
-              } catch (error) {
-                console.warn('Failed to save inventory:', error);
-                return false;
-              }
-            }, owned);
+            return await operation(
+              async (nextItems) => {
+                if (!open) throw Error('Inventory command ended.');
+                const items = ownStacks(nextItems);
+                try {
+                  const pack = await db.transaction((tx) => stageItems(tx, player, items));
+                  afterCommit(owned.room, () => {
+                    if (this.currentPlayerId === player) publishPack(this.$state, pack);
+                  });
+                  return true;
+                } catch (error) {
+                  console.warn('Failed to save inventory:', error);
+                  return false;
+                }
+              },
+              owned,
+              current
+            );
           } finally {
             open = false;
           }
@@ -790,7 +803,9 @@ export const useInventoryStore = defineStore('inventory', {
       if (!liveCommands.has(owner) || owner.client !== gameSaves())
         throw Error('Expired terrain command.');
       if (!(await settleTerrainChange(id, owner.colony, owner.room))) return;
-      afterCommit(owner.room, () => publishPack(this.$state, result.pack));
+      afterCommit(owner.room, () => {
+        if (this.currentPlayerId === player) publishPack(this.$state, result.pack);
+      });
       return { production: result.production };
     },
 
@@ -921,8 +936,8 @@ export const useInventoryStore = defineStore('inventory', {
       try {
         return await this.withExclusiveAccess(
           playerId,
-          async (commit) => {
-            const prepared = planInventoryAddition(this.items, addition, this.maxInventorySize);
+          async (commit, _owned, items) => {
+            const prepared = planInventoryAddition(items, addition, this.maxInventorySize);
             if (prepared.added !== addition.quantity || !(await commit(prepared.items))) return 0;
             return prepared.added;
           },

@@ -22,7 +22,9 @@ export async function settlePlayerSave(qa) {
         geographic: window.__colonyGeographic(window.__GAME_DEBUG__.getState().playerPosition),
         move: JSON.parse(JSON.stringify(self.move)),
         worldBuild: !!stores.get('building').worldBuild,
-        saved: JSON.parse(localStorage.getItem('playerGlobalPosition') ?? 'null'),
+        // This Pinia reader exposes only the worker-hydrated or committed
+        // normalized position. The legacy localStorage entry is a backup.
+        saved: { position: p.getPlayerGlobalPosition() },
       };
     });
     const saved = sample.saved?.position;

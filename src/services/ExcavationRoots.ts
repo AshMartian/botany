@@ -1,3 +1,4 @@
+import { afterCommit } from '@/services/shared/SharedActions';
 import type { RecordTerrainChange } from '@/services/GameSaves';
 import { Vector3 } from '@babylonjs/core';
 import type { Biosphere } from '@/models/biology/Biosphere';
@@ -99,6 +100,9 @@ export async function saveRootStroke(
     }
   );
   if (!saved?.production) return false;
-  production.data = saved.production;
+  const next = saved.production;
+  afterCommit(owned.room, () => {
+    if (playerId === pack.currentPlayerId) production.data = next;
+  });
   return true;
 }

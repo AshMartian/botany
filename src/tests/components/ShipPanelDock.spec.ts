@@ -19,7 +19,7 @@ const service = vi.hoisted(() => ({
 }));
 vi.mock('@/models/Game', () => ({
   default: class {
-    init = vi.fn();
+    init = vi.fn(async () => undefined);
     cleanup = vi.fn();
   },
 }));

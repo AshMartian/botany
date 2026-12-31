@@ -30,6 +30,7 @@ export default defineConfig({
     },
   ],
   envPrefix: 'VUE_APP_',
+  worker: { format: 'es' },
   build: { rollupOptions: { input: ['index.html', 'habitat-tour.html', 'raised-lake.html'] } },
   server: {
     allowedHosts: ['ashbox.tailb01c12.ts.net'],

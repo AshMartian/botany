@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import {
   actualEntry,
+  settlePlayerSave,
   connectionQuote,
   verifyConnectionPayment,
   paidLineConfig,
@@ -153,4 +154,35 @@ test('cycle preflight rejects wrong rover endpoints/item or either non-Auto/miss
   missing.production.lines.pop();
   assert.equal(cycleRouteContract(missing, aliases).valid, false);
   assert.equal(cycleRouteContract(snapshot, {}).valid, false);
+});
+
+test('save convergence observes acknowledged player positions without forcing a save', async (t) => {
+  const position = { x: 0.25, z: 0.5 };
+  const samples = [];
+  let reads = 0;
+  const stores = new Map([
+    ['player', {
+      selfPlayer: { move: { forward: {}, speed: 0, rollSpeed: 0 } },
+      getPlayerGlobalPosition() {
+        return ++reads === 1 ? undefined : reads === 2 ? { x: 0, z: 0 } : position;
+      },
+    }],
+    ['building', { worldBuild: false }],
+  ]);
+  const previous = globalThis.window;
+  t.after(() => {
+    if (previous === undefined) delete globalThis.window;
+    else globalThis.window = previous;
+  });
+  globalThis.window = {
+    __colonyStores: () => stores,
+    __GAME_DEBUG__: { getState: () => ({ playerPosition: { x: 0, z: 0 } }) },
+    __colonyGeographic: () => ({ x: 4608, z: 4608 }),
+  };
+  await settlePlayerSave({
+    page: { evaluate: (read) => read(), waitForTimeout: async () => {} },
+    log: (_, sample) => samples.push(sample.stable),
+    check: (_, passed) => assert.equal(passed, true),
+  });
+  assert.deepEqual(samples, [0, 0, 1, 2, 3]);
 });

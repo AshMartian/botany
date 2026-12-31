@@ -328,7 +328,7 @@ class RegolithCollector implements InteractionHandler {
           ))
         );
       });
-      if (!done) return;
+      if (!done || !stillSelected() || playerId !== playerStore.currentPlayerId) return;
       if (cost)
         report?.([{ itemId: cost < 0 ? scoop.id : 'regolith', delta: cost < 0 ? 1 : -cost }]);
       kickSoil(hit);

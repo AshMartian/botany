@@ -1,4 +1,4 @@
-import { seedColony, freshStorage } from '../persistence/gameStorage';
+import { seedColony, seedProduction, freshStorage } from '../persistence/gameStorage';
 import 'fake-indexeddb/auto';
 import '@/stores/terrainStore';
 import { beforeEach, expect, it } from 'vitest';
@@ -134,6 +134,7 @@ it('shares finite waste between reclaimers and grows food in the legacy glasshou
   useProductionStore().data = state;
   c.data.names.g = 'Mycelium Forest-023';
   await seedColony();
+  await seedProduction();
   await c.tick(sites, new Map(), 1, 0);
   expect(c.data.names.g).toBe('Glasshouse Forest-023');
   expect(c.data.food).toBeGreaterThan(0);

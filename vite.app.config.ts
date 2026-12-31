@@ -55,6 +55,7 @@ export default defineConfig({
     'import.meta.env.VUE_APP_DEMOS': 'false',
   },
   resolve: { alias: { '@': fileURLToPath(new URL('./src', import.meta.url)) } },
+  worker: { format: 'es' },
   build: { outDir: 'dist-app', sourcemap: false },
   server: {
     host: process.env.TAURI_DEV_HOST || '127.0.0.1',

@@ -398,7 +398,7 @@ it('rechecks capacity inside the inventory queue so another pickup cannot create
   vi.spyOn(pack, 'withExclusiveAccess').mockImplementationOnce((id, operation) =>
     exclusive(id, async (commit, owned) => {
       expect(await commit(other)).toBe(true);
-      return operation(commit, owned);
+      return operation(commit, owned, other);
     })
   );
   const before = Array.from(mesh.getVerticesData('position')!);

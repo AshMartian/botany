@@ -2,7 +2,7 @@ import '@testing-library/jest-dom';
 import '@/stores/terrainStore';
 import { afterEach, beforeEach, expect, it } from 'vitest';
 import { createPinia, setActivePinia } from 'pinia';
-import { cleanup, fireEvent, render } from '@testing-library/vue';
+import { cleanup, fireEvent, render, waitFor } from '@testing-library/vue';
 import { levelStart } from '@/models/ColonyLevels';
 import { BORER_LEVEL, borerParts } from '@/models/machines/BorerCrafting';
 import { unitFor } from '@/models/machines/Production';
@@ -118,7 +118,7 @@ it('remembers a completed drive quest while in the cab, and announces it when th
   const s = useProductionStore().data;
   unitFor(s, 'dock').borer = { ...newBorer(site.position, 0), driven: 3, strokes: 3 };
   await view.rerender({ defer: true });
-  expect(useQuestStore().completed).toContain('borer-drive');
+  await waitFor(() => expect(useQuestStore().completed).toContain('borer-drive'));
   expect(view.queryByText('Cut a tunnel entrance')).toBeNull();
   await view.rerender({ defer: false });
   expect(view.getByText('Cut a tunnel entrance')).toBeTruthy();

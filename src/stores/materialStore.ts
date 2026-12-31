@@ -210,7 +210,7 @@ export const useMaterialStore = defineStore('materials', {
         capture?: (receipt: Debits) => void;
         surveys?: ConstructionPaymentReceipt['surveys'];
       },
-      persist: () => Promise<void>,
+      persist: (state: ProductionDraft['production']) => Promise<void>,
       exists: (id: string, room?: RoomOwner) => Promise<boolean>,
       parent?: RoomOwner
     ): Promise<boolean> {
@@ -284,9 +284,9 @@ export const useMaterialStore = defineStore('materials', {
                       ' m.'
                     );
                   });
-                  if (!paid.success) return false;
+                  if (!paid.success || !paid.production) return false;
                   try {
-                    await persist();
+                    await persist(paid.production);
                   } catch (error) {
                     // A write may have completed before an adapter rejected. Never refund a durable building.
                     if (!(await exists(payment.id, room))) {

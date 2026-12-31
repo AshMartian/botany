@@ -245,14 +245,16 @@ export default class TerrainModificationManager {
           );
           for (const [id, { mesh, patch }] of touched) {
             if (mesh.isDisposed() || this.findChunkMesh(id) !== mesh) continue;
-            const raw = mesh.getVerticesData(VertexBuffer.PositionKind);
-            const indices = mesh.getIndices();
-            if (!raw || !indices) continue;
-            const positions = raw instanceof Float32Array ? raw : new Float32Array(raw);
-            for (const { x, y, properties } of patch.updates)
-              if (properties.height !== undefined)
-                positions[(y * this.resolution + x) * 3 + 1] = properties.height;
-            this.publishMesh(mesh, positions, indices);
+            if (!room) {
+              const raw = mesh.getVerticesData(VertexBuffer.PositionKind);
+              const indices = mesh.getIndices();
+              if (!raw || !indices) continue;
+              const positions = raw instanceof Float32Array ? raw : new Float32Array(raw);
+              for (const { x, y, properties } of patch.updates)
+                if (properties.height !== undefined)
+                  positions[(y * this.resolution + x) * 3 + 1] = properties.height;
+              this.publishMesh(mesh, positions, indices);
+            }
             mesh.metadata?.terrainChunk?.paintSplatAtLocal?.(
               point.x - mesh.position.x,
               point.z - mesh.position.z,
@@ -471,9 +473,16 @@ export default class TerrainModificationManager {
                   -0.5
                 )
               )
-                targetMesh.metadata.terrainChunk.paintSplatAtLocal(x, z, 0.7, 'dug', 0.85);
+                targetMesh.metadata.terrainChunk.paintSplatAtLocal(
+                  x,
+                  z,
+                  0.7,
+                  'dug',
+                  0.85,
+                  'add',
+                  room
+                );
             }
-          if (room) targetMesh.metadata.terrainChunk.flushPendingSplatOverrides(room);
         } else
           targetMesh.metadata.terrainChunk.paintSplatAtLocal(
             engineX - targetMesh.position.x,
@@ -742,7 +751,9 @@ export default class TerrainModificationManager {
       }
 
       const positions =
-        rawPositions instanceof Float32Array ? rawPositions : new Float32Array(rawPositions);
+        !room && rawPositions instanceof Float32Array
+          ? rawPositions
+          : new Float32Array(rawPositions);
 
       // A durable excavation may have replaced this sector while a native brush
       // waited in the batch queue. Recheck before mutating its immutable source.
@@ -797,7 +808,7 @@ export default class TerrainModificationManager {
           });
       }
 
-      this.publishMesh(mesh, positions, indices);
+      if (!room) this.publishMesh(mesh, positions, indices);
       this.pendingUpdates.set(chunkId, new Map());
     } catch (error) {
       console.error(`Error updating terrain chunk ${chunkId}:`, error);

@@ -343,7 +343,9 @@ async function saveFabs(site: PlacedBuildingData, patch: Fabrics, room?: RoomOwn
       throw Error(conflict ? stale : materials.message || 'Could not save furniture payment.');
     }
   } else await persist();
-  Object.assign(site, update);
+  afterCommit(room, () => {
+    Object.assign(site, update);
+  });
 }
 
 async function savePlacedBuildingToDB(
@@ -571,7 +573,8 @@ export const useBuildingStore = defineStore('building', {
             room
           );
           const site = this.placedBuildings.find((s) => s.id === result.id);
-          if (site && !result.planned && !result.removed) await this.refreshMovedBuilding(site);
+          if (!room && site && !result.planned && !result.removed)
+            await this.refreshMovedBuilding(site);
           return result;
         } catch (error) {
           this.placementError =
@@ -852,11 +855,10 @@ export const useBuildingStore = defineStore('building', {
           const materials = useMaterialStore();
           const paid = await materials.withConstructionPayment(
             { id: receipt, playerId, cost: { ...next.cost } },
-            async () => {
+            async (state) => {
               await editStructures(async (store) => {
                 const previous = await store.get(id);
-                const recovering =
-                  useProductionStore().data.recovery?.['building:' + id]?.phase === 'reserved';
+                const recovering = state.recovery?.['building:' + id]?.phase === 'reserved';
                 const blocked = recovering ? 'Complete or cancel dismantling first.' : issue();
                 if (!previous || structureUpgradeLevel(previous) !== original || blocked) {
                   throw Error(blocked || 'The saved structure changed. Reload and retry.');
@@ -877,12 +879,14 @@ export const useBuildingStore = defineStore('building', {
           );
           if (!paid) throw Error(materials.message || 'Could not pay for the upgrade.');
           const saved = await db.get(STORE_NAME, id);
-          if (saved)
-            Object.assign(site, {
-              upgradeLevel: saved.upgradeLevel,
-              upgradeReceipt: saved.upgradeReceipt,
-              paidMaterials: saved.paidMaterials,
-            });
+          afterCommit(room, () => {
+            if (saved)
+              Object.assign(site, {
+                upgradeLevel: saved.upgradeLevel,
+                upgradeReceipt: saved.upgradeReceipt,
+                paidMaterials: saved.paidMaterials,
+              });
+          });
           this.placementError = null;
           return true;
         } catch (error) {
@@ -1260,14 +1264,14 @@ export const useBuildingStore = defineStore('building', {
           return { success: false, message: useMaterialStore().message };
         return inventory.withExclusiveAccess(
           playerId,
-          async (commit, { editColony }) => {
+          async (commit, { editColony }, items) => {
             const check = this.canCraftRecipe(recipeId, batches);
             if (!check.ok)
               return { success: false, message: check.reason ?? 'Cannot craft recipe.' };
             const recipe = this.availableRecipes.find((entry) => entry.id === recipeId);
             if (!recipe) return { success: false, message: 'Recipe unavailable.' };
             const cost = FabricationCatalog.bill(recipe, batches);
-            const paid = planResourceConsumption(inventory.items, cost);
+            const paid = planResourceConsumption(items, cost);
             if (!paid) return { success: false, message: 'Insufficient resources.' };
             const output = createCraftedItem(recipe.outputItemId, recipe.outputQuantity * batches);
             const prepared = planInventoryAddition(paid, output, inventory.maxInventorySize);
@@ -1691,17 +1695,20 @@ export const useBuildingStore = defineStore('building', {
               room
             );
             if (!ok) throw Error(production.message);
-            const site = production.data.worksites![id];
-            const request = production.data.buildFreight?.find((r) => r.siteId === id);
-            rememberConstruction(this, {
-              before,
-              after: site.building,
-              plan: { site, previous, request },
-              debits,
-              blocked: planIssue(production.data, request),
+            const moved = await production.commandState(room);
+            const site = moved.worksites![id];
+            const request = moved.buildFreight?.find((r) => r.siteId === id);
+            afterCommit(room, () => {
+              rememberConstruction(this, {
+                before,
+                after: site.building,
+                plan: { site, previous, request },
+                debits,
+                blocked: planIssue(moved, request),
+              });
+              delete production.siteGround[id];
+              delete production.siteMessages[id];
             });
-            delete production.siteGround[id];
-            delete production.siteMessages[id];
           } else {
             const colony = useColonyStore().data;
             if (
@@ -1734,9 +1741,9 @@ export const useBuildingStore = defineStore('building', {
                   debits = receipt;
                 },
               },
-              async () => {
+              async (state) => {
                 const problem = moveIssue(
-                  production.data,
+                  state,
                   this.placedBuildings,
                   move,
                   origin,
@@ -1761,16 +1768,19 @@ export const useBuildingStore = defineStore('building', {
               room
             );
             if (!ok) throw Error(materials.message);
-            Object.assign(source, update);
-            rememberConstruction(this, { before, after: source, debits }, earthworks);
-            this.cancelPlacement();
-            this.placementError = null;
+            afterCommit(room, () => {
+              Object.assign(source, update);
+              rememberConstruction(this, { before, after: source, debits }, earthworks);
+              this.cancelPlacement();
+              this.placementError = null;
+            });
             try {
               earthworks.flattenTerrain?.(room);
-            } catch {
+            } catch (error) {
+              room?.fail(error);
               this.placementError = 'Move saved. Inspect the foundation.';
             }
-            await this.refreshMovedBuilding(source);
+            if (!room) await this.refreshMovedBuilding(source);
             const scene = globalThis.scene;
             if (earthworks.regolithYield)
               await WorldDropService.grantOrDropRegolith(
@@ -1785,8 +1795,10 @@ export const useBuildingStore = defineStore('building', {
               );
             return true;
           }
-          this.cancelPlacement();
-          this.placementError = null;
+          afterCommit(room, () => {
+            this.cancelPlacement();
+            this.placementError = null;
+          });
           return true;
         } catch (e) {
           this.placementError = e instanceof Error ? e.message : 'Move failed.';
@@ -1882,9 +1894,9 @@ export const useBuildingStore = defineStore('building', {
                 ? { kit: { stackId: kitId, blueprintId: blueprint.id, recoveredFrom } }
                 : {}),
             },
-            () => {
+            (state) => {
               if (recoveredFrom) {
-                const kit = useProductionStore().data.recovery?.[recoveredFrom]?.kit;
+                const kit = state.recovery?.[recoveredFrom]?.kit;
                 if (kit?.deployedAs !== building.id)
                   throw new Error('Could not verify the original packed structure.');
                 building.paidMaterials = { ...kit.paidMaterials };

@@ -148,7 +148,7 @@ it('groups surveyed stock by resource, excludes unusable veins and keeps the con
   await fireEvent.click(picker);
   await fireEvent.click(view.getByRole('option', { name: /Silica Ore/ }));
   expect(assign).toHaveBeenCalledWith('work-c', 'silica_ore');
-  expect(view.getByRole('status').textContent).toContain('Switching');
+  expect(view.getByText('Switching target…').getAttribute('role')).toBe('status');
   expect(document.activeElement).toBe(picker);
   await fireEvent.click(picker);
   expect(picker.getAttribute('aria-expanded')).toBe('false');

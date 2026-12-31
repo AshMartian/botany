@@ -1,8 +1,8 @@
 <template>
+  <SharedConnection />
   <component :is="resolvedComponent"></component>
   <BuildMenu />
   <MachineMenu />
-  <SharedConnection />
 </template>
 
 <script lang="ts">

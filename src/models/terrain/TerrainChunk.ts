@@ -67,6 +67,10 @@ export default class TerrainChunk {
   private splatBuffer: Uint8Array | null = null;
   private splatResolution = 64;
   private biome?: TerrainBiomePlugin;
+  private roomPaint = new WeakMap<
+    RoomOwner,
+    { buffer: Uint8Array; changes: Map<number, SplatOverride> }
+  >();
   private pendingSplatOverrides: Map<number, SplatOverride> = new Map();
   private splatSaveTimer: ReturnType<typeof setTimeout> | null = null;
   private x: number;
@@ -417,6 +421,24 @@ export default class TerrainChunk {
   ): void {
     if (!this.splatMap || !this.splatBuffer) return;
 
+    // Keep all paints from a synchronous brush pass in one private batch.
+    // The shared view uploads the accepted splats with the accepted mesh.
+    let draft = room && this.roomPaint.get(room);
+    if (room && !draft) {
+      const changes = new Map<number, SplatOverride>();
+      draft = { buffer: this.splatBuffer.slice(), changes };
+      this.roomPaint.set(room, draft);
+      const key = this.getPersistenceKey();
+      void room
+        .run(async () => {
+          this.roomPaint.delete(room);
+          if (changes.size)
+            await this.terrainStore.updateSplatBatch(key, [...changes.values()], room);
+        })
+        .catch((error) => console.error('Could not save shared splats', error));
+    }
+    const buffer = draft?.buffer ?? this.splatBuffer;
+    const overrides = draft?.changes ?? this.pendingSplatOverrides;
     const channelOffset = channel === 'moss' ? 0 : 1;
     const res = this.splatResolution;
     // Clamp addressing shares the last dug texel with the adjacent first
@@ -445,26 +467,25 @@ export default class TerrainChunk {
         const paint = Math.round(strengthDelta * 255 * falloff);
         const nextVal =
           mode === 'minimum'
-            ? Math.max(this.splatBuffer[idx], paint)
-            : Math.max(0, Math.min(255, this.splatBuffer[idx] + paint));
-        if (nextVal !== this.splatBuffer[idx]) {
-          this.splatBuffer[idx] = nextVal;
+            ? Math.max(buffer[idx], paint)
+            : Math.max(0, Math.min(255, buffer[idx] + paint));
+        if (nextVal !== buffer[idx]) {
+          buffer[idx] = nextVal;
           const baseByte = texelIdx * 4;
-          this.pendingSplatOverrides.set(texelIdx, {
+          overrides.set(texelIdx, {
             idx: texelIdx,
-            r: this.splatBuffer[baseByte],
-            g: this.splatBuffer[baseByte + 1],
+            r: buffer[baseByte],
+            g: buffer[baseByte + 1],
           });
           modified = true;
         }
       }
     }
 
-    if (modified) {
+    if (modified && !room) {
       if (channel === 'dug') this.screeDirty = true;
       this.uploadSplat();
-      if (room) this.flushPendingSplatOverrides(room);
-      else this.scheduleSplatPersist();
+      this.scheduleSplatPersist();
     }
   }
 
@@ -561,6 +582,7 @@ export default class TerrainChunk {
     });
     if (data?.vertexData?.length) applyTerrainHeights(positions, data.vertexData, 3);
     this.commitStitchedPositions(positions);
+    this.screeDirty = true;
     if (this.splatBuffer) {
       // Remove locally predicted paint before replaying the accepted overrides.
       for (let index = 0; index < this.splatBuffer.length; index += 4) {

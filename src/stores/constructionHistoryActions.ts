@@ -1,4 +1,4 @@
-import { type RoomOwner } from '@/services/shared/SharedActions';
+import { afterCommit, type RoomOwner } from '@/services/shared/SharedActions';
 import type { SaveDatabase } from '@/services/saves';
 import { v4 as uuid } from 'uuid';
 import type { BuildingState, PlacedBuildingData } from './buildingStore';
@@ -220,8 +220,10 @@ async function replayPlan(
     room
   );
   if (!success) throw Error(p.message);
-  delete p.siteGround[id];
-  delete p.siteMessages[id];
+  afterCommit(room, () => {
+    delete p.siteGround[id];
+    delete p.siteMessages[id];
+  });
 }
 
 // History is local to one live world. The durable journal only tracks operations
@@ -312,13 +314,17 @@ export async function replayConstruction(
       room
     );
     if (!success) throw Error(material.message || 'Construction is busy. Try again.');
-    if (!target) {
-      const index = store.placedBuildings.findIndex((b) => b.id === id);
-      if (index >= 0) store.placedBuildings.splice(index, 1);
-    } else if (source) Object.assign(source, pose);
-    else store.placedBuildings.push(target);
+    afterCommit(room, () => {
+      if (!target) {
+        const index = store.placedBuildings.findIndex((b) => b.id === id);
+        if (index >= 0) store.placedBuildings.splice(index, 1);
+      } else if (source) Object.assign(source, pose);
+      else store.placedBuildings.push(target);
+    });
   }
-  stack.pop();
-  (redo ? store.undoStack : store.redoStack).push(entry);
+  afterCommit(room, () => {
+    stack.pop();
+    (redo ? store.undoStack : store.redoStack).push(entry);
+  });
   return { id, planned: !!entry.plan, removed: !target };
 }

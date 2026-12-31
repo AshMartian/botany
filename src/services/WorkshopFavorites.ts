@@ -40,12 +40,14 @@ function createFavorites() {
       const result = await device.database(inventorySchema).transaction(async (tx) => {
         const previous = await tx.readJSON<Favorite[]>(key, 'favorites');
         const rows = previous ?? [];
-        const name =
-          title ||
-          favoriteName(
-            frame!.paint,
+        let name = title;
+        if (!name) {
+          if (!frame) throw Error('Missing favorite design.');
+          name = favoriteName(
+            frame.paint,
             rows.map((row) => row.name.trim())
           );
+        }
         const matches = rows.filter((row) => normalizedName(row.name) === normalizedName(name));
         // A conflict is a successful read. Never stage a put or poison the
         // checkpoint just because another tab changed the displayed target.
