@@ -6,7 +6,9 @@ import WorldManager from '@/models/terrain/WorldManager';
 import { useBuildingStore } from '@/stores/buildingStore';
 import { useMachineStore } from '@/stores/machineStore';
 import InfoTooltip from './InfoTooltip.vue';
-const props = defineProps<{ siteId?: string }>();
+const props = withDefaults(defineProps<{ siteId?: string; inlineHelp?: boolean }>(), {
+  inlineHelp: true,
+});
 const machines = useMachineStore();
 const buildings = useBuildingStore();
 const sky = computed(() => {
@@ -63,6 +65,7 @@ const backup = computed(() => {
         <span v-else>{{ sky.daylight ? 'Polar day' : 'Polar night' }}</span>
       </div>
       <InfoTooltip
+        v-if="inlineHelp"
         label="How long will backup last?"
         text="Backup assumes no generation and full grow lights. Unwired starter machines use internal power. Cables can limit delivery."
       />
