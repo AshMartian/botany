@@ -981,6 +981,51 @@ it('opening and closing the atlas during Fly cannot cancel the flight survey', a
   }
 });
 
+it.each(['Autoland', 'launch'] as const)(
+  'retires a pending route when %s takes control before terrain arrives',
+  async (action) => {
+    const r = await runtimeShip();
+    try {
+      r.handle.pilot();
+      if (action === 'Autoland') {
+        r.state.flight!.position.y += 180;
+        r.state.flight!.velocity.y = -5;
+        r.state.landed = false;
+      } else {
+        // Prepared full tank for the launch admission check.
+        await r.state.write((s) => {
+          s.fuel = 1;
+        });
+        r.state.flight!.fuel = 1;
+      }
+      const destination = { x: 3804, z: 3744 };
+      const { prepare, region, release } = holdLandingTerrain(destination);
+      const flight = r.handle.setAutopilot(true, destination);
+      await vi.waitFor(() => expect(prepare).toHaveBeenCalledOnce());
+      expect(r.state.routeCommandPending).toEqual(destination);
+      const accepted =
+        action === 'Autoland' ? await r.handle.land() : await r.handle.executeManeuver('launch');
+      expect(accepted).toBe(true);
+      const pending = r.state.routeCommandPending;
+      const aborted = prepare.mock.calls[0][1]?.aborted;
+      const plan = r.state.routePlan;
+      release();
+      expect(await flight).toBe(false);
+      await vi.waitFor(() => expect(region.dispose).toHaveBeenCalledOnce());
+      expect(r.state.landingTarget).toBeNull();
+      expect(r.state.routePlan).toBe(plan);
+      expect(r.state.activeRoutePlan).toBeNull();
+      expect(pending).toBeNull();
+      expect(aborted).toBe(true);
+      expect(r.state.mode).toBe('autopilot');
+      if (action === 'Autoland') expect(r.state.landingPhase).toBe('braking');
+      else expect(r.state.maneuver).toBe('launch');
+    } finally {
+      r.dispose();
+    }
+  }
+);
+
 it.each(['manual', 'new target'] as const)(
   'rejects a late command survey after %s without canceling a newer course',
   async (action) => {

@@ -875,6 +875,9 @@ export function startPersonalStarship(scene: Scene): PersonalStarship {
     contactSpin.setAll(0);
   }
   function clearManeuver() {
+    // Superseded surveys must not publish a late target. A route accepting
+    // its own survey has already released the controller in surveyLanding.
+    if (pendingAutopilot && surveyAbort) cancelRouteSurvey();
     landingGeneration++;
     activeRoute = null;
     publishActiveRoute(null);
