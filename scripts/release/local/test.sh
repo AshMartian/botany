@@ -116,7 +116,7 @@ import { appendFileSync, mkdirSync, symlinkSync, writeFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
 const [run, kind, wait, sep, cmd, first] = process.argv.slice(2);
 assert.deepEqual([run, sep], ['run', '--']);
-assert.equal(wait, '--wait-ms=180000');
+assert.equal(wait, '--wait-ms=900000');
 if (kind === '--kind=test')
   assert.deepEqual(process.argv.slice(8), ['--minWorkers=1', '--maxWorkers=2', 'src/tests']);
 appendFileSync(process.env.log, [kind, cmd, first].join(' ') + '\n');
@@ -289,14 +289,14 @@ echo 'Independent submissions, fast-forward, merge, overlap and conflict protect
     if (cd "$tmp/second" && TERRAFORM_RELEASE_WAIT_SECONDS=20 bash "$tools/status.sh" --wait); then exit 1; fi
     test ! -e "$fixture_repo/wait-extended"
   )
-  # The new default survives the old 25-minute limit without a refresh.
+  # The default outlasts the full 60-minute service budget without a refresh.
   (
     sleep() {
-      if [[ -z ${advanced:-} ]]; then advanced=1; SECONDS=2000
+      if [[ -z ${advanced:-} ]]; then advanced=1; SECONDS=3700
       else
         printf '{"dirty":false,"revision":"%s"}\n' "$(git rev-parse main)" > "$response"
         cp "$response" "$home/current/build-info.json"
-        SECONDS=3700
+        SECONDS=4000
       fi
     }
     export -f sleep
@@ -310,8 +310,8 @@ echo 'Independent submissions, fast-forward, merge, overlap and conflict protect
     invalid_output=$(cd "$tmp/second" && TERRAFORM_RELEASE_WAIT_SECONDS=$bad_wait bash "$tools/status.sh" --wait 2>&1) || invalid_status=$?
     [[ $invalid_status == 2 && $invalid_output == *TERRAFORM_RELEASE_WAIT_SECONDS* ]]
   done
-  # Advance the clock past the original deadline while this tip is queued.
-  # Another release advances main, then this one reaches HTTPS on the next tick.
+  # A full service hour may elapse with no main change. Another release then
+  # advances main after the original deadline and this tip reaches HTTPS.
   git -C "$tmp/second" rev-parse HEAD > "$home/pending/other-job"
   export fixture_repo="$repo" fixture_home="$home"
   sleep() {

@@ -228,6 +228,33 @@ it('atomically charges methane and oxygen once for a refuel and retains it on re
     r.dispose();
   }
 });
+it('fills exactly after seven paid batches and retains the rejected eighth payment after reload', async () => {
+  const r = await runtimeShip();
+  try {
+    await r.pack.addItem(r.player.selfPlayerId!, createCraftedItem('methane', 8));
+    await r.pack.addItem(r.player.selfPlayerId!, createCraftedItem('oxygen', 32));
+    for (let batch = 0; batch < 7; batch++) expect(await r.handle.refuel()).toBe(true);
+    expect(r.state.fuel).toBe(1);
+    const count = (id: string) =>
+      r.pack.items.filter((item) => item.id === id).reduce((sum, item) => sum + item.quantity, 0);
+    expect(count('methane')).toBe(1);
+    expect(count('oxygen')).toBe(4);
+    expect(await r.handle.refuel()).toBe(false);
+    expect(r.state.error).toBe('Propellant tank is full.');
+    expect(count('methane')).toBe(1);
+    expect(count('oxygen')).toBe(4);
+    await reload();
+    expect(useStarshipStore().fuel).toBe(1);
+    const pack = useInventoryStore();
+    await pack.initializeInventory(r.player.selfPlayerId!);
+    const retained = (id: string) =>
+      pack.items.filter((item) => item.id === id).reduce((sum, item) => sum + item.quantity, 0);
+    expect(retained('methane')).toBe(1);
+    expect(retained('oxygen')).toBe(4);
+  } finally {
+    r.dispose();
+  }
+});
 it('does not debit either ingredient or add fuel if the complete refuel is unfunded', async () => {
   const r = await runtimeShip();
   try {

@@ -141,9 +141,9 @@ function spanMeter(
   return { drive: beltSpeed(line, dedicated ? 1 : grid), status: 'Moving' };
 }
 
-// Keep waste available to a connected digester when an ordinary storage
-// outlet also accepts everything. Explicit cargo still follows its filter.
-export function reserveWaste(
+// Consumer-owned input retention precedes unrestricted overflow storage.
+// Explicit cargo still follows its terminal filter.
+export function reserveForConsumer(
   state: ProductionState,
   sites: ReadonlyMap<string, ProductionSite>,
   sourceId: string,
@@ -151,11 +151,15 @@ export function reserveWaste(
   item: string
 ) {
   return (
-    item === 'spoiled_food' &&
-    destination.blueprintId === 'storage_depot_01' &&
-    conveyorPaths(state, sourceId, item).some(
-      (path) => sites.get(path[path.length - 1].to)?.blueprintId === 'digester_01'
-    )
+    automationCapability(destination.blueprintId).requested(
+      destination,
+      state.units[destination.id],
+      item
+    ) === Infinity &&
+    conveyorPaths(state, sourceId, item).some((path) => {
+      const receiver = sites.get(path[path.length - 1].to);
+      return receiver && automationCapability(receiver.blueprintId).retainsInput(item);
+    })
   );
 }
 
@@ -182,6 +186,59 @@ export function conveyorDemand(
         goalIncoming(state, destination.id, item)
     )
   );
+}
+
+/** Generic receiver-owned scheduling tier; explicit outlet priorities are compared first. */
+export function conveyorUrgency(state: ProductionState, destination: ProductionSite, item: string) {
+  const kind = automationCapability(destination.blueprintId).demandClass(
+    destination,
+    state.units[destination.id],
+    item,
+    state
+  );
+  return kind === 'work' ? 2 : kind === 'stock' ? 1 : 0;
+}
+
+/** Hold finite unmet higher-purpose demand even while its physical span is busy.
+ * Counts each receiver once and leaves surplus available to overflow storage. */
+export function conveyorReserve(
+  state: ProductionState,
+  option: ConveyorChoice,
+  claims: readonly ConveyorChoice[],
+  atTarget?: Target
+) {
+  const urgency = conveyorUrgency(state, option.destination, option.item);
+  const receivers = new Map<string, number>();
+  for (const claim of claims) {
+    if (
+      claim.source.id !== option.source.id ||
+      claim.item !== option.item ||
+      claim.destination.id === option.destination.id
+    )
+      continue;
+    if (conveyorUrgency(state, claim.destination, claim.item) <= urgency) continue;
+    const i = option.path.findIndex((line, index) => line.id !== claim.path[index]?.id);
+    const a = option.path[i],
+      b = claim.path[i];
+    if (a && b && forkKey(a) === forkKey(b) && (a.split?.priority ?? 1) > (b.split?.priority ?? 1))
+      continue;
+    const receiver = automationCapability(claim.destination.blueprintId);
+    const preferred =
+      receiver.priorityDemand(
+        claim.destination,
+        state.units[claim.destination.id],
+        claim.item,
+        state
+      ) - goalIncoming(state, claim.destination.id, claim.item);
+    receivers.set(
+      claim.destination.id,
+      Math.max(
+        0,
+        Math.min(conveyorDemand(state, claim.destination, claim.item, atTarget), preferred)
+      )
+    );
+  }
+  return [...receivers.values()].reduce((sum, amount) => sum + amount, 0);
 }
 
 /** Demand for the Auto picker on this span, including an unfinished preview
@@ -258,13 +315,17 @@ function destinationIssue(
   // this venue only accepts edible food on new orders.
   if (delivery && item === 'spoiled_food' && target.accepts('food')) return;
   // Finish old Auto orders already on the belt before the waste-only policy.
-  if (delivery && item === 'food' && dest.blueprintId === 'digester_01')
+  if (delivery && target.explicitInput(item))
     return target.manualAllows(dest, unit, item) ? undefined : 'Check receiver';
   if (auto) {
     const requested = delivery
       ? target.requested(dest, unit, item, atTarget)
       : conveyorDemand(state, dest, item, atTarget);
-    if (!target.accepts(item) || !(requested >= 1)) return 'Waiting for demand';
+    if (!target.accepts(item)) return 'No compatible output';
+    if (!(requested >= 1))
+      return !delivery && target.requested(dest, unit, item, atTarget) >= 1
+        ? 'Inputs en route'
+        : target.demandWait(dest, unit);
   } else {
     const incoming = delivery ? 0 : goalIncoming(state, dest.id, item);
     if (!target.manualAccepts(item) || !target.manualAllows(dest, unit, item, incoming))
@@ -290,14 +351,14 @@ function deliveryIssue(
 
 function automaticOrder({ item, destination, path }: ConveyorChoice) {
   // A filtered terminal leg is an explicit order even on a shared Auto trunk.
-  if (item === 'food' && destination.blueprintId === 'digester_01')
+  if (automationCapability(destination.blueprintId).explicitInput(item))
     return !!path[path.length - 1].auto;
   return path.some((line) => !!line.auto);
 }
 
 /** One end-to-end check, including Keep and the original goal owner even if
  * several junctions separate the real source and sink. */
-function eligible(state: ProductionState, option: ConveyorChoice, atTarget?: Target) {
+function pickupIssue(state: ProductionState, option: ConveyorChoice, atTarget?: Target) {
   const { source, destination, item, path } = option;
   const from = source.id,
     to = destination.id;
@@ -307,14 +368,21 @@ function eligible(state: ProductionState, option: ConveyorChoice, atTarget?: Tar
   const reserve = Math.max(...path.map((l) => l.reserve));
   const route = { ...path[0], from, to, item, auto, reserve };
   const { keep, supplied } = beltLimits(state, route, goalRoutes(state), source);
-  if (supplied || !(unit?.stock[item] > keep)) return false;
-  if (
-    auto &&
-    (!(producer.exportable(source, unit, item) >= 1) ||
-      (producer.fixedOutputs && producer.outputs() && !producer.outputs()?.includes(item)))
-  )
-    return false;
-  return !destinationIssue(state, destination, item, auto, atTarget);
+  if (supplied) return 'Inputs supplied';
+  if (!(unit?.stock[item] >= 1)) return 'Waiting for stock';
+  if (auto) {
+    const outputs = producer.outputs();
+    if (
+      !(producer.exportable(source, unit, item) >= 1) ||
+      (producer.fixedOutputs && outputs && !outputs.includes(item))
+    )
+      return outputs && !outputs.includes(item) ? 'Waiting for output' : 'Stock reserved for work';
+  }
+  if (!(unit.stock[item] > keep))
+    return keep === reserve && reserve >= unit.stock[item]
+      ? 'Stock held at pickup'
+      : 'Stock reserved for work';
+  return destinationIssue(state, destination, item, auto, atTarget);
 }
 
 /** Each physical span has one slot. A parcel reserves its remaining spans at
@@ -332,9 +400,9 @@ export function planConveyors(
     loads: ConveyorParcel[] = [];
   const shares = { ...state.conveyorShares };
   const available = new Map<string, Set<string>>();
-  const direct: ConveyorChoice[] = [];
-  const result = { meters, loads, shares, available, direct };
-  if (!state.conveyorJunctions?.length) return result;
+  const direct: ConveyorChoice[] = [],
+    claims: ConveyorChoice[] = [];
+  const result = { meters, loads, shares, available, direct, claims };
   const live = new Map(sites);
   for (const s of conveyorSites(state, { x: 0, z: 0 })) live.set(s.id, s);
   const occupied = new Set(state.conveyorParcels?.flatMap((p) => p.path.slice(p.leg)));
@@ -343,14 +411,26 @@ export function planConveyors(
   const lines = state.lines ?? [];
   const configured = new Set(lines.filter((l) => l.split).map(forkKey));
   const shared = new Set(lines.filter((l) => networkSpan(state, l)).map(forkKey));
+  const managed = new Set(
+    lines
+      .filter(
+        (line) =>
+          networkSpan(state, line) || (configured.has(forkKey(line)) && shared.has(forkKey(line)))
+      )
+      .map((line) => line.id)
+  );
   const busy = new Set<string>();
+  const stops = new Map<string, string>();
   const speeds = new Map<string, number>(),
     starts = new Set<ProductionSite>();
   for (const line of lines) {
-    if (!networkSpan(state, line) && !(configured.has(forkKey(line)) && shared.has(forkKey(line))))
-      continue;
+    if (line.kind !== 'belt') continue;
     const meter = spanMeter(state, live, line, power, grid, energy);
     speeds.set(line.id, meter.drive);
+    if (!meter.drive) stops.set(line.id, meter.status);
+    const site = live.get(line.from);
+    if (site && !automationCapability(site.blueprintId).conveyorTransit) starts.add(site);
+    if (!managed.has(line.id)) continue;
     const parcel = conveyorCargo(state, line.id);
     if (parcel && meter.drive) {
       const status = deliveryIssue(state, parcel, live.get(parcel.to), atTarget);
@@ -366,32 +446,64 @@ export function planConveyors(
         drive: 0,
         status: occupied.has(line.id) ? 'Cargo en route' : 'Waiting for demand',
       });
-    const site = live.get(line.from);
-    if (site && !automationCapability(site.blueprintId).conveyorTransit) starts.add(site);
   }
   let choices: ConveyorChoice[] = [];
+  const waiting = new Map<string, string>();
+  const reasons = [
+    'Waiting for stock',
+    'Waiting for output',
+    'No compatible output',
+    'No work queued',
+    'Orders paused',
+    'No demand for this stock',
+    'Inputs supplied',
+    'Inputs en route',
+    'Stock held at pickup',
+    'Stock reserved for work',
+    'Route busy',
+    'Destination full',
+  ];
+  function noteWait(path: SiteLine[], status: string) {
+    for (const line of path)
+      if (!waiting.has(line.id) || reasons.indexOf(status) > reasons.indexOf(waiting.get(line.id)!))
+        waiting.set(line.id, status);
+  }
   for (const source of starts) {
     const unit = state.units[source.id];
-    for (const [item, stock] of Object.entries(unit?.stock ?? {})) {
-      if (!stock) continue;
+    const items = new Set([
+      ...Object.keys(unit?.stock ?? {}),
+      ...lines.filter((line) => line.from === source.id).map((line) => line.item),
+    ]);
+    for (const item of items) {
       for (const path of conveyorPaths(
         state,
         source.id,
         item,
         false,
-        (l) =>
-          !!speeds.get(l.id) && !occupied.has(l.id) && !busy.has(forkKey(l)) && stock > l.reserve,
+        (l) => !!speeds.get(l.id),
         (a, b) => compareOutlets(shares, a, b)
       )) {
         const destination = live.get(path[path.length - 1].to);
         if (!destination) continue;
         const option = { source, destination, path, item };
+        const issue = pickupIssue(state, option, atTarget);
+        if (issue) {
+          noteWait(path, issue);
+          continue;
+        }
         if (
           path.every((line) => line.auto) &&
-          reserveWaste(state, sites, source.id, destination, item)
-        )
+          reserveForConsumer(state, sites, source.id, destination, item)
+        ) {
+          noteWait(path, 'Stock reserved for work');
           continue;
-        if (!eligible(state, option, atTarget)) continue;
+        }
+        claims.push(option);
+        if (!path.some((line) => managed.has(line.id))) continue;
+        if (path.some((line) => occupied.has(line.id) || busy.has(forkKey(line)))) {
+          noteWait(path, 'Route busy');
+          continue;
+        }
         choices.push(option);
         for (const l of path) {
           const items = available.get(l.id) ?? new Set<string>();
@@ -401,6 +513,31 @@ export function planConveyors(
       }
     }
   }
+  // Explain an upstream idle span when its downstream route is closed.
+  // Keep diagnostics separate so closed paths cannot hide usable alternatives.
+  const unexplained = new Set(
+    [...meters]
+      .filter(
+        ([id, meter]) =>
+          meter.status === 'Waiting for demand' && !waiting.has(id) && !available.has(id)
+      )
+      .map(([id]) => id)
+  );
+  if (unexplained.size)
+    for (const source of starts) {
+      const items = new Set([
+        ...Object.keys(state.units[source.id]?.stock ?? {}),
+        ...lines.filter((line) => line.from === source.id).map((line) => line.item),
+      ]);
+      for (const item of items)
+        for (const path of conveyorPaths(state, source.id, item, true)) {
+          if (!path.some((line) => unexplained.has(line.id))) continue;
+          const stopped = path.find((line) => stops.has(line.id));
+          if (stopped) noteWait(path, stops.get(stopped.id)!);
+        }
+    }
+  for (const [id, status] of waiting)
+    if (meters.get(id)?.status === 'Waiting for demand') meters.set(id, { drive: 0, status });
   for (const id of available.keys()) meters.set(id, { drive: 0, status: 'Waiting for priority' });
   const projected = {
     ...state,
@@ -408,19 +545,48 @@ export function planConveyors(
     conveyorParcels: [...(state.conveyorParcels ?? [])],
   };
   while (choices.length) {
-    // Prefer spoiled cargo over biomass on a shared inlet, keeping the
-    // normal arbitration between eligible water and feed lines.
-    const waste = new Set(
-      choices
-        .filter((c) => c.item === 'spoiled_food' && c.destination.blueprintId === 'digester_01')
-        .map((c) => c.destination.id)
-    );
-    const option = nextTurn(
-      waste.size
-        ? choices.filter((c) => c.item !== 'biomass' || !waste.has(c.destination.id))
-        : choices,
-      shares
-    );
+    for (const choice of choices)
+      choice.urgency = conveyorUrgency(projected, choice.destination, choice.item);
+    choices = choices.filter((choice) => {
+      if (
+        (projected.units[choice.source.id]?.stock[choice.item] ?? 0) >
+        conveyorReserve(projected, choice, claims, atTarget)
+      )
+        return true;
+      noteWait(choice.path, 'Stock reserved for work');
+      for (const line of choice.path)
+        if (meters.get(line.id)?.status === 'Waiting for priority')
+          meters.set(line.id, { drive: 0, status: 'Stock reserved for work' });
+      return false;
+    });
+    if (!choices.length) break;
+    // Resolve receiver-owned alternatives without suppressing independent base inputs.
+    const preferred = choices.filter((choice) => {
+      const receiverInputs = automationCapability(choice.destination.blueprintId).preferredCargo(
+        false
+      );
+      const receiverOwned = receiverInputs.length > 0;
+      const inputs = receiverOwned
+        ? receiverInputs
+        : automationCapability(choice.source.blueprintId).preferredCargo(true);
+      const index = inputs.indexOf(choice.item);
+      const rank = !receiverOwned && index < 0 ? inputs.length : index;
+      return (
+        rank <= 0 ||
+        !choices.some(
+          (other) =>
+            (receiverOwned
+              ? other.destination.id === choice.destination.id
+              : other.source.id === choice.source.id &&
+                other.destination.id === choice.destination.id &&
+                other.path.length === choice.path.length &&
+                other.path.every((line, i) => line.id === choice.path[i].id)) &&
+            inputs.indexOf(other.item) >= 0 &&
+            inputs.indexOf(other.item) < rank
+        )
+      );
+    });
+    const option = nextTurn(preferred, shares);
     const { source, destination, path, item } = option;
     for (const line of path) {
       occupied.add(line.id);
@@ -457,14 +623,14 @@ export function planConveyors(
     choices = choices.filter(
       (candidate) =>
         !candidate.path.some((l) => occupied.has(l.id) || busy.has(forkKey(l))) &&
-        eligible(projected, candidate, atTarget)
+        !pickupIssue(projected, candidate, atTarget)
     );
   }
   return result;
 }
 export function pickupConveyors(state: ProductionState, plan: ReturnType<typeof planConveyors>) {
+  if (Object.keys(plan.shares).length) state.conveyorShares = plan.shares;
   if (!plan.loads.length) return;
-  state.conveyorShares = plan.shares;
   for (const p of plan.loads) {
     if (p.item === 'food') moveFood(state.units[p.from], p, 1);
     state.units[p.from].stock[p.item]--;

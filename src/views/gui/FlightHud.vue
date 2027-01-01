@@ -43,7 +43,7 @@
         Landing site · {{ number(activeTargetDistance, 0) }} m
       </template>
       <template v-else-if="navigation.waypoint"
-        >Waypoint {{ navigation.waypointLabel }} ·
+        >{{ navigation.waypointLabel }} ·
         {{
           autopilotQuote === null
             ? 'Fuel quote unavailable'

@@ -56,7 +56,10 @@ interface Demand {
 // Saturate small sinks, then redistribute unused shares within the tier before spilling down.
 export function distribute(amount: number, requests: Demand[]) {
   const sent = requests.map(() => 0);
-  for (let tier = 2; tier >= 0 && amount > 1e-10; tier--) {
+  for (const tier of [...new Set(requests.map((request) => request.priority))].sort(
+    (a, b) => b - a
+  )) {
+    if (amount <= 1e-10) break;
     let open = requests
       .map((_, i) => i)
       .filter(
@@ -86,7 +89,8 @@ export function routeShares(
   amount: number,
   sinks: Sink[],
   equal = false,
-  limit?: (line: SiteLine) => number
+  limit?: (line: SiteLine) => number,
+  priority?: (line: SiteLine) => number
 ) {
   function tree(group: Sink[], depth: number): Demand & { send: (n: number) => void } {
     const children = new Map<SiteLine, Sink[]>();
@@ -113,6 +117,7 @@ export function routeShares(
       list.push({
         ...child,
         ...line.split,
+        priority: priority?.(line) ?? line.split?.priority ?? child.priority,
         capacity: Math.min(child.capacity, limit?.(line) ?? Infinity),
       });
       forks.set(line.from, list);
