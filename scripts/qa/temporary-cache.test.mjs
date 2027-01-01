@@ -1,58 +1,52 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import {
-  copyFileSync,
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  rmSync,
-  symlinkSync,
-  writeFileSync,
-} from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { pathToFileURL } from 'node:url';
+import { inspectQaRuns } from './run-storage.mjs';
 
-test('QA servers remove their own cache and recover abandoned caches only', (t) => {
-  const temp = mkdtempSync(path.join(tmpdir(), 'terraform-qa-test-'));
-  t.after(() => rmSync(temp, { recursive: true, force: true }));
-  // Inject the gate only into this fixture. A cache test must never occupy the host lane.
-  const moduleUrl = pathToFileURL(path.join(temp, 'temporary-cache.mjs'));
-  copyFileSync(new URL('./temporary-cache.mjs', import.meta.url), moduleUrl);
-  const gate = path.join(temp, 'host-resources.mjs');
-  const run = (stop = '') =>
-    spawnSync(
-      process.execPath,
-      [
-        '--input-type=module',
-        '-e',
-        `import {temporaryViteCache} from '${moduleUrl}';
-       import {writeSync} from 'node:fs';
-       writeSync(1, temporaryViteCache()); ${stop}`,
-      ],
-      { encoding: 'utf8', env: { ...process.env, TMPDIR: temp, TMP: temp, TEMP: temp } }
-    );
-  writeFileSync(gate, "export function assertQaAdmission() { throw Error('no lease'); }");
-  const denied = run();
-  assert.equal(denied.status, 1);
-  assert.match(denied.stderr, /Error: no lease/);
-  assert.ok(!existsSync(path.join(temp, `terraform-vite-${process.getuid?.() ?? 'local'}`)));
-  writeFileSync(gate, 'export function assertQaAdmission() {}');
-  const interrupted = run("process.kill(process.pid, 'SIGKILL')");
+test('managed QA servers remove only owned scratch and recover dead-owner scratch', (t) => {
+  const parent =
+    process.env.TERRAFORM_QA_TEST_ROOT || (existsSync('/mnt/TeeBee') ? '/mnt/TeeBee' : tmpdir());
+  const root = mkdtempSync(path.join(parent, 'qact-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const managedRoot = path.join(root, 'managed');
+  const moduleUrl = new URL('./temporary-cache.mjs', import.meta.url).href;
+  const child = (code) =>
+    spawnSync(process.execPath, ['--input-type=module', '-e', code], {
+      cwd: process.cwd(),
+      encoding: 'utf8',
+      env: { ...process.env, TERRAFORM_QA_ROOT: managedRoot },
+    });
+  const create = `import {temporaryViteCache} from ${JSON.stringify(moduleUrl)};
+    process.stdout.write(temporaryViteCache());`;
+
+  const completed = child(create);
+  assert.equal(completed.status, 0, completed.stderr);
+  const completedCache = completed.stdout;
+  assert.ok(completedCache.startsWith(path.join(managedRoot, 's') + path.sep));
+  assert.equal(existsSync(completedCache), false);
+  const completedRun = inspectQaRuns({ root: managedRoot }).runs.find(
+    (run) => run.label === 'server'
+  );
+  assert.equal(completedRun.status, 'passed');
+  assert.equal(completedRun.scratchExists, false);
+
+  const interrupted = child(`${create}\nprocess.kill(process.pid, 'SIGKILL');`);
   assert.equal(interrupted.signal, 'SIGKILL');
-  const abandoned = interrupted.stdout;
-  assert.ok(existsSync(abandoned));
-  const base = path.dirname(abandoned);
-  const retained = path.join(base, `vite-${process.pid}-ABC123`);
-  const manual = path.join(base, 'manual');
-  const link = path.join(base, `vite-${interrupted.pid}-xyz123`);
-  mkdirSync(retained);
-  mkdirSync(manual);
-  symlinkSync(manual, link, 'dir');
-  const finished = run();
-  assert.equal(finished.status, 0, finished.stderr);
-  assert.ok(!existsSync(finished.stdout));
-  assert.ok(!existsSync(abandoned));
-  for (const dir of [manual, retained, link]) assert.ok(existsSync(dir));
+  const abandonedCache = interrupted.stdout;
+  const abandonedScratch = path.dirname(abandonedCache);
+  assert.ok(existsSync(abandonedScratch));
+
+  const unknown = path.join(managedRoot, 's', 'manual');
+  mkdirSync(unknown, { mode: 0o700 });
+  writeFileSync(path.join(unknown, 'unique.txt'), 'not managed by this test');
+  const recovered = child(create);
+  assert.equal(recovered.status, 0, recovered.stderr);
+  assert.equal(existsSync(recovered.stdout), false);
+  assert.equal(existsSync(abandonedScratch), false);
+  assert.ok(existsSync(path.join(unknown, 'unique.txt')));
+  const runs = inspectQaRuns({ root: managedRoot }).runs;
+  assert.equal(runs.find((run) => run.scratch === abandonedScratch).status, 'interrupted');
 });
