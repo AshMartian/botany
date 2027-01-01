@@ -161,19 +161,31 @@ include an overview, oblique view, ground view and action mappings.
   for 5.05% some/full pressure (exit 124). Its scope is inactive, owner is gone,
   and the pinned profile/scratch backup and resource-blocked.json are retained.
   This is blocked, not a gameplay failure. The original report remains running
-  because the guard terminated its owner. Same-source full05 is queued through
-  the same guard after confirmed helper closure.
-- Final combined campaign verification is pending for the additional saved-A opener,
-  alternate RT selection/hold and menu-to-field carry suppression repairs.
+  because the guard terminated its owner. Full05 then used the same guard
+  after confirmed helper closure.
+- `gamepad-colony-full-05`: the final combined clean campaign passed all 100
+  checks on `842340f5` (documentation-only successor to tested runtime
+  `82a7e01c`). All 19 structures were paid through controller UI, two wires and
+  three pipes persisted, both gardens harvested, and four residents remained
+  supplied through clocks 1784 → 2084. Across 916 polls, minimum food was
+  4.9867, stored water 16.7467 L and reserve 8.2509 kWh. Bank charging from
+  generation was 2.4538 → 5.0077 kWh over clocks 653 → 1281. PlayStation Build
+  at 390 px, exact structure/connection/service reload, auto-sow and tank
+  collection (18 → 19 carried water) passed. Controller audits recorded 2670
+  actions during play and 2797 after reload, with zero trusted physical inputs,
+  developer mutations or page errors. Gameplay took 36 minutes 12 seconds;
+  the scope is inactive and both owner/helpers are gone. The complete trace,
+  video, numbered captures and saves remain retained.
+  This source includes the saved-A opener, alternate RT selection/hold and
+  menu-to-field carry suppression repairs.
   The dedicated connection regression pays for a wire through controller UI;
   endpoint placement and first-person aiming are declared setup assistance.
   Native Enter/Space activation retains its selection/hold role in world menus.
 
 The verified controls milestone passes type checking, 83 UI/input tests in eleven
-files, 27 runner/storage/cache checks and six browser cases. The clean full03
-campaign is a pass on its frozen source; full04 does not replace it. Final-source
-campaign acceptance awaits the uninterrupted full05 replay. A controls release
-can be verified independently of that pending longer campaign.
+files, 27 runner/storage/cache checks and six browser cases. The final-source
+full05 campaign passes sustained-colony acceptance within the funded SIM scope.
+The resource-blocked full04 remains distinct from that successful replay.
 
 Independent rendered review found the right-side Build glyphs readable without
 label clipping or added focus stops. The compact controller keyboard footer is
@@ -195,7 +207,7 @@ machine remaps, and place the action glyph on the right of Build buttons. Native
 menu actions receive a nearby badge while focused or hovered by the controller
 pointer. The shared routing predicate suppresses Select prompts during on-foot
 Jump input. The independent hint UI review passed desktop and constrained renders;
-the full03 sustained campaign passed; the final combined review remains pending. A later source review also caught
+the full05 sustained campaign also passed. A later source review caught
 option-command shortcut metadata overriding a picker's activation key. Generic
 focused hints now use Enter (Space for marked hold actions); a regression covers
 E/F/Q option metadata. Independent review closed that finding.
@@ -218,7 +230,13 @@ replay, which always constructs and operates the full base from its funded start
 Read-only reviewer `/root/gamepad_ui_review` returned Pass on `82a7e01c` for
 shared hints, Build/catalog, binding settings, tool help, controller keyboard
 and connection editing. Desktop 1280, phone 390 and constrained 320 × 640
-keyboard evidence were reviewed. The funded campaign remains a separate claim.
+keyboard evidence were reviewed. The final-source overview, oblique and ground
+captures also have no visual blocker. After checking full05 report/provenance
+and reload/input audits, the reviewer returned Pass for the combined funded
+SIM acceptance. This covers emulated standard pads, the tested 19-building
+base and one 300-second service interval on finite ice, including intentional
+industry shutdown and reserve management; it does not claim fresh funding,
+indefinite supply, optimal strategy or physical-hardware compatibility.
 
 | Inventory | Observed evidence and retained layout |
 | --- | --- |
