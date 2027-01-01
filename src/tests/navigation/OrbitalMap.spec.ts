@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createPinia, setActivePinia } from 'pinia';
 import { fireEvent, render, screen, waitFor } from '@testing-library/vue';
 import type { LandingPreview } from '@/services/PersonalStarship';
-import { COMPRESSED_MARS, PIONEER_VEHICLE } from '@/models/starship/PlanetFlightConfig';
+import { COMPRESSED_MARS, FLIGHT_PREDICTION, PIONEER_VEHICLE } from '@/models/starship/PlanetFlightConfig';
 import { routeFixture } from '../components/flightRouteFixture';
 import { flightRouteBlocker } from '@/models/starship/FlightRouteFeedback';
 import { failRecord } from '../persistence/gameStorage';
@@ -281,9 +281,14 @@ describe('atlas destination and travel flow', () => {
     }
   );
 
-  it.each([true, false])(
-    'resumes only a rejected command for the selected saved waypoint (matches %s)',
-    async (matches) => {
+  it.each([
+    { matches: true, pending: false },
+    { matches: false, pending: false },
+    { matches: true, pending: true },
+    { matches: false, pending: true },
+  ])(
+    'resumes only a rejected command for the selected saved waypoint (matches $matches, pending $pending)',
+    async ({ matches, pending }) => {
       const pin = { x: 801, z: 4608 };
       useNavigationStore().waypoint = pin;
       const failed = routeFixture({
@@ -302,14 +307,26 @@ describe('atlas destination and travel flow', () => {
         },
         flightEnvironment: draftFixture(pin).routeEnvironment,
         flightGeographicAnchor: draftFixture(pin).routeGeographicAnchor,
-        routePlan: failed,
-        error: flightRouteBlocker(failed.abortReason),
+        routeCommandPending: pending ? failed.requestedWaypoint : null,
+        routePlan: pending ? null : failed,
+        error: pending ? '' : flightRouteBlocker(failed.abortReason),
       });
-      shuttle.previewLandingDraft.mockResolvedValueOnce({
-        ...draftFixture(pin),
-        routePlan: { ...failed, requestedWaypoint: pin },
-      });
+      const preview = { ...draftFixture(pin), routePlan: { ...failed, requestedWaypoint: pin } };
+      let finishDraft!: (result: LandingPreview) => void;
+      if (pending) {
+        shuttle.previewLandingDraft.mockImplementationOnce(() =>
+          new Promise<LandingPreview>((resolve) => { finishDraft = resolve; })
+        );
+      } else shuttle.previewLandingDraft.mockResolvedValueOnce(preview);
       const view = render(OrbitalMap);
+      if (pending) {
+        expect(view.getByText(/Planning flight…/)).toBeTruthy();
+        Object.assign(useStarshipStore(), {
+          routePlan: failed,
+          error: flightRouteBlocker(failed.abortReason),
+          routeCommandPending: null,
+        });
+      }
       if (matches) {
         await view.findByText(/Waypoint route crosses terrain.*Climb/);
         expect(view.queryByRole('button', { name: 'Launch to orbit' })).toBeNull();
@@ -317,10 +334,17 @@ describe('atlas destination and travel flow', () => {
         expect(view.queryByText('Burn fuel')).toBeNull();
         expect(view.queryByText(/Refuel/)).toBeNull();
         expect(view.container.querySelector('.atlas-footer .amber')).toBeNull();
+        await fireEvent.click(view.getByRole('combobox', { name: 'Maneuver' }));
+        await fireEvent.click(view.getByRole('option', { name: 'Deorbit into atmosphere' }));
       } else {
         await view.findByRole('button', { name: 'Launch to orbit' });
-        expect(view.queryByText(/Waypoint route crosses terrain/)).toBeNull();
       }
+      if (pending) {
+        finishDraft(preview);
+        await Promise.resolve();
+      }
+      await view.findByRole('button', { name: matches ? 'Begin deorbit' : 'Launch to orbit' });
+      expect(view.queryByText(/Waypoint route crosses terrain/)).toBeNull();
     }
   );
 
@@ -487,6 +511,45 @@ describe('atlas destination and travel flow', () => {
     expect(view.queryByRole('button', { name: /Fly shuttle|Set & redirect|Set waypoint/ })).toBeNull();
     ship.routeCommandPending = null;
     expect(await view.findByRole('button', { name: 'Set & redirect' })).toBeTruthy();
+  });
+
+  it('qualifies a moving departure without resurveying or disabling its flight command', async () => {
+    const point = { x: 801, z: 4608 };
+    const draft = draftFixture(point);
+    const ship = useStarshipStore();
+    Object.assign(ship, {
+      piloting: true,
+      fuel: 1,
+      flight: {
+        position: { x: 0, y: 7500, z: 0 },
+        velocity: { x: 200, y: 0, z: 0 },
+        pitch: 0, yaw: 0, roll: 0, throttle: 0, fuel: 1,
+      },
+      flightEnvironment: draft.routeEnvironment,
+      flightGeographicAnchor: draft.routeGeographicAnchor,
+    });
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    try {
+      const view = render(OrbitalMap);
+      renderer.select?.(point);
+      await view.findByText('Time to approach');
+      await fireEvent.click(view.getByRole('checkbox', { name: /Proceed with unverified/ }));
+      const calls = shuttle.previewLandingDraft.mock.calls.length;
+      const legend = view.container.querySelector('.atlas-footer');
+      expect(legend?.textContent).toContain('Waypoint preview');
+      expect(view.queryByText(/Estimate at selection/)).toBeNull();
+      ship.flight!.position.x += 200;
+      await vi.advanceTimersByTimeAsync(FLIGHT_PREDICTION.displayRefreshMs);
+      expect(view.getByText('Estimate at selection · Rechecked on command')).toBeTruthy();
+      expect(legend?.textContent).toContain('Waypoint at selection');
+      expect(view.getByText('Time to approach')).toBeTruthy();
+      const fly = view.getByRole('button', { name: 'Fly shuttle to destination' }) as HTMLButtonElement;
+      expect(fly.disabled).toBe(false);
+      expect(shuttle.previewLandingDraft).toHaveBeenCalledTimes(calls);
+      view.unmount();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('returns Fly to a reselected destination without showing it beside a maneuver', async () => {

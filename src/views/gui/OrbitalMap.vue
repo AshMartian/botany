@@ -300,6 +300,9 @@
             Z {{ starship.routeCommandPending.z.toFixed(1) }}
           </p>
           <template v-else-if="showDestinationFlight">
+            <p v-if="rejectedSelection && routeBlocker !== starship.error" class="notice" role="status">
+              Last attempt · {{ starship.error }}
+            </p>
             <p v-if="previewingLanding" role="status">Surveying landing ground…</p>
             <p v-else-if="routeBlocker" class="notice" role="status">{{ routeBlocker }}</p>
             <template v-else-if="selectedRoute?.feasible && selectedDraft">
@@ -311,6 +314,7 @@
                 </template>
                 · {{ selectedDraft.landingTargetSlope.toFixed(1) }}° slope
               </p>
+              <p v-if="estimateAtSelection" class="help">Estimate at selection · Rechecked on command</p>
               <dl class="route-values">
                 <div>
                   <dt>Time to approach</dt>
@@ -489,7 +493,7 @@ const arrival = computed(() => props.arrival);
 import { useStarshipStore } from '@/stores/starshipStore';
 import { useNotificationStore } from '@/stores/notificationStore';
 import { getPersonalStarship, type LandingPreview } from '@/services/PersonalStarship';
-import { flightRouteBlocker } from '@/models/starship/FlightRouteFeedback';
+import { flightQuoteIsCurrent, flightRouteBlocker } from '@/models/starship/FlightRouteFeedback';
 const starship = useStarshipStore();
 async function summonShip(): Promise<void> {
   const ship = getPersonalStarship();
@@ -861,18 +865,32 @@ const selectedDraft = computed(() =>
 );
 const selectedRoute = computed(() => selectedDraft.value?.routePlan ?? null);
 const flightPlan = usePioneerFlightPlan(selectedDraft);
-// Opening the map after a rejected T command resumes that saved destination.
-// A passive survey, a different pin or a later result cannot switch forecasts.
-if (
-  starship.piloting && !starship.routeCommandPending && flightPlan.rejectedWaypoint.value &&
-  navigation.waypoint && matchesSelection(navigation.waypoint) &&
-  matchesSelection(flightPlan.rejectedWaypoint.value)
-) flightPlan.selectDestination();
+const rejectedSelection = computed(() => {
+  const rejected = flightPlan.rejectedWaypoint.value;
+  return starship.piloting && rejected && navigation.waypoint &&
+    matchesSelection(navigation.waypoint) && matchesSelection(rejected);
+});
+// Resume a rejected saved command at open or when its pending survey ends.
+// A passive draft or a later maneuver selection cannot retrigger this watch.
+watch(
+  () => starship.routeCommandPending,
+  (pending, previous) => {
+    if (!pending && (!previous || matchesSelection(previous)) && rejectedSelection.value)
+      flightPlan.selectDestination();
+  },
+  { immediate: true }
+);
+const estimateAtSelection = computed(() => {
+  const preview = selectedDraft.value;
+  const now = flightPlan.snapshot.value;
+  return starship.piloting && preview && now &&
+    !flightQuoteIsCurrent(preview.routePlan, preview.routeGeographicAnchor, now.state, now.anchor);
+});
 watch(flightPlan.trajectory, (data) => renderer?.setFlightTrajectory?.(data));
 const forecastLabel = computed(() => {
   if (!flightPlan.trajectory.value?.planned?.length) return '';
   switch (flightPlan.forecast.value) {
-    case 'waypoint': return 'Waypoint preview';
+    case 'waypoint': return estimateAtSelection.value ? 'Waypoint at selection' : 'Waypoint preview';
     case 'active-route': return 'Active route';
     case 'maneuver': return starship.maneuver ? 'Active maneuver' : 'Selected maneuver';
     default: return '';
