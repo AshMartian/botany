@@ -194,6 +194,18 @@ for (const width of [1280, 390]) {
         await pad.tap(9);
         await expect(page.locator('.mission-menu')).toBeHidden();
       }
+      if (opener.name === 'LT') {
+        await pad.tap(9);
+        await expect(page.locator('.mission-menu')).toBeVisible();
+        await pad.pointer(true);
+        await expect(page.locator('.gamepad-hint')).toBeVisible();
+        await expect(page.locator('.gamepad-hint [data-button=LT]')).toHaveCount(0);
+        await expect(page.locator('.gamepad-hint')).not.toContainText('Drag');
+        await captureUi(page, info, `connection-lt-pointer-footer-${width}.png`);
+        await pad.pointer(false);
+        await pad.tap(9);
+        await expect(page.locator('.mission-menu')).toBeHidden();
+      }
       await page.evaluate(async () => {
         const pp = '/src/stores/playerStore.ts',
           player = (await import(pp)).usePlayerStore();
