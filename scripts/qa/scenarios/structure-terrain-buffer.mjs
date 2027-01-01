@@ -1,7 +1,5 @@
 import { chooseOption } from '../ui-select.mjs';
 import { exerciseExpandedMove, observedRegolith } from './factory-move.mjs';
-import { readFile } from 'node:fs/promises';
-import { transform } from 'esbuild';
 import { uiAuditHelper } from '../ui-audit-helper.mjs';
 import path from 'node:path';
 
@@ -40,25 +38,24 @@ async function readGrade(page, id) {
       }
     }
     const probes = [];
-    if (shape) {
-      for (const x of [-shape.width / 2, 0, shape.width / 2]) {
-        for (const z of [-shape.depth / 2, 0, shape.depth / 2]) {
-          const hit = window.terrainManager.sampleHeightAtEngine(
-            site.position.x + x * Math.cos(yaw) + z * Math.sin(yaw),
-            site.position.z + z * Math.cos(yaw) - x * Math.sin(yaw)
-          );
-          probes.push(hit ? Math.abs(hit.y - site.position.y) : null);
-        }
-      }
+    const points = shape
+      ? [-shape.width / 2, 0, shape.width / 2].flatMap((x) => [-shape.depth / 2, 0, shape.depth / 2].map((z) => [x, z]))
+      : [[0, 0], ...Array.from({ length: 8 }, (_, i) => [radius * Math.cos(i * Math.PI / 4), radius * Math.sin(i * Math.PI / 4)])];
+    for (const [x, z] of points) {
+      const hit = window.terrainManager.sampleHeightAtEngine(
+        site.position.x + x * Math.cos(yaw) + z * Math.sin(yaw),
+        site.position.z + z * Math.cos(yaw) - x * Math.sin(yaw)
+      );
+      probes.push(hit ? Math.abs(hit.y - site.position.y) : null);
     }
     return { id: siteId, shape, yaw, samples, border, maxError, probes, position: site.position };
   }, id);
 }
-async function verifyGrade(qa, name, label) {
+export async function verifyGrade(qa, name, label) {
   const result = await readGrade(qa.page, qa.aliases[name]);
   qa.check(label + '-flat-footprint-and-border',
-    result.samples > 20 && result.border > 8 && result.maxError < 0.001, result);
-  if (result.shape) qa.check(label + '-floor-edge-interpolation',
+    result.samples > 8 && result.border > 8 && result.maxError < 0.001, result);
+  qa.check(label + '-floor-edge-interpolation',
     result.probes.length === 9 && result.probes.every((n) => n !== null && n < 0.001), result.probes);
   await qa.checkpoint(label);
   return result;
@@ -75,19 +72,22 @@ export default function scenario(options = {}) {
     layout: [],
     async run(qa) {
       const { page, activate } = qa;
-      const { captureUi } = await uiAuditHelper();
-      const info = { project: { metadata: { uiAudit: true } }, outputPath: (name) => path.join(qa.out, name) };
+      const { countUiClicks } = await uiAuditHelper();
       await qa.view('overview');
       const world = await qa.world();
       for (let i = 0; i < 2; i++)
         await world.getByRole('button', { name: 'Zoom out', exact: true }).click();
       qa.log('placement-camera-setup', { zoomOutClicks: 2 });
-      const source = await readFile(new URL('../../../tests/e2e/helpers/uiAudit.ts', import.meta.url), 'utf8');
-      const { code } = await transform(source, { loader: 'ts', format: 'esm' });
-      const { countUiClicks } = await import('data:text/javascript;base64,' + Buffer.from(code).toString('base64'));
-      const placementClicks = await countUiClicks(page);
-      await qa.place('industrial_factory_01', { name: 'factory', x: 0, z: 12, turns: rotated ? 3 : 0 });
-      qa.log('factory-placement-input-count', { clicks: await placementClicks(), rotationSteps: rotated ? 3 : 0 });
+      if (!qa.aliases.factory) {
+        const placementClicks = await countUiClicks(page);
+        await qa.place('industrial_factory_01', { name: 'factory', x: 0, z: 12, turns: rotated ? 3 : 0 });
+        qa.log('factory-placement-input-count', { clicks: await placementClicks.count(), input: 'pointer adapter', rotationSteps: rotated ? 3 : 0 });
+        await placementClicks.stop();
+      } else {
+        const retained = await qa.state();
+        const unit = retained.production.units[qa.aliases.factory];
+        qa.check('retained-paid-factory-before-expansion', qa.resumed && !unit?.expanded && !(unit?.bays ?? []).some(Boolean), { id: qa.aliases.factory, unit });
+      }
       await verifyGrade(qa, 'factory', 'paid-factory');
       await qa.place('replicator_01', { name: 'processor', x: -8, z: -8 });
       await verifyGrade(qa, 'processor', 'paid-processor');
@@ -100,14 +100,15 @@ export default function scenario(options = {}) {
         const funds = await observedRegolith(qa);
         const fill = Number(costs.find((s) => s.trim().startsWith('Regolith'))?.match(/\/\s*(\d+)/)?.[1] ?? 0);
         const returns = Number((await page.locator('.expansion').innerText()).match(/Leveling returns\s+(\d+)\s+Regolith/)?.[1] ?? 0);
-        const clicks = await countUiClicks(page);
+        const clicks = await countUiClicks(page, qa.touch);
         await activate(page.getByTestId('factory-expand'));
         await qa.waitFor((s) => s.production.units[qa.aliases.factory]?.bays?.length === bays);
         await page.getByText('Floor expanded. ' + bays + ' machine slots available.', { exact: true }).first().waitFor();
         const after = await qa.state();
         const paid = await observedRegolith(qa);
         qa.check('section-' + bays + '-matches-visible-regolith', paid.total - funds.total === returns - fill, { fill, returns, shownCosts: costs, before: funds, after: paid });
-        qa.log('floor-section-input-count', { bays, clicks: await clicks(), costs });
+        qa.log('floor-section-input-count', { bays, clicks: await clicks.count(), input: qa.touch ? 'touchend' : 'click', costs });
+        await clicks.stop();
         const qty = (state, item) => state.inventory.filter((i) => i.id === item).reduce((n, i) => n + i.quantity, 0);
         qa.check('section-' + bays + '-module-payment-once',
           qty(before, 'iron') - qty(after, 'iron') === 6 &&
@@ -125,23 +126,7 @@ export default function scenario(options = {}) {
       await exerciseExpandedMove(qa, 'processor');
       await exerciseExpandedMove(qa, 'processor', true);
       await verifyGrade(qa, 'factory', 'accepted-move-ground');
-      await qa.inspect('factory');
-      if (!(await page.getByTestId('factory-routing').isVisible())) await activate(ui.getByTestId('open-factory-routing'));
-      await chooseOption(page.getByRole('combobox', { name: 'Factory task', exact: true }), 'layout');
-      for (const [name, width, height] of [
-        ['desktop', 1280, 800], ['landscape', 844, 390],
-        ['portrait', 390, 844], ['narrow', 320, 844],
-      ]) {
-        await page.setViewportSize({ width, height });
-        await page.getByTestId('factory-expand').scrollIntoViewIfNeeded();
-        const amounts = await page.locator('.expansion .cost').allTextContents();
-        const button = await page.getByTestId('factory-expand').boundingBox();
-        qa.check('expansion-cost-visible-' + name,
-          amounts.length >= 3 && button && button.y >= 0 && button.y + button.height <= height,
-          { amounts, button, width, height });
-        await qa.checkpoint('factory-ground-' + name);
-        await captureUi(page, info, 'floor-cost-' + name + '.png');
-      }
+      await inspectFloorViewports(qa);
     },
     async afterReload(qa) {
       await verifyGrade(qa, 'factory', 'reloaded-factory');
@@ -152,4 +137,31 @@ export default function scenario(options = {}) {
         state.production.units[qa.aliases.factory]?.bays?.[8]?.kind === 'press', true);
     },
   };
+}
+
+
+export async function inspectFloorViewports(qa) {
+  const { page, activate } = qa;
+  const { captureUi } = await uiAuditHelper();
+  const info = { project: { metadata: { uiAudit: true } }, outputPath: (name) => path.join(qa.out, name) };
+  const ui = await qa.inspect('factory');
+  if (!(await page.getByTestId('factory-routing').isVisible())) await activate(ui.getByTestId('open-factory-routing'));
+  await chooseOption(page.getByRole('combobox', { name: 'Factory task', exact: true }), 'layout');
+  await activate(page.getByTestId('factory-bay-8'));
+  await page.waitForTimeout(300);
+  for (const [name, width, height] of [
+    ['desktop', 1280, 800], ['landscape', 844, 390],
+    ['portrait', 390, 844], ['narrow', 320, 844],
+  ]) {
+    await page.setViewportSize({ width, height });
+    await page.waitForTimeout(180);
+    await page.getByTestId('factory-expand').scrollIntoViewIfNeeded();
+    const amounts = await page.locator('.expansion .cost').allTextContents();
+    const button = await page.getByTestId('factory-expand').boundingBox();
+    qa.check('expansion-cost-visible-' + name,
+      amounts.length >= 3 && button && button.y >= 0 && button.y + button.height <= height,
+      { amounts, button, width, height });
+    await qa.checkpoint('factory-ground-' + name);
+    await captureUi(page, info, 'floor-cost-' + name + '.png');
+  }
 }

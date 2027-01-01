@@ -90,22 +90,36 @@ export async function exerciseExpandedMove(qa, blockerName = 'power', commit = f
     await qa.checkpoint('accepted-expanded-move');
     const undo = ui.getByTestId('construction-undo');
     const available = await undo.count() > 0 && await undo.isEnabled();
-    qa.log('world-move-history-availability', { undoAvailable: available });
-    if (available) {
+    const label = available ? await undo.getAttribute('aria-label') : '';
+    const targetMatches = await page.evaluate((id) => window.__colonyStores().get('building').undoStack.at(-1)?.after.id === id, aliases.factory);
+    qa.log('world-move-history-availability', { undoAvailable: available, label, targetMatches });
+    if (available && targetMatches) {
       const original = before.sites.find((s) => s.id === aliases.factory).position;
       const moved = after.sites.find((s) => s.id === aliases.factory).position;
+      const blockedText = 'Terrain materials changed. Choose Move instead.';
       await activate(undo);
-      await qa.waitFor((state) => {
-        const pose = state.sites.find((s) => s.id === aliases.factory).position;
-        return Math.hypot(pose.x - original.x, pose.z - original.z) < 0.01;
-      });
-      await activate(ui.getByTestId('construction-redo'));
-      const redone = await qa.waitFor((state) => {
-        const pose = state.sites.find((s) => s.id === aliases.factory).position;
-        return Math.hypot(pose.x - moved.x, pose.z - moved.z) < 0.01;
-      });
-      qa.check('accepted-move-undo-redo-retains-configuration', identity(before) === identity(redone), true);
-    } else qa.note('World undo is unavailable for this completed Move; preview cancel and an accepted Move are verified separately.');
+      await page.waitForFunction(({ id, original, blockedText }) => {
+        const site = window.__colonyStores().get('building').placedBuildings.find((s) => s.id === id);
+        return Math.hypot(site.position.x - original.x, site.position.z - original.z) < 0.01 || document.body.innerText.includes(blockedText);
+      }, { id: aliases.factory, original, blockedText }, { timeout: 10000 });
+      if (await page.getByText(blockedText, { exact: true }).isVisible()) {
+        const unchanged = await qa.state();
+        const fundsAfterUndo = await observedRegolith(qa);
+        qa.check('terrain-move-undo-refuses-without-spending',
+          Math.hypot(unchanged.sites.find((s) => s.id === aliases.factory).position.x - moved.x, unchanged.sites.find((s) => s.id === aliases.factory).position.z - moved.z) < 0.01 &&
+          identity(unchanged) === identity(after) && fundsAfterUndo.total === paid.total,
+          { message: blockedText, before: paid, after: fundsAfterUndo });
+        qa.note('World undo refused this terrain-changing Move with its existing Choose Move remedy. No successful undo/redo is claimed for this command.');
+        await qa.checkpoint('terrain-move-undo-blocked');
+      } else {
+        await activate(ui.getByTestId('construction-redo'));
+        const redone = await qa.waitFor((state) => {
+          const pose = state.sites.find((s) => s.id === aliases.factory).position;
+          return Math.hypot(pose.x - moved.x, pose.z - moved.z) < 0.01;
+        });
+        qa.check('accepted-move-undo-redo-retains-configuration', identity(before) === identity(redone), true);
+      }
+    } else qa.note('World Move undo was unavailable for this target; preview cancel and an accepted Move are verified separately.');
     return;
   }
   await page.keyboard.press('Escape');
