@@ -1,5 +1,8 @@
 <script setup lang="ts">
 import IconSelect, { type IconSelectOption } from './IconSelect.vue';
+import InputBindingHint from './InputBindingHint.vue';
+import { controllerLabel } from '@/models/InputHints';
+import { gamepadUI } from '@/services/GamepadState';
 import {
   commands,
   keys,
@@ -14,7 +17,7 @@ function options(device: (typeof devices)[number]): IconSelectOption[] {
     { value: '', label: 'Off', icon: 'cancel' },
     ...(device === 'key' ? keys : padButtons).map((button) => ({
       value: button,
-      label: button,
+      label: device==='pad' ? controllerLabel(button,gamepadUI.family) : button,
       icon: 'settings' as const,
     })),
   ];
@@ -24,7 +27,7 @@ defineEmits<{ (event: 'back'): void }>();
 <template>
   <section class="bindings">
     <h2 id="mission-menu-title">Machine controls</h2>
-    <p>Left stick moves. Right stick looks. RT acts on a target and closes its console.</p>
+    <p>Left stick: move. Right stick: look.<span v-if="controls.bindings.pad.F"> <InputBindingHint device="gamepad" :gamepad="controls.bindings.pad.F" /> Action / close console.</span></p>
     <details>
       <summary>Controller navigation</summary>
       <p>

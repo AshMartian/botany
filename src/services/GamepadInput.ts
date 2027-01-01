@@ -16,6 +16,20 @@ import { isMovementBlocked } from '@/models/playerSelf/ControllerJoystick';
 import { acceptsShortcut, gameplayCode } from '@/models/playerSelf/GameplayKeyboard';
 import { crosshairService } from './CrosshairService';
 
+// One context predicate for routing and the prompts describing that routing.
+export function gamepadMenuActive(): boolean {
+  const app = useAppStore();
+  return !!(
+    app.cinematicActive ||
+    gamepadUI.pointer ||
+    useMachineStore().isOpen ||
+    app.currentPage !== 'LevelPage' ||
+    isMovementBlocked() ||
+    app.touchNavigationOpen ||
+    gamepadUI.editing
+  );
+}
+
 const names = [
   'A',
   'B',
@@ -65,12 +79,27 @@ export function menuRoot(): HTMLElement {
   }
   const layers = Array.from(
     document.querySelectorAll<HTMLElement>(
-      '[role=dialog],[role=listbox],[role=menu],[data-testid=borer-cab]:not(.embedded),.catalog-popover,.inventory-panel,.building-drawer,.mission-menu,#settings_page'
+      '[role=dialog]:not(.catalog-popover),[role=listbox],[role=menu],[data-testid=borer-cab]:not(.embedded),.inventory-panel,.building-drawer,.mission-menu,#settings_page'
     )
   )
     .filter(visibleControl)
     .sort((a, b) => layer(a) - layer(b));
   return layers.at(-1) ?? (gamepadUI.scope?.isConnected ? gamepadUI.scope : document.body);
+}
+// Catalog details are a nonmodal companion to their tile. Keep the tile's paid
+// action and other choices reachable, including when details teleport out of a
+// machine inspector. A true modal/listbox still owns its own navigation layer.
+function companionPanels(root: HTMLElement): HTMLElement[] {
+  return Array.from(document.querySelectorAll<HTMLElement>('.catalog-popover[id]')).filter(
+    (panel) =>
+      visibleControl(panel) &&
+      Array.from(root.querySelectorAll('[aria-controls]')).some(
+        (anchor) => anchor.getAttribute('aria-controls') === panel.id
+      )
+  );
+}
+function inMenu(root: HTMLElement, element: HTMLElement): boolean {
+  return root.contains(element) || companionPanels(root).some((panel) => panel.contains(element));
 }
 function key(target: EventTarget, code: string, name = code, down = true): boolean {
   return !target.dispatchEvent(
@@ -104,7 +133,7 @@ export async function navigateMenu(direction: string): Promise<void> {
     active = document.activeElement as HTMLElement | null;
   if (
     active &&
-    root.contains(active) &&
+    inMenu(root, active) &&
     active.matches('input[type=range],input[type=number]') &&
     ['Left', 'Right'].includes(direction)
   ) {
@@ -124,7 +153,7 @@ export async function navigateMenu(direction: string): Promise<void> {
   // Let the shared picker/tab implementations own their active descendant and drafts.
   if (
     active &&
-    (root.contains(active) ||
+    (inMenu(root, active) ||
       (active.getAttribute('aria-expanded') === 'true' &&
         active.getAttribute('aria-controls') === root.id)) &&
     active.matches('[role=combobox],[role=tab]') &&
@@ -132,7 +161,13 @@ export async function navigateMenu(direction: string): Promise<void> {
   ) {
     if (key(active, 'Arrow' + direction, 'Arrow' + direction)) return;
   }
-  const items = Array.from(root.querySelectorAll<HTMLElement>(candidates)).filter(visibleControl);
+  const items = Array.from(
+    new Set(
+      [root, ...companionPanels(root)].flatMap((panel) =>
+        Array.from(panel.querySelectorAll<HTMLElement>(candidates))
+      )
+    )
+  ).filter(visibleControl);
   if (!items.length) return;
   const index = active ? items.indexOf(active) : -1;
   let next =
@@ -373,6 +408,9 @@ export class GamepadInput {
   };
   // Public sampler also permits deterministic standard-Gamepad tests without a browser device.
   sample(pad: Gamepad, now: number) {
+    gamepadUI.family = /054c|dualsense|dualshock|playstation|sony/i.test(pad.id ?? '')
+      ? 'playstation'
+      : 'xbox';
     const raw = names.map((_, i) => !!pad.buttons[i]?.pressed);
     if (this.index !== pad.index || !this.previous) {
       this.release();
@@ -424,14 +462,7 @@ export class GamepadInput {
       gamepadUI.x ||= innerWidth / 2;
       gamepadUI.y ||= innerHeight / 2;
     }
-    const menu =
-      app.cinematicActive ||
-      gamepadUI.pointer ||
-      machine.isOpen ||
-      app.currentPage !== 'LevelPage' ||
-      isMovementBlocked() ||
-      app.touchNavigationOpen ||
-      !!gamepadUI.editing;
+    const menu = gamepadMenuActive();
     if (menu) {
       this.release(false);
       if (document.pointerLockElement) document.exitPointerLock?.();

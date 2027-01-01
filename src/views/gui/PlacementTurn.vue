@@ -2,6 +2,7 @@
 import { computed } from 'vue';
 import { activePlacement } from '@/services/BuildingPlacementService';
 import { degree, turnStep, turnToDegrees, wholeDegrees } from '@/services/PlacementRotation';
+import InputBindingHint from './InputBindingHint.vue';
 
 const props = defineProps<{ disabled: boolean; field?: boolean }>();
 const emit = defineEmits<{ turn: [delta: number]; editing: [active: boolean] }>();
@@ -44,7 +45,7 @@ function finish(event: Event) {
       <svg aria-hidden="true" viewBox="0 0 24 24">
         <path d="M4 10a8.3 8.3 0 1 1 2.1 8M4 4v6h6" />
       </svg>
-      <kbd>Z</kbd>
+      <InputBindingHint keyboard="Z" :gamepad="field ? 'LB' : 'A'" />
     </button>
     <form
       class="angle"
@@ -81,7 +82,7 @@ function finish(event: Event) {
       <svg aria-hidden="true" viewBox="0 0 24 24">
         <path d="M20 10a8.3 8.3 0 1 0-2.1 8M20 4v6h-6" />
       </svg>
-      <kbd>R</kbd>
+      <InputBindingHint keyboard="R" :gamepad="field ? 'RB' : 'A'" />
     </button>
   </div>
 </template>
@@ -117,9 +118,10 @@ function finish(event: Event) {
   color: #b7f8f5;
   cursor: pointer;
   display: flex;
+  flex-direction:column;
   align-items: center;
   justify-content: center;
-  gap: 3px;
+  gap: 0;
   margin: 0;
   font:
     600 14px/1 system-ui,
@@ -139,8 +141,9 @@ function finish(event: Event) {
   opacity: 0.55;
 }
 .turn-dial svg {
-  width: 19px;
-  height: 19px;
+  display:block !important;
+  width: 16px;
+  height: 16px;
   fill: none;
   stroke: currentColor;
   stroke-width: 2;

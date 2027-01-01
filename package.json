@@ -39,6 +39,7 @@
     "test:release-qa": "node scripts/qa/host-resources.mjs run --kind=browser -- playwright test --config playwright.release.config.ts",
     "qa:doctor": "node scripts/qa/host-resources.mjs run --kind=browser -- node scripts/qa/doctor.mjs",
     "qa:colony": "node scripts/qa/host-resources.mjs run --kind=browser -- node scripts/playtest-colony.mjs",
+    "qa:gamepad-colony": "node scripts/qa/host-resources.mjs run --kind=browser -- node scripts/playtest-colony.mjs --scenario=scripts/qa/scenarios/gamepad-colony.mjs",
     "qa:late-game": "node scripts/qa/host-resources.mjs run --kind=browser -- node scripts/playtest-progression.mjs --until=late-game --video=true",
     "qa:score": "node scripts/qa/quality-score.mjs",
     "qa:clips": "node scripts/qa/host-resources.mjs run --kind=build -- node scripts/qa/clips.mjs",

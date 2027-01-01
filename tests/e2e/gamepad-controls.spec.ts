@@ -6,11 +6,15 @@ async function tap(page: import('@playwright/test').Page, index: number) {
   await page.evaluate((i) => {
     (window as any).__pad.buttons[i].pressed = true;
   }, index);
-  await page.waitForTimeout(80);
+  await page.evaluate(
+    () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+  );
   await page.evaluate((i) => {
     (window as any).__pad.buttons[i].pressed = false;
   }, index);
-  await page.waitForTimeout(80);
+  await page.evaluate(
+    () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+  );
 }
 async function focusWithPad(page: import('@playwright/test').Page, name: string) {
   for (let i = 0; i < 90; i++) {
@@ -137,7 +141,9 @@ for (const viewport of [
       await inv.moveItem(inv.currentPlayerId, tool.stackId, { type: 'hotbar', index: 0 });
       inv.setActiveHotbarSlot(0);
     });
+    await expect(page.locator('.tool-title')).toBeVisible();
     await tap(page, 15);
+    await page.waitForFunction(() => !!document.activeElement?.closest('.tool-overlay'));
     await focusWithPad(page, 'Dig radius');
     const radius = page.getByRole('slider', { name: 'Dig radius' }),
       oldRadius = await radius.inputValue();
@@ -161,6 +167,8 @@ for (const viewport of [
     await expect(page.locator('.mission-menu')).toBeHidden();
     // A prepared console isolates the original F-close regression from aiming/terrain.
     await page.evaluate(async () => {
+      const cameraPath = '/src/stores/playerCameraStore.ts';
+      await (await import(cameraPath)).usePlayerCameraStore().setMode('first-person');
       const bp = '/src/stores/buildingStore.ts',
         mp = '/src/stores/machineStore.ts',
         seed = '/scripts/qa/seed-sites.ts';
@@ -184,6 +192,8 @@ for (const viewport of [
       // Distinct unfinished-site fixture. Position/aim assistance prepares the
       // target; F and RT exercise the real worksite interaction and inspector.
       await page.evaluate(async () => {
+        const cameraPath = '/src/stores/playerCameraStore.ts';
+        await (await import(cameraPath)).usePlayerCameraStore().setMode('first-person');
         const bp = '/src/stores/buildingStore.ts',
           pp = '/src/stores/productionStore.ts',
           rp = '/src/models/building/BuildRegistry.ts',
@@ -249,12 +259,10 @@ for (const viewport of [
               return true;
             const cam = w.scene.activeCamera,
               d = mesh.getBoundingInfo().boundingSphere.centerWorld.subtract(cam.position);
-            const yaw = Math.atan2(d.x, d.z) - cam.rotation.y,
-              pitch = -Math.atan2(d.y, Math.hypot(d.x, d.z)) - cam.rotation.x;
-            w.scene.meshes.find((m: any) => m.name.startsWith('playerFoot_')).rotation.y =
-              cam.rotation.y + yaw * 1.6;
-            w.scene.meshes.find((m: any) => m.name.startsWith('playerHead_')).rotation.x =
-              cam.rotation.x + pitch * 1.65;
+            const yaw = Math.atan2(d.x, d.z),
+              pitch = -Math.atan2(d.y, Math.hypot(d.x, d.z));
+            w.scene.meshes.find((m: any) => m.name.startsWith('playerFoot_')).rotation.y = yaw;
+            w.scene.meshes.find((m: any) => m.name.startsWith('playerHead_')).rotation.x = pitch;
             return false;
           },
           null,

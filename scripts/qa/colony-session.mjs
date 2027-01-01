@@ -10,6 +10,7 @@ import { temporaryViteCache } from './temporary-cache.mjs';
 import { assertQaAdmission } from './host-resources.mjs';
 import { installTelemetry, readTelemetry } from './telemetry.mjs';
 import { validateScenario, measureLayout, durableLayout } from './colony-contract.mjs';
+import { GamepadDriver } from './gamepad-driver.mjs';
 
 const hash = (bytes) => createHash('sha256').update(bytes).digest('hex');
 const simpleName = (name) => {
@@ -39,6 +40,7 @@ export async function runColonyScenario(scenario, options = {}) {
   validateScenario(scenario);
   assertQaAdmission(); // Public and preview targets skip the local Vite cache.
   const root = process.cwd();
+  let pad;
   const target = colonyBrowserOptions(scenario, options);
   const devUrl = target.devUrl;
   const publicUrl = target.url,
@@ -157,6 +159,24 @@ export async function runColonyScenario(scenario, options = {}) {
     const observed = await state();
     await page.screenshot({ path: path.join(out, stem + '.png') });
     await write(stem + '.json', observed);
+    if(pad) await write(stem+'-ui.json',await page.evaluate(()=>{
+      const rect=e=>{const r=e.getBoundingClientRect();return{x:r.x,y:r.y,width:r.width,height:r.height};};
+      const visible=e=>e.getClientRects().length && getComputedStyle(e).visibility!=='hidden' && !e.closest('[inert],[aria-hidden=true]:not(.input-binding-hint):not(.focused-action-binding)');
+      const name=e=>e?.getAttribute('aria-label') || e?.textContent?.trim().replace(/\s+/g,' ');
+      const active=document.activeElement;
+      return {
+        viewport:{width:innerWidth,height:innerHeight},
+        focus:{name:name(active),tag:active?.tagName,rect:rect(active)},
+        hints:[...document.querySelectorAll('.input-binding-hint')].filter(visible).map(e=>({
+          label:e.getAttribute('data-label'),button:e.getAttribute('data-button'),rect:rect(e),
+          action:name(e.closest('button,[role=button]')),actionRect:e.closest('button,[role=button]') ? rect(e.closest('button,[role=button]')) : null,
+        })),
+        groups:[...document.querySelectorAll('.world-toolbar,.navigation,.gamepad-hint,.focused-action-binding,.building-inspector,.catalog-popover,.gamepad-keyboard')].filter(visible).map(e=>({
+          name:e.getAttribute('aria-label') || e.className,rect:rect(e),words:e.textContent.trim().split(/\s+/).length,
+          controls:[...e.querySelectorAll('button,input,[role=button]')].filter(visible).map(b=>({name:name(b),rect:rect(b),disabled:b.matches(':disabled,[aria-disabled=true]')})),
+        })),
+      };
+    }));
     await context.storageState({ path: path.join(out, stem + '-save.json'), indexedDB: true });
     report.checkpoints.push({ name, stem, seconds: (Date.now() - started) / 1000 });
     log('checkpoint', { name });
@@ -164,7 +184,7 @@ export async function runColonyScenario(scenario, options = {}) {
     return observed;
   }
   const activate = (control, options = {}) =>
-    touch ? control.tap(options) : control.click(options);
+    pad ? pad.activate(control) : touch ? control.tap(options) : control.click(options);
   async function ready() {
     await activate(page.locator('.play .button').first(), { timeout: 120_000 });
     await page.waitForFunction(
@@ -201,7 +221,8 @@ export async function runColonyScenario(scenario, options = {}) {
   async function world() {
     const ui = page.getByTestId('world-build-view');
     if (!(await ui.isVisible())) {
-      if (touch)
+      if (pad) await pad.tap(12);
+      else if (touch)
         await activate(page.getByRole('button', { name: 'Open construction', exact: true }));
       else {
         await page.locator('#canvas').focus();
@@ -216,10 +237,11 @@ export async function runColonyScenario(scenario, options = {}) {
     if (await ui.isVisible()) await activate(ui.getByRole('button', { name: 'Done', exact: true }));
     await ui.waitFor({ state: 'hidden' });
     await page.waitForFunction(() => window.scene.activeCamera.name !== 'construction-view');
-    await page.locator('#canvas').focus();
+    if (!pad) await page.locator('#canvas').focus();
     log('walk-view');
   }
   async function holdKey(key, milliseconds) {
+    if (pad) throw Error('Keyboard input is forbidden in a gamepad-only scenario');
     if (!Number.isFinite(milliseconds) || milliseconds < 1 || milliseconds > 10_000)
       throw Error('Hold a key for 1–10000 ms per action');
     log('hold-key', { key, milliseconds });
@@ -231,7 +253,8 @@ export async function runColonyScenario(scenario, options = {}) {
     }
   }
   async function drag(x, y, dx, dy, right = false) {
-    if (touch) {
+    if (pad) await pad.drag(x, y, dx, dy);
+    else if (touch) {
       const session = await page.context().newCDPSession(page);
       try {
         await session.send('Input.dispatchTouchEvent', {
@@ -278,9 +301,18 @@ export async function runColonyScenario(scenario, options = {}) {
     let clickable = false;
     for (let i = 0; i < 12; i++) {
       try {
+        if (pad) {
+          await pad.focus(pin);
+          const visible = await pin.evaluate(e => {
+            const r = e.getBoundingClientRect();
+            return !!document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)?.closest('[data-pin]');
+          });
+          if (!visible) throw Error('Pin covered');
+        } else {
         // Keyboard focus reveals labels suppressed by the crowded-colony view.
         await pin.focus({ timeout: 500 });
         await pin.click({ trial: true, timeout: 500 });
+        }
         clickable = true;
         break;
       } catch {
@@ -406,6 +438,17 @@ export async function runColonyScenario(scenario, options = {}) {
     simpleName(name);
     if (publicUrl)
       throw Error('Public paid placement adapter is not yet supported; use normal page controls');
+    if(pad) {
+      const approach=await page.evaluate(async({anchor,x,z})=>{
+        const V=window.scene.activeCamera.position.constructor;
+        const W=(await import('/src/models/terrain/WorldManager.ts')).default;
+        const p=W.toEngine(new V(anchor.x,anchor.y,anchor.z));
+        p.x+=x;p.z+=z;
+        const here=window.__GAME_DEBUG__.getState().playerPosition;
+        return {x:p.x,z:p.z,distance:Math.hypot(p.x-here.x,p.z-here.z)};
+      },{anchor,x,z});
+      if(approach.distance>12) {await walk();await pad.walkTo(approach);}
+    }
     const ui = await world();
     const market = ui.getByTestId('structure-market');
     if (!(await market.isVisible())) {
@@ -414,8 +457,15 @@ export async function runColonyScenario(scenario, options = {}) {
       else await activate(ui.getByRole('button', { name: 'Structures', exact: true }));
     }
     const card = market.getByTestId('blueprint-' + blueprint);
-    if (touch) await activate(card);
+    if (touch || pad) await activate(card);
     else await card.hover();
+    if(pad && !report.controllerBuildHint) {
+      const hint=market.getByTestId('build-blueprint-'+blueprint).locator('.input-binding-hint');
+      await hint.waitFor({state:'visible'});
+      report.controllerBuildHint={button:await hint.getAttribute('data-button'),label:await hint.getAttribute('data-label')};
+      check('build-action-shows-controller-binding',report.controllerBuildHint.button==='A',report.controllerBuildHint);
+      await checkpoint('controller-build-prompt');
+    }
     await activate(market.getByTestId('build-blueprint-' + blueprint));
     await market.waitFor({ state: 'hidden' });
     const prior = await state();
@@ -455,7 +505,7 @@ export async function runColonyScenario(scenario, options = {}) {
         point
       );
     let point = await project();
-    if (touch && !(await clear(point))) {
+    if ((touch || pad) && !(await clear(point))) {
       await activate(ui.getByRole('button', { name: 'Center on player', exact: true }));
       point = await project();
       for (let step = 0; step < 8 && !(await clear(point)); step++) {
@@ -467,12 +517,14 @@ export async function runColonyScenario(scenario, options = {}) {
     const hit = await clear(point);
     if (!hit)
       throw Error('Placement point is covered or outside the view; pan/zoom with player controls');
-    if (touch) await page.touchscreen.tap(point.x, point.y);
+    if (pad) await pad.pick(point.x, point.y);
+    else if (touch) await page.touchscreen.tap(point.x, point.y);
     else await page.mouse.click(point.x, point.y);
     for (let i = 0; i < Math.abs(turns); i++)
       await activate(
         ui.getByRole('button', { name: turns > 0 ? 'Rotate right' : 'Rotate left', exact: true })
       );
+    if(pad && turns) await checkpoint('controller-rotated-preview');
     const button = ui.getByTestId('world-place');
     await button.waitFor({ state: 'visible' });
     // Wait for the normal priced/validated affordance, including streamed borders.
@@ -480,7 +532,7 @@ export async function runColonyScenario(scenario, options = {}) {
     try {
       await activate(button, { timeout: 10000 });
     } catch (error) {
-      throw Error('Placement rejected; inspect preview costs, terrain and clearance', { cause: error });
+      throw Error('Placement rejected; inspect preview costs, terrain and clearance: '+error.message, { cause: error });
     }
     const next = await waitFor((s) => s.sites.length > prior.sites.length);
     const placed = next.sites.find((s) => !prior.sites.some((old) => old.id === s.id));
@@ -569,7 +621,7 @@ export async function runColonyScenario(scenario, options = {}) {
       sourceHashes,
       node: process.version,
       scenarioHash: options.scenarioFile ? hash(await fs.readFile(options.scenarioFile)) : null,
-      inputMode: touch
+      inputMode: scenario.input === 'gamepad' ? 'standard Gamepad API hardware samples only, including launch and reload' : touch
         ? 'touchscreen/form input and disclosed keyboard navigation after declared setup'
         : 'keyboard/pointer/UI after declared setup',
       publicUrl: publicUrl?.href ?? null,
@@ -635,6 +687,10 @@ export async function runColonyScenario(scenario, options = {}) {
     });
     await context.tracing.start({ screenshots: true, snapshots: true });
     page = await context.newPage();
+    if (scenario.input === 'gamepad') {
+      pad = new GamepadDriver(page, log,scenario.controller);
+      await pad.install();
+    }
     if (scenario.terrain === 'flat') {
       const raw = Buffer.alloc(128 * 128 * 2);
       for (let i = 0; i < 128 * 128; i++) raw.writeUInt16LE(32768, i * 2);
@@ -794,6 +850,7 @@ export async function runColonyScenario(scenario, options = {}) {
     );
     const qa = {
       page,
+      pad,
       touch,
       resumed: !!continuation,
       activate,
@@ -841,6 +898,9 @@ export async function runColonyScenario(scenario, options = {}) {
     await write('telemetry.json', await readTelemetry(page));
     const forbidden = await page.evaluate(() => window.__lateForbiddenCalls ?? []);
     check('no-developer-mutations-during-play', forbidden.length === 0, forbidden);
+    if (pad) check('gamepad-only-inputs', (await pad.physicalInputs()).length === 0, {
+      actions: pad.actions, physicalInputs: await pad.physicalInputs(),
+    });
     if (!report.checks.some((c) => c.name !== 'no-developer-mutations-during-play'))
       throw Error('Scenario must check a gameplay outcome; screenshots alone cannot pass');
     phase = 'reload';
@@ -861,6 +921,9 @@ export async function runColonyScenario(scenario, options = {}) {
       await checkpoint('reload-verified');
       const forbidden = await page.evaluate(() => window.__lateForbiddenCalls ?? []);
       check('no-developer-mutations-after-reload', forbidden.length === 0, forbidden);
+      if (pad) check('gamepad-only-after-reload', (await pad.physicalInputs()).length === 0, {
+        actions: pad.actions, physicalInputs: await pad.physicalInputs(),
+      });
     }
     check('no-page-errors', report.errors.length === 0, report.errors);
     if (publicUrl) {

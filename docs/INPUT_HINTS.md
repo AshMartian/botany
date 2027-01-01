@@ -1,0 +1,40 @@
+# Action bindings in the interface
+
+Use `InputBindingHint.vue` for a physical key or button and `ActionBindingHint.vue`
+for a named action. Both choose the last active input device. Standard controller
+indices retain their meaning: Sony controllers render Cross, Circle, Square,
+Triangle, L1/R1 and L2/R2; other standard controllers render Xbox labels. An
+explicit `family` and `device` can render either set in help or settings.
+
+```vue
+<!-- A menu action: Enter / A, or RT when A is bound to console dismissal. -->
+<ActionBindingHint action="select" />
+<!-- A remappable machine command: always the current saved mapping. -->
+<ActionBindingHint action="F" />
+<!-- A context-specific control with an explicit physical mapping. -->
+<InputBindingHint keyboard="Z" gamepad="LB" />
+<!-- Help artwork, independent of the connected device. -->
+<InputBindingHint device="gamepad" family="playstation" gamepad="A" />
+```
+
+Hints are decorative inside an already named action. They add no tab stop and
+do not alter its accessible name. Standalone instructional artwork can opt into
+`decorative=false` for an accessible button/key name. Keycaps use CSS lettering,
+so text-based navigation and action labels retain their original text.
+
+`BuildAction` puts the hint at the right of its action. Its default is focused
+menu activation. Use `binding="place"` only where the placement handler actually
+accepts F. A catalog's Build button uses Enter/A, since F does not select a tile.
+
+The global `FocusedActionHint` supplies a nearby activation badge for ordinary
+native menu buttons that do not contain an explicit hint. It uses their real
+`aria-keyshortcuts` when supplied, or Enter for focused activation. It uses the
+alternate RT selection binding if A closes the current machine console. It
+observes focus and geometry without inserting content into other components or
+changing their layout. Generic activation is shown only for the focused action;
+dedicated shortcuts belong directly in that action's component.
+
+Keep glyphs beside their action and preserve its label and 44 px hit area. Do
+not give a button a dedicated shortcut merely to display a badge: wire the
+handler and advertise the same mapping. Do not use machine remaps for field
+rotation or a drone menu: those contexts own different inputs.

@@ -7,6 +7,7 @@ import { createPinia, setActivePinia } from 'pinia';
 import { Color3 } from '@babylonjs/core';
 import {
   GamepadInput,
+  gamepadMenuActive,
   gamepadUI,
   activateMenu,
   finishGamepadText,
@@ -84,6 +85,14 @@ it('does not activate a held button on connect and toggles the pack with View', 
   tap(8);
   expect(useInventoryStore().isOpen).toBe(false);
 });
+it('recognizes Sony controllers for PlayStation action glyphs', () => {
+  input.stop();
+  input.sample(
+    { ...pad, id: 'DualSense Wireless Controller (Vendor: 054c)' } as unknown as Gamepad,
+    (now += 16)
+  );
+  expect(gamepadUI.family).toBe('playstation');
+});
 it('holds and releases primary actions without requiring a machine target', () => {
   const begin = vi.spyOn(crosshairService, 'beginHold').mockReturnValue(true);
   const end = vi.spyOn(crosshairService, 'endHold');
@@ -109,6 +118,24 @@ it('browses only the current menu, skips disabled controls and activates once', 
   expect(action).toHaveBeenCalledTimes(1);
   tap(13);
   expect(document.activeElement?.id).toBe('one');
+});
+it('keeps nonmodal catalog previews from trapping the tile Build action', async () => {
+  document.body.innerHTML =
+    '<button id="tile" aria-controls="details">Replicator</button><button id="build">Build</button><section id="details" class="catalog-popover" role="dialog" aria-modal="false"><button>Close details</button></section>';
+  document.getElementById('tile')!.focus();
+  await navigateMenu('Next');
+  expect(document.activeElement?.id).toBe('build');
+});
+it('includes teleported companion details without escaping a modal inspector', async () => {
+  document.body.innerHTML =
+    '<button id="world">World</button><section role="dialog"><button id="tile" aria-controls="details">Recipe</button><button id="build">Craft</button></section><section id="details" class="catalog-popover" role="dialog" aria-modal="false"><input id="quantity" type="number" value="1" min="1" max="3" /></section>';
+  document.getElementById('build')!.focus();
+  await navigateMenu('Next');
+  expect(document.activeElement?.id).toBe('quantity');
+  await navigateMenu('Right');
+  expect((document.activeElement as HTMLInputElement).value).toBe('2');
+  await navigateMenu('Next');
+  expect(document.activeElement?.id).toBe('tile');
 });
 it('adjusts a range without firing gameplay and edits or cancels text', async () => {
   document.body.innerHTML =
@@ -369,4 +396,18 @@ it('records keyboard menu entry after native capture and bubble handlers complet
   expect(buildings.worldBuild).toBeNull();
   input.stop();
   vi.useRealTimers();
+});
+
+it('shares menu context with action prompts, including pointer and software keyboard', () => {
+  expect(gamepadMenuActive()).toBe(false);
+  gamepadUI.pointer = true;
+  expect(gamepadMenuActive()).toBe(true);
+  gamepadUI.pointer = false;
+  useAppStore().setMenuOpen(true);
+  expect(gamepadMenuActive()).toBe(true);
+  useAppStore().setMenuOpen(false);
+  gamepadUI.editing = document.createElement('input');
+  expect(gamepadMenuActive()).toBe(true);
+  gamepadUI.editing = null;
+  expect(gamepadMenuActive()).toBe(false);
 });

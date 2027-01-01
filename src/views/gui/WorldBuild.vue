@@ -5202,6 +5202,7 @@ onBeforeUnmount(() => {
         <BuildAction
           v-else-if="!drawing"
           data-testid="world-place"
+          binding="place"
           :class="{ stacking: stackTarget }"
           :aria-describedby="placementHint ? 'placement-reason' : undefined"
           :disabled="locked || !readyToBuild"

@@ -17,6 +17,7 @@ import { missingInputs } from '@/models/machines/AutomationFlow';
 import FlowShortage from './FlowShortage.vue';
 import WorldBuildIcon from './WorldBuildIcon.vue';
 import ActionFeedback from './ActionFeedback.vue';
+import InputBindingHint from './InputBindingHint.vue';
 import { actionFeedback, cooldownLabel } from '@/services/ActionFeedback';
 import { useMachineGlanceStore } from '@/stores/machineGlanceStore';
 import { useAppStore } from '@/stores/appStore';
@@ -315,10 +316,7 @@ onBeforeUnmount(() => {
           <small v-if="actionFeedback.remainingMs > 0" class="cooldown-countdown">{{
             cooldownLabel()
           }}</small>
-          <kbd v-else-if="command.key && !command.action.disabled">{{ command.key }}</kbd>
-          <kbd v-if="command.pad" class="pad" :aria-label="'Gamepad ' + command.pad">{{
-            command.pad
-          }}</kbd>
+          <InputBindingHint v-else-if="!command.action.disabled" :keyboard="command.key || undefined" :gamepad="command.pad || undefined" />
           <span class="command-copy"
             ><span>{{ command.label }}</span
             ><small v-if="command.action.detail" class="command-detail">{{

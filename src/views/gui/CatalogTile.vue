@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { ref } from 'vue';
+import { gamepadUI } from '@/services/GamepadState';
 
 // A touch can inspect a tile before revealing its paid action, including
 // on hybrid tablets that also have a hovering mouse.
@@ -17,7 +18,7 @@ function onFocusOut(event: FocusEvent) {
   <article
     class="catalog-tile"
     data-catalog-tile
-    :class="{ touch, tabbing }"
+    :class="{ touch, tabbing, 'controller-focus': gamepadUI.active }"
     @keydown.tab="tabbing = true"
     @pointerdown="tabbing = false"
     @focusout="onFocusOut"
@@ -80,7 +81,7 @@ function onFocusOut(event: FocusEvent) {
 }
 /* Pinned details belong to one tile. Crossing a different caption must
    never offer to spend resources on an item whose costs aren't shown. */
-.catalog-tile:has(> [aria-expanded='true']):is(:hover, .touch, .tabbing, :has(:focus-visible)),
+.catalog-tile:has(> [aria-expanded='true']):is(:hover, .touch, .tabbing, :has(:focus-visible), .controller-focus:focus-within),
 .catalog-tile:has(.quest-focus) {
   & > :deep(button + button) {
     visibility: visible;

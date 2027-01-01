@@ -1,5 +1,6 @@
 <template>
   <GamepadOverlay />
+  <FocusedActionHint />
   <SharedConnection />
   <component :is="resolvedComponent"></component>
   <BuildMenu />
@@ -9,6 +10,7 @@
 <script lang="ts">
 import { defineComponent, computed, onBeforeUnmount, onMounted } from 'vue';
 import GamepadOverlay from '@/views/gui/GamepadOverlay.vue';
+import FocusedActionHint from '@/views/gui/FocusedActionHint.vue';
 import { GamepadInput } from '@/services/GamepadInput';
 import { trackTouchControls } from '@/models/playerSelf/TouchControls';
 import PlayWithFiendsPage from '@/views/PlayWithFiendsPage.vue';
@@ -61,6 +63,7 @@ export default defineComponent({
   },
   components: {
     GamepadOverlay,
+    FocusedActionHint,
     SharedConnection,
     MainPage,
     LevelPage,

@@ -1,0 +1,68 @@
+import { render } from '@testing-library/vue';
+import { createPinia, setActivePinia } from 'pinia';
+import { nextTick } from 'vue';
+import { afterEach, beforeEach, expect, it } from 'vitest';
+import InputBindingHint from '@/views/gui/InputBindingHint.vue';
+import ActionBindingHint from '@/views/gui/ActionBindingHint.vue';
+import { gamepadUI } from '@/services/GamepadState';
+import { useMachineControlsStore } from '@/stores/machineControlsStore';
+import { useMachineStore } from '@/stores/machineStore';
+beforeEach(() => {
+  setActivePinia(createPinia());
+  gamepadUI.active = false;
+  gamepadUI.family = 'xbox';
+  gamepadUI.editing = null;
+});
+afterEach(() => {
+  gamepadUI.active = false;
+  gamepadUI.family = 'xbox';
+  gamepadUI.editing = null;
+});
+it('changes from keyboard to the active controller family without changing the button name', async () => {
+  const view = render(InputBindingHint, { props: { keyboard: 'Enter', gamepad: 'A' } });
+  expect(view.container.querySelector('[data-label=Enter]')).not.toBeNull();
+  expect(view.container.querySelector('kbd')?.getAttribute('data-key')).toBe('↵');
+  gamepadUI.active = true;
+  await nextTick();
+  expect(view.container.querySelector('[data-label=A]')).not.toBeNull();
+  gamepadUI.family = 'playstation';
+  await nextTick();
+  expect(view.container.querySelector('[data-label=Cross] svg')).not.toBeNull();
+  expect(view.container.textContent).toBe('');
+  expect(view.container.querySelector('.input-binding-hint')?.getAttribute('aria-hidden')).toBe(
+    'true'
+  );
+});
+it('uses the saved machine mapping and updates after a remap', async () => {
+  const controls = useMachineControlsStore();
+  controls.bindings = { key: { F: 'J', E: 'E', Power: 'Q' }, pad: { F: 'Y', E: 'X', Power: 'RT' } };
+  const view = render(ActionBindingHint, { props: { action: 'F' } });
+  expect(view.container.querySelector('[data-button=J]')).not.toBeNull();
+  gamepadUI.active = true;
+  gamepadUI.family = 'playstation';
+  await nextTick();
+  expect(view.container.querySelector('[data-label=Triangle]')).not.toBeNull();
+  controls.bindings.pad.F = 'RT';
+  await nextTick();
+  expect(view.container.querySelector('[data-label=R2]')).not.toBeNull();
+});
+it('can explicitly render controller artwork for settings and help', () => {
+  const view = render(InputBindingHint, {
+    props: { device: 'gamepad', family: 'playstation', gamepad: 'X', decorative: false },
+  });
+  expect(view.getByRole('img', { name: 'Square button' }).getAttribute('data-button')).toBe('X');
+});
+it('advertises the alternate select button when A is mapped to closing the console', async () => {
+  gamepadUI.active = true;
+  useMachineStore().isOpen = true;
+  useMachineControlsStore().bindings.pad.F = 'A';
+  const view = render(ActionBindingHint);
+  expect(view.container.querySelector('[data-button=RT]')).not.toBeNull();
+  useMachineStore().isOpen = false;
+  await nextTick();
+  expect(view.container.querySelector('[data-button=A]')).not.toBeNull();
+  useMachineStore().isOpen = true;
+  gamepadUI.editing = document.createElement('input');
+  await nextTick();
+  expect(view.container.querySelector('[data-button=A]')).not.toBeNull();
+});
