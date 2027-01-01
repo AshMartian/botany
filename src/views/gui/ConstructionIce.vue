@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { computed, ref, shallowRef, watch, watchEffect } from 'vue';
+import { computed, shallowRef, watch, watchEffect } from 'vue';
 import { constructionIce } from '@/services/ConstructionIce';
 import { CELL, MAX_LENS_LITRES, survey } from '@/models/machines/Irrigation';
 import type { Point2 } from '@/models/machines/Spatial';
+import { useDroneLayersStore } from '@/stores/droneLayersStore';
 import { useColonyStore } from '@/stores/colonyStore';
 import WorldBuildIcon from './WorldBuildIcon.vue';
 
@@ -13,14 +14,21 @@ const props = defineProps<{
   project: (point: Point2) => { x: number; y: number } | undefined;
 }>();
 const colony = useColonyStore();
-const visible = ref(true);
+const layers = useDroneLayersStore();
 const cells = shallowRef<ReturnType<typeof constructionIce>['cells']>([]);
+// The footprint identifies the selected cell. Rank alternatives only on
+// survey changes, not on each camera movement.
+const candidates = computed(() =>
+  cells.value
+    .filter((cell) => cell.resource.key !== props.focus)
+    .map((cell) => ({ cell, ...survey(cell.resource, colony.data.spent) }))
+    .sort((a, b) => b.left - a.left)
+);
 // Prefer the centre of the visible part of each lens. Omit thin slivers and
 // never intercept a tap on a reading, it belongs to the ground underneath.
 const labels = computed(() => {
   const result: { x: number; y: number; key: string; amount: string }[] = [];
-  for (const cell of cells.value) {
-    if (cell.resource.key === props.focus) continue;
+  for (const { cell, left, key } of candidates.value) {
     const dx = cell.x - props.home.x,
       dz = cell.z - props.home.z;
     const scale = Math.min(1, (props.reach - 2.2) / Math.hypot(dx, dz));
@@ -29,14 +37,14 @@ const labels = computed(() => {
     const p = props.project(point);
     if (!p || result.some((other) => Math.abs(other.x - p.x) < 61 && Math.abs(other.y - p.y) < 26))
       continue;
-    const { left, key } = survey(cell.resource, colony.data.spent);
     result.push({ x: p.x, y: p.y, key, amount: left > 0 ? Number(left.toFixed(1)) + ' L' : 'Dry' });
+    if (result.length === 3) break;
   }
   return result;
 });
 watch(
   [
-    () => visible.value && !colony.data.waterFrameBroken,
+    () => layers.water && !colony.data.waterFrameBroken,
     () => props.home,
     () => props.reach,
     () => colony.data.waterFrame?.origin.x,
@@ -72,15 +80,15 @@ watch(
     class="ice-key"
     data-testid="ice-map"
     aria-label="Buried ice map"
-    :aria-pressed="visible && !colony.data.waterFrameBroken"
+    :aria-pressed="layers.water && !colony.data.waterFrameBroken"
     :disabled="colony.data.waterFrameBroken"
-    @click="visible = !visible"
+    @click="layers.setLayer('water', !layers.water)"
   >
     <WorldBuildIcon name="survey" />
     <span v-if="colony.data.waterFrameBroken">Ice survey unavailable</span>
     <template v-else>
       <b>Buried ice</b>
-      <span v-if="visible" class="scale">Dry<i />{{ MAX_LENS_LITRES }} L</span>
+      <span v-if="layers.water" class="scale">Dry<i />{{ MAX_LENS_LITRES }} L</span>
       <span v-else>Off</span>
     </template>
   </button>

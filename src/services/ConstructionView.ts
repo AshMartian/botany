@@ -84,6 +84,7 @@ export class ConstructionView {
   private start?: Shot;
   private displayed!: Shot;
   private width = 1;
+  private lensWidth = 1;
   private flight?: {
     from: Shot;
     yaw: number;
@@ -257,7 +258,7 @@ export class ConstructionView {
       yaw: this.yaw,
       fov: 2 * halfFov,
       near: 0.15,
-      width: this.width,
+      width: this.lensWidth,
     };
   }
   /** Recenter an inspector after a narrow layout change without moving the operator or changing zoom. */
@@ -304,7 +305,7 @@ export class ConstructionView {
       340,
       Math.max(23, (h * span(across)) / width, (h * span(along)) / height)
     );
-    const z = mid(along) - this.radius * (inset ? 0.16 : stacked ? 0.12 : 0.04);
+    const z = mid(along) - this.radius * (inset ? 0.16 : 0.04);
     const x = mid(across) + (this.radius * inset) / (2 * h);
     this.target = { x: x * c + z * s, z: z * c - x * s };
     this.update();
@@ -314,7 +315,7 @@ export class ConstructionView {
     this.onPan?.();
     this.radius = window.innerHeight > window.innerWidth ? 11 : 14;
     this.pitch = 0.83;
-    const offset = this.radius * (window.innerHeight > window.innerWidth ? 0.19 : 0.095);
+    const offset = this.radius * (window.innerHeight > window.innerWidth ? 0.05 : 0.095);
     this.target = {
       x: point.x - offset * Math.sin(this.yaw),
       z: point.z - offset * Math.cos(this.yaw),
@@ -331,7 +332,7 @@ export class ConstructionView {
     this.pitch = 1.34;
     this.yaw = yaw;
     this.radius = size * Math.max(stacked ? 29/16 : 1, (1.125 * h) / this.viewportWidth);
-    const offset = this.radius * (stacked ? 0.17 : 0);
+    const offset = this.radius * (stacked ? 0.03 : 0);
     this.target = { x: point.x - offset * Math.sin(yaw), z: point.z - offset * Math.cos(yaw) };
     this.update();
   }
@@ -350,11 +351,16 @@ export class ConstructionView {
   }
   /** Reserve the desktop inspector's CSS width; keep world positions and native picking intact. */
   setViewport(width: number) {
-    this.width = Math.min(1, Math.max(0.35, width));
+    this.setWorkArea(width);
+    this.lensWidth = this.width;
     this.update();
   }
+  /** Clip overlays at the dock without displacing the player's ground anchor. */
+  setWorkArea(width: number) {
+    this.width = Math.min(1, Math.max(0.35, width));
+  }
   get viewportWidth() {
-    return this.camera.workingWidth * window.innerWidth;
+    return (this.flying ? this.camera.workingWidth : this.width) * window.innerWidth;
   }
   get height() {
     return this.camera.position.y - this.groundY;

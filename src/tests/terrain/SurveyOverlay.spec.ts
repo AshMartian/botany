@@ -3,6 +3,11 @@ import { nextTick } from 'vue';
 import { useBuildingInspectorStore } from '@/stores/buildingInspectorStore';
 import { cleanup, render } from '@testing-library/vue';
 import { createPinia, setActivePinia } from 'pinia';
+import { Tool } from '@/models/inventory/Tool';
+import { newOreState } from '@/models/terrain/UndergroundOre';
+import { useDroneLayersStore } from '@/stores/droneLayersStore';
+import { useInventoryStore } from '@/stores/inventoryStore';
+import ConstructionIce from '@/views/gui/ConstructionIce.vue';
 import { newSurveyEquipment } from '@/models/terrain/SurveyEquipment';
 import { useBuildingStore } from '@/stores/buildingStore';
 import { useColonyStore } from '@/stores/colonyStore';
@@ -180,10 +185,120 @@ it('never lets a remembered tank inspector keep a walking survey alive after lea
   const ui = render(WaterSurveyOverlay);
   expect(scene.getMeshByName('Surveyed water cells')).toBeTruthy();
   expect(ui.getByTestId('water-survey-legend').textContent).toContain('12.0 L');
+  useDroneLayersStore().water = false;
+  await nextTick();
+  expect(ui.queryByTestId('water-survey-legend')).toBeNull();
+  expect(scene.getMeshByName('Surveyed water cells')).toBeNull();
+  useDroneLayersStore().water = true;
+  await nextTick();
+  expect(ui.getByTestId('water-survey-legend').textContent).toContain('12.0 L');
   buildings.worldBuild = null;
   await nextTick();
   expect(ui.queryByTestId('water-survey-legend')).toBeNull();
   expect(scene.getMeshByName('Surveyed water cells')).toBeNull();
   vi.advanceTimersByTime(2000);
   expect(scene.getMeshByName('Surveyed water cells')).toBeNull();
+});
+
+it('filters known water and deposits independently, then restores the handheld scanner', async () => {
+  vi.useFakeTimers();
+  setActivePinia(createPinia());
+  const layers = useDroneLayersStore();
+  const buildings = useBuildingStore();
+  buildings.worldBuild = { focusId: '' };
+  const inventory = useInventoryStore();
+  inventory.items.push({
+    ...new Tool('scanner').serialize(),
+    stackId: 'scanner',
+    position: { type: 'hotbar', index: 0 },
+  });
+  inventory.activeHotbarSlot = 0;
+  vi.stubGlobal('scene', scene);
+  new FreeCamera('drone', new Vector3(0, 30, 0), scene).getViewMatrix(true);
+  const ui = render(WaterSurveyOverlay);
+  const cells = () => scene.getMeshByName('Surveyed water cells');
+  const veins = () => scene.getMeshByName('Surveyed ore veins');
+  expect(cells()).toBeNull();
+  expect(veins()).toBeNull();
+
+  const production = useProductionStore();
+  const equipment = newSurveyEquipment();
+  const { x, y, z } = engineToOre({ x: 0, y: 2, z: 0 });
+  equipment.waterSignals['raster/0,0'] = { x, z, key: '0,0', frame: 'raster', left: 12 };
+  production.data.surveyEquipment = equipment;
+  const ore = newOreState();
+  ore.deposits.known = {
+    id: 'known',
+    itemId: 'iron_ore',
+    center: { x, y, z },
+    surfaceY: 10,
+    frame: 'raster',
+    radius: 3.5,
+    capacity: 48,
+    spent: 0,
+  };
+  production.data.ore = ore;
+  vi.advanceTimersByTime(1000);
+  const existing = cells();
+  expect(existing?.getTotalVertices()).toBe(16);
+  expect(veins()?.getTotalVertices()).toBe(49);
+  sample.mockClear();
+  layers.deposits = false;
+  await nextTick();
+  expect(veins()).toBeNull();
+  expect(cells()).toBe(existing);
+  expect(sample).not.toHaveBeenCalled();
+  layers.deposits = true;
+  layers.water = false;
+  await nextTick();
+  expect(cells()).toBeNull();
+  expect(veins()?.getTotalVertices()).toBe(49);
+  layers.deposits = false;
+  await nextTick();
+  vi.advanceTimersByTime(2000);
+  expect(cells()).toBeNull();
+  expect(veins()).toBeNull();
+
+  buildings.worldBuild = null;
+  await nextTick();
+  expect(cells()?.getTotalVertices()).toBe(16);
+  expect(veins()?.getTotalVertices()).toBe(49);
+  expect(ui.getByTestId('water-survey-legend').textContent).toContain('Iron Ore');
+  inventory.activeHotbarSlot = 1;
+  await nextTick();
+  expect(ui.queryByTestId('water-survey-legend')).toBeNull();
+  expect(cells()).toBeNull();
+  expect(veins()).toBeNull();
+});
+
+it('shares the water layer with the extractor shortcut and limits nearby ice labels', async () => {
+  setActivePinia(createPinia());
+  vi.stubGlobal('scene', scene);
+  const layers = useDroneLayersStore();
+  const save = vi.spyOn(layers, 'setLayer').mockResolvedValue(undefined);
+  const ui = render(ConstructionIce, {
+    props: {
+      home: { x: 0, z: 0 },
+      reach: 24,
+      project: ({ x, z }: { x: number; z: number }) => ({ x: 400 + x * 12, y: 360 + z * 12 }),
+    },
+  });
+  const shortcut = ui.getByTestId('ice-map');
+  const labels = () => ui.container.querySelectorAll('.ice-reading');
+  expect(shortcut.getAttribute('aria-pressed')).toBe('true');
+  expect(labels()).toHaveLength(3);
+  expect(scene.getMeshByName('construction-ice')).toBeTruthy();
+  shortcut.click();
+  expect(save).toHaveBeenCalledWith('water', false);
+  layers.water = false;
+  await nextTick();
+  expect(shortcut.getAttribute('aria-pressed')).toBe('false');
+  expect(labels()).toHaveLength(0);
+  expect(scene.getMeshByName('construction-ice')).toBeNull();
+  shortcut.click();
+  expect(save).toHaveBeenCalledWith('water', true);
+  layers.water = true;
+  await nextTick();
+  expect(labels()).toHaveLength(3);
+  expect(scene.getMeshByName('construction-ice')).toBeTruthy();
 });

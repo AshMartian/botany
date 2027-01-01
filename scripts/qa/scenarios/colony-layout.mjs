@@ -37,8 +37,12 @@ export default function scenario(options = {}) {
         ['pylon', 'processor'],
       ]) {
         await qa.tool('Wire');
-        await ui.locator('[data-pin=' + JSON.stringify(aliases[from]) + ']').click();
-        await ui.locator('[data-pin=' + JSON.stringify(aliases[to]) + ']').click();
+        for (const endpoint of [from, to]) {
+          // Idle labels stay hidden until the player aims at or focuses a port.
+          const pin = ui.locator('[data-pin=' + JSON.stringify(aliases[endpoint]) + ']');
+          await pin.focus();
+          await qa.activate(pin);
+        }
         await ui.getByTestId('world-connect').click();
         qa.log('connect-power', { from: aliases[from], to: aliases[to] });
       }
