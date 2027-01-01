@@ -881,7 +881,8 @@ export default class BuildingPlacementService {
           footprint
             ? { footprint, yaw: this.currentRotationY }
             : undefined,
-          this.buildingStore.worldBuild?.moving?.id
+          this.buildingStore.worldBuild?.moving?.id,
+          this.currentBlueprint?.id === DOME
         )
       );
       this.earthworksBlock = flatteningBlockMessage(plan.blocked);
@@ -1317,7 +1318,7 @@ export default class BuildingPlacementService {
       : boundary.shape;
     const shape = groundShape ? { footprint: groundShape, yaw: boundary.yaw } : undefined;
     const preview = (height: number) =>
-      terrain.previewFlattenAtPoint(ground.chunkId, x, z, height, radius, radius + 2.5, shape);
+      terrain.previewFlattenAtPoint(ground.chunkId, x, z, height, radius, radius + 2.5, shape, undefined, b.blueprintId === DOME);
     const quote = preview(y);
     const extra = quote.regolithNeeded - site.fill;
     const change: GroundChange | undefined = extra > 0 ? { extra } : undefined;

@@ -5,6 +5,7 @@ import { structureUpgrade } from '@/models/building/StructureUpgrades';
 import { planRadius } from '@/models/building/FloorPlan';
 import { DOME } from '@/models/biology/Biosphere';
 import { domeProfile } from '@/models/biology/DomeProfile';
+import { minDomeSpacing, maxDomeSpacing } from '@/models/biology/DomeSpacing';
 import { activeOreFrame, engineToOre } from './OreCoordinates';
 import { isExcavatedSector } from './ExcavationSupport';
 import { useProductionStore } from '@/stores/productionStore';
@@ -73,7 +74,7 @@ export default class TerrainModificationManager {
    * scoops and placement blend skirts cannot undermine their foundations.
    */
   private protectedSurface(
-    ignoreCenter?: { x: number; z: number; relocating?: string },
+    ignoreCenter?: { x: number; z: number; relocating?: string; joinedDomeHeight?: number },
     dig = false
   ): (x: number, z: number) => false | 'excavation' | 'foundation' {
     const margin = this.chunkSize / (this.resolution - 1);
@@ -85,6 +86,10 @@ export default class TerrainModificationManager {
         (site) =>
           site.blueprintId !== 'hauler_01' &&
           site.id !== ignoreCenter?.relocating &&
+          !(site.blueprintId === DOME && ignoreCenter?.joinedDomeHeight !== undefined &&
+            Math.abs(site.position.y - ignoreCenter.joinedDomeHeight) <= 0.18 + 1e-8 &&
+            Math.hypot(site.position.x - ignoreCenter.x, site.position.z - ignoreCenter.z) >= minDomeSpacing &&
+            Math.hypot(site.position.x - ignoreCenter.x, site.position.z - ignoreCenter.z) <= maxDomeSpacing) &&
           (!ignoreCenter ||
             Math.hypot(site.position.x - ignoreCenter.x, site.position.z - ignoreCenter.z) > 0.001)
       )
@@ -404,7 +409,8 @@ export default class TerrainModificationManager {
     innerRadius: number,
     blendRadius: number,
     footprint?: FlattenFootprint,
-    relocating?: string
+    relocating?: string,
+    preserveJoinedDomeSupport = false
   ): EarthworksPlan {
     return this.buildMultiChunkFlattenPlan(
       chunkId,
@@ -414,7 +420,8 @@ export default class TerrainModificationManager {
       innerRadius,
       blendRadius,
       footprint,
-      relocating
+      relocating,
+      preserveJoinedDomeSupport
     ).combinedPlan;
   }
 
@@ -513,7 +520,8 @@ export default class TerrainModificationManager {
     innerRadius: number,
     blendRadius: number,
     footprint?: FlattenFootprint,
-    relocating?: string
+    relocating?: string,
+    preserveJoinedDomeSupport = false
   ): {
     combinedPlan: EarthworksPlan;
     chunkPlans: Array<{ chunkId: string; mesh: Mesh; plan: EarthworksPlan }>;
@@ -582,6 +590,11 @@ export default class TerrainModificationManager {
     // While quoting a move the original structure still occupies its old footprint.
     // At commit it has vacated that ground. Charge for the same vertices in both passes.
     const protectedSurface = this.protectedSurface({ x: engineX, z: engineZ, relocating });
+    // Living domes intentionally share existing support; preserve its vertices.
+    // Position validation separately checks health, airlocks, grade and seam angles.
+    const blockingSurface = preserveJoinedDomeSupport
+      ? this.protectedSurface({ x: engineX, z: engineZ, relocating, joinedDomeHeight: targetHeight })
+      : protectedSurface;
     const maxIdx = this.resolution - 1;
     const seenGlobalVertices = new Set<string>();
     const combinedVertexDeltas: FlattenVertexDelta[] = [];
@@ -618,7 +631,8 @@ export default class TerrainModificationManager {
         const inSupport = footprint
           ? foundationContains(footprint.footprint, x - engineX, z - engineZ, footprint.yaw, spacing * Math.SQRT2)
           : Math.hypot(x - engineX, z - engineZ) <= innerRadius + spacing * Math.SQRT2;
-        if (inSupport && Math.abs(delta.delta) > 1e-6) blocked ??= protectedAt;
+        const blockingAt = blockingSurface(x, z);
+        if (inSupport && Math.abs(delta.delta) > 1e-6 && blockingAt) blocked ??= blockingAt;
         return false;
       });
       plan.fillVolume = plan.vertexDeltas.reduce((n, d) => n + Math.max(0, d.delta), 0);
