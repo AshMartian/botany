@@ -1,3 +1,4 @@
+import type { DroneControls } from '@/services/DroneControls';
 import { shallowRef } from 'vue';
 
 export interface HubCardTarget {
@@ -42,4 +43,7 @@ export interface WorksiteTarget {
 export const worksiteTarget = shallowRef<WorksiteTarget | null>(null);
 
 /** While the catalog makes the drone UI inert, only its camera can still receive drags. */
-export const droneMenuOrbit = shallowRef<(dx: number, dy: number) => void>();
+export const droneMenuCamera = shallowRef<{
+  controls: DroneControls;
+  move(dx: number, dy: number, pan: boolean): void;
+}>();

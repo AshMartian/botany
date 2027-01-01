@@ -46,6 +46,16 @@ export function localClimate(dust: number, basin: number, green: number) {
   };
 }
 
+// Limit optical depth along the drone's sightline to the working plane.
+// d / (1 + d / 0.32) keeps at least ~73% transmission through base haze,
+// while retaining the weather gradient and leaving near-ground views intact.
+export function constructionFogDensity(density: number, height: number, down: number) {
+  // Ease out during takeoff/landing when the drone is facing the horizon.
+  const descent = saturate(down / 0.35);
+  const distance = (Math.max(0, height) * descent) / Math.max(0.35, down);
+  return density / (1 + (density * distance) / 0.32);
+}
+
 // Integrate a layer of linearly falling density along each view ray. The mean of
 // the positive part of a linear ramp is a trapezoid (or triangle across its top).
 // Babylon interpolates the optical distance and applies exponential extinction.
@@ -223,6 +233,10 @@ export function installAtmosphere(
   const production = useProductionStore();
   const colony = useColonyStore();
   let next = 0;
+  let aerial = false;
+  let surfaceDensity = scene.fogDensity;
+  let groundY = 0;
+  const forward = Vector3.Zero();
   let drift = 0;
   let previous = 0;
   const stop = watch(
@@ -253,7 +267,10 @@ export function installAtmosphere(
       if (light) toSun.scaleToRef(-1, light.direction);
     }
     lastFrame = now;
-    if (now < next) return;
+    // A handoff must restore the player's local weather even between samples.
+    const building = camera.name === 'construction-view';
+    if (now < next && building === aerial) return;
+    aerial = building;
     next = now + (weather.high ? 160 : 350);
 
     const eye = camera.parent ? camera.globalPosition : camera.position;
@@ -335,7 +352,9 @@ export function installAtmosphere(
     layer.set(ground + 12, 1 / 14, strength);
     weather.sample++;
     // Short streaming horizons need a denser distant veil.
-    scene.fogDensity = density * Math.sqrt(800 / scene.fogEnd);
+    surfaceDensity = density * Math.sqrt(800 / scene.fogEnd);
+    groundY = ground;
+    if (!aerial) scene.fogDensity = surfaceDensity;
     scene.fogColor.set(
       0.9 + 0.035 * dust - 0.07 * moss,
       0.697 + 0.03 * dust + 0.01 * moss,
@@ -381,5 +400,16 @@ export function installAtmosphere(
       .setColor3('horizon', horizon)
       .setColor3('zenith', zenith)
       .setFloat('dust', dust);
+  });
+
+  // Follow zoom and orbit every frame without repeating terrain or climate work.
+  // At wide zoom the eye can be over unloaded terrain, so use the player's
+  // elevation as a stable reference for the loaded district.
+  scene.onBeforeRenderObservable.add(() => {
+    const camera = scene.activeCamera;
+    if (!aerial || !camera) return;
+    camera.getDirectionToRef(Vector3.LeftHandedForwardReadOnly, forward);
+    const base = globalThis.camera?.meshHead?.position.y ?? groundY;
+    scene.fogDensity = constructionFogDensity(surfaceDensity, camera.position.y - base, -forward.y);
   });
 }

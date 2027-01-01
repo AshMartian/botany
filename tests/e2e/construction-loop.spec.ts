@@ -1,4 +1,4 @@
-import { seedLegacyTerrainLocation } from './helpers/excavatorReview';
+import { startOnLevelPlot } from './helpers/construction';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { captureUi, countUiClicks } from './helpers/uiAudit';
 
@@ -21,8 +21,10 @@ async function state(page: Page) {
       kits: amount('replicator_kit'),
       sites: b.placedBuildings.map((s: any) => ({
         id: s.id,
-        x: +s.position.x.toFixed(6),
-        z: +s.position.z.toFixed(6),
+        // Loading recenters the local scene on the suit after footprint clearance.
+        // Persisted planet coordinates must stay identical through Move, Undo and reload.
+        x: +s.globalPosition.x.toFixed(6),
+        z: +s.globalPosition.z.toFixed(6),
         rotation: s.rotation,
       })),
       plans: Object.keys(stores.get('production').data.worksites ?? {}),
@@ -37,13 +39,7 @@ test('correct, repeat and use a paid Replicator without losing the site or inven
   test.setTimeout(600_000);
   const errors: string[] = [];
   page.on('pageerror', (err) => errors.push(err.message));
-  const raw = Buffer.alloc(128 * 128 * 2);
-  for (let i = 0; i < 128 * 128; i++) raw.writeUInt16LE(32768, i * 2);
-  await page.route('https://ashmartian.com/mars/patch_*.raw', (route) =>
-    route.fulfill({ body: raw, contentType: 'application/octet-stream' })
-  );
-  // Prepared saved-location UI fixture, not a fresh Pioneer landing trial.
-  await seedLegacyTerrainLocation(page);
+  await startOnLevelPlot(page);
   await page.goto('/?quality=low');
   await enter(page, hasTouch);
   // Seed starting materials only. Placement, correction and production use the visible controls.
@@ -122,6 +118,7 @@ test('correct, repeat and use a paid Replicator without losing the site or inven
   await hit(action('Cancel move'));
   await expect(receipt).toBeVisible();
   expect(await state(page)).toEqual(first);
+  await hit(action('Pan'));
   const beforeMove = await counter.count();
   await hit(move);
   await pick();
@@ -130,6 +127,8 @@ test('correct, repeat and use a paid Replicator without losing the site or inven
   await hit(build);
   await expect(receipt).toBeVisible();
   expect(await counter.count()).toBe(beforeMove + 3);
+  await expect(action('Pan')).toHaveAttribute('aria-pressed', 'true');
+  await hit(action('Pan'));
   const moved = await state(page);
   expect(moved.stock).toBe(5);
   expect(moved.sites[0].id).toBe(first.sites[0].id);
@@ -137,6 +136,7 @@ test('correct, repeat and use a paid Replicator without losing the site or inven
   await captureUi(page, info, 'moved.png');
   const pin = world.locator('[data-pin="' + first.sites[0].id + '"]');
   const recipe = world.getByRole('combobox', { name: 'Automatic recipe' });
+  await pin.focus();
   await hit(pin);
   await expect(recipe).toHaveAttribute('aria-expanded', 'false');
   await hit(world.getByRole('tab', { name: 'Manage', exact: true }));
@@ -229,6 +229,7 @@ test('correct, repeat and use a paid Replicator without losing the site or inven
   const triple = await state(page);
   expect(triple.sites).toHaveLength(3);
   expect(triple).toMatchObject({ kits: 0, stock: 0 });
+  await pin.focus();
   await hit(pin);
   await hit(world.getByRole('tab', { name: 'Operate', exact: true }));
   await expect(recipe).toHaveAttribute('aria-expanded', 'false');
@@ -249,6 +250,7 @@ test('correct, repeat and use a paid Replicator without losing the site or inven
     ]) {
       await page.setViewportSize(viewport);
       if (viewport.height > 450) {
+        await pin.focus();
         await hit(pin);
         await expect(world.locator('.undo-target')).toContainText('Terr-B-003');
       }
