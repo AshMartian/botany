@@ -192,7 +192,8 @@ export function buildBackhoe(
   const scene = root.getScene(),
     turntable = new TransformNode(name + '_backhoe', scene);
   turntable.parent = root;
-  turntable.position.set(-0.45, 1.2, -0.15);
+  // Outboard bearing seat clears the fixed front mast and head during folding.
+  turntable.position.set(-0.65, 1.2, -0.15);
   turntable.metadata = { machineMechanism: 'excavation-backhoe' };
   const boom = new TransformNode(name + '_boom', scene);
   boom.parent = turntable;

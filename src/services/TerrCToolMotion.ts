@@ -18,7 +18,9 @@ function sideFold(pivot: Vector3, from: Vector3, to: Vector3, fraction: number) 
   const yaw = a + (b - a) * t;
   const r0 = Math.hypot(from.x - pivot.x, from.z - pivot.z);
   const r1 = Math.hypot(to.x - pivot.x, to.z - pivot.z);
-  const radius = r0 + (r1 - r0) * t;
+  // Keep the folded upper boom outside the front head casing while slewing.
+  // The clearance arc joins both contacts with zero radial offset and slope.
+  const radius = r0 + (r1 - r0) * t + 0.5 * Math.sin(Math.PI * fraction) ** 2;
   return new Vector3(pivot.x + Math.sin(yaw) * radius,
     from.y + (to.y - from.y) * t, pivot.z + Math.cos(yaw) * radius);
 }

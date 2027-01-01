@@ -3,6 +3,7 @@ import { buildTerrCTracks, TerrCTrackMotion } from '@/models/building/TerrCTrack
 import { expect, it } from 'vitest';
 import {
   Quaternion,
+  Mesh,
   NullEngine,
   Scene,
   StandardMaterial,
@@ -38,16 +39,45 @@ it.each([false, true])('folds around the mast without a near-axis swivel, loaded
     expect(tool.active).toBe('drill');
   } finally { s.dispose(); e.dispose(); }
 });
-// These are the fixed mast's material bounds in the chassis frame, from
-// IndustrialModels.excavator. Test actual bucket vertices, not contact radius:
-// the former inboard arc put a tooth inside this box at fold fraction 0.42.
+// Fixed material boxes in IndustrialModels.excavator, independent of the arm.
+// The former path put a tooth inside the mast; a long boom edge also crossed
+// the head even though both end vertices were outside. Include triangle faces
+// and each real hydraulic instance, not only contact points or mesh bounds.
+const fixedFrontSteel = [
+  { name: 'mast', center: new Vector3(0, 1.865, .65), half: new Vector3(.19, .795, .225) },
+  { name: 'mast paint', center: new Vector3(0, 1.9, .399), half: new Vector3(.096, .7655, .035) },
+  { name: 'head', center: new Vector3(0, 2.48, 1.104), half: new Vector3(.24, .1605, .6) },
+];
+function triangleInBox(a: Vector3, b: Vector3, c: Vector3, box: typeof fixedFrontSteel[number]) {
+  const h = box.half, center = box.center;
+  // Broad phase excludes almost all elevated boom faces without allocations.
+  for (const key of ['x', 'y', 'z'] as const)
+    if (Math.min(a[key], b[key], c[key]) >= center[key] + h[key] - 1e-5 ||
+        Math.max(a[key], b[key], c[key]) <= center[key] - h[key] + 1e-5) return false;
+  const vertices = [a.subtract(center), b.subtract(center), c.subtract(center)];
+  const edges = [b.subtract(a), c.subtract(b), a.subtract(c)];
+  const axes = [Vector3.Cross(edges[0], edges[1])];
+  for (const edge of edges) axes.push(
+    new Vector3(0, edge.z, -edge.y),
+    new Vector3(-edge.z, 0, edge.x),
+    new Vector3(edge.y, -edge.x, 0));
+  for (const axis of axes) {
+    const length = axis.length();
+    if (length < 1e-10) continue;
+    const projections = vertices.map(vertex => Vector3.Dot(vertex, axis));
+    const radius = Math.abs(axis.x)*h.x + Math.abs(axis.y)*h.y + Math.abs(axis.z)*h.z;
+    if (Math.min(...projections) > radius - 1e-5*length ||
+        Math.max(...projections) < -radius + 1e-5*length) return false;
+  }
+  return true;
+}
 it.each([
   { label: 'hopper empty', loaded: false, heading: undefined },
   { label: 'hopper loaded', loaded: true, heading: undefined },
   ...[-170, -90, 0, 90, 170].map(heading => ({
     label: 'raised heading ' + heading, loaded: false, heading,
   })),
-])('keeps bucket steel outside the fixed mast during outboard fold: $label', ({ loaded, heading }) => {
+])('keeps all moving steel outside the fixed mast and head during outboard fold: $label', ({ loaded, heading }) => {
   const e = new NullEngine(), s = new Scene(e), root = new TransformNode('C', s),
     material = new StandardMaterial('steel', s);
   try {
@@ -66,15 +96,23 @@ it.each([
       if (tool.motion?.stage !== 'return') continue;
       sampled++;
       const inverse = root.computeWorldMatrix(true).clone().invert();
-      for (const mesh of rig.bucket.getChildMeshes()) {
+      for (const mesh of rig.root.getChildMeshes()) {
         const positions = mesh.getVerticesData(VertexBuffer.PositionKind)!;
-        const matrix = mesh.computeWorldMatrix(true).multiply(inverse);
-        for (let i = 0; i < positions.length; i += 3) {
-          const point = Vector3.TransformCoordinates(Vector3.FromArray(positions, i), matrix);
-          const inside = point.x > -.19 + 1e-4 && point.x < .19 - 1e-4 &&
-            point.y > 1.07 + 1e-4 && point.y < 2.66 - 1e-4 &&
-            point.z > .425 + 1e-4 && point.z < .875 - 1e-4;
-          expect(inside, `${mesh.name} frame ${frame}: ${point.asArray()}`).toBe(false);
+        const indices = mesh.getIndices()!;
+        const parent = mesh.computeWorldMatrix(true);
+        const matrices = mesh instanceof Mesh && mesh.thinInstanceCount > 0
+          ? mesh.thinInstanceGetWorldMatrices().map(instance => instance.multiply(parent).multiply(inverse))
+          : [parent.multiply(inverse)];
+        for (const matrix of matrices) {
+          const points: Vector3[] = [];
+          for (let i = 0; i < positions.length; i += 3)
+            points.push(Vector3.TransformCoordinates(Vector3.FromArray(positions, i), matrix));
+          for (const box of fixedFrontSteel) {
+            for (let i = 0; i < indices.length; i += 3) {
+              if (triangleInBox(points[indices[i]], points[indices[i+1]], points[indices[i+2]], box))
+                throw new Error(`${mesh.name} penetrates ${box.name}, frame ${frame}, triangle ${i/3}`);
+            }
+          }
         }
       }
     }
