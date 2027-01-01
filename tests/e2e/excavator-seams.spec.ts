@@ -146,9 +146,7 @@ for (const boundary of ['sector', 'chunk'] as const)
     // as a completed geometry update.
     await expect
       .poll(() =>
-        page.evaluate(
-          () => window.scene.meshes.filter((m) => m.metadata?.volumetricTerrain).length
-        )
+        page.evaluate(() => window.scene.meshes.filter((m) => m.metadata?.volumetricTerrain).length)
       )
       .toBeGreaterThanOrEqual(4);
     await ready(page);

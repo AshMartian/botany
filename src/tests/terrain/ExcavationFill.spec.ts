@@ -8,6 +8,7 @@ import {
   buildVolumePatch,
   previewVolumeCut,
   measureVolumeCutRegions,
+  prepareVolumeFillMaterial,
 } from '@/models/terrain/VolumeKernel';
 import {
   newExcavation,
@@ -60,6 +61,16 @@ beforeAll(async () =>
   initVolumeKernel(new Uint8Array(readFileSync('node_modules/manifold-3d/manifold.wasm')))
 );
 afterEach(clearVolumeKernelCache);
+
+it('returns no material for a valid empty sector intersection without requiring positive-stamp metadata', () => {
+  const patch = sector();
+  const fill = target(patch, 40, -2.8).fill;
+  expect(prepareVolumeFillMaterial(patch, fill)).toEqual({
+    origin: patch.origin,
+    positions: [],
+    indices: [],
+  });
+});
 
 it('pays for exact added volume, preserves old cuts, cold-reloads, and can re-dig paid soil without minting material', () => {
   const p = sector(),
@@ -819,4 +830,32 @@ it('refuses fragmented support before constructing its many shells, without trun
   expect(String(work.value)).toMatch(/Soil support is too detailed/);
   expect(work.timings['fill.support.shell']).toBeUndefined();
   expect(JSON.stringify(state)).toBe(before);
+});
+
+
+it('accepts a first meaningful Raise on the retained fractional four-sector rough cavity', () => {
+  const { state, request } = JSON.parse(readFileSync('src/tests/fixtures/terrain/fresh-boundary-fill.json', 'utf8'));
+  expect(isExcavation(state)).toBe(true);
+  const before = JSON.stringify(state);
+  const patches = Object.values(state.patches) as SavedVolumePatch[];
+  const originalVolume = patches.reduce((sum, patch) => sum + buildVolumePatch(patch).volume, 0);
+  const targets: FillTarget[] = patches.map(patch => ({ patch, billable: true, voids: [], fill: {
+    id: request.id, afterCut: patch.cuts.length, afterFall: patch.settlements?.length ?? 0,
+    brush: { id: request.id, center: request.center, radius: request.radius }, verticalScale: request.verticalScale,
+  }}));
+  const result = prepareExcavationFill(state, targets);
+  expect(result.addedVolume).toBeGreaterThanOrEqual(0.005);
+  expect(JSON.stringify(state)).toBe(before);
+  const payment = backfillPayment(state.manualRemainder, result.addedVolume);
+  expect(payment.regolith * 4 + state.manualRemainder - payment.remainder).toBeCloseTo(result.addedVolume, 7);
+  const committed = {...result.state, manualRemainder: payment.remainder, filledVolume: result.addedVolume};
+  expect(isExcavation(committed)).toBe(true);
+  for (const patch of patches) {
+    expect(committed.patches[patch.key].cuts).toEqual(patch.cuts);
+    expect(committed.patches[patch.key].heights).toEqual(patch.heights);
+  }
+  clearVolumeKernelCache();
+  const restored = JSON.parse(JSON.stringify(committed));
+  const restoredVolume = (Object.values(restored.patches) as SavedVolumePatch[]).reduce((sum, patch) => sum + buildVolumePatch(patch).volume, 0);
+  expect(restoredVolume-originalVolume).toBeCloseTo(result.addedVolume, 4);
 });

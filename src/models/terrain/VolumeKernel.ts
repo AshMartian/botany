@@ -696,6 +696,12 @@ export function prepareVolumeFillMaterial(
     );
     assertSolidStatus(deposit);
     const mesh = terrainWork('fill.stamp.export', () => deposit!.getMesh());
+    // A brush's rectangular sector range can include a corner outside the
+    // actual ellipsoid. Valid empty intersections have no stamp to serialize
+    // and need no reconstruction metadata. Keep all NONEMPTY sector material;
+    // this is not a per-sector volume threshold or partial-stroke truncation.
+    if (!mesh.triVerts.length)
+      return { origin: { ...patch.origin }, positions: [], indices: [] };
     const tolerance = deposit.tolerance();
     if (!Number.isFinite(tolerance) || tolerance < 0 || tolerance > 0.001)
       throw new Error('Soil precision limit reached · aim at a simpler floor.');

@@ -354,3 +354,21 @@ after the bore's collection threshold. No balance is consumed or rewritten
 during play. It retains all-mode, exact-debit, conservation, texture and reload
 requirements, and dismisses notices through their ordinary controls only for
 the final unobstructed geometry capture.
+
+Run13 completed with all16 broad cases passing. Desktop/tablet hand and shovel
+deform ground inside a patch, across the four-patch corner and on both caps,
+and retain it on reload. Deep-cave traversal/reload, powered Terr-C cycles and
+both seam fixtures pass. Every measured seam has74 shared vertices and zero
+normal/AO difference. Independent broad-view review found no new demonstrated
+texture or material-seam blocker. The legacy spherical seam cuts and rectangular
+deep bench are explicitly prepared geometry, not new roughness claims.
+
+Tablet and phone also passed the complete paid blend/reload flow again. Desktop,
+however, could not perform its FIRST Raise on a fresh four-sector rough cavity
+with zero prior fills. Thirty nearby views produced precision, support, no-space
+and reach refusals, including one generic geometry refusal. This is a genuine
+workface blocker, separate from history saturation and payment-fixture setup.
+The release remains on hold. A guarded, retained-state per-sector probe will
+localize tolerance/topology growth and distinguish valid empty sectors from
+unstable support geometry. The existing precision, support and payment limits
+remain intact; no production approximation is qualified yet.
