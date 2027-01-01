@@ -66,7 +66,8 @@ export default {
         );
         return {
           unit: JSON.parse(JSON.stringify(u)),
-          pose: root?.position.asArray(),
+          pose: window.scene.getTransformNodeByName('placed_' + id + '_crawler')?.computeWorldMatrix(true).getTranslation().asArray(),
+          homePose: root?.computeWorldMatrix(true).getTranslation().asArray(),
           hopper: root?.metadata?.terrCHopper,
           total,
           receiver: window.scene
@@ -82,7 +83,8 @@ export default {
     check(
       'declared-underground-start',
       initial.unit.terrC?.position.y < initial.unit.quarryPlan.surfaceY - 8 &&
-        initial.unit.terrC.hopper.regolith === 8,
+        initial.unit.terrC.hopper.regolith === 8 &&
+        initial.pose?.[1] < initial.homePose?.[1] - 8 && initial.volumetricMeshes > 0,
       initial
     );
     await diagnosticView(qa);
@@ -161,7 +163,8 @@ export default {
         );
         return {
           unit: JSON.parse(JSON.stringify(u)),
-          pose: root?.position.asArray(),
+          pose: window.scene.getTransformNodeByName('placed_' + id + '_crawler')?.computeWorldMatrix(true).getTranslation().asArray(),
+          homePose: root?.computeWorldMatrix(true).getTranslation().asArray(),
           hopper: root?.metadata?.terrCHopper,
           total,
           receiver: window.scene
@@ -215,7 +218,8 @@ export default {
     check(
       'returns-to-underground-work-position',
       Math.abs(returned.unit.terrC.route.position - 35) < 0.01 &&
-        returned.unit.terrC.position.y < returned.unit.quarryPlan.surfaceY - 8,
+        returned.unit.terrC.position.y < returned.unit.quarryPlan.surfaceY - 8 &&
+        returned.pose?.[1] < returned.homePose?.[1] - 8,
       returned
     );
     check('no-hopper-duplication-through-return', returned.total === initial.total, returned);

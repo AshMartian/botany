@@ -303,9 +303,13 @@ export function mountWorkArm(
       const receiver = root.metadata?.terrCHopper?.receiverWorld;
       if (Array.isArray(receiver) && receiver.length === 3 && receiver.every(Number.isFinite)) {
         const destination = Vector3.FromArray(receiver);
-        span = Vector3.Distance(center, destination);
-        if (span <= 8) center = Vector3.Center(center, destination);
-        else span = 0;
+        const distance = Vector3.Distance(center, destination);
+        // Ease a nearby receiving port into the shot. A hard range boundary
+        // would snap both the camera center and its framing during approach.
+        const t = Math.max(0, Math.min(1, (8 - distance) / 4));
+        const weight = t * t * (3 - 2 * t);
+        center = Vector3.Lerp(center, destination, weight / 2);
+        span = distance * weight;
       }
     }
     const framing = follow ? 1 + span / 12 : 1;

@@ -343,4 +343,29 @@ describe('manual arm actor lifecycle with the actual world rig', () => {
     expect(player.position.asArray()).toEqual([10, 11, 12]);
     expect(workArmVisible.C).toBeUndefined();
   });
+  it('eases receiver inclusion across the four- and eight-metre framing boundaries without a camera pop', () => {
+    const f = fixture();
+    f.acquire();
+    f.data.travelling = true;
+    f.advance(4);
+    const camera = f.scene.activeCamera as FreeCamera;
+    const crawler = f.scene.getTransformNodeByName('placed_C_crawler')!;
+    const body = crawler.computeWorldMatrix(true).getTranslation();
+    const root = f.scene.getTransformNodeByName('placed_C_root')!;
+    const receiverAt = (distance: number) => {
+      root.metadata = {
+        ...root.metadata,
+        terrCHopper: { receiverWorld: [body.x + distance, body.y, body.z] },
+      };
+      f.render();
+      return { eye: camera.position.clone(), target: camera.getTarget().clone() };
+    };
+    for (const boundary of [4, 8]) {
+      const before = receiverAt(boundary - 0.001);
+      const after = receiverAt(boundary + 0.001);
+      expect(Vector3.Distance(before.eye, after.eye)).toBeLessThan(0.02);
+      expect(Vector3.Distance(before.target, after.target)).toBeLessThan(0.01);
+    }
+    expect(workArmOwnsRig.C).toBe(false);
+  });
 });
