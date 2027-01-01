@@ -1,3 +1,6 @@
+import { solarAnimator } from './SolarAnimation';
+import { climateAt } from '@/models/MarsClimate';
+import { worldPosition } from '@/models/machines/Spatial';
 import { terrCWorkSite } from '@/models/machines/TerrCLocal';
 import WorldManager from '@/models/terrain/WorldManager';
 import { Quaternion } from '@babylonjs/core';
@@ -44,6 +47,11 @@ export function startMachineActivity(scene: Scene) {
     buildings = useBuildingStore(),
     machines = useMachineStore();
   const animator = productionAnimator(scene);
+  const solar = solarAnimator();
+  const solarWeather = new Map<
+    string,
+    { clock: number; x: number; z: number; reading: ReturnType<typeof climateAt> }
+  >();
   const colony = useColonyStore();
   const pumpCredits = new Map<string, { credit: number; age: number }>();
   const localPoses = new Set<string>();
@@ -68,6 +76,39 @@ export function startMachineActivity(scene: Scene) {
     );
     const routes = machines.irrigation;
     for (let site of toRaw(buildings.placedBuildings)) {
+      if (site.blueprintId === 'solar_array_01') {
+        live.add(site.id);
+        const root = scene.getTransformNodeByName('placed_' + site.id + '_root');
+        if (root && !root.isDisposed()) {
+          const point = site.globalPosition ?? worldPosition(site, WorldManager.getSpatialOrigin());
+          let sampled = solarWeather.get(site.id);
+          if (
+            !sampled ||
+            sampled.clock !== colony.data.clock ||
+            sampled.x !== point.x ||
+            sampled.z !== point.z
+          ) {
+            sampled = {
+              clock: colony.data.clock,
+              x: point.x,
+              z: point.z,
+              reading: climateAt(point, false),
+            };
+            solarWeather.set(site.id, sampled);
+          }
+          solar.update(
+            root,
+            point,
+            WorldManager.terrainChart,
+            sampled.reading,
+            machines.isMachineEnabled(site.id),
+            colony.data.clock,
+            scene.getEngine().getDeltaTime() / 1000
+          );
+        }
+        continue;
+      }
+
       if (['replicator_01', 'refinery_01', 'water_extractor_01'].includes(site.blueprintId)) {
         live.add(site.id);
         const unit = data.units[site.id];
@@ -323,6 +364,7 @@ export function startMachineActivity(scene: Scene) {
       };
     }
     animator.retain(live);
+    for (const id of solarWeather.keys()) if (!live.has(id)) solarWeather.delete(id);
     for (const id of pumpCredits.keys()) if (!live.has(id)) pumpCredits.delete(id);
     for (const id of oreCursors.keys())
       if (!live.has(id)) {
@@ -337,6 +379,8 @@ export function startMachineActivity(scene: Scene) {
     if (observer) scene.onBeforeRenderObservable.remove(observer);
     started.delete(scene);
     animator.dispose();
+    solar.dispose();
+    solarWeather.clear();
     pumpCredits.clear();
     oreCursors.clear();
     clocks.clear();

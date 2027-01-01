@@ -1,5 +1,13 @@
 import { readFileSync } from 'node:fs';
-import { NullEngine, PBRMaterial, Scene, Vector3, VertexBuffer } from '@babylonjs/core';
+import {
+  InstancedMesh,
+  Mesh,
+  NullEngine,
+  PBRMaterial,
+  Scene,
+  Vector3,
+  VertexBuffer,
+} from '@babylonjs/core';
 import { expect, it } from 'vitest';
 import { setSurfaceQuality } from '@/models/scene/SurfaceMaterials';
 import { createProceduralBuilding } from '@/models/building/ProceduralBuildingBuilder';
@@ -8,9 +16,11 @@ it('keeps fabrication assemblies bounded and supplies valid mapping for every ba
   const engine = new NullEngine();
   const scene = new Scene(engine);
   try {
-    for (const [preset, batches, triangleBudget] of [
+    for (const [preset, meshBudget, triangleBudget] of [
       ['replicator', 16, 3600],
-      ['solar_array', 7, 1200],
+      // Six moving parts per petal plus the pedestal/hub/cap assembly.
+      // Source geometry and expanded object/triangle budgets are checked separately.
+      ['solar_array', 50, 11000],
       ['wind_turbine', 10, 2100],
       ['power_pylon', 8, 1400],
       ['water_extractor', 7, 2100],
@@ -30,7 +40,17 @@ it('keeps fabrication assemblies bounded and supplies valid mapping for every ba
     ] as const) {
       const assembly = createProceduralBuilding(preset, preset, scene);
       const meshes = assembly.getChildMeshes();
-      expect(meshes.length, preset).toBeLessThanOrEqual(batches);
+      expect(meshes.length, preset).toBeLessThanOrEqual(meshBudget);
+      if (preset === 'solar_array') {
+        const sources = new Set(
+          meshes.map((m) => (m instanceof InstancedMesh ? m.sourceMesh : (m as Mesh)))
+        );
+        expect(sources.size).toBeLessThanOrEqual(14);
+        expect([...sources].reduce((n, m) => n + m.getTotalIndices() / 3, 0)).toBeLessThanOrEqual(
+          2500
+        );
+        expect(meshes.filter((m) => m instanceof InstancedMesh).length).toBeGreaterThanOrEqual(36);
+      }
       expect(meshes.reduce((n, m) => n + m.getTotalIndices(), 0) / 3, preset).toBeLessThanOrEqual(
         triangleBudget
       );

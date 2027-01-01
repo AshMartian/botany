@@ -65,6 +65,7 @@ export async function runColonyScenario(scenario, options = {}) {
       inventory: scenario.inventory ?? {},
       equip: scenario.equip ?? [],
       paused: scenario.paused ?? [],
+      clock: scenario.clock ?? null,
     },
     actions: [],
     checks: [],
@@ -718,11 +719,13 @@ export async function runColonyScenario(scenario, options = {}) {
       Object.assign(
         aliases,
         await page.evaluate(
-          async ({ layout, inventory, grants, equip, paused }) => {
+          async ({ layout, inventory, grants, equip, paused, clock }) => {
             const b = window.__colonyStores().get('building');
             const stores = window.__colonyStores(),
               i = stores.get('inventory'),
               m = stores.get('machine');
+            if (clock !== undefined && !(await stores.get('colony').edit(d => { d.clock = clock; })))
+              throw Error('Fixture clock was not saved');
             const result = {};
             for (const site of layout) {
               if (!b.availableBlueprints.some((bp) => bp.id === site.blueprint))
@@ -771,6 +774,7 @@ export async function runColonyScenario(scenario, options = {}) {
             grants: await page.evaluate(fixtureItems, scenario.inventory ?? {}),
             equip: scenario.equip,
             paused: scenario.paused ?? [],
+            clock: scenario.clock,
           }
         )
       );
