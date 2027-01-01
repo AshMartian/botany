@@ -1,0 +1,108 @@
+import { factoryUi } from './shared-factory-ui.mjs';
+
+export default {
+  mode: 'fixture',
+  timeout: 360000,
+  hypothesis:
+    'A Replicator crafts manually from its own buffer with an empty pack and no depot; queued and repeat work use its buffer but never pull from the player pack.',
+  location: { latitude: 16.875, longitude: -106.875 },
+  layout: [
+    { name: 'wind', blueprint: 'wind_turbine_01', x: -10, z: -8 },
+    { name: 'replicator', blueprint: 'replicator_01', x: 0, z: 8 },
+  ],
+  prepared: {
+    lines: [{ kind: 'wire', from: 'wind', to: 'replicator' }],
+    stock: { replicator: { iron: 12 } },
+  },
+  async run(qa) {
+    const ui = await factoryUi(qa),
+      id = qa.aliases.replicator;
+    const count = (s, item) =>
+      s.inventory.filter((i) => i.id === item).reduce((n, i) => n + i.quantity, 0);
+    await qa.view('overview');
+    await qa.checkpoint('solo-overview');
+    await qa.view('orbit');
+    await qa.checkpoint('solo-oblique');
+    await qa.view('ground');
+    await qa.checkpoint('solo-ground');
+    const before = await qa.state();
+    qa.check(
+      'no-depot-or-pack-funding',
+      before.sites.every((s) => s.blueprintId !== 'storage_depot_01') &&
+        count(before, 'iron') === 0,
+      before.inventory
+    );
+    await ui.task('replicator', 'craft');
+    await ui.capture('buffer-craft-entry');
+    await qa.activate(
+      ui.panel.getByRole('button', { name: 'Craft Photovoltaic Cell details', exact: true })
+    );
+    await qa.activate(qa.page.getByRole('button', { name: 'How to make Wire', exact: true }));
+    await ui.capture('nested-wire-guide-uses-buffer');
+    await qa.activate(
+      qa.page.getByRole('button', { name: 'Close Craft Photovoltaic Cell', exact: true })
+    );
+    await qa.activate(ui.panel.getByRole('button', { name: 'Craft Wire details', exact: true }));
+    await qa.activate(ui.panel.getByTestId('craft-button-craft_wire'));
+    const made = await qa.waitFor(
+      (s) =>
+        count(s, 'wire') === count(before, 'wire') + 3 && s.production.units[id].stock.iron === 10
+    );
+    qa.check(
+      'manual-craft-debits-buffer-once',
+      made.production.units[id].stock.iron === 10,
+      made.production.units[id]
+    );
+    await ui.capture('manual-buffer-success');
+    await ui.move('replicator', 'iron', 'take');
+    const empty = await qa.state();
+    qa.check(
+      'buffer-emptied-through-inventory',
+      !empty.production.units[id].stock.iron && count(empty, 'iron') === 10,
+      empty.inventory
+    );
+    await ui.task('replicator', 'craft');
+    await ui.capture('craft-uses-pack-after-buffer-empty');
+    await ui.queue('replicator', 'craft_wire');
+    await qa.page.waitForTimeout(5000);
+    let state = await qa.state();
+    qa.check(
+      'automation-does-not-spend-player-pack',
+      count(state, 'iron') === 10 && !state.production.completed.craft_wire,
+      state.production.units[id]
+    );
+    await ui.capture('automation-waits-with-pack-iron');
+    await ui.move('replicator', 'iron', 'store');
+    state = await qa.waitFor((s) => (s.production.completed.craft_wire ?? 0) >= 1, 90000);
+    qa.check(
+      'same-queued-job-resumes-from-buffer',
+      state.production.units[id].stock.wire === 3,
+      state.production.units[id]
+    );
+    await ui.task('replicator', 'orders');
+    await qa.activate(ui.panel.getByRole('button', { name: 'Repeat when idle', exact: true }));
+    await qa.waitFor((s) => (s.production.completed.craft_wire ?? 0) >= 5, 180000);
+    await ui.capture('repeat-buffer-exhausted');
+    state = await qa.state();
+    qa.check(
+      'repeat-consumes-only-buffer',
+      !state.production.units[id].stock.iron &&
+        state.production.units[id].stock.wire === 15 &&
+        !count(state, 'iron'),
+      state.production.units[id]
+    );
+    qa.note(
+      'Declared buildings, initial wire and 12 buffer Iron are prepared fixture setup. Manual craft, transfer, queue and repeat use normal controls and natural time. No fresh-save strategy claim.'
+    );
+  },
+  async afterReload(qa, before, after) {
+    const id = qa.aliases.replicator;
+    qa.check(
+      'buffer-and-repeat-survive-reload',
+      JSON.stringify(before.production.units[id].stock) ===
+        JSON.stringify(after.production.units[id].stock) &&
+        after.production.units[id].repeatRecipe === 'craft_wire',
+      after.production.units[id]
+    );
+  },
+};

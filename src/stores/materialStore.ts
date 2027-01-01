@@ -16,6 +16,9 @@ import WorldManager from '@/models/terrain/WorldManager';
 import {
   STORAGE_ACCESS_RADIUS,
   materialCounts,
+  manualMaterialCounts,
+  planManualMaterials,
+  consumeItems,
   materialId,
   planStaging,
   canFund,
@@ -28,6 +31,7 @@ import {
 } from '@/models/machines/MaterialAccess';
 import type { WorldPoint } from '@/models/machines/Spatial';
 import type { InventoryItemWithPosition } from './inventoryStore';
+import type { ProductionSite } from '@/models/machines/Production';
 import { usePlayerStore } from './playerStore';
 export const useMaterialStore = defineStore('materials', {
   state: () => ({ useStorage: true, pending: false, message: '' }),
@@ -41,13 +45,13 @@ export const useMaterialStore = defineStore('materials', {
       const global = WorldManager.toGlobal(foot?.position ?? Vector3.Zero());
       return { x: global.x, y: global.y, z: global.z };
     },
-    sources(center?: WorldPoint) {
+    sources(center?: WorldPoint, disabled = useColonyStore().data.disabled) {
       return this.useStorage
         ? localStorageSites(
             useBuildingStore().placedBuildings,
             center ?? this.center(),
             this.spatialOrigin(),
-            useColonyStore().data.disabled
+            disabled
           )
         : [];
     },
@@ -78,10 +82,45 @@ export const useMaterialStore = defineStore('materials', {
         })),
       };
     },
-    count(name: string): number {
+    craftStation(stationId: string): ProductionSite | undefined {
+      const site = useBuildingStore().placedBuildings.find((site) => site.id === stationId);
+      return site &&
+        useProductionStore().data.recovery?.['building:' + stationId]?.phase !== 'reserved'
+        ? site
+        : undefined;
+    },
+    craftPayment(
+      cost: Record<string, number>,
+      stationId?: string
+    ): InventoryItemWithPosition[] | null {
+      try {
+        if (!stationId) {
+          const staged = this.preview(cost);
+          return staged ? consumeItems(staged, cost) : null;
+        }
+        const station = this.craftStation(stationId);
+        if (!station) return null;
+        return planManualMaterials(
+          { items: useInventoryStore().items, production: useProductionStore().data },
+          cost,
+          this.sources(),
+          station
+        ).items;
+      } catch {
+        return null;
+      }
+    },
+    count(name: string, stationId?: string): number {
       try {
         return (
-          materialCounts(useInventoryStore().items, useProductionStore().data, this.sources())[
+          (stationId && this.craftStation(stationId)
+            ? manualMaterialCounts(
+                useInventoryStore().items,
+                useProductionStore().data,
+                this.sources(),
+                this.craftStation(stationId)!
+              )
+            : materialCounts(useInventoryStore().items, useProductionStore().data, this.sources()))[
             materialId(name)
           ] ?? 0
         );
@@ -101,8 +140,19 @@ export const useMaterialStore = defineStore('materials', {
         return null;
       }
     },
-    canFund(cost: Record<string, number>): boolean {
+    canFund(cost: Record<string, number>, stationId?: string): boolean {
       try {
+        if (stationId) {
+          const station = this.craftStation(stationId);
+          if (!station) return false;
+          planManualMaterials(
+            { items: useInventoryStore().items, production: useProductionStore().data },
+            cost,
+            this.sources(),
+            station
+          );
+          return true;
+        }
         return canFund(cost, useInventoryStore().items, useProductionStore().data, this.sources());
       } catch {
         return false;

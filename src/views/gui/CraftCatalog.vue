@@ -23,6 +23,7 @@ const props = withDefaults(
     batches?: number;
     search?: string;
     owner?: string;
+    stationId?: string;
     enabled?: boolean;
   }>(),
   { owner: 'hub', enabled: true }
@@ -38,7 +39,7 @@ const buildings = useBuildingStore(),
 // Crafting always includes eligible nearby storage, including older pack-only sessions.
 watchEffect(
   () => {
-    if (props.enabled && !materials.useStorage) materials.useStorage = true;
+    if (props.enabled && !props.stationId && !materials.useStorage) materials.useStorage = true;
   },
   { flush: 'sync' }
 );
@@ -79,7 +80,10 @@ const recipes = computed(() =>
     )
   )
 );
-const check = useCraftOffers(() => count.value);
+const check = useCraftOffers(
+  () => count.value,
+  () => props.stationId
+);
 const caption = (r: ICraftingRecipe) =>
   r.name.replace(/^(?:Craft|Assemble|Build|Make|Create)\s+/i, '');
 const categories = computed(() => [
@@ -149,7 +153,9 @@ async function craft(r: ICraftingRecipe) {
   message.value = '';
   selection.value = id;
   try {
-    const result = await buildings.craftRecipe(id, amount);
+    const result = await (props.stationId
+      ? buildings.craftRecipe(id, amount, undefined, props.stationId)
+      : buildings.craftRecipe(id, amount));
     if (owner === props.owner) message.value = result.message;
   } catch (error) {
     if (owner === props.owner)
@@ -283,7 +289,11 @@ defineExpose({ reveal, blocked });
           @click="craft(r)"
         >
           <WorldBuildIcon name="build" /><span>{{
-            saving === r.id ? 'Saving…' : count > 1 && check(r).ok ? 'Craft ×' + check(r).amount : 'Craft'
+            saving === r.id
+              ? 'Saving…'
+              : count > 1 && check(r).ok
+                ? 'Craft ×' + check(r).amount
+                : 'Craft'
           }}</span>
         </BuildAction>
       </CatalogTile></CatalogGrid
@@ -306,6 +316,7 @@ defineExpose({ reveal, blocked });
       @enter="enter"
       @leave="leave"
       ><ResourceRecipeGuide
+        :station-id="stationId"
         v-if="ingredient"
         :item="ingredient.item"
         :amount="ingredient.amount"
@@ -326,7 +337,7 @@ defineExpose({ reveal, blocked });
               showIngredient(
                 ingredientId(String(name)),
                 String(name),
-                Math.max(1, q * count - materials.count(String(name)))
+                Math.max(1, q * count - materials.count(String(name), stationId))
               )
             "
           >
@@ -334,14 +345,18 @@ defineExpose({ reveal, blocked });
               ><ResourceItemIcon :item="ingredientId(String(name))" decorative />{{ name }}</span
             >
             <span
-              >{{ q }} / batch · {{ materials.count(String(name)) }} available ·
-              <template v-if="check(info).ok && check(info).amount < count">{{ q * check(info).amount }} now · {{ q * count }} requested</template>
+              >{{ q }} / batch · {{ materials.count(String(name), stationId) }} available ·
+              <template v-if="check(info).ok && check(info).amount < count"
+                >{{ q * check(info).amount }} now · {{ q * count }} requested</template
+              >
               <template v-else>{{ q * count }} total</template></span
             >
           </button>
         </div>
         <p v-if="check(info).ok && count > 1">{{ check(info).title }}</p>
-        <p v-else>Output: {{ info.outputQuantity * count }} to pack ({{ info.outputQuantity }} / batch)</p>
+        <p v-else>
+          Output: {{ info.outputQuantity * count }} to pack ({{ info.outputQuantity }} / batch)
+        </p>
         <p v-if="!check(info).ok" role="note">{{ check(info).reason }}</p>
         <p v-if="!enabled">Crafting is unavailable in this context.</p></template
       ></CatalogPopover

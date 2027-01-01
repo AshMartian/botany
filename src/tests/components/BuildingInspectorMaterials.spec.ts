@@ -14,6 +14,7 @@ import { useMachineStore } from '@/stores/machineStore';
 import { productionItem, unitFor } from '@/models/machines/Production';
 import BuildingInventoryPanel from '@/views/gui/BuildingInventoryPanel.vue';
 import BuildingCraftPanel from '@/views/gui/BuildingCraftPanel.vue';
+import { seedProduction } from '@/tests/persistence/gameStorage';
 let serial = 0;
 function site(blueprintId = 'replicator_01'): PlacedBuildingData {
   return {
@@ -175,4 +176,44 @@ it('uses the existing pack-space guard before charging manual recipe inputs', as
   );
   expect(craft).not.toHaveBeenCalled();
   expect(useInventoryStore().items[0].quantity).toBe(4);
+});
+
+it('quotes and crafts from the inspected Replicator buffer through the actual Craft panel', async () => {
+  const target = site();
+  useBuildingStore().placedBuildings = [target];
+  unitFor(useProductionStore().data, target.id).stock = { iron: 2 };
+  await seedProduction();
+  const view = render(BuildingCraftPanel, { props: { site: target } });
+  expect((view.getByTestId('craft-button-craft_wire') as HTMLButtonElement).disabled).toBe(false);
+  await fireEvent.click(view.getByRole('button', { name: 'Craft Wire details' }));
+  expect((await view.findByRole('dialog', { name: 'Craft Wire' })).textContent).toContain(
+    '2 available'
+  );
+  await fireEvent.click(view.getByTestId('craft-button-craft_wire'));
+  await waitFor(() => {
+    expect(useInventoryStore().items.find((i) => i.id === 'wire')?.quantity).toBe(3);
+    expect(unitFor(useProductionStore().data, target.id).stock.iron).toBe(0);
+    expect(view.getByRole('status').textContent).toContain('Crafted 3x');
+  });
+});
+
+it('includes the inspected buffer when making an ingredient in the recipe guide', async () => {
+  const target = site();
+  useBuildingStore().placedBuildings = [target];
+  unitFor(useProductionStore().data, target.id).stock = { iron: 2 };
+  await seedProduction();
+  const view = render(BuildingCraftPanel, { props: { site: target } });
+  await fireEvent.click(view.getByRole('button', { name: 'Craft Photovoltaic Cell details' }));
+  await view.findByRole('dialog', { name: 'Craft Photovoltaic Cell' });
+  await fireEvent.click(await view.findByRole('button', { name: 'How to make Wire' }));
+  const guide = await view.findByTestId('resource-recipe-guide');
+  expect(
+    [...guide.querySelectorAll('tbody tr:first-child td')].map((cell) => cell.textContent)
+  ).toEqual(['2', '2', 'Ready']);
+  await fireEvent.click(view.getByTestId('ingredient-craft-craft_wire'));
+  await waitFor(() => {
+    expect(useInventoryStore().items.find((i) => i.id === 'wire')?.quantity).toBe(3);
+    expect(unitFor(useProductionStore().data, target.id).stock.iron).toBe(0);
+    expect(guide.textContent).toContain('Crafted 3x');
+  });
 });

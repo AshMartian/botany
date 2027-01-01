@@ -34,6 +34,161 @@ export async function fixtureItems(
   return result;
 }
 
+// Serialized only during declared fixture setup, before the first reload and
+// input boundary. Injectable engine dependencies keep the contract testable
+// without launching a browser; real runs use the game's current registries.
+export async function fixtureProduction({ prepared, aliases }, engine) {
+  if (prepared === undefined) return { aliases: {}, nodes: [], lines: [], stock: {} };
+  if (!engine) {
+    const [production, flow, plan, geometry, sdk, contract] = await Promise.all([
+      import('/src/models/machines/Production.ts'),
+      import('/src/models/machines/FactoryFlow.ts'),
+      import('/src/models/building/SitePlan.ts'),
+      import('/src/models/building/ConveyorGeometry.ts'),
+      import('/src/models/machines/AutomationSDK.ts'),
+      import('/scripts/qa/colony-contract.mjs'),
+    ]);
+    const stores = window.__colonyStores();
+    engine = {
+      ...production,
+      ...flow,
+      ...plan,
+      ...geometry,
+      bufferPort: sdk.bufferPort,
+      validatePrepared: contract.validatePrepared,
+      production: stores.get('production'),
+      sites: stores.get('building').placedBuildings,
+      player: window.__GAME_DEBUG__.getState().playerPosition,
+      ground: (x, z) => window.terrainManager.sampleHeightAtEngine(x, z)?.y,
+      geographic: (point) => window.__colonyGeographic(point),
+      id: () => crypto.randomUUID(),
+    };
+  }
+  const structures = new Map(
+    Object.entries(aliases).map(([name, id]) => {
+      const site = engine.sites.find((site) => site.id === id);
+      if (!site) throw Error('Prepared structure is unavailable: ' + name);
+      return [name, site];
+    })
+  );
+  engine.validatePrepared(
+    prepared,
+    [...structures].map(([name, site]) => ({
+      name,
+      x: site.position.x - engine.player.x,
+      z: site.position.z - engine.player.z,
+    }))
+  );
+  const items = engine.productionItemIds();
+  const stock = {};
+  for (const [name, declared] of Object.entries(prepared.stock ?? {})) {
+    const site = structures.get(name);
+    let total = 0;
+    for (const [id, quantity] of Object.entries(declared)) {
+      if (!items.includes(id)) throw Error('Unknown prepared production item: ' + id);
+      total += quantity;
+    }
+    if (total > engine.bufferCapacity(site.blueprintId))
+      throw Error('Prepared stock exceeds ' + name + ' buffer capacity');
+    stock[site.id] = { ...declared };
+  }
+  const nodes = [],
+    nodeSites = [],
+    nodeAliases = {};
+  for (const node of prepared.nodes ?? []) {
+    const x = engine.player.x + node.x,
+      z = engine.player.z + node.z;
+    const ground = engine.ground(x, z);
+    if (!Number.isFinite(ground)) throw Error('Terrain not loaded for prepared node ' + node.name);
+    const position = { x, y: ground + engine.bufferPort.offset.y + (node.lift ?? 0), z };
+    const global = engine.geographic(position);
+    if (![global.x, global.y, global.z].every(Number.isFinite))
+      throw Error('Invalid geographic anchor for prepared node ' + node.name);
+    const id = 'prepared-node-' + engine.id();
+    nodes.push({ id, globalPosition: { x: global.x, y: global.y, z: global.z } });
+    const site = {
+      id,
+      blueprintId: 'conveyor_junction',
+      position,
+      globalPosition: nodes.at(-1).globalPosition,
+    };
+    nodeSites.push(site);
+    structures.set(node.name, site);
+    nodeAliases[node.name] = id;
+  }
+  const sites = [...engine.sites, ...nodeSites],
+    lines = [];
+  for (const declaration of prepared.lines ?? []) {
+    const from = structures.get(declaration.from),
+      to = structures.get(declaration.to);
+    const draft = {
+      kind: declaration.kind,
+      from: from.id,
+      to: to.id,
+      item: declaration.item ?? 'iron',
+      bends: [],
+      reserve: 0,
+      fast: false,
+      ...(declaration.kind === 'belt'
+        ? {
+            auto: declaration.auto ?? true,
+            fromPort: engine.resolveConveyorPort(from, true)?.id,
+            toPort: engine.resolveConveyorPort(to, false)?.id,
+          }
+        : {}),
+    };
+    if (!items.includes(draft.item)) throw Error('Unknown prepared cargo item: ' + draft.item);
+    if (draft.kind === 'belt' && (!draft.fromPort || !draft.toPort))
+      throw Error('Prepared conveyor requires real item ports');
+    const quote = engine.quoteLine(
+      draft,
+      sites,
+      [...(engine.production.data.lines ?? []), ...lines],
+      '',
+      {
+        ground: engine.ground,
+      }
+    );
+    if (quote.issue)
+      throw Error(
+        'Prepared line ' + declaration.from + ' → ' + declaration.to + ': ' + quote.issue
+      );
+    const line = {
+      ...draft,
+      id: 'prepared-line-' + engine.id(),
+      sections: quote.sections,
+      progress: 0,
+      paused: false,
+      ...(draft.kind === 'belt' ? { surveyLength: quote.length } : {}),
+    };
+    if (!engine.validLine(line, items))
+      throw Error('Invalid prepared line ' + declaration.from + ' → ' + declaration.to);
+    lines.push(line);
+  }
+  const saved = await engine.production.transact(({ production }) => {
+    const ids = new Set([
+      ...(production.conveyorJunctions ?? []).map((node) => node.id),
+      ...(production.lines ?? []).map((line) => line.id),
+      ...engine.sites.map((site) => site.id),
+    ]);
+    for (const row of [...nodes, ...lines]) {
+      if (ids.has(row.id)) throw Error('Prepared ID collision');
+      ids.add(row.id);
+    }
+    for (const [id, declared] of Object.entries(stock)) {
+      const unit = engine.unitFor(production, id);
+      if (Object.values(unit.stock).some((quantity) => quantity !== 0))
+        throw Error('Prepared stock cannot replace existing material');
+      unit.stock = { ...declared };
+    }
+    production.conveyorJunctions = [...(production.conveyorJunctions ?? []), ...nodes];
+    production.lines = [...(production.lines ?? []), ...lines];
+    return '';
+  });
+  if (!saved) throw Error('Prepared production was not saved: ' + engine.production.message);
+  return { aliases: nodeAliases, nodes, lines, stock };
+}
+
 /** A fresh browser and local server per run. All setup writes finish before input play begins. */
 export async function runColonyScenario(scenario, options = {}) {
   validateScenario(scenario);
@@ -66,6 +221,7 @@ export async function runColonyScenario(scenario, options = {}) {
       equip: scenario.equip ?? [],
       paused: scenario.paused ?? [],
       clock: scenario.clock ?? null,
+      prepared: scenario.prepared ?? null,
     },
     actions: [],
     checks: [],
@@ -480,7 +636,9 @@ export async function runColonyScenario(scenario, options = {}) {
     try {
       await activate(button, { timeout: 10000 });
     } catch (error) {
-      throw Error('Placement rejected; inspect preview costs, terrain and clearance', { cause: error });
+      throw Error('Placement rejected; inspect preview costs, terrain and clearance', {
+        cause: error,
+      });
     }
     const next = await waitFor((s) => s.sites.length > prior.sites.length);
     const placed = next.sites.find((s) => !prior.sites.some((old) => old.id === s.id));
@@ -720,7 +878,12 @@ export async function runColonyScenario(scenario, options = {}) {
             const stores = window.__colonyStores(),
               i = stores.get('inventory'),
               m = stores.get('machine');
-            if (clock !== undefined && !(await stores.get('colony').edit(d => { d.clock = clock; })))
+            if (
+              clock !== undefined &&
+              !(await stores.get('colony').edit((d) => {
+                d.clock = clock;
+              }))
+            )
               throw Error('Fixture clock was not saved');
             const result = {};
             for (const site of layout) {
@@ -776,7 +939,19 @@ export async function runColonyScenario(scenario, options = {}) {
           }
         )
       );
-      log('seed-fixture', { aliases, inventory: scenario.inventory ?? {} });
+      if (scenario.prepared !== undefined) {
+        const prepared = await page.evaluate(fixtureProduction, {
+          prepared: scenario.prepared,
+          aliases,
+        });
+        Object.assign(aliases, prepared.aliases);
+        report.setup.preparedResolved = prepared;
+      }
+      log('seed-fixture', {
+        aliases,
+        inventory: scenario.inventory ?? {},
+        prepared: report.setup.preparedResolved ?? null,
+      });
       // Load fixture meshes from durable data; yaw and planetary anchors match the saved colony.
       await page.reload();
       await ready();
@@ -784,7 +959,10 @@ export async function runColonyScenario(scenario, options = {}) {
     report.aliases = aliases;
     phase = 'play';
     anchor = (await state()).geographicPlayer;
-    report.capabilities = await installTelemetry(page, { allowAtlasTravel: true, allowSourceImports: !publicUrl });
+    report.capabilities = await installTelemetry(page, {
+      allowAtlasTravel: true,
+      allowSourceImports: !publicUrl,
+    });
     const baseline = await checkpoint('ready-to-play');
     report.setupDistances = measureLayout(
       baseline.sites.map((s) => ({
