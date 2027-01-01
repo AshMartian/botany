@@ -5,6 +5,7 @@ import { homedir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { createHash } from 'node:crypto';
 import { request } from 'node:http';
+import { createGoalControl } from './goal-control.mjs';
 import { localURL, MAP_WIDTH, MAP_HEIGHT, MAX_TERRAIN_RADIUS } from './contract.mjs';
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const data =
@@ -14,13 +15,15 @@ if (!command || ['help', '--help', '-h'].includes(command)) {
   console.log(`Local colony agent controls (existing shared llama-swap only)
   prepare | pack [X Z [radiusTiles]] | profile [python] | doctor
   state | quests | quest open|close|track|turn-in [ID] | goal | report | checkpoint
+  social | chat local|global TEXT | chat dm PLAYER_ID TEXT | emote NAME
   walk-to X Z [seconds] | press KEY | inspect BUILDING_ID
   look [DX DY] | gather [ITEM [strikes [seconds]]]
   waypoint X Z | fly-to X Z [seconds] [--acknowledge-risk]
   ship summon|watch|board|exit|land|refuel|autopilot-on|autopilot-off
   view player|atlas|overview|oblique|ship-chase|ship-orbit|ship-overhead
   name CALLSIGN
-  steer OBJECTIVE | steer pause | steer resume
+  steer OBJECTIVE | steer pause | steer resume | pause | resume
+  operators list | operators bind PLAYER_ID... | operators clear
   call JSON
 Runtime data: ${data}
 No model hosting or weight provisioning is installed.`);
@@ -28,7 +31,48 @@ No model hosting or weight provisioning is installed.`);
 }
 if (command === 'goal' && args.length) command = 'steer';
 
+if (['pause', 'resume'].includes(command)) {
+  if (args.length) throw Error('Pause/resume do not take arguments.');
+  args = [command]; command = 'steer';
+}
+if (command === 'operators') {
+  if (process.env.TERRAFORM_AGENT_CALLER === 'agent') throw Error('Operator binding/status requires the operator.');
+  const [action, ...operators] = args;
+  if (action === 'list' && !operators.length) args = [JSON.stringify({ command: 'operator_status' })];
+  else if (action === 'clear' && !operators.length) args = [JSON.stringify({ command: 'operator_bind', operators: [] })];
+  else if (action === 'bind' && operators.length >= 1 && operators.length <= 16 && new Set(operators).size === operators.length && operators.every(id => /^[a-zA-Z0-9_-]{1,128}$/.test(id)))
+    args = [JSON.stringify({ command: 'operator_bind', operators })];
+  else throw Error('Use operators list|bind PLAYER_ID...|clear; binding accepts exact player IDs, never names.');
+  command = 'call';
+}
+
+// Offline steering is allowed only after this private player identity was observed.
+// Operator binding is deliberately excluded: it always uses a fresh controller snapshot.
+async function observedGoalIdentity() {
+  const config = JSON.parse(await fs.readFile(path.join(data, 'config.json'), 'utf8'));
+  let observed;
+  try {
+    const { DatabaseSync } = await import('node:sqlite');
+    const db = new DatabaseSync(path.join(data, 'research.sqlite'), { readOnly: true });
+    try { observed = db.prepare("SELECT json_extract(value,'$.code') AS room,json_extract(value,'$.player') AS self FROM events WHERE kind='start' ORDER BY id DESC LIMIT 1").get(); }
+    finally { db.close(); }
+  } catch (error) {
+    if (error.code !== 'ERR_SQLITE_ERROR' && error.code !== 'ENOENT') throw error;
+  }
+  if (!observed?.self) {
+    try {
+      const current = JSON.parse(await fs.readFile(path.join(data, 'current.json'), 'utf8'));
+      observed = { room: current.code, self: current.identity?.id || current.player };
+    } catch (error) { if (error.code !== 'ENOENT') throw error; }
+  }
+  if (!observed?.self || observed.room !== config.code) throw Error('Reconnect the existing player once before offline steering; no matching observed identity.');
+  return { room: observed.room, self: observed.self };
+}
+
 const commands = {
+  social: () => ({ command: 'social' }),
+  chat: () => ({ command: 'chat', channel: args[0], ...(args[0] === 'dm' ? { target: args[1], text: args.slice(2).join(' ') } : { text: args.slice(1).join(' ') }) }),
+  emote: () => ({ command: 'emote', emote: args[0] }),
   look: () => ({ command: 'look', dx: Number(args[0] ?? 0), dy: Number(args[1] ?? 80) }),
   gather: () => ({ command: 'gather', item: args[0] ?? 'regolith', strikes: Number(args[1] ?? 3), seconds: Number(args[2] ?? 10) }),
   state: () => ({ command: 'observe' }),
@@ -73,7 +117,7 @@ if (command === 'prepare' || command === 'pack') {
     code: 'EWDSSUWB',
     zone: { x: 4256, z: 3744, radius: 64 },
     modelURL: 'http://127.0.0.1:1235/v1',
-    model: 'lfm3-harbor-hermes-3060',
+    model: 'lfm3-harbor-hermes-4090',
     modelHost: 'existing-llama-swap',
     harness: 'hermes',
   };
@@ -193,15 +237,12 @@ if (command === 'prepare' || command === 'pack') {
 } else if (command === 'goal') {
   console.log(await fs.readFile(path.join(data, 'goal.json'), 'utf8'));
 } else if (command === 'steer') {
-  const goal = JSON.parse(await fs.readFile(path.join(data, 'goal.json'), 'utf8'));
+  if (process.env.TERRAFORM_AGENT_CALLER === 'agent') throw Error('Goal steering requires the operator.');
   if (!args.length) throw Error('Give an objective, pause, or resume.');
-  if (args[0] === 'pause') goal.paused = true;
-  else if (args[0] === 'resume') goal.paused = false;
-  else goal.objective = args.join(' ');
-  goal.updated = new Date().toISOString();
-  await fs.writeFile(path.join(data, 'goal.json.next'), JSON.stringify(goal, null, 2));
-  await fs.rename(path.join(data, 'goal.json.next'), path.join(data, 'goal.json'));
-  console.log(JSON.stringify(goal));
+  const identity = await observedGoalIdentity();
+  const control = createGoalControl({ data: path.resolve(data), ...identity });
+  const change = args[0] === 'pause' ? { paused: true } : args[0] === 'resume' ? { paused: false } : { objective: args.join(' ') };
+  console.log(JSON.stringify(control.applyOperatorGoal(change, { caller: 'operator' })));
 } else if (command === 'call') {
   const body = JSON.parse(args.join(' ') || '{"command":"observe"}');
   // CLI calls belong to the operator unless a harness opts into agent rules.

@@ -10,6 +10,7 @@ import { promisify } from 'node:util';
 import { request } from 'node:http';
 import { DatabaseSync } from 'node:sqlite';
 import { localURL } from './contract.mjs';
+import { withGoalWriteLock } from './goal-control.mjs';
 
 const workerUnit = 'terraform-colony-research.service';
 const playerUnit = 'terraform-colony-player.service';
@@ -47,6 +48,7 @@ export function ledgerConstraint(events) {
     const value = typeof event.value === 'string' ? JSON.parse(event.value) : event.value;
     if (event.kind === 'incident' || event.kind === 'startup-error') return 'new-incident';
     if (event.kind === 'model-turn') {
+      if (value.intentional === true && ['operator-paused', 'interrupted'].includes(value.outcome)) { idle = 0; continue; }
       if ((value.code !== 0 && !(value.outcome === 'budget-progress' && value.continuable === true)) || value.incidents > 0) return 'worker-error';
       idle = value.actions === 0 ? idle + 1 : 0;
       if (idle >= 3) return 'no-progress-turns';
@@ -61,6 +63,39 @@ export function ledgerConstraint(events) {
     }
   }
   return blockedAction ? 'no-progress-action' : null;
+}
+
+// Pure resume gate. The consumer below supplies authenticated private identities,
+// ledger rows and the exact currently applied goal; this never starts anything.
+export function campaignResumeDecision({ intent, goal, campaign, events, identity, room, now = Date.now() }) {
+  const held = reason => ({ status: 'held', reason, clearedHold: false });
+  if (intent?.action !== 'acknowledge-campaign-hold' || typeof intent.sourceMessageId !== 'string' || typeof intent.operatorPlayerId !== 'string' || !/^[a-zA-Z0-9_-]{1,128}$/.test(intent.sourceMessageId ?? '') || !/^[a-zA-Z0-9_-]{1,128}$/.test(intent.operatorPlayerId ?? '') || !Number.isSafeInteger(intent.requestedAt) || intent.requestedAt < 0 || intent.neverAcknowledgeIncidentsAfter !== intent.requestedAt || intent.requestedAt > now + 30000) return held('invalid-resume-intent');
+  if (goal?.paused !== false || goal.sourceMessageId !== intent.sourceMessageId || goal.controlSource?.kind !== 'agent-control' || goal.controlSource.action !== 'resume' || goal.controlSource.sender !== intent.operatorPlayerId || goal.controlSource.at !== intent.requestedAt) return held('goal-superseded');
+  if (!identity?.self || identity.room !== room || (campaign && campaign.ack?.playerId !== identity.self)) return held('player-or-room-changed');
+  if (!campaign) return held('scheduler-not-configured');
+  if (!campaign.enabled) return { status: 'consumed', reason: 'scheduler-disabled', clearedHold: false };
+  if (!Number.isFinite(Date.parse(campaign.ack.at))) return held('acknowledgment-time-unverified');
+  if (Date.parse(campaign.ack.at) >= intent.requestedAt) return held('newer-acknowledgment');
+  const eligible = new Set(['new-incident','worker-error','no-progress-turns','no-progress-action','no-measured-progress']);
+  if (campaign.hold) {
+    if (!eligible.has(campaign.hold)) return held('hold-requires-private-review');
+    const at = Date.parse(campaign.holdAt ?? campaign.last?.at);
+    if (!Number.isFinite(at) || at > intent.requestedAt) return held('newer-or-unverified-hold');
+  }
+  let idle = 0;
+  for (const event of events) {
+    const at = typeof event.at === 'number' ? event.at : Date.parse(event.at);
+    if (!Number.isFinite(at)) return held('ledger-time-unverified');
+    const value = typeof event.value === 'string' ? JSON.parse(event.value) : event.value;
+    if (event.kind === 'model-turn') {
+      if (value.intentional === true && ['operator-paused', 'interrupted'].includes(value.outcome)) { idle = 0; continue; }
+      idle = value.actions === 0 ? idle + 1 : 0;
+    }
+    if (at >= intent.neverAcknowledgeIncidentsAfter) {
+      if (event.kind === 'page-error' || ledgerConstraint([{ ...event, value }]) || (event.kind === 'model-turn' && value.actions === 0 && idle >= 3)) return held('newer-constraint');
+    }
+  }
+  return { status: 'consumed', reason: 'older-constraints-acknowledged', clearedHold: !!campaign.hold };
 }
 
 async function privateDirectory(data) {
@@ -84,8 +119,11 @@ async function readState(file) {
 async function atomic(file, state) {
   const temporary = file + '.' + randomUUID() + '.next';
   try {
-    await fs.writeFile(temporary, JSON.stringify(state, null, 2) + '\n', { flag: 'wx', mode: 0o600 });
+    const handle = await fs.open(temporary, 'wx', 0o600);
+    try { await handle.writeFile(JSON.stringify(state, null, 2) + '\n'); await handle.sync(); } finally { await handle.close(); }
     await fs.rename(temporary, file);
+    const directory = await fs.open(path.dirname(file), 'r');
+    try { await directory.sync(); } finally { await directory.close(); }
   } finally { await fs.unlink(temporary).catch(error => { if (error.code !== 'ENOENT') throw error; }); }
 }
 async function unit(name) {
@@ -142,6 +180,97 @@ async function locked(data, operation) {
   finally { await fs.unlink(path.join(lock, 'owner.json')).catch(() => {}); await fs.rmdir(lock); }
 }
 
+async function privateJson(file, optional = false) {
+  try {
+    const info = await fs.lstat(file);
+    if (!info.isFile() || info.nlink !== 1 || info.uid !== process.getuid() || (info.mode & 0o077) || info.size > 16 * 1024 * 1024) throw Error('Unsafe private resume state.');
+    return JSON.parse(await fs.readFile(file, 'utf8'));
+  } catch (error) { if (optional && error.code === 'ENOENT') return null; throw error; }
+}
+function resumeEvidence(data, campaign, goal, intent, room) {
+  const database = path.join(data, 'goal-control.sqlite');
+  const control = new DatabaseSync(database, { readOnly: true });
+  let identity;
+  try {
+    const meta = JSON.parse(control.prepare('SELECT value FROM control_meta WHERE id=1').get()?.value ?? 'null');
+    const record = control.prepare('SELECT status,desired,resumeHandled FROM requests WHERE id=?').get(intent.sourceMessageId);
+    if (!meta || meta.room !== room || !meta.binding?.operators.includes(intent.operatorPlayerId) || meta.binding.baseline.at >= intent.requestedAt || meta.binding.baseline.ids.includes(intent.sourceMessageId) || !record || record.status !== 'applied' || record.resumeHandled || JSON.stringify(JSON.parse(record.desired)) !== JSON.stringify(goal)) throw Error('Resume source is no longer current.');
+    identity = { room: meta.room, self: meta.self };
+  } finally { control.close(); }
+  const ledgerDb = new DatabaseSync(path.join(data, 'research.sqlite'), { readOnly: true });
+  try {
+    const observed = ledgerDb.prepare("SELECT json_extract(value,'$.code') AS room,json_extract(value,'$.player') AS self FROM events WHERE kind='start' ORDER BY id DESC LIMIT 1").get();
+    if (!observed || observed.room !== identity.room || observed.self !== identity.self) throw Error('Observed player identity changed.');
+    const after = campaign?.ack.eventId ?? 0;
+    const events = ledgerDb.prepare('SELECT id,at,kind,value FROM events WHERE id>? ORDER BY id LIMIT 10001').all(after);
+    if (events.length > 10000) throw Error('Too much unreviewed research.');
+    const latest = ledgerDb.prepare('SELECT COALESCE(MAX(id),0) AS id FROM events').get().id;
+    if (latest < after) throw Error('Research ledger moved backward.');
+    return { identity, events };
+  } finally { ledgerDb.close(); }
+}
+
+/** Private browser consumer only. Never exported through agent/MCP tools.
+ * Lock order: campaign.lock -> goal-control.lock. Root calls this AFTER apply()
+ * releases its goal lock, then acknowledges its outbox after this settles.
+ * Disabled/missing scheduler stays disabled. A replay never resets a baseline. */
+export async function consumeCampaignResumeIntent(intent, { data = process.env.TERRAFORM_AGENT_DATA || path.join(homedir(), '.local/share/terraform-colony-agent'), caller, now = Date.now, onStage = () => {} } = {}) {
+  if (caller !== 'operator' || process.env.TERRAFORM_AGENT_CALLER === 'agent') throw Error('Private operator resume consumer required.');
+  if (intent?.action !== 'acknowledge-campaign-hold' || typeof intent.sourceMessageId !== 'string' || !/^[a-zA-Z0-9_-]{1,128}$/.test(intent.sourceMessageId) || typeof intent.operatorPlayerId !== 'string' || !Number.isSafeInteger(intent.requestedAt) || intent.neverAcknowledgeIncidentsAfter !== intent.requestedAt) throw Error('Invalid private resume intent.');
+  data = path.resolve(data); await privateDirectory(data);
+  return locked(data, () => withGoalWriteLock(data, async () => {
+    const campaignFile = path.join(data, 'campaign.json'), receiptsFile = path.join(data, 'campaign-resume.json');
+    const state = await readState(campaignFile);
+    const receipts = await privateJson(receiptsFile, true) ?? { schema: 'terraform-campaign-resume/v1', records: {} };
+    if (receipts.schema !== 'terraform-campaign-resume/v1' || !receipts.records || typeof receipts.records !== 'object' || Array.isArray(receipts.records)) throw Error('Invalid private resume receipts.');
+    const normalized = { action: intent.action, sourceMessageId: intent.sourceMessageId, operatorPlayerId: intent.operatorPlayerId, requestedAt: intent.requestedAt, neverAcknowledgeIncidentsAfter: intent.neverAcknowledgeIncidentsAfter };
+    const digest = createHash('sha256').update(JSON.stringify(normalized)).digest('hex');
+    const previous = Object.hasOwn(receipts.records, intent.sourceMessageId) ? receipts.records[intent.sourceMessageId] : null;
+    const put = record => Object.defineProperty(receipts.records, intent.sourceMessageId, { value: record, enumerable: true, configurable: true, writable: true });
+    const report = (result, replayed = false) => ({ ...result, replayed, currentEnabled: state?.enabled === true, currentHold: state?.hold ?? null });
+    if (previous) {
+      if (previous.digest !== digest) return report({ status: 'held', reason: 'resume-id-collision', sourceMessageId: intent.sourceMessageId, clearedHold: false });
+      if (previous.phase === 'terminal') {
+        if (!['consumed', 'held'].includes(previous.result?.status)) throw Error('Invalid resume result receipt.');
+        return report(previous.result, true);
+      }
+      if (previous.phase !== 'pending') throw Error('Invalid resume receipt phase.');
+      const applied = state?.resumeConsumption;
+      const result = applied?.sourceMessageId === intent.sourceMessageId && applied.digest === digest && applied.result?.status === 'consumed' ? applied.result : { status: 'held', reason: 'interrupted-resume-review-required', sourceMessageId: intent.sourceMessageId, enabled: state?.enabled === true, clearedHold: false };
+      put({ digest, phase: 'terminal', result }); await atomic(receiptsFile, receipts);
+      return report(result, true);
+    }
+    const finish = async result => { put({ digest, phase: 'terminal', result }); await atomic(receiptsFile, receipts); return report(result); };
+    const goal = await privateJson(path.join(data, 'goal.json'));
+    let evidence, decision;
+    try {
+      const config = JSON.parse(await fs.readFile(path.join(data, 'config.json'), 'utf8'));
+      const controlInfo = await fs.lstat(path.join(data, 'goal-control.sqlite'));
+      if (!controlInfo.isFile() || controlInfo.uid !== process.getuid() || controlInfo.nlink !== 1 || (controlInfo.mode & 0o077)) throw Error('Unsafe goal-control ledger.');
+      evidence = resumeEvidence(data, state, goal, intent, config.code);
+      decision = campaignResumeDecision({ intent, goal, campaign: state, ...evidence, room: config.code, now: now() });
+    } catch { decision = { status: 'held', reason: 'resume-evidence-unverified', clearedHold: false }; }
+    const result = { ...decision, sourceMessageId: intent.sourceMessageId, enabled: state?.enabled === true };
+    if (result.status !== 'consumed' || !state?.enabled) return finish(result);
+    // Advance only through the contiguous prefix at/before the request boundary.
+    // Newer progress remains visible to tick; newer constraints were rejected above.
+    let baseline = state.ack.eventId;
+    for (const event of evidence.events) {
+      const at = typeof event.at === 'number' ? event.at : Date.parse(event.at);
+      if (!Number.isFinite(at) || at > intent.requestedAt) break;
+      baseline = event.id;
+    }
+    result.ackEventId = baseline;
+    put({ digest, phase: 'pending' }); await atomic(receiptsFile, receipts); await onStage('intent-durable');
+    state.ack = { ...state.ack, eventId: baseline, at: new Date(intent.requestedAt).toISOString(), source: 'operator-dm-resume', sourceMessageId: intent.sourceMessageId };
+    state.hold = null; state.holdAt = null; state.batchProgress = null; state.failures = 0; state.nextAttemptAt = 0;
+    state.resumeConsumption = { sourceMessageId: intent.sourceMessageId, digest, result };
+    state.last = { action: 'resume-acknowledged', at: new Date(now()).toISOString(), sourceMessageId: intent.sourceMessageId };
+    await atomic(campaignFile, state); await onStage('campaign-durable');
+    return finish(result);
+  }));
+}
+
 export async function campaignCommand(command, { data = process.env.TERRAFORM_AGENT_DATA || path.join(homedir(), '.local/share/terraform-colony-agent') } = {}) {
   if (!['start', 'pause', 'status', 'tick'].includes(command)) throw Error('Use campaign.mjs start|pause|status|tick. Start acknowledges all current recorded constraints.');
   if (command === 'start' && process.env.TERRAFORM_AGENT_CALLER === 'agent') throw Error('Campaign acknowledgment requires the operator.');
@@ -168,7 +297,10 @@ export async function campaignCommand(command, { data = process.env.TERRAFORM_AG
     if (!state?.enabled) return { status: 'disabled' };
     const now = Date.now();
     const persist = async decision => {
-      if (decision.action === 'hold') state.hold = decision.reason;
+      if (decision.action === 'hold') {
+        if (state.hold !== decision.reason || !state.holdAt) state.holdAt = new Date().toISOString();
+        state.hold = decision.reason;
+      }
       if (decision.action === 'blocked' && decision.reason !== 'backoff') { state.failures = Math.min((state.failures ?? 0) + 1, 8); state.nextAttemptAt = now + Math.min(300000, 15000 * 2 ** (state.failures - 1)); }
       state.last = { ...decision, at: new Date().toISOString() }; await atomic(file, state); return state;
     };

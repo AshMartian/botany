@@ -2,14 +2,13 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
-import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { MAP_WIDTH, MAP_HEIGHT } from './contract.mjs';
 const cli = fileURLToPath(new URL('manage.mjs', import.meta.url));
 async function fixture(t) {
-  const data = await mkdtemp(path.join(tmpdir(), 'terraform-cli-'));
+  const data = await mkdtemp(path.join(process.env.TERRAFORM_QA_TEST_ROOT || '/mnt/TeeBee/agent-sandboxes', 'terraform-cli-'));
   t.after(() => rm(data, { recursive: true, force: true }));
   return data;
 }
@@ -201,4 +200,51 @@ test('profile persists one game curriculum and keeps inference and tools local',
   assert.equal(config.mcp_servers.terraform.sampling.enabled, false);
   assert.ok(config.agent.disabled_toolsets.includes('terminal'));
   assert.equal(result.playbookHash.length, 64);
+});
+
+
+test('operator CLI list/bind/clear uses controller snapshots and denies agent callers', async t => {
+  const data = await fixture(t), bodies = [];
+  const server = createServer(async (req,res) => {
+    let text = ''; for await (const chunk of req) text += chunk;
+    const body = JSON.parse(text); bodies.push(body);
+    res.setHeader('content-type','application/json'); res.end(JSON.stringify({operatorControl:{accepted:body.command}}));
+  });
+  await new Promise(resolve => server.listen(path.join(data,'control.sock'),resolve));
+  t.after(() => new Promise(resolve => server.close(resolve)));
+  for (const args of [['operators','list'],['operators','bind','crew_human'],['operators','clear']]) {
+    const result = await invoke(data,args); assert.equal(result.code,0,result.stderr); assert.equal(bodies.at(-1).operator,true);
+  }
+  assert.deepEqual(bodies.map(body=>body.command),['operator_status','operator_bind','operator_bind']);
+  assert.deepEqual(bodies[1].operators,['crew_human']); assert.deepEqual(bodies[2].operators,[]);
+  assert.ok(bodies.every(body=>!body.snapshot && !body.room && !body.self));
+  for (const args of [['operators','bind','crew_human'],['operators','list'],['steer','resume'],['pause'],['resume']]) {
+    const before=bodies.length, result=await invoke(data,args,{TERRAFORM_AGENT_CALLER:'agent'});
+    assert.notEqual(result.code,0); assert.match(result.stderr,/operator/i); assert.equal(bodies.length,before);
+  }
+  const invalid=await invoke(data,['operators','bind','Human Name']); assert.notEqual(invalid.code,0); assert.match(invalid.stderr,/player IDs/);
+});
+
+test('offline operator steering uses observed identity and shared atomic goal control', async t => {
+  const data=await fixture(t);
+  await writeFile(path.join(data,'config.json'),JSON.stringify({code:'EWDSSUWB'}));
+  await writeFile(path.join(data,'goal.json'),JSON.stringify({objective:'Original',paused:true,extra:'retained'}));
+  let result=await invoke(data,['steer','New target']); assert.notEqual(result.code,0); assert.match(result.stderr,/observed identity/);
+  await writeFile(path.join(data,'current.json'),JSON.stringify({code:'EWDSSUWB',identity:{id:'crew_agent'}}));
+  result=await invoke(data,['steer','New target']); assert.equal(result.code,0,result.stderr);
+  const changed=JSON.parse(result.stdout); assert.equal(changed.objective,'New target'); assert.equal(changed.paused,true); assert.equal(changed.extra,'retained'); assert.equal(changed.controlSource.kind,'operator-cli');
+  result=await invoke(data,['resume']); assert.equal(result.code,0,result.stderr); assert.equal(JSON.parse(result.stdout).paused,false);
+  result=await invoke(data,['goal','pause']); assert.equal(result.code,0,result.stderr); assert.equal(JSON.parse(result.stdout).paused,true);
+});
+
+test('offline steering accepts prior authenticated ledger identity but refuses another room', async t => {
+  const {DatabaseSync}=await import('node:sqlite'); const data=await fixture(t);
+  const db=new DatabaseSync(path.join(data,'research.sqlite')); db.exec('CREATE TABLE events(id INTEGER PRIMARY KEY,kind TEXT,value TEXT)');
+  db.prepare('INSERT INTO events(kind,value)VALUES(?,?)').run('start',JSON.stringify({code:'EWDSSUWB',player:'crew_agent'})); db.close();
+  await writeFile(path.join(data,'config.json'),JSON.stringify({code:'EWDSSUWB'}));
+  await writeFile(path.join(data,'goal.json'),JSON.stringify({objective:'Original',paused:false}));
+  let result=await invoke(data,['steer','pause']); assert.equal(result.code,0,result.stderr);
+  await writeFile(path.join(data,'config.json'),JSON.stringify({code:'OTHER'}));
+  result=await invoke(data,['steer','resume']); assert.notEqual(result.code,0); assert.match(result.stderr,/observed identity/);
+  assert.equal(JSON.parse(await readFile(path.join(data,'goal.json'),'utf8')).paused,true);
 });

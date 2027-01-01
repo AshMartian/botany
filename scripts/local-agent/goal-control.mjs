@@ -20,6 +20,7 @@ export function authorizeGoalRequest(envelope, binding) {
   const message = envelope.message;
   if (message?.channel !== 'dm' || message?.kind !== 'agent-control') return reject('not-agent-control');
   if (!id(message.id) || !id(message.sender) || message.target !== binding.self || !timestamp(message.at)) return reject('invalid-message');
+  if (message.sender === binding.self) return reject('self-cannot-control');
   if (!binding.operators.includes(message.sender)) return reject('sender-not-bound');
   if (message.at <= binding.baseline.at || binding.baseline.ids.includes(message.id)) return reject('before-operator-binding');
   const control = message.control;
@@ -101,11 +102,24 @@ function lock(data, callback) {
       fs.unlinkSync(file);
     }
   }
-  try { return callback(); }
-  finally {
+  const release = () => {
     if (fs.readFileSync(file, 'utf8') === JSON.stringify(owner)) fs.unlinkSync(file);
     else throw Error('Goal lock ownership changed; retained for review.');
-  }
+  };
+  let result;
+  try { result = callback(); } catch (error) { release(); throw error; }
+  if (result && typeof result.then === 'function') return Promise.resolve(result).finally(release);
+  release();
+  return result;
+
+}
+
+/** Private async lease. Lock order: campaign.lock -> this goal lock. Do not
+ * call another lock-taking goal-control API inside operation. No agent tool. */
+export function withGoalWriteLock(data, operation) {
+  privateDirectory(data);
+  if (typeof operation !== 'function') throw Error('A private goal operation is required.');
+  return lock(data, operation);
 }
 
 /** All cooperating operator CLI writers MUST use applyOperatorGoal below. A legacy
@@ -171,7 +185,7 @@ export function createGoalControl({ data, room, self, now = Date.now, onStage = 
   return {
     bindOperators({ operators, snapshot, caller }) {
       operator(caller);
-      if (!Array.isArray(operators) || operators.length > 16 || operators.some(value => !id(value)) || new Set(operators).size !== operators.length) throw Error('Use an explicit unique operator player-ID allowlist.');
+      if (!Array.isArray(operators) || operators.length > 16 || operators.some(value => !id(value) || value === self) || new Set(operators).size !== operators.length) throw Error('Use an explicit unique operator player-ID allowlist excluding this agent self ID.');
       if (snapshot?.authenticated !== true || snapshot.room !== room || snapshot.self !== self || snapshot.recipient !== self || !timestamp(snapshot.serverAt) || !Array.isArray(snapshot.observedMessageIds) || snapshot.observedMessageIds.length > 10000 || snapshot.observedMessageIds.some(value => !id(value))) throw Error('Fresh authenticated room/self snapshot and current message/time baseline required.');
       if (Math.abs(now() - snapshot.serverAt) > 30000) throw Error('Operator binding snapshot is stale; refresh it.');
       return withStore(store => {
@@ -220,6 +234,23 @@ export function createGoalControl({ data, room, self, now = Date.now, onStage = 
         store.meta.operatorBarrier = Math.max(store.meta.operatorBarrier, at); store.save();
         store.db.prepare('UPDATE requests SET resumeHandled=1').run();
         atomicGoal(goalFile, desired); store.meta.observedGoalHash = hash(desired); store.save(); return desired;
+      });
+    },
+    // Startup recovery from private durable receipts, independent of retained
+    // wire history. Call recover() first for interrupted exact-goal writes.
+    pendingResumeIntents() {
+      return withStore(({ db, meta }) => {
+        const binding = meta.binding, goal = readGoal();
+        if (!binding?.operators?.length || binding.room !== room || binding.self !== self || !timestamp(binding.baseline?.at) || !Array.isArray(binding.baseline.ids) || !timestamp(meta.operatorBarrier) || !timestamp(meta.lastAt) || goal.paused !== false) return [];
+        const currentHash = hash(goal);
+        return db.prepare("SELECT * FROM requests WHERE status='applied' AND resumeHandled=0 ORDER BY at,id").all().flatMap(row => {
+          if (!id(row.id) || !id(row.sender) || row.sender === self || !timestamp(row.at) || !binding.operators.includes(row.sender) || row.at <= Math.max(binding.baseline.at, meta.operatorBarrier) || binding.baseline.ids.includes(row.id) || row.at < meta.lastAt) return [];
+          const desired = JSON.parse(row.desired), source = desired.controlSource;
+          if (desired.paused !== false || desired.sourceMessageId !== row.id || source?.kind !== 'agent-control' || source.action !== 'resume' || source.sender !== row.sender || source.at !== row.at || hash(desired) !== currentHash) return [];
+          const original = { id: row.id, at: row.at, sender: row.sender, target: self, action: 'resume' };
+          if (hash(original) !== row.digest) return [];
+          return [resumeIntent(original)];
+        });
       });
     },
     acknowledgeResumeIntent(messageId, { caller } = {}) {

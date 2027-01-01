@@ -22,3 +22,9 @@ test('only explicit Hermes budget receipt plus measured action permits partial c
   for (const update of [{ usage: null }, { usage: { ...facts.usage, failed: true } }, { usage: { ...facts.usage, turn_exit_reason: 'provider_error' } }, { after: before }, { actions: 0 }, { incidents: 1 }, { interrupted: true }])
     assert.equal(turnOutcome({ ...facts, ...update }).continuable, false);
 });
+
+test('only private pause or own interruption marks a turn intentional', () => {
+  assert.deepEqual(turnOutcome({ code: 1, actions: 0, incidents: 0, operatorPaused: true }), { outcome: 'operator-paused', continuable: false, intentional: true });
+  assert.deepEqual(turnOutcome({ code: null, actions: 0, incidents: 0, interrupted: true }), { outcome: 'interrupted', continuable: false, intentional: true });
+  assert.equal(turnOutcome({ code: 1, actions: 0, incidents: 0, usage: { interrupted: true } }).intentional, undefined);
+});

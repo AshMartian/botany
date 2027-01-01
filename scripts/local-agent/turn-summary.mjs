@@ -28,8 +28,11 @@ export function ownProgress(before, after) {
     ['x', 'y', 'z'].some(axis => Number.isFinite(a.camera?.rotation[axis]) && Number.isFinite(b.camera?.rotation[axis]) && Math.abs(a.camera.rotation[axis] - b.camera.rotation[axis]) >= 0.02);
 }
 
-export function turnOutcome({ code, usage, actions, incidents, before, after, interrupted = false }) {
-  if (interrupted || usage?.interrupted) return { outcome: 'interrupted', continuable: false };
+export function turnOutcome({ code, usage, actions, incidents, before, after, interrupted = false, operatorPaused = false }) {
+  // These flags come from private goal state / our own process signal, never model output.
+  if (operatorPaused) return { outcome: 'operator-paused', continuable: false, intentional: true };
+  if (interrupted) return { outcome: 'interrupted', continuable: false, intentional: true };
+  if (usage?.interrupted) return { outcome: 'interrupted', continuable: false };
   if (incidents > 0) return { outcome: 'incident', continuable: false };
   if (code === 0) return { outcome: 'completed', continuable: true };
   // Installed Hermes records this reason in --usage-file. A nonzero exit or a

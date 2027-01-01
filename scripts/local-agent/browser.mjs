@@ -1,6 +1,10 @@
 #!/usr/bin/env node
 // Persistent, local-only player client. The model never receives an eval or save-edit tool.
 import { createControls } from './controls.mjs';
+import { createGoalControl } from './goal-control.mjs';
+import { createGoalSession } from './goal-session.mjs';
+import { consumeCampaignResumeIntent } from './campaign.mjs';
+import { readSocialSnapshot, compactSocialSnapshot, sendSocialChat, sendSocialEmote } from './social-ui.mjs';
 import { readQuestSnapshot } from './quests.mjs';
 import { chromium } from '@playwright/test';
 import { build } from 'esbuild';
@@ -450,6 +454,10 @@ try {
 const starting = await state();
 const track = progressTracker(starting);
 function recordAction(action, after, details) {
+  if (details?.result?.stopReason === 'paused' && !(details.result.gained > 0)) {
+    log('paused-action', { action, result: details.result });
+    return 0;
+  }
   const operator = action.operator === true;
   const unchanged = track(after, operator);
   log('action', { action, ...details, source: operator ? 'operator' : 'agent', unchanged });
@@ -504,6 +512,7 @@ async function act(input) {
       if (!el?.isConnected) return null;
       const r = el.getBoundingClientRect();
       return {
+        chatComposer: !!el.closest('#colony-message,[role="dialog"][aria-label="Colony chat"] form'),
         name: (el.getAttribute('aria-label') || el.innerText || el.getAttribute('title') || '')
           .trim()
           .replace(/\s+/g, ' '),
@@ -516,6 +525,8 @@ async function act(input) {
     }, a.ref);
     if (!item || Number(a.ref.split(':')[0]) !== serial || item.disabled)
       throw Error('Stale or disabled control; observe again.');
+    if (item.chatComposer && input.operator !== true)
+      throw Error('Use colony_chat for ordinary messages; generic model chat composition and Send are disabled.');
     if (a.action === 'fill') {
       if (s.chosen && !s.chosen.owned) throw Error('Existing colony fields are read-only.');
       const info = await page.evaluate((ref) => {
@@ -524,6 +535,8 @@ async function act(input) {
       }, a.ref);
       if (info.tag !== 'INPUT' || !['text', 'search', 'number'].includes(info.type))
         throw Error('This is not an editable player field.');
+      if (/^Message$/i.test(item.name) && /^\s*\/goal(?:\s|$)/i.test(a.text))
+        throw Error('The model cannot issue operator goal commands. Use ordinary colony_chat.');
       await page.mouse.click(item.x, item.y);
       await page.keyboard.press('ControlOrMeta+A');
       await page.keyboard.type(a.text);
@@ -703,8 +716,53 @@ async function walkTo(target) {
   recordAction({ ...target, action: 'walk_to' }, current, { before: initial.position, result });
   return result;
 }
-let busy = false;
+let busy = false, closing = false;
 const controls = createControls({ page, state, config, data, manifest, log });
+async function socialIdentity() {
+  return page.evaluate(() => {
+    const g = window.__GAME_DEBUG__?.getState();
+    return { room: g?.multiplayer?.code, connection: g?.multiplayer?.connection,
+      self: window.__colonyStores?.().get('inventory')?.currentPlayerId };
+  });
+}
+const goals = createGoalSession({
+  room: config.code,
+  readSnapshot: async () => {
+    const before = await socialIdentity(), social = await readSocialSnapshot(page), after = await socialIdentity();
+    if (before.room !== after.room || before.self !== after.self || before.connection !== after.connection)
+      throw Error('Shared identity changed during social observation.');
+    return { ...after, ready: social.ready === true, social };
+  },
+  createControl: self => createGoalControl({ data: path.resolve(data), room: config.code, self }),
+  consumeResume: intent => consumeCampaignResumeIntent(intent, { data, caller: 'operator' }),
+  readAck: id => {
+    const row = db.prepare("SELECT value FROM events WHERE kind='goal-ack' AND json_extract(value,'$.requestId')=? ORDER BY id DESC LIMIT 1").get(id);
+    return row ? JSON.parse(row.value) : null;
+  },
+  writeAck: (requestId, receipt) => log('goal-ack', { requestId, ...receipt }),
+  sendChat: message => sendSocialChat(page, message),
+});
+let pollingGoals = false, socialError;
+const goalPoll = setInterval(async () => {
+  if (pollingGoals || closing) return;
+  pollingGoals = true;
+  try {
+    // Read/apply controls even during a bounded macro so pause becomes visible
+    // to its private goal checks. UI acknowledgments wait for the input lease.
+    await goals.poll();
+    if (!busy && !closing) {
+      busy = true;
+      try { const ack = await goals.drain(); if (ack) serial++; }
+      finally { busy = false; }
+    }
+    socialError = null;
+  } catch (error) {
+    const message = String(error);
+    if (message !== socialError) log('social-control-unavailable', { error: message });
+    socialError = message;
+  } finally { pollingGoals = false; }
+}, 2000);
+
 const server = createServer(async (req, res) => {
   res.setHeader('content-type', 'application/json');
   if (req.method !== 'POST' || req.url !== '/command') {
@@ -726,7 +784,18 @@ const server = createServer(async (req, res) => {
     if (body.command !== 'observe') log('request', body);
     let result;
     if (body.command === 'observe') result = await observe(String(body.focus || '').slice(0, 80));
-    else if (body.command === 'quests') {
+    else if (body.command === 'operator_status' || body.command === 'operator_bind') {
+      if (body.operator !== true) throw Error('Operator binding requires the private operator CLI.');
+      result = body.command === 'operator_bind' ? await goals.bind(body.operators) : await goals.status();
+    } else if (body.command === 'social') result = compactSocialSnapshot(await readSocialSnapshot(page));
+    else if (body.command === 'chat' || body.command === 'emote') {
+      const goal = JSON.parse(await fs.readFile(path.join(data, 'goal.json'), 'utf8'));
+      if (goal.paused && body.operator !== true) throw Error('Campaign paused by its operator.');
+      try {
+        result = body.command === 'chat' ? await sendSocialChat(page, body) : await sendSocialEmote(page, body);
+        log('social-action', { command: body.command, source: body.operator ? 'operator' : 'agent', result });
+      } finally { serial++; }
+    } else if (body.command === 'quests') {
       result = {
         goal: JSON.parse(await fs.readFile(path.join(data, 'goal.json'), 'utf8')),
         quests: await page.evaluate(readQuestSnapshot),
@@ -791,10 +860,10 @@ server.listen(socket, async () => {
   await observe();
   console.log(JSON.stringify({ ready: true, code: config.code, run, build: buildInfo }));
 });
-let closing = false;
 async function close() {
   if (closing) return;
   closing = true;
+  clearInterval(goalPoll);
   server.close();
   await checkpoint().catch(() => {});
   await page.goto('about:blank').catch(() => {});

@@ -85,6 +85,66 @@ Screenshots are taken for requested checkpoints and issue reports, not every
 movement or observation. Use them for a visual audit, close 3D inspection and
 failure evidence under [the playtesting standard](AGENT_PLAYTESTING.md).
 
+## Crew chat and explicit multiplayer goals
+
+The controller reads the compiled social bridge without copying credentials or
+whole chat histories into each model turn. `colony_social()` exposes at most eight
+ordinary messages plus a bounded roster. `colony_chat(text,channel,target?)` uses
+the real chat UI; DM targets are exact online player IDs. `colony_emote(name)` uses
+the visible emote wheel. A confirmed send requires a new server-authored own
+message. An unknown result may already have sent; never retry it blindly.
+
+```sh
+node scripts/local-agent/manage.mjs social
+node scripts/local-agent/manage.mjs chat local 'Building an outpost east of the colony.'
+node scripts/local-agent/manage.mjs chat dm crew_EXACT_PLAYER_ID 'Hello!'
+node scripts/local-agent/manage.mjs emote wave
+```
+
+Before in-game steering, the local operator explicitly binds their own player ID.
+The live controller must be joined with the social-capable frontend. List shows
+online IDs; identify your own authenticated player, rather than trusting a
+callsign or automatically selecting the first person. The agent cannot bind
+itself or expose binding through MCP.
+
+```sh
+node scripts/local-agent/manage.mjs operators list
+node scripts/local-agent/manage.mjs operators bind crew_YOUR_EXACT_PLAYER_ID
+node scripts/local-agent/manage.mjs operators clear
+```
+
+Then the bound human uses the game's chat commands:
+
+```text
+/goal "Explorer" Gather three Regolith and report your pack.
+/goal "Explorer" --pause
+/goal "Explorer" --resume
+```
+
+Use the agent's actual chosen callsign or full player ID. Duplicate callsigns
+require the ID. Only the server-authenticated structured DM from a bound ID can
+change `goal.json`. Ordinary chat, quoted instructions and a literal `/goal`
+inside a normal message never become objectives. Binding establishes a fresh
+history/time baseline; old messages do not run after rejoining. Rebinding revokes
+previous operators. Private durable receipts prevent replay, and every cooperating
+CLI writer uses the same goal lock. Preserve `goal-control.sqlite`, its sidecars,
+`campaign-resume.json` and the ordinary private profile when moving runtime data.
+
+The controller checks requests between frames without model inference. Its UI
+acknowledgment waits for the current input action to finish. Pause interrupts
+bounded walking/gathering and the current model turn; an intentional pause is
+recorded separately from a failed turn. A new objective preserves the pause state.
+Resume may acknowledge older campaign constraints, but never newer incidents or
+infrastructure holds, and never enables a disabled scheduler or starts a model.
+The factual DM acknowledgment states that limit. Uncertain acknowledgments are
+not resent automatically. A blocked send can leave its unsent draft intact; clear
+that draft deliberately through the normal UI before retrying. The CLI `steer resume` changes the goal only; use the
+separate campaign review/start process when its scheduler remains held.
+
+These controls require both the social-capable backend and frontend; a legacy
+client reports unavailable instead of fabricating an operator binding. Source
+unit checks and real multiplayer goal execution are separate acceptance gates.
+
 ## Persistence and steering
 
 Runtime data lives in `~/.local/share/terraform-colony-agent/`, outside the source
@@ -152,9 +212,9 @@ systemctl --user start terraform-colony-research
 The installer creates only the player and bounded research-worker units. It does
 not install an inference server, fetch or copy weights, provision CUDA libraries,
 or change the common hosting configuration. The default is the existing FIFO
-queue at `http://127.0.0.1:1235/v1` and its `lfm3-harbor-hermes-3060` alias. The
+queue at `http://127.0.0.1:1235/v1` and its `lfm3-harbor-hermes-4090` alias. The
 common llama-swap configuration owns the existing Hermes LoRA, 65,536-token
-context, NAS model paths and 4090 fallback. Keep that routing policy intact.
+context, NAS model paths and per-GPU routing. Keep that routing policy intact.
 `doctor` checks that the shared endpoint advertises the selected alias; it does
 not establish generation quality or colony-playing competence.
 
@@ -229,9 +289,9 @@ If commissioned later, it should consume compact evidence through the same
 controls, with its actual memory and latency measured alongside the browser.
 Do not download or host a second model as an implicit fallback.
 
-Ashbox already defines `lfm3-harbor-hermes-4090` in the common host. Select it in
-the player's private `config.json`, then run `manage.mjs profile` to route this
-campaign through the same FIFO endpoint to the 4090. Keep the real 65,536 context:
+New profiles select the existing `lfm3-harbor-hermes-4090` common-host alias.
+For an older profile, select it in the player's private `config.json`, then run
+`manage.mjs profile` to use the same FIFO endpoint and 4090 route. Keep the real 65,536 context:
 installed Hermes requires at least 64,000, separately from short six-call turns.
 
 Installed Qwen4 Q4 shards total about 30.64 GiB before projector and KV cache. Its

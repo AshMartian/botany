@@ -71,11 +71,11 @@ for (const key of Object.keys(env))
     delete env[key];
 env.HERMES_HOME = path.join(data, 'hermes');
 let child;
-let stopping = false;
+let stopping = false, interruptedTurn = false;
 for (const signal of ['SIGTERM', 'SIGINT'])
   process.once(signal, () => {
     stopping = true;
-    child?.kill('SIGTERM');
+    if (child && child.exitCode === null && child.signalCode === null) interruptedTurn = child.kill('SIGTERM');
     process.exitCode = 0;
   });
 for (let episode = 1; !stopping && episode <= episodes && Date.now() < deadline; episode++) {
@@ -94,6 +94,7 @@ for (let episode = 1; !stopping && episode <= episodes && Date.now() < deadline;
   const started = Date.now();
   const beforeActions = count('action'),
     beforeIssues = count('incident');
+  interruptedTurn = false;
   child = spawn(
     process.env.TERRAFORM_HERMES_BIN || path.join(homedir(), '.local/bin/hermes'),
     [
@@ -111,23 +112,39 @@ for (let episode = 1; !stopping && episode <= episodes && Date.now() < deadline;
     ],
     { cwd: data, env, stdio: ['ignore', output.fd, output.fd] }
   );
+  const turnChild = child;
   const timer = setTimeout(
-    () => child.kill('SIGTERM'),
+    () => turnChild.kill('SIGTERM'),
     Math.min(210000, Math.max(1000, deadline - Date.now()))
   );
-  const code = await new Promise((resolve, reject) => {
-    child.once('exit', resolve);
-    child.once('error', reject);
-  });
-  clearTimeout(timer);
-  await output.close();
+  let checkingPause = false, operatorPaused = false, exited = false;
+  turnChild.once('exit', () => { exited = true; });
+  const pauseWatch = setInterval(async () => {
+    if (checkingPause) return;
+    checkingPause = true;
+    try {
+      const current = JSON.parse(await fs.readFile(path.join(data, 'goal.json'), 'utf8'));
+      if (current.paused === true && !exited && turnChild.kill('SIGTERM')) operatorPaused = true;
+    } catch { /* A damaged private goal is not an instruction; the bounded timer still applies. */ }
+    finally { checkingPause = false; }
+  }, 1000);
+  let code;
+  try {
+    code = await new Promise((resolve, reject) => {
+      turnChild.once('exit', resolve);
+      turnChild.once('error', reject);
+    });
+  } finally {
+    clearTimeout(timer); clearInterval(pauseWatch); child = null;
+    await output.close();
+  }
   const actions = count('action') - beforeActions,
     incidents = count('incident') - beforeIssues;
   const after = await observe().catch(() => null);
   let usage;
   try { usage = JSON.parse(await fs.readFile(usageFile, 'utf8')); } catch {}
-  const outcome = turnOutcome({ code, usage, actions, incidents, before, after, interrupted: stopping });
-  idleTurns = actions === 0 && incidents === 0 ? idleTurns + 1 : 0;
+  const outcome = turnOutcome({ code, usage, actions, incidents, before, after, interrupted: interruptedTurn, operatorPaused });
+  idleTurns = outcome.intentional ? 0 : actions === 0 && incidents === 0 ? idleTurns + 1 : 0;
   db.prepare('INSERT INTO events(at,run,kind,value) VALUES(?,?,?,?)').run(
     new Date().toISOString(),
     stamp,
@@ -158,6 +175,7 @@ for (let episode = 1; !stopping && episode <= episodes && Date.now() < deadline;
       2
     )
   );
+  if (outcome.intentional) break;
   if (!outcome.continuable || idleTurns >= 3 || incidents > 0) {
     db.prepare('INSERT INTO events(at,run,kind,value) VALUES(?,?,?,?)').run(
       new Date().toISOString(),

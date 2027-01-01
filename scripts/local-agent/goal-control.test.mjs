@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { authorizeGoalRequest, createGoalControl, requestedGoal } from './goal-control.mjs';
+import { authorizeGoalRequest, createGoalControl, requestedGoal, withGoalWriteLock } from './goal-control.mjs';
 const binding = { room: 'EWDSSUWB', self: 'crew_agent', operators: ['crew_operator'], baseline: { at: 1000, ids: ['old','seen_future'] } };
 const envelope = (control = { action: 'set-goal', objective: 'Walk to the outpost.' }, extra = {}) => ({ authenticated: true, room: binding.room, self: binding.self, recipient: binding.self, message: { id: 'request_one', at: 2000, sender: 'crew_operator', target: binding.self, channel: 'dm', kind: 'agent-control', control, ...extra } });
 const snapshot = { authenticated: true, room: binding.room, self: binding.self, recipient: binding.self, serverAt: 1000, observedMessageIds: ['old','seen_future'] };
@@ -113,4 +113,63 @@ test('private store rejects cross-world/symlink reuse and preserves existing led
   const other=createGoalControl({data:f.data,room:'OTHER',self:binding.self});assert.throws(()=>other.status(),/another world/);
   const link=path.join(f.data,'linked');symlinkSync(f.data,link);assert.throws(()=>createGoalControl({data:link,room:binding.room,self:binding.self}),/symlinks/);
   assert.equal(readFileSync(path.join(f.data,'research.sqlite'),'utf8'),'untouched');assert.ok(existsSync(path.join(f.data,'browser')));
+});
+
+
+test('async goal lease holds until settlement and releases on success', async t => {
+  const f=fixture(t); f.bind();
+  const result=await withGoalWriteLock(f.data,async()=>{
+    assert.throws(()=>f.store.status(),/writer is active/);
+    await Promise.resolve();
+    assert.throws(()=>f.store.status(),/writer is active/);
+    return 'settled';
+  });
+  assert.equal(result,'settled');assert.equal(f.store.status().self,binding.self);
+});
+test('async and sync failures release goal lease without masking the original error', async t => {
+  const f=fixture(t);f.bind();
+  await assert.rejects(withGoalWriteLock(f.data,async()=>{await Promise.resolve();throw Error('async fault')}),/async fault/);
+  assert.equal(f.store.status().self,binding.self);
+  assert.throws(()=>withGoalWriteLock(f.data,()=>{throw Error('sync fault')}),/sync fault/);
+  assert.equal(f.store.status().self,binding.self);
+});
+
+
+test('agent self ID cannot be bound or authorize itself even through a legacy allowlist',t=>{
+  const f=fixture(t);
+  assert.throws(()=>f.store.bindOperators({operators:[binding.self],snapshot,caller:'operator'}),/excluding this agent self ID/);
+  const legacy={...binding,operators:[binding.self]};
+  assert.equal(authorizeGoalRequest(envelope({action:'resume'},{sender:binding.self}),legacy).reason,'self-cannot-control');
+});
+
+
+test('private pending resumes recover after DM history is pruned without new wire authority',t=>{
+  const f=fixture(t);f.bind();f.time(2000);
+  const applied=f.store.apply(envelope({action:'resume'}));
+  const exact=readFileSync(f.file,'utf8');
+  // New process/store has no original envelope or message history.
+  const reopened=createGoalControl({data:f.data,room:binding.room,self:binding.self,now:()=>2500});
+  assert.deepEqual(reopened.pendingResumeIntents(),[applied.campaignIntent]);
+  assert.equal(readFileSync(f.file,'utf8'),exact);
+  reopened.acknowledgeResumeIntent('request_one',{caller:'operator'});
+  assert.deepEqual(reopened.pendingResumeIntents(),[]);
+});
+test('private outbox excludes changed goal, revoked sender and newer binding baseline',t=>{
+  const changed=fixture(t);changed.bind();changed.time(2000);changed.store.apply(envelope({action:'resume'}));
+  changed.time(2500);changed.store.applyOperatorGoal({objective:'Human override'},{caller:'operator'});
+  assert.deepEqual(changed.store.pendingResumeIntents(),[]);
+  for(const operators of [[],binding.operators]){
+    const f=fixture(t);f.bind();f.time(2000);f.store.apply(envelope({action:'resume'}));f.time(2500);
+    f.store.bindOperators({operators,snapshot:{...snapshot,serverAt:2500,observedMessageIds:[]},caller:'operator'});
+    assert.deepEqual(f.store.pendingResumeIntents(),[]);
+  }
+});
+test('pending-intent query never invents applied authority from interrupted writes',t=>{
+  const f=fixture(t,{onStage:stage=>{if(stage==='goal-durable')throw Error('interrupted')}});
+  f.bind();f.time(2000);assert.throws(()=>f.store.apply(envelope({action:'resume'})),/interrupted/);
+  assert.deepEqual(f.store.pendingResumeIntents(),[],'pending receipt alone is insufficient');
+  f.store.recover();assert.equal(f.store.pendingResumeIntents()[0].sourceMessageId,'request_one');
+  const earlier=fixture(t,{onStage:stage=>{if(stage==='intent-durable')throw Error('interrupted')}});
+  earlier.bind();earlier.time(2000);assert.throws(()=>earlier.store.apply(envelope({action:'resume'})),/interrupted/);
+  earlier.store.recover();assert.deepEqual(earlier.store.pendingResumeIntents(),[]);
 });
