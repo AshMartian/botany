@@ -54,9 +54,12 @@ export default {
     qa.check('nested-guide-crafts-from-buffer-once',true,(await qa.state()).production.units[id]);
     await ui.capture('nested-guide-paid-success');
     await qa.activate(guide.getByRole('button',{name:'Back to Craft Photovoltaic Cell',exact:true}));
+    await guide.waitFor({state:'hidden'});
+    qa.log('ingredient-guide-back');
     await qa.activate(
       qa.page.getByRole('button', { name: 'Close Craft Photovoltaic Cell', exact: true })
     );
+    await qa.page.getByRole('dialog',{name:'Craft Photovoltaic Cell',exact:true}).waitFor({state:'hidden'});
     await qa.activate(ui.panel.getByRole('button', { name: 'Craft Wire details', exact: true }));
     const directBefore=await qa.state();
     const craft = ui.panel.getByTestId('craft-button-craft_wire');
