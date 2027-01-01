@@ -50,6 +50,7 @@ export function clearElevationPoint(
         p.y <= r.top - radius ||
         p.y >= r.bottom + radius
     );
+  if (clear(desired)) return desired;
   const choices = [
     desired,
     ...panels.flatMap((r) => [
@@ -59,11 +60,16 @@ export function clearElevationPoint(
       clamp({ x: r.right + radius, y: desired.y }),
     ]),
   ];
-  return choices
-    .filter(clear)
-    .sort(
-      (a, b) => Math.hypot(a.x - point.x, a.y - point.y) - Math.hypot(b.x - point.x, b.y - point.y)
-    )[0];
+  // Prefer the nearest clear gap, including corners between stacked panels.
+  // Axis choices are inserted first, so they retain priority at equal distance.
+  const xs = [...new Set([view.left + radius, view.right - radius, ...choices.map((p) => p.x)])];
+  const ys = [...new Set([view.top + radius, view.bottom - radius, ...choices.map((p) => p.y)])];
+  const candidates = new Map<string, { x: number; y: number }>();
+  for (const candidate of [...choices, ...xs.flatMap((x) => ys.map((y) => ({ x, y })))])
+    if (clear(candidate)) candidates.set(`${candidate.x}:${candidate.y}`, candidate);
+  return [...candidates.values()].sort(
+    (a, b) => Math.hypot(a.x - point.x, a.y - point.y) - Math.hypot(b.x - point.x, b.y - point.y)
+  )[0];
 }
 
 /** One screen-sized, depth-independent pair for structures and utility bends. */

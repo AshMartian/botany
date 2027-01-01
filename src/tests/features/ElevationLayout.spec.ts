@@ -12,6 +12,16 @@ it('keeps a tall-object grip visible outside the toolbar and the touch command p
   expect(clearElevationPoint({ x: 195, y: 400 }, view, panels)).toEqual({ x: 195, y: 400 });
 });
 
+it('finds a clear corner between the canvas minimap and an expanded suit dock', () => {
+  expect(
+    clearElevationPoint({ x: 160, y: 144 }, { left: 0, right: 320, top: 0, bottom: 844 }, [
+      { left: 0, right: 320, top: 0, bottom: 164 },
+      { left: 70, right: 310, top: 170, bottom: 505 },
+      { left: 12, right: 159, top: 65, bottom: 169 },
+    ])
+  ).toEqual({ x: 44, y: 195 });
+});
+
 it('projects both tall-object controls, keeps them depth independent, and stretches the grabbed arrow', () => {
   const engine = new NullEngine(),
     scene = new Scene(engine);

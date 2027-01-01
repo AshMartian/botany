@@ -34,17 +34,23 @@ const drag = ref<{
 }>();
 const panels = ref<ControlRect[]>([]);
 let observer: ResizeObserver | undefined;
+let mapLayoutObserver: MutationObserver | undefined;
 const observed = new Set<Element>();
 function measurePanels() {
   const controls = [
     ...document.querySelectorAll(
-      '.world-toolbar header,.navigation,.command-panel,.gameplay-action-dock,.pin.handle.chosen,#top_bar,.guidance-hud,.hotbar-container,.touch-actions,#controller_box_move'
+      '.world-toolbar header,.navigation,.command-panel,.gameplay-action-dock,.pin.handle.chosen,#top_bar,.guidance-hud,.hotbar-container,.touch-actions,#controller_box_move,[data-testid=field-survey] .readout,.deck-map'
     ),
   ];
   panels.value = controls
     .map((el) => el.getBoundingClientRect())
     .filter((r) => r.width > 0 && r.height > 0)
     .map((r) => ({ left: r.left, right: r.right, top: r.top, bottom: r.bottom }));
+  // The minimap is drawn in Babylon's canvas GUI. Its existing CSS layout
+  // boundary also protects world controls from that non-DOM overlay.
+  const mapBottom = parseFloat(document.body.style.getPropertyValue('--minimap-bottom'));
+  if (props.overlay && Number.isFinite(mapBottom) && mapBottom > 0)
+    panels.value.push({ left: 0, right: innerWidth, top: 0, bottom: mapBottom });
   for (const el of controls)
     if (!observed.has(el)) {
       observed.add(el);
@@ -54,6 +60,10 @@ function measurePanels() {
 onMounted(() => {
   observer = new ResizeObserver(measurePanels);
   measurePanels();
+  if (props.overlay) {
+    mapLayoutObserver = new MutationObserver(measurePanels);
+    mapLayoutObserver.observe(document.body, { attributes: true, attributeFilter: ['style'] });
+  }
   window.addEventListener('resize', measurePanels);
 });
 watch(
@@ -126,6 +136,7 @@ window.addEventListener('blur', cancel);
 onBeforeUnmount(() => {
   cancel();
   observer?.disconnect();
+  mapLayoutObserver?.disconnect();
   window.removeEventListener('resize', measurePanels);
   gizmo.dispose();
   window.removeEventListener('keydown', key, true);
