@@ -44,14 +44,56 @@ def colony_observe(focus: str = '') -> dict:
 def colony_act(action: Literal['key', 'hold', 'click', 'fill', 'ground', 'hold_mouse', 'drag', 'scroll', 'inspect', 'wait', 'checkpoint', 'reload'],
                key: str = '', ms: int = 1000, ref: str = '', x: float = 0, y: float = 0,
                dx: float = 0, dy: float = 0, id: str = '', seconds: float = 1, text: str = '') -> dict:
-    """Use normal player input. hold: WASD/Space or E/F/Q for 50-3000ms. hold_mouse: normal left-button work at screen x/y, max3000ms, only in the outpost. fill: current input ref plus short text. Digit0-Digit9 select hotbar slots. key: N manage, B build, T operations, M atlas, I inventory, Escape. click: latest observe ref. ground: screen pixel inside outpost. drag: right mouse camera pan (max500px). inspect: nearby building ID, read-only for others. scroll: ref and dy max600px. wait: max15s. checkpoint: save plus screenshot; reload: normal saved rejoin. Observe again after acting. No grants, teleports, simulated ticks or save edits."""
+    """Use normal player input. hold: WASD/Space or E/F/Q for 50-3000ms. hold_mouse: normal left-button work at screen x/y, max3000ms, only in the outpost. fill: current input ref plus short text. Digit0-Digit9 select hotbar slots. key: N manage, B build, T operations, M atlas, I inventory, Escape. Follow visible F/E/Q interaction labels for gathering; G harvests polar ice only when offered. Flight keys C camera, R assist, L land, Z full throttle, X cut; native fuel rules apply. click: latest observe ref. ground: screen pixel inside outpost. drag: right mouse camera pan (max500px). inspect: nearby building ID, read-only for others. scroll: ref and dy max600px. wait: max15s. checkpoint: save plus screenshot; reload: normal saved rejoin. Observe again after acting. No grants, teleports, simulated ticks or save edits."""
     return call({'command': 'act', **locals()})
+
+
+@mcp.tool()
+def colony_quests() -> dict:
+    """Read current, next and selected quest, real progress, hints, tracking, turn-in state and warnings. Includes the operator goal. Shared-world completion can include other players. No quest state changes."""
+    return call({'command': 'quests'})
+
+
+@mcp.tool()
+def colony_quest(action: Literal['open', 'close', 'track', 'turn-in'], id: str = '') -> dict:
+    """Use the normal quest journal. Track an observed incomplete quest ID or turn in a completed unclaimed quest through its visible control. Read colony_quests afterward; recovery hints can differ from historical completion. Follow the operator goal. No direct progress writes or reward grants."""
+    return call({'command': 'quest', 'action': action, 'id': id})
 
 
 @mcp.tool()
 def colony_walk_to(x: float, z: float, seconds: float = 15) -> dict:
     """Walk toward a GLOBAL map x/z destination using feedback and real WASD, without screenshots. Runs at most20seconds, stops on arrival or repeated obstruction, and returns actual position/distance. No teleport or simulation acceleration. Return from drone/menus first. Example outpost goal: x4256,z3744. Repeat after observing progress; choose another waypoint if blocked."""
     return call({'command': 'walk_to', **locals()})
+
+
+@mcp.tool()
+def colony_waypoint(x: float, z: float) -> dict:
+    """Set and persist exact GLOBAL map coordinates through Atlas inputs. Limited to prepared offline terrain. Does not move the player or spend fuel."""
+    return call({'command':'waypoint', **locals()})
+
+
+@mcp.tool()
+def colony_fly_to(x: float, z: float, seconds: float = 15, acknowledge_risk: bool = False) -> dict:
+    """Set a waypoint and use Pioneer's ordinary Atlas Fly/autopilot. Needs a nearby landed ship or an active pilot, actual fuel and a valid landing. Optionally acknowledge the visible flood/elevation warning. Observe for at most20s; may return in-flight rather than arrived. Native flight continues between tool calls; no model is needed every frame. No free fuel, teleport, or artificial ticks."""
+    return call({'command':'fly_to','x':x,'z':z,'seconds':seconds,'acknowledgeRisk':acknowledge_risk})
+
+
+@mcp.tool()
+def colony_ship(action: Literal['summon','watch','board','exit','land','refuel','autopilot-on','autopilot-off']) -> dict:
+    """Use the visible normal ship control. Summon and land spend actual fuel; refuel needs your own methane/oxygen pack. Board requires the ordinary approach/interaction to be available. Autopilot requires a saved waypoint within prepared terrain. Observe ship state and feedback afterward."""
+    return call({'command':'ship', **locals()})
+
+
+@mcp.tool()
+def colony_view(mode: Literal['player','atlas','overview','oblique','ship-chase','ship-orbit','ship-overhead']) -> dict:
+    """Change the actual player camera through normal controls, without a screenshot. Ship views require piloting or Watch ship. Does not exit a vehicle, cancel placement, or alter simulation speed. Use colony_screenshot separately when visual review is needed."""
+    return call({'command':'view', **locals()})
+
+
+@mcp.tool()
+def colony_name(name: str) -> dict:
+    """Choose your callsign (1–24 characters). Uses the normal multiplayer profile field, preserves your player/save identity, and updates nearby players' names. Choose a name yourself when the operator asks; never claim it was saved without confirmation."""
+    return call({'command':'name','name':name,'chosenBy':'agent'})
 
 
 @mcp.tool()
