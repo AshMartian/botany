@@ -8,20 +8,24 @@ async function diagnosticView(qa) {
     const scene = window.scene;
     const body = scene.getTransformNodeByName('placed_' + id + '_crawler');
     const camera = scene.activeCamera;
+    const update = () => {
+      if (body.isDisposed() || camera.isDisposed() || scene.activeCamera !== camera) return;
+      const point = body.computeWorldMatrix(true).getTranslation();
+      const target = point.clone(); target.y += 2.8;
+      const eye = point.clone(); eye.x += .3; eye.y += 5.7; eye.z -= 10;
+      if (typeof camera.setPosition === 'function') {
+        camera.setTarget(target); camera.setPosition(eye);
+      } else { camera.position.copyFrom(eye); camera.setTarget(target); }
+    };
+    // Keep this diagnostic observation on the moving steel, independently of
+    // the inspector's original surface focus. One observer per private scene.
+    scene.metadata ??= {};
+    const previous = scene.metadata.terrCMotionDiagnosticObserver;
+    if (previous) scene.onBeforeRenderObservable.remove(previous);
+    scene.metadata.terrCMotionDiagnosticObserver = scene.onBeforeRenderObservable.add(update);
+    update();
     const point = body.computeWorldMatrix(true).getTranslation();
-    const target = point.clone();
-    target.y += 2.8;
-    const eye = point.clone();
-    eye.x += 0.3;
-    eye.y += 5.7;
-    eye.z -= 10;
-    if (typeof camera.setPosition === 'function') {
-      camera.setTarget(target);
-      camera.setPosition(eye);
-    } else {
-      camera.position.copyFrom(eye);
-      camera.setTarget(target);
-    }
+    const target = point.clone(); target.y += 2.8;
     let outlines = 0;
     for (const mesh of scene.meshes) {
       if (mesh.renderOutline || mesh.renderOverlay) outlines++;
@@ -107,6 +111,7 @@ export default {
         initial.volumetricMeshes > 0,
       initial
     );
+    await captureUi(page, info, 'underground-exterior-paused.png');
     await diagnosticView(qa);
     await qa.checkpoint('prepared-underground-colony');
     await captureUi(page, info, 'underground-entry.png');
