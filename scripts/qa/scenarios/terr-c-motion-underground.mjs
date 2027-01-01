@@ -86,7 +86,7 @@ export default {
             ?.computeWorldMatrix(true)
             .getTranslation()
             .asArray(),
-          homePose: root?.computeWorldMatrix(true).getTranslation().asArray(),
+          homePose: window.scene.getTransformNodeByName('placed_' + id + '_root_home_dock')?.computeWorldMatrix(true).getTranslation().asArray(),
           hopper: root?.metadata?.terrCHopper,
           total,
           receiver: window.scene
@@ -195,7 +195,7 @@ export default {
             ?.computeWorldMatrix(true)
             .getTranslation()
             .asArray(),
-          homePose: root?.computeWorldMatrix(true).getTranslation().asArray(),
+          homePose: window.scene.getTransformNodeByName('placed_' + id + '_root_home_dock')?.computeWorldMatrix(true).getTranslation().asArray(),
           hopper: root?.metadata?.terrCHopper,
           total,
           receiver: window.scene
