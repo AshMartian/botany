@@ -9,6 +9,7 @@ type Point = { x: number; y: number };
 const props = defineProps<{
   view: ConstructionView;
   disabled: boolean;
+  exclusions?: Array<{left:number;right:number;top:number;bottom:number}>;
   heading: {
     center: Point;
     direction: Point;
@@ -54,6 +55,7 @@ function clear(x: number, y: number, r = 23) {
     x <= props.view.viewportWidth - r &&
     y >= r &&
     y <= innerHeight - r &&
+    !(props.exclusions ?? []).some(p => x > p.left-r && x < p.right+r && y > p.top-r && y < p.bottom+r) &&
     !panels.value.some(
       (p) => x > p.left - r && x < p.right + r && y > p.top - r && y < p.bottom + r
     )
@@ -65,7 +67,7 @@ function grip(direction: Point, offset: number) {
   const { center } = props.heading;
   const x = direction.x - center.x,
     y = direction.y - center.y;
-  const length = Math.max(46, Math.hypot(x, y) + 16);
+  const length = Math.max(props.exclusions?.length ? 70 : 46, Math.hypot(x, y) + 16);
   const a = Math.atan2(y, x);
   const cx = center.x + Math.cos(a) * length,
     cy = center.y + Math.sin(a) * length;

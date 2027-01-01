@@ -1,10 +1,9 @@
-import { floorExtension } from './FactoryLayout';
 import { previewFloodlight } from './FloodlightModel';
 import { syncPowerpack } from './PowerpackModel';
 import { printArmFor } from './ProductionRig';
 import { modularTower } from './ModularTower';
 import type { Lineage } from '../biology/Biosphere';
-import { createPlacedArcology } from './Arcology';
+import { buildArcology, createPlacedArcology } from './Arcology';
 import { createConfiguredFoundation } from './ConfiguredFoundation';
 import { createPlacedHabitat } from './HabitatLOD';
 import { detailModel } from '@/models/scene/SurfaceMaterials';
@@ -23,6 +22,12 @@ export async function createBuildingModel(
   lineage?: Lineage
 ): Promise<TransformNode> {
   const type = blueprint.proceduralPreset;
+  if (type === 'industrial_factory' && blueprint.previewFactoryExpansion && prefix.startsWith('ghost_')) {
+    const root = new TransformNode(prefix + '_root', scene);
+    root.metadata = { modelSource: 'procedural' };
+    buildArcology(root, prefix, type, undefined, true, blueprint.previewFactoryExpansion);
+    return root;
+  }
   if (type === 'residential_tower' && blueprint.floorPlan)
     return modularTower(scene, prefix, blueprint.floorPlan);
   if (
@@ -82,12 +87,6 @@ export async function createBuildingModel(
 
   if (type === 'powerpack' && blueprint.previewPowerpackModules && prefix.startsWith('ghost_'))
     syncPowerpack(root, { powerpackModules: blueprint.previewPowerpackModules });
-  if (
-    type === 'industrial_factory' &&
-    blueprint.previewFactoryExpansion &&
-    prefix.startsWith('ghost_')
-  )
-    root.scaling.x = (12.8 + 2 * floorExtension(blueprint.previewFactoryExpansion)) / 12.8;
   if (type === 'replicator') printArmFor(root);
   const materials = new Set<Material>();
   let bottom = Infinity;

@@ -5,6 +5,7 @@ import { Color3, FreeCamera, NullEngine, Scene, Vector3 } from '@babylonjs/core'
 import { createPinia, setActivePinia } from 'pinia';
 import { nextTick } from 'vue';
 import { beforeEach, expect, it, vi } from 'vitest';
+import { BuildRegistry } from '@/models/building/BuildRegistry';
 import { ReplicatorKit, WindTurbineKit } from '@/models/inventory/items';
 import BuildingPlacementService from '@/services/BuildingPlacementService';
 import { useAppStore } from '@/stores/appStore';
@@ -179,4 +180,19 @@ it('recovers the same drone aim after streaming and requotes a five-centimetre m
     scene.dispose();
     engine.dispose();
   }
+});
+
+it('accepts a vertical-only Move and millimetre-rounded height limits on fractional terrain', () => {
+  const engine = new NullEngine(), scene = new Scene(engine), service = new BuildingPlacementService(scene);
+  const terrain = window.terrainManager, buildings = useBuildingStore();
+  try {
+    window.terrainManager = { sampleHeightAtEngine: () => ({ y:10.0007, chunkId:'' }) } as unknown as typeof terrain;
+    buildings.placedBuildings.push({ id:'tank', blueprintId:'water_tank_01', position:{x:8,y:10.0007,z:0}, rotation:{x:0,y:0,z:0,w:1}, placedByPlayerId:user });
+    buildings.worldBuild = { moving:{ id:'tank', planned:false }, blueprintId:'water_tank_01' } as typeof buildings.worldBuild;
+    const validate = (p:Vector3) => (service as unknown as {validatePosition:(bp:unknown,p:Vector3,yaw:number)=>boolean}).validatePosition(BuildRegistry.getById('water_tank_01'),p,0);
+    expect(validate(new Vector3(8,10.0007,0))).toBe(false);
+    expect(validate(new Vector3(8,14.001,0))).toBe(true);
+    expect(validate(new Vector3(8,6.001,0))).toBe(true);
+    expect(validate(new Vector3(8,14.01,0))).toBe(false);
+  } finally { service.dispose(); window.terrainManager=terrain; engine.dispose(); }
 });

@@ -445,6 +445,8 @@ export default class BuildingPlacementService {
   }
 
   private async startPlacement(blueprint: IBuildObject): Promise<void> {
+    useBuildHeightStore().enabled = false;
+    this.heightPose.value = undefined;
     console.log(`[Placement Start] Starting placement for: ${blueprint.name}`);
     const generation = ++this.placementGeneration;
     this.currentBlueprint = blueprint;
@@ -498,7 +500,7 @@ export default class BuildingPlacementService {
         return;
       }
       const bounds = rootNode.getHierarchyBoundingVectors(true, (mesh) => mesh.isEnabled() && mesh.isVisible);
-      rootNode.metadata = { ...rootNode.metadata, supportAudit: { height: bounds.max.y - bounds.min.y, width: bounds.max.x - bounds.min.x, depth: bounds.max.z - bounds.min.z } };
+      rootNode.metadata = { ...rootNode.metadata, supportAudit: { height: Math.max(0, bounds.max.y), width: bounds.max.x - bounds.min.x, depth: bounds.max.z - bounds.min.z } };
       this.ghostMeshRoot = rootNode;
       this.setGhostVisibility(false);
       this.ghostMeshRoot.metadata = { ...rootNode.metadata, isInteractable: false };
@@ -1074,7 +1076,7 @@ export default class BuildingPlacementService {
 
     if (!foundationId && structureSupport(bp).mode === 'grade') {
       const ground = window.terrainManager?.sampleHeightAtEngine(target.x, target.z);
-      if (ground && Math.abs(target.y - ground.y) > MAX_GRADE_OFFSET + 1e-6)
+      if (ground && Math.abs(target.y - ground.y) > MAX_GRADE_OFFSET + 0.001)
         return this.blocked('Keep build height within ' + MAX_GRADE_OFFSET + ' m of the ground.');
     }
     const candidateX = target.x;
@@ -1139,9 +1141,10 @@ export default class BuildingPlacementService {
           : source.position;
         if (
           Math.hypot(old.x - candidateX, old.z - candidateZ) < 0.01 &&
+          Math.abs(old.y - target.y) < 0.001 &&
           Math.cos(rotationYaw(source.rotation) - yaw) > 1 - 1e-8
         )
-          return this.blocked('Choose a different position or angle');
+          return this.blocked('Change the position, height or angle');
       }
       this.routeConflict = moveIssue(
         useProductionStore().data,
@@ -1310,8 +1313,14 @@ export default class BuildingPlacementService {
     crosshairService.unregisterInteractionHandler(this.interactionHandler);
   }
 
+  private heightQuotePending() {
+    const height = useBuildHeightStore();
+    return [height.mode, height.level, height.reference].join(':') !== this.heightStamp ||
+      (height.mode === 'level' && height.quoting);
+  }
+
   public async planSite() {
-    if (useBuildHeightStore().quoting) return;
+    if (this.heightQuotePending()) return;
     if (this.stackPreview || this.buildingStore.powerpackTarget) return;
     if (
       !this.currentBlueprint ||
@@ -1439,10 +1448,10 @@ export default class BuildingPlacementService {
   }
 
   public confirmPlacementAttempt(): void {
-    if (this.buildingStore.isPlacementPending) return;
+    if (this.buildingStore.isPlacementPending || document.querySelector('[data-elevating]')) return;
     // A height input precedes the next render/raycast. Never confirm the old
     // pose or its price while that new draft is still being quoted.
-    if (useBuildHeightStore().quoting) return;
+    if (this.heightQuotePending()) return;
     if (this.buildingStore.worldBuild && this.lastWorldAim !== this.buildingStore.worldAim) return;
     if (this.buildingStore.worldBuild && this.hasValidRayHit) {
       this.refreshDroneRange();

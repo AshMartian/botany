@@ -1,19 +1,92 @@
 <script setup lang="ts">
-import { onBeforeUnmount, ref, watchEffect } from 'vue';
+import { nextTick, onMounted, onBeforeUnmount, ref, watch, watchEffect } from 'vue';
 import { captureControlPointer } from '@/services/ControlPointer';
-import { createElevationGizmo, type ElevationAnchor, type ElevationDirection } from '@/services/ElevationGizmo';
-const props = withDefaults(defineProps<{ anchor?: ElevationAnchor; value: number; disabled?: boolean; step?: number; label: string }>(), { step: 0.1 });
-const emit = defineEmits<{ change: [value: number, snap: boolean]; editing: [active: boolean]; cancel: [] }>();
+import {
+  createElevationGizmo,
+  type ElevationAnchor,
+  type ElevationDirection,
+  type ControlRect,
+} from '@/services/ElevationGizmo';
+const props = withDefaults(
+  defineProps<{
+    anchor?: ElevationAnchor;
+    value: number;
+    disabled?: boolean;
+    step?: number;
+    label: string;
+  }>(),
+  { step: 0.1 }
+);
+const emit = defineEmits<{
+  change: [value: number, snap: boolean];
+  editing: [active: boolean];
+  cancel: [];
+  project: [points: Array<{ direction: ElevationDirection; x: number; y: number }>];
+}>();
 const hover = ref<ElevationDirection>();
-const drag = ref<{ id: number; direction: ElevationDirection; y: number; start: number; moved: boolean }>();
+const drag = ref<{
+  id: number;
+  direction: ElevationDirection;
+  y: number;
+  start: number;
+  moved: boolean;
+}>();
+const panels = ref<ControlRect[]>([]);
+let observer: ResizeObserver | undefined;
+const observed = new Set<Element>();
+function measurePanels() {
+  const controls = [
+    ...document.querySelectorAll(
+      '.world-toolbar header,.navigation,.command-panel,.gameplay-action-dock,.pin.handle.chosen'
+    ),
+  ];
+  panels.value = controls
+    .map((el) => el.getBoundingClientRect())
+    .filter((r) => r.width > 0 && r.height > 0)
+    .map((r) => ({ left: r.left, right: r.right, top: r.top, bottom: r.bottom }));
+  for (const el of controls)
+    if (!observed.has(el)) {
+      observed.add(el);
+      observer?.observe(el);
+    }
+}
+onMounted(() => {
+  observer = new ResizeObserver(measurePanels);
+  measurePanels();
+  window.addEventListener('resize', measurePanels);
+});
+watch(
+  () => props.anchor,
+  () => nextTick(measurePanels)
+);
 const points = ref<Array<{ direction: ElevationDirection; x: number; y: number }>>([]);
 const gizmo = createElevationGizmo(window.scene, (next) => {
-  if (next.length !== points.value.length || next.some((p,i) => p.direction !== points.value[i]?.direction || Math.abs(p.x-points.value[i].x) > 0.1 || Math.abs(p.y-points.value[i].y) > 0.1)) points.value = next;
+  if (
+    next.length !== points.value.length ||
+    next.some(
+      (p, i) =>
+        p.direction !== points.value[i]?.direction ||
+        Math.abs(p.x - points.value[i].x) > 0.1 ||
+        Math.abs(p.y - points.value[i].y) > 0.1
+    )
+  ) {
+    points.value = next;
+    emit('project', next);
+  }
 });
-watchEffect(() => { gizmo.update(props.anchor, hover.value, drag.value?.direction, !props.disabled); });
+watchEffect(() => {
+  gizmo.update(props.anchor, hover.value, drag.value?.direction, !props.disabled, panels.value);
+});
 function begin(event: PointerEvent, direction: ElevationDirection) {
   if (props.disabled || !event.isPrimary || event.button !== 0) return;
-  captureControlPointer(event); drag.value = { id: event.pointerId, direction, y: event.clientY, start: props.value, moved: false };
+  captureControlPointer(event);
+  drag.value = {
+    id: event.pointerId,
+    direction,
+    y: event.clientY,
+    start: props.value,
+    moved: false,
+  };
   emit('editing', true);
 }
 function move(event: PointerEvent) {
@@ -25,38 +98,97 @@ function move(event: PointerEvent) {
   emit('change', +(d.start + delta).toFixed(3), !event.altKey);
 }
 function end(event: PointerEvent) {
-  const d = drag.value; if (!d || d.id !== event.pointerId) return;
+  const d = drag.value;
+  if (!d || d.id !== event.pointerId) return;
   move(event);
   if (!d.moved) emit('change', +(d.start + d.direction * props.step).toFixed(3), false);
-  drag.value = undefined; emit('editing', false);
+  drag.value = undefined;
+  emit('editing', false);
 }
 function cancel() {
   if (!drag.value) return;
-  emit('change', drag.value.start, false); emit('cancel'); drag.value = undefined; emit('editing', false);
+  emit('change', drag.value.start, false);
+  emit('cancel');
+  drag.value = undefined;
+  emit('editing', false);
 }
 function key(event: KeyboardEvent) {
-  if (event.key === 'Escape' && drag.value) { event.preventDefault(); event.stopImmediatePropagation(); cancel(); }
+  if (drag.value && ['PageUp', 'PageDown', 'Delete', 'Backspace'].includes(event.key)) {
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    return;
+  }
+  if (event.key === 'Escape' && drag.value) {
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    cancel();
+  }
 }
-window.addEventListener('keydown', key, true); window.addEventListener('blur', cancel);
-onBeforeUnmount(() => { cancel(); gizmo.dispose(); window.removeEventListener('keydown', key, true); window.removeEventListener('blur', cancel); });
+window.addEventListener('keydown', key, true);
+window.addEventListener('blur', cancel);
+onBeforeUnmount(() => {
+  cancel();
+  observer?.disconnect();
+  window.removeEventListener('resize', measurePanels);
+  gizmo.dispose();
+  window.removeEventListener('keydown', key, true);
+  window.removeEventListener('blur', cancel);
+});
 </script>
 <template>
-  <button v-for="point in points" v-show="anchor" :key="point.direction" type="button"
-    class="height-hit" :class="{ grabbing: drag?.direction === point.direction }"
+  <button
+    v-for="point in points"
+    v-show="anchor"
+    :key="point.direction"
+    type="button"
+    class="height-hit"
+    :class="{ grabbing: drag?.direction === point.direction }"
+    :data-elevating="drag ? true : undefined"
     :data-testid="point.direction > 0 ? 'height-handle-up' : 'height-handle-down'"
     :aria-label="(point.direction > 0 ? 'Raise ' : 'Lower ') + label"
     :title="(point.direction > 0 ? 'Raise ' : 'Lower ') + label + ' · drag to adjust'"
-    :disabled="disabled" :style="{ left: point.x + 'px', top: point.y + 'px' }"
-    @focus="hover = point.direction" @blur="hover = undefined"
-    @pointerenter="hover = point.direction" @pointerleave="hover = undefined"
-    @pointerdown.stop.prevent="begin($event, point.direction)" @pointermove.stop="move"
-    @pointerup.stop="end" @pointercancel.stop="cancel" @lostpointercapture="cancel"
-    @click.stop="!$event.detail && emit('change', +(value + point.direction * step).toFixed(3), false)"
+    :disabled="disabled"
+    :style="{ left: point.x + 'px', top: point.y + 'px' }"
+    @focus="hover = point.direction"
+    @blur="hover = undefined"
+    @pointerenter="hover = point.direction"
+    @pointerleave="hover = undefined"
+    @contextmenu.prevent
+    @pointerdown.stop.prevent="begin($event, point.direction)"
+    @pointermove.stop="move"
+    @pointerup.stop="end"
+    @pointercancel.stop="cancel"
+    @lostpointercapture="cancel"
+    @click.stop="
+      !$event.detail && emit('change', +(value + point.direction * step).toFixed(3), false)
+    "
     @keydown.page-up.stop.prevent="emit('change', +(value + step).toFixed(3), true)"
-    @keydown.page-down.stop.prevent="emit('change', +(value - step).toFixed(3), true)" />
+    @keydown.page-down.stop.prevent="emit('change', +(value - step).toFixed(3), true)"
+  />
 </template>
 <style scoped>
-.height-hit[data-testid] { position:absolute; z-index:3; transform:translate(-50%,-50%); width:44px; height:44px; min-width:44px; min-height:44px; padding:0; border:0; border-radius:50%; background:transparent; box-shadow:none; touch-action:none; cursor:grab; -webkit-tap-highlight-color:transparent; }
-.height-hit.grabbing { cursor:grabbing; }
-.height-hit:focus-visible { outline:2px dashed #fff; outline-offset:2px; }
+.height-hit[data-testid] {
+  position: absolute;
+  z-index: 3;
+  transform: translate(-50%, -50%);
+  width: 44px;
+  height: 44px;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  box-shadow: none;
+  touch-action: none;
+  cursor: grab;
+  -webkit-tap-highlight-color: transparent;
+}
+.height-hit.grabbing {
+  cursor: grabbing;
+}
+.height-hit:focus-visible {
+  outline: 2px dashed #fff;
+  outline-offset: 2px;
+}
 </style>

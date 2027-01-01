@@ -168,3 +168,28 @@ it('uses middle and right click to edit a locked preview and leaves primary clic
   click(2);
   expect(tap.mock.calls.map((x) => x[0])).toEqual(['R', 'X']);
 });
+
+it.each([false, true])('releases mouse-look before cancelling placement (native release first: %s)', (nativeFirst) => {
+  let locked: Element | null = canvas;
+  Object.defineProperty(document, 'pointerLockElement', { configurable: true, get: () => locked });
+  const previous = document.exitPointerLock;
+  document.exitPointerLock = vi.fn(() => {
+    locked = null;
+    document.dispatchEvent(new Event('pointerlockchange'));
+  });
+  document.dispatchEvent(new Event('pointerlockchange'));
+  const buildings = useBuildingStore();
+  buildings.isPlacing = true;
+  const cancel = vi.spyOn(buildings, 'cancelPlacement');
+  try {
+    if (nativeFirst) document.exitPointerLock();
+    window.dispatchEvent(new KeyboardEvent('keydown', { key:'Escape', code:'Escape', bubbles:true }));
+    expect(locked).toBeNull();
+    expect(cancel).not.toHaveBeenCalled();
+    expect(buildings.isPlacing).toBe(true);
+    window.dispatchEvent(new KeyboardEvent('keydown', { key:'Escape', code:'Escape', repeat:true, bubbles:true }));
+    expect(cancel).not.toHaveBeenCalled();
+    window.dispatchEvent(new KeyboardEvent('keydown', { key:'Escape', code:'Escape', bubbles:true }));
+    expect(cancel).toHaveBeenCalledOnce();
+  } finally { document.exitPointerLock = previous; }
+});

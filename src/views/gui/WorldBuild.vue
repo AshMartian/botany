@@ -1926,9 +1926,10 @@ const draftHistory = usePlacementHistory(
   () => {
     const aim = buildings.worldAim;
     if (!aim || !buildings.isPlacing || isPad.value || fitting.value) return;
-    return { aim: { ...aim }, yaw: activePlacement()?.placementYaw ?? 0 };
+    return { aim: { ...aim }, yaw: activePlacement()?.placementYaw ?? 0, height: { mode: buildHeight.mode, level: buildHeight.level, reference: buildHeight.reference } };
   },
-  ({ aim, yaw }) => {
+  ({ aim, yaw, height }) => {
+    if (height) { buildHeight.$patch(height); buildHeight.quoting = true; }
     const service = activePlacement();
     void position(aim);
     if (service && service.placementYaw !== yaw) service.rotateGhost(yaw - service.placementYaw);
@@ -2037,8 +2038,11 @@ const renewable = computed(() => {
     : solarOperation(sample).label + ' · ' + Math.round(100 * sample.dust) + '% dust';
   return condition + ' · ' + kw.toFixed(1) + ' kW';
 });
+const elevationPoints = ref<Array<{ direction: -1 | 1; x: number; y: number }>>([]);
+const heightExclusions = computed(() => elevationPoints.value.map(p => ({left:p.x-24,right:p.x+24,top:p.y-24,bottom:p.y+24})));
 const footprint = computed(() => {
   revision.value;
+  activePlacement()?.heightControl();
   const p = colony.aim;
   if (
     !p ||
@@ -2105,7 +2109,13 @@ const footprint = computed(() => {
     : (commandPanel.value?.getBoundingClientRect().top ?? innerHeight) - 20;
   if (pilot && Math.abs(pilot.x - x) < half + 12 && Math.abs(pilot.y - yLabel) < 32)
     yLabel = pilot.y + 32;
-  if (yLabel > limit) yLabel = top - 20;
+  for (const point of elevationPoints.value)
+    if (Math.abs(point.x-x) < half+24 && Math.abs(point.y-yLabel) < 38) yLabel = point.y+40;
+  if (yLabel > limit) {
+    yLabel = top - 20;
+    for (const point of elevationPoints.value)
+      if (Math.abs(point.x-x) < half+24 && Math.abs(point.y-yLabel) < 38) yLabel = point.y-40;
+  }
   const old = moving.value && find(moving.value.id)?.position;
   const start = old && view.screenPoint(old, 0.2, old.y);
   return {
@@ -2146,6 +2156,7 @@ function changeElevation(value: number, snap: boolean) {
   else conveyor.height(value);
 }
 function cancelElevation() {
+  if (!buildings.isPlacing && mode.value === 'structure') return;
   if (mode.value === 'structure' && elevationBefore) { buildHeight.$patch(elevationBefore); buildHeight.quoting = true; }
   else conveyor.height(bendBefore);
 }
@@ -2376,7 +2387,7 @@ async function queueRun() {
   else message.value = production.message;
 }
 async function save() {
-  if (gesture || !canRouteNow.value || ghostEnds.value || !funded.value) return;
+  if (document.querySelector('[data-elevating]') || gesture || !canRouteNow.value || ghostEnds.value || !funded.value) return;
   if (mode.value === 'belt') {
     if (!await plan.commitConveyor(conveyor.input.value)) message.value = plan.message;
     else if (editId.value) {
@@ -2404,7 +2415,7 @@ async function updateLine(remove = false) {
   message.value = plan.message;
 }
 function finish() {
-  if (locked.value) return;
+  if (locked.value || document.querySelector('[data-elevating]')) return;
   buildings.exitWorldBuild();
   document.getElementById('canvas')?.focus();
 }
@@ -3555,6 +3566,7 @@ function resize() {
   refresh();
 }
 function key(e: KeyboardEvent) {
+  if (document.querySelector('[data-elevating]')) return;
   if (e.key === 'Escape' && document.querySelector('[data-aiming]')) return;
   if (document.querySelector('[data-testid="excavator-cab"]')) return;
   if (buildings.isBuildModeActive || e.defaultPrevented) return;
@@ -3596,7 +3608,7 @@ function key(e: KeyboardEvent) {
   }
   if (target?.closest?.('.catalog-popover')) return;
   if (target?.closest?.('input,select,textarea,[contenteditable]')) {
-    if (e.key !== 'Escape' || target.closest('.turn-dial,.build-height,[data-edit-building-name]')) return;
+    if (e.key !== 'Escape' || target.closest('.turn-dial,.build-height,.bend-height,[data-edit-building-name]')) return;
   }
   if (target?.closest?.('.market,.craft-catalog') && e.key !== 'Escape') return;
   const picker = target?.closest?.('.icon-select');
@@ -3823,6 +3835,7 @@ onBeforeUnmount(() => {
     }"
     data-testid="world-build-view"
     @pointerdown.capture="clearSecondTouch"
+    @click.capture="($event) => { if (document.querySelector('[data-elevating]') && !($event.target as Element)?.closest('.height-hit')) { $event.preventDefault(); $event.stopPropagation(); } }"
     :data-ground-width="trailWidth"
     :data-camera="flying ? 'launching' : 'drone'"
     :style="{ '--accent': routing ? tool.color : '#79e4fb' }"
@@ -3923,6 +3936,7 @@ onBeforeUnmount(() => {
         <PlacementHeading
           v-if="view && !stackTarget"
           :heading="footprint.heading"
+          :exclusions="heightExclusions"
           :view="view"
           :disabled="busy || marketOpen || planning || cameraMode !== 'pick'"
           @turning="handleTurn"
@@ -4168,7 +4182,7 @@ onBeforeUnmount(() => {
     <ElevationHandle v-if="view" :anchor="elevationAnchor" :value="elevationValue"
       :disabled="locked || buildHeight.fixed && mode === 'structure'" :step="0.1"
       :label="mode === 'structure' ? 'building' : mode === 'pipe' ? 'pipe bend' : 'conveyor bend'"
-      @change="changeElevation" @editing="elevationEditing" @cancel="cancelElevation" />
+      @change="changeElevation" @editing="elevationEditing" @cancel="cancelElevation" @project="elevationPoints = $event" />
     <FloodlightAim
       v-if="aimingLamp && view && station"
       :key="station.id"
@@ -5215,6 +5229,10 @@ onBeforeUnmount(() => {
         @survey="consoleFor('')"
       />
       <div v-if="mode === 'structure' && !drawing" class="construction-actions">
+        <div v-if="!stackTarget" class="build-price" data-testid="build-regolith-price" aria-live="polite">
+          <span>{{ cost.Regolith ?? 0 }} Regolith required</span>
+          <span v-if="buildings.earthworksPreview.regolithYield">+{{ buildings.earthworksPreview.regolithYield }} returned</span>
+        </div>
         <div
           v-if="placementHint"
           id="placement-reason"
@@ -5224,7 +5242,7 @@ onBeforeUnmount(() => {
           <WorldBuildIcon name="warning" />{{ placementHint.reason }}
         </div>
         <strong v-if="stackTarget">{{ stackCount }} installed · {{ stackCount * POWERPACK.capacityKwh }} kWh</strong>
-        <BuildHeightControl v-if="!stackTarget" :disabled="locked || marketOpen" />
+        <BuildHeightControl v-if="!stackTarget" :disabled="locked || marketOpen" @editing="elevationEditing" />
         <PlacementTurn
           v-if="!stackTarget"
           :disabled="!buildings.isPlacing || locked || marketOpen"
@@ -7072,4 +7090,23 @@ footer :deep(.row + .row),
 <style scoped>
 .level-guide { position:absolute; inset:0; width:100%; height:100%; pointer-events:none; z-index:1; }
 .level-guide path { fill:none; stroke:#b8f6ff; stroke-width:1.5; stroke-dasharray:5 5; }
+</style>
+
+<style scoped>
+.build-price { display:flex; flex:1 0 100%; gap:8px; flex-wrap:wrap; color:#e2f6ff; font:600 13px/1.3 system-ui; }
+.build-price span + span { color:#8af0d1; }
+.build-height :deep(.select-value) { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+@media (max-width:580px) {
+  #level .world .primary-toolbar.with-history { display:grid; grid-template-columns:auto auto 1fr auto; width:calc(100vw - 12px); box-sizing:border-box; }
+  #level .world .primary-toolbar.with-history > button:not(.history-step),
+  #level .world .primary-toolbar.with-history .world-tools > button { width:auto; min-width:44px; font-size:13px; padding-inline:6px; }
+  #level .world .primary-toolbar.with-history > .history-step { grid-row:2; }
+  #level .world .primary-toolbar.with-history > .history-step:nth-of-type(3) { grid-column:1; }
+  #level .world .primary-toolbar.with-history > .history-step:nth-of-type(4) { grid-column:2; }
+}
+@media (orientation:landscape) and (max-height:450px) {
+  .world.constructing .command-panel > .prompt { display:none; }
+  .world.constructing .command-panel > .supply-actions { display:none; }
+  .world.constructing .command-panel > .construction-actions { padding:5px 8px; gap:4px; }
+}
 </style>
