@@ -132,3 +132,26 @@ it('does not advertise a separate Back action when B is the console close bindin
   expect(hints.textContent).toContain('Close console');
   expect(hints.textContent).not.toContain('Back');
 });
+
+it('does not advertise LT drag when that button owns dismissal', () => {
+  const buildings = useBuildingStore();
+  buildings.enterWorldBuild('connection');
+  gamepadUI.opener = { menu: buildings.worldBuild!, pad: 6 };
+  gamepadUI.active = true;
+  gamepadUI.pointer = true;
+  useAppStore().menuOpen = true;
+  const view = render(GamepadOverlay);
+  const hints = view.getByLabelText('Controller shortcuts');
+  expect(hints.querySelector('[data-button=LT]')).toBeNull();
+  expect(hints.textContent).not.toContain('Drag');
+});
+it('shows only Back when the console close binding is off', () => {
+  gamepadUI.active = true;
+  useMachineStore().isOpen = true;
+  useMachineControlsStore().bindings.pad.F = '';
+  const view = render(GamepadOverlay);
+  const hints = view.getByLabelText('Controller shortcuts');
+  expect(hints.querySelectorAll('[data-button=B]')).toHaveLength(1);
+  expect(hints.textContent).toContain('Back');
+  expect(hints.textContent).not.toContain('Close console');
+});

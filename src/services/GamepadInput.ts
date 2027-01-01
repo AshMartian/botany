@@ -53,6 +53,11 @@ function gamepadCloseButton(): number | undefined {
 export function gamepadSelectButton(): 'A' | 'RT' {
   return gamepadCloseButton() === 0 ? 'RT' : 'A';
 }
+/** The current dismissal binding also owns conflicting pointer gestures. */
+export function gamepadCloseBinding(): string | undefined {
+  const button = gamepadCloseButton();
+  return button === undefined ? undefined : names[button];
+}
 
 const names = [
   'A',

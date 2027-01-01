@@ -1,12 +1,13 @@
 <script setup lang="ts">
 import { ref, computed } from 'vue';
 import { useAppStore } from '@/stores/appStore';
-import { gamepadUI as pad, finishGamepadText } from '@/services/GamepadInput';
+import { gamepadUI as pad, finishGamepadText, gamepadCloseBinding } from '@/services/GamepadInput';
 import { useMachineStore } from '@/stores/machineStore';
 import { useMachineControlsStore } from '@/stores/machineControlsStore';
 import InputBindingHint from './InputBindingHint.vue';
 import ActionBindingHint from './ActionBindingHint.vue';
 const consoleButton = computed(() => useMachineControlsStore().bindings.pad.F);
+const closeButton = computed(gamepadCloseBinding);
 const consoleOpen = computed(() => useMachineStore().isOpen);
 const app = useAppStore();
 const showHints = computed(
@@ -34,8 +35,8 @@ function append(letter: string) {
   <div v-if="pad.active && showHints" class="gamepad-hint" aria-label="Controller shortcuts">
     <template v-if="consoleOpen && !pad.editing">
       <span><ActionBindingHint /> Select</span>
-      <span
-        ><InputBindingHint device="gamepad" :gamepad="consoleButton || 'B'" /> Close console</span
+      <span v-if="consoleButton"
+        ><InputBindingHint device="gamepad" :gamepad="consoleButton" /> Close console</span
       >
       <span v-if="consoleButton !== 'B'"
         ><InputBindingHint device="gamepad" gamepad="B" /> Back</span
@@ -43,7 +44,9 @@ function append(letter: string) {
     </template>
     <template v-else-if="pad.pointer">
       <span>L stick Pointer</span><span><ActionBindingHint /> Select</span>
-      <span><InputBindingHint device="gamepad" gamepad="LT" /> Drag</span>
+      <span v-if="closeButton !== 'LT'"
+        ><InputBindingHint device="gamepad" gamepad="LT" /> Drag</span
+      >
       <span>R stick Scroll</span><span><InputBindingHint device="gamepad" gamepad="B" /> Back</span>
     </template>
     <template v-else>
