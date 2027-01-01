@@ -196,3 +196,64 @@ test('target or indicator change resets stability and a wrong station cannot pas
   assert.equal(wrong.stable, true);
   assert.equal(wrong.clear, false);
 });
+
+
+const acquisitionSample = () => ({target:'miner',near:true,indicator:true,connection:false,
+ cameraPosition:{x:1,y:2,z:3},cameraRotation:{x:.1,y:.2},cameraMatrix:[1,0,0,1],
+ foot:{x:0,y:0,z:0},move:{forward:{front:false,back:false,left:false,right:false,walk:false,sprint:false,isMoving:false},speed:0,rollSpeed:0},
+ rawScenePick:{name:'instrument',stationBuildingId:'miner'}});
+async function instrumentSequence(sequence) {
+ const {observeStableInstrument}=await import('./visual-performance-world-card.mjs');let time=0,index=0;
+ return observeStableInstrument(async()=>sequence(index++),{expectedTarget:'miner',now:()=>time,sleep:async(ms)=>{time+=ms;}});
+}
+test('post-release stale first station hit followed by stable loss cannot pass',async()=>{
+ const result=await instrumentSequence(n=>({...acquisitionSample(),indicator:n===0}));
+ assert.equal(result.stable,true);assert.equal(result.hit,false);assert.equal(result.samples[0].actualInstrument,true);
+ assert(result.stableSamples.every(s=>!s.actualInstrument));
+});
+test('post-release steady actual station and idle foot requires three samples spanning250ms',async()=>{
+ const result=await instrumentSequence(()=>acquisitionSample());assert.equal(result.hit,true);
+ assert.equal(result.stableSamples.length,3);assert(result.elapsedMs>=250);
+});
+test('post-release persistent wrong target cannot pass',async()=>{
+ const result=await instrumentSequence(()=>({...acquisitionSample(),target:'other'}));assert.equal(result.hit,false);
+});
+test('post-release oscillating camera times out without accepting a transient hit',async()=>{
+ const result=await instrumentSequence(n=>({...acquisitionSample(),cameraPosition:{x:n%2?1.001:1,y:2,z:3}}));
+ assert.equal(result.timedOut,true);assert.equal(result.hit,false);
+});
+test('post-release moving foot or held movement flags cannot qualify an idle acquisition',async()=>{
+ const moving=await instrumentSequence(()=>({...acquisitionSample(),move:{forward:{front:true},speed:0,rollSpeed:0}}));assert.equal(moving.hit,false);
+ const drift=await instrumentSequence(n=>({...acquisitionSample(),foot:{x:n*.01,y:0,z:0}}));assert.equal(drift.timedOut,true);assert.equal(drift.hit,false);
+});
+
+
+test('carried-over settled instrument is accepted without requesting native input', async () => {
+  const { observeCarriedInstrument } = await import('./visual-performance-world-card.mjs');
+  let time = 0, observations = 0;
+  const r = await observeCarriedInstrument(async () => { observations++; return acquisitionSample(); }, {
+    expectedTarget: 'miner', now: () => time, sleep: async (ms) => { time += ms; },
+  });
+  assert.equal(r.attempted, true); assert.equal(r.hit, true); assert.equal(observations, 4);
+  assert.equal(r.stableSamples.length, 3); assert(time >= 250);
+});
+test('carried-over transient hit cannot authorize UI, wrong initial target skips settling', async () => {
+  const { observeCarriedInstrument } = await import('./visual-performance-world-card.mjs');
+  let time = 0, index = 0;
+  const r = await observeCarriedInstrument(async () => ({...acquisitionSample(),indicator:index++===0}), {
+    expectedTarget: 'miner', now: () => time, sleep: async (ms) => { time += ms; },
+  });
+  assert.equal(r.attempted, true); assert.equal(r.hit, false);
+  let calls = 0;
+  const wrong = await observeCarriedInstrument(async () => { calls++; return {...acquisitionSample(),target:'other'}; }, {expectedTarget:'miner'});
+  assert.equal(wrong.attempted, false); assert.equal(wrong.hit, false); assert.equal(calls, 1);
+});
+test('stationary walk/sprint preferences do not imply movement',async()=>{
+ const result=await instrumentSequence(()=>{const s=acquisitionSample();s.move.forward.walk=true;s.move.forward.sprint=true;return s;});
+ assert.equal(result.hit,true);
+});
+test('physical idle transition resets acquisition and requires three idle observations',async()=>{
+ const result=await instrumentSequence(n=>{const s=acquisitionSample();s.move.forward.front=n===0;return s;});
+ assert.equal(result.hit,true);assert.equal(result.stableSamples.length,3);
+ assert(result.stableSamples.every(s=>s.idle));assert.equal(result.stableSamples[0].atMs,125);
+});

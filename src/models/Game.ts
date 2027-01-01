@@ -11,6 +11,10 @@ import { startCrew } from '@/services/CrewService';
 import { startBorerView } from '@/services/BorerView';
 import { startArrivalSequence, stopArrivalSequence } from '@/services/ArrivalSequence';
 import { getPersonalStarship, startPersonalStarship } from '@/services/PersonalStarship';
+import {
+  streamGroundPlayerTerrain,
+  playerTerrainCheckpointPosition,
+} from '@/services/PlayerTerrainStreaming';
 import { startLandings } from '@/services/LandingService';
 import {
   Color3,
@@ -186,15 +190,7 @@ export default class Game {
       if (this.disposed || this.scene?.isDisposed) return;
       this.startPositionPersistence();
 
-      this.scene!.registerBeforeRender(() => {
-        const store = usePlayerStore();
-        if (!store.selfPlayerId) return;
-
-        const playerMesh = this.scene!.getMeshByName('playerFoot_' + store.selfPlayerId);
-        if (playerMesh && window.terrainManager) {
-          window.terrainManager.updateChunks(playerMesh.position);
-        }
-      });
+      this.scene!.registerBeforeRender(() => streamGroundPlayerTerrain(this.scene!));
     });
   }
 
@@ -571,7 +567,7 @@ export default class Game {
     const avatar = this.scene?.getMeshByName('playerFoot_' + id);
     if (!avatar) throw new Error('Player is not ready');
     await this.playerSpawner.savePlayerPosition(
-      WorldManager.toGlobal(avatar.position),
+      playerTerrainCheckpointPosition(avatar.position),
       true,
       current
     );

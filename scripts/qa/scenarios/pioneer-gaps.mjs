@@ -19,7 +19,8 @@ async function water(qa) {
   const map = page.locator('.orbital-map'),
     slider = map.locator('#future-water'),
     land = button(page, 'Land here');
-  await map.locator('summary').filter({ hasText: 'Planning water' }).click();
+  if (!(await slider.isVisible()))
+    await map.locator('summary').filter({ hasText: 'Planning water' }).click();
   await map.getByRole('checkbox', { name: 'Show potential inundation' }).check();
   const address = await map.locator('.atlas-sidebar .coords').innerText();
   await page.waitForTimeout(6500);

@@ -25,6 +25,14 @@ test('fresh strategy trials reject each kind of setup assistance', () => {
     assert.throws(() => validateScenario({ ...fresh(), ...setup }), /Fresh runs cannot seed/);
   assert.equal(validateScenario(fresh()).mode, 'fresh');
 });
+test('starting fuel is a finite fixture-only tank fraction, including empty and full', () => {
+  for (const startingFuel of [0, 0.1, 0.3, 0.6, 1]) {
+    assert.throws(() => validateScenario({ ...fresh(), startingFuel }), /startingFuel/);
+    assert.equal(validateScenario({ ...scenario(), startingFuel }).startingFuel, startingFuel);
+  }
+  for (const startingFuel of [null, '10', -0.1, 1.1, NaN, Infinity])
+    assert.throws(() => validateScenario({ ...scenario(), startingFuel }), /startingFuel/);
+});
 test('fixtures reject ambiguous location and layout inputs before opening a browser', () => {
   const base = scenario();
   assert.equal(validateScenario({ ...base, terrain: 'flat' }).terrain, 'flat');
