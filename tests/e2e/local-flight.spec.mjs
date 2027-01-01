@@ -27,7 +27,7 @@ test('set an exact waypoint, cancel and correct coordinates, fly Pioneer and rel
   const manifest = JSON.parse(await readFile(path.join(terrain, 'manifest.json'), 'utf8'));
   const sourceFiles = [
     'tests/e2e/local-flight.spec.mjs',
-    'playwright.local-flight.config.ts',
+    'config/playwright/suites/local-flight.config.ts',
     'scripts/local-agent/controls.mjs',
     'scripts/local-agent/contract.mjs',
     'scripts/qa/shared-colony-server.mjs',
