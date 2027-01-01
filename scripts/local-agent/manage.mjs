@@ -321,6 +321,11 @@ if (command === 'prepare' || command === 'pack') {
       max_turns: 6,
       run_budget_seconds: 180,
       reasoning_effort: 'none',
+      // This controller serializes one normal game action; omit coding/parallel scaffolding.
+      parallel_tool_call_guidance: false,
+      task_completion_guidance: false,
+      environment_probe: false,
+      coding_context: 'off',
       disabled_toolsets: [
         'terminal',
         'file',

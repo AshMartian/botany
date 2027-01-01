@@ -5,6 +5,7 @@ import { createGoalControl } from './goal-control.mjs';
 import { createGoalSession } from './goal-session.mjs';
 import { consumeCampaignResumeIntent } from './campaign.mjs';
 import { readSocialSnapshot, compactSocialSnapshot, sendSocialChat, sendSocialEmote } from './social-ui.mjs';
+import { collectObservationUi } from './observation-ui.mjs';
 import { readQuestSnapshot } from './quests.mjs';
 import { chromium } from '@playwright/test';
 import { build } from 'esbuild';
@@ -90,6 +91,8 @@ const bridge = await build({
   platform: 'browser',
 });
 await context.addInitScript({ content: bridge.outputFiles[0].text });
+const observationUiScript = 'window.__localObservationUi = ' + collectObservationUi.toString() + ';';
+await context.addInitScript({ content: observationUiScript });
 const missing = new Set(),
   denied = new Set();
 const manifest = JSON.parse(await fs.readFile(path.join(data, 'terrain/manifest.json'), 'utf8'));
@@ -151,7 +154,7 @@ const startupPoll = setInterval(() => {
   void page
     .evaluate(() => ({
       url: location.href,
-      ui: document.body.innerText.slice(0, 1200),
+      ui: window.__localObservationUi({ maxChars: 1200 }).text,
       game: window.__GAME_DEBUG__?.getState(),
     }))
     .then((s) => fs.writeFile(path.join(data, 'startup.json'), JSON.stringify(s, null, 2)))
@@ -329,7 +332,7 @@ async function state() {
       },
       chosen: sites.find((s) => s.id === chosen) ?? null,
       placing: b.isPlacing,
-      ui: document.body.innerText.slice(0, 4500),
+      ui: window.__localObservationUi({ maxChars: 4500 }).text,
       frame: {
         count: xs.length,
         medianMs: xs[Math.floor(xs.length * 0.5)] ?? null,
@@ -347,39 +350,12 @@ async function observe(focus = '') {
     ({ revision, focus }) => {
       window.__localRefs = new Map();
       let i = 0;
-      return [...document.querySelectorAll('button,input,select,[role="button"],[role="tab"]')]
-        .flatMap((el) => {
-          const r = el.getBoundingClientRect(),
-            css = getComputedStyle(el);
-          const name = (
-            el.getAttribute('aria-label') ||
-            el.innerText ||
-            el.getAttribute('title') ||
-            el.getAttribute('placeholder') ||
-            el.id ||
-            el.tagName
-          )
-            .trim()
-            .replace(/\s+/g, ' ')
-            .slice(0, 160);
-          if (
-            !r.width ||
-            !r.height ||
-            css.visibility === 'hidden' ||
-            css.display === 'none' ||
-            r.bottom < 0 ||
-            r.top > innerHeight ||
-            r.right < 0 ||
-            r.left > innerWidth ||
-            (focus && !name.toLowerCase().includes(focus.toLowerCase()))
-          )
-            return [];
-          if (i >= 70) return [];
+      return window.__localObservationUi({ maxChars: 0, maxControls: 70, focus }).controls
+        .map(({ element: el, name, disabled, kind }) => {
           const ref = revision + ':' + ++i;
           window.__localRefs.set(ref, el);
-          return [{ ref, name, disabled: !!el.disabled, kind: el.tagName.toLowerCase() }];
-        })
-        .slice(0, 70);
+          return { ref, name, disabled, kind };
+        });
     },
     { revision, focus }
   );

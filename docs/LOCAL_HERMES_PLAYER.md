@@ -301,6 +301,29 @@ is outside the common host's GPU matrix. A compact planning pass needs coordinat
 routing, measured memory/latency and a distinct short-context contract before
 enabling it. No Q3 download or alternate host is implied.
 
+## Small-model prompt setup
+
+The dedicated profile keeps one persistent playbook in `agent.system_prompt`.
+The worker launches Hermes with `--ignore-rules`, which skips contextual files,
+SOUL identity and automatic skill loading. This avoids adding the copied SOUL a
+second time. The generated skill remains a portable reference; it is not silently
+loaded by this restricted profile. Regenerate the profile after validated source
+integration so the installed playbook and tool paths match that release.
+
+Existing Hermes settings under `agent` disable parallel-call and generic task
+completion guidance, Python environment probing, and automatic coding context.
+This matches a serialized game controller and bounded factual turns. Global
+Hermes configuration and source remain untouched. Keep the real 65,536-token
+server context even when the current prompt is much shorter; context metadata is
+not an allocation or performance measurement.
+
+A read-only audit found no playbook duplication under the current launch. Known
+source prose before parameter schemas and observations was about 15.6K characters
+with the generic guidance enabled. Disabling parallel/completion guidance removes
+1,387 characters. These are character counts, not LFM tokenizer counts, latency
+measurements or evidence of successful autonomous play. Use actual usage receipts
+and normal gameplay results to decide whether Hermes performs well enough.
+
 ## Harness decision and evidence
 
 Keep Hermes provisionally. The controller, CLI, MCP contract and research ledger

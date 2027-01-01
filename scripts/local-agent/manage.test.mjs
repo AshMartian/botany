@@ -199,6 +199,11 @@ test('profile persists one game curriculum and keeps inference and tools local',
   assert.deepEqual(config.fallback_models, []);
   assert.equal(config.mcp_servers.terraform.sampling.enabled, false);
   assert.ok(config.agent.disabled_toolsets.includes('terminal'));
+  assert.equal(config.agent.parallel_tool_call_guidance, false);
+  assert.equal(config.agent.task_completion_guidance, false);
+  assert.equal(config.agent.environment_probe, false);
+  assert.equal(config.agent.coding_context, 'off');
+  assert.equal(config.parallel_tool_call_guidance, undefined, 'Hermes reads these settings inside agent');
   assert.equal(result.playbookHash.length, 64);
 });
 

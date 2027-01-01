@@ -15,6 +15,8 @@ import { createGoalSession } from '../../scripts/local-agent/goal-session.mjs';
 import { consumeCampaignResumeIntent } from '../../scripts/local-agent/campaign.mjs';
 // @ts-expect-error The controller's MJS boundary has no TypeScript declarations.
 import { compactSocialSnapshot, readSocialSnapshot, sendSocialChat, sendSocialEmote } from '../../scripts/local-agent/social-ui.mjs';
+// @ts-expect-error The browser-safe MJS observation helper has no TypeScript declarations.
+import { collectObservationUi } from '../../scripts/local-agent/observation-ui.mjs';
 
 // DECLARED FIXTURE: two ordinary UI players in an isolated scratch-backed room.
 // Only private harness goal/campaign/identity files are seeded. No economy,
@@ -86,7 +88,7 @@ const digest = (file: string) => createHash('sha256').update(readFileSync(file))
 
 test('fixture UI social and private authorized goals persist without starting a model', async ({ browser, baseURL }, info) => {
   test.setTimeout(480_000);
-  const sourceFiles = ['package-lock.json', 'scripts/local-agent/social-ui.mjs', 'scripts/local-agent/goal-session.mjs', 'scripts/local-agent/goal-control.mjs', 'scripts/local-agent/campaign.mjs', 'tests/e2e/local-agent-social.spec.ts', 'playwright.local-agent-social.config.ts'];
+  const sourceFiles = ['package-lock.json', 'scripts/local-agent/social-ui.mjs', 'scripts/local-agent/observation-ui.mjs', 'scripts/local-agent/goal-session.mjs', 'scripts/local-agent/goal-control.mjs', 'scripts/local-agent/campaign.mjs', 'tests/e2e/local-agent-social.spec.ts', 'playwright.local-agent-social.config.ts'];
   const provenance = {
     revision: execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim(),
     dirty: !!execFileSync('git', ['status', '--porcelain'], { encoding: 'utf8' }).trim(),
@@ -112,6 +114,10 @@ test('fixture UI social and private authorized goals persist without starting a 
     const b = await browser.newContext({ baseURL, viewport: { width: 1280, height: 800 }, recordVideo: { dir: info.outputPath('video-b') } });
     contexts.push(b);
     const operator = await a.newPage(), agent = await b.newPage();
+    // Mirror the controller's read-only instrumentation in this page and reloads.
+    const observationUiScript = 'window.__localObservationUi = ' + collectObservationUi.toString() + ';';
+    await agent.addInitScript({ content: observationUiScript });
+    await agent.evaluate(observationUiScript);
     for (const page of [operator, agent]) page.on('pageerror', e => errors.push(e.message));
     await a.tracing.start({ screenshots: true, snapshots: true, sources: true });
     await b.tracing.start({ screenshots: true, snapshots: true, sources: true });
@@ -215,12 +221,53 @@ test('fixture UI social and private authorized goals persist without starting a 
       return (await readSocialSnapshot(agent)).messages.find(matches);
     };
     const session = makeSession();
-    const unbound = await relay('Historical fixture goal must not run', 'set-goal');
+    const controlSentinel = 'QA_CONTROL_OBSERVATION_SENTINEL';
+    const ordinarySentinel = 'QA_ORDINARY_OBSERVATION_SENTINEL';
+    const unbound = await relay(controlSentinel, 'set-goal');
     await session.poll(); expect(await session.drain()).toBeNull();
     expect(readFileSync(path.join(data, 'goal.json'), 'utf8')).toBe(baseline);
     await operator.waitForTimeout(800);
-    const ordinary = await sendSocialChat(operator, { channel: 'dm', target: ids.agent, text: 'Ordinary text /goal must never authorize anything' });
+    const ordinary = await sendSocialChat(operator, { channel: 'dm', target: ids.agent, text: `Ordinary text /goal must never authorize anything ${ordinarySentinel}` });
     expect(ordinary.status, JSON.stringify(ordinary)).toBe('confirmed');
+    await expect.poll(async () => (await readSocialSnapshot(agent)).messages.some((m: any) => m.id === ordinary.message.id)).toBe(true);
+    const agentChat = await openChat(agent);
+    // Establish that both sentinels really are present in the rendered chat,
+    // rather than accepting an empty or not-yet-delivered observation.
+    await expect(agentChat).toContainText(controlSentinel);
+    await expect(agentChat).toContainText(ordinarySentinel);
+    const generalUi = await agent.evaluate(() => {
+      const collect = (window as any).__localObservationUi;
+      const general = collect();
+      // Match the controller's ordinary, unfocused control-list request too.
+      const controls = collect({ maxChars: 0, maxControls: 70 });
+      const chat = document.querySelector('[role="dialog"][aria-label="Colony chat"]');
+      const scoped = collect({ root: chat, maxControls: 70 });
+      // DOM elements stay inside this realm; serialize text/names/counters only.
+      return {
+        text: general.text,
+        names: controls.controls.map((c: any) => String(c.name)),
+        counters: {
+          textVisited: general.visited, textTruncated: Number(general.truncated),
+          defaultControls: general.controls.length,
+          controlsVisited: controls.visited, controlsTruncated: Number(controls.truncated),
+          chatDescendants: controls.controls.filter((c: any) => chat?.contains(c.element)).length,
+          scopedVisited: scoped.visited, scopedTextChars: scoped.text.length, scopedControls: scoped.controls.length,
+        },
+      };
+    });
+    expect(generalUi.text.length).toBeGreaterThan(0);
+    expect(generalUi.counters.textVisited).toBeGreaterThan(0);
+    expect(generalUi.counters.textVisited).toBeLessThanOrEqual(3000);
+    expect(generalUi.counters.controlsVisited).toBeGreaterThan(0);
+    expect(generalUi.text).not.toContain(controlSentinel);
+    expect(generalUi.text).not.toContain(ordinarySentinel);
+    expect(generalUi.counters).toMatchObject({ defaultControls: 0, chatDescendants: 0, scopedVisited: 0, scopedTextChars: 0, scopedControls: 0 });
+    expect(generalUi.names.map((name: string) => name.trim().toLowerCase())).not.toContain('message');
+    expect(generalUi.names.map((name: string) => name.trim().toLowerCase())).not.toContain('send');
+    await expect(agentChat.getByRole('textbox', { name: 'Message', exact: true })).toHaveValue('');
+    await agent.screenshot({ path: info.outputPath('chat-observation-boundary.png') });
+    await closeChat(agent); // Deliberately close only our empty fixture panel.
+    actions.push({ phase: 'rendered-chat-observation-boundary', generalUi, controlSentinel, ordinarySentinel });
     await session.bind([ids.operator]); // Explicit fixture operator only; never a real profile.
     await session.poll(); expect(await session.drain()).toBeNull();
     expect(readFileSync(path.join(data, 'goal.json'), 'utf8')).toBe(baseline);
