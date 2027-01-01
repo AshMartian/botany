@@ -163,3 +163,9 @@ Its persistent player joins the existing shared world and must earn its own
 materials. Label it a shared-world campaign: shared XP, power, food and atmosphere
 prevent treating this as an isolated fresh-save strategy test. The same evidence
 and normal-input requirements above still apply.
+
+
+Exact waypoint, native Pioneer flight, camera presets, callsign and operator-goal
+controls are documented with the local player. Record actual fuel, landing
+distance, player identity and reload state. An in-flight response establishes
+progress, not completed arrival; temporary QA names are not a model's choice.

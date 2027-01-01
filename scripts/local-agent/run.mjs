@@ -49,7 +49,12 @@ while (Date.now() < readyDeadline) {
 }
 if (!available) throw Error('The persistent game controller is not ready; campaign not started.');
 const db = new DatabaseSync(path.join(data, 'research.sqlite'));
-const count = (kind) => db.prepare('SELECT count(*) AS n FROM events WHERE kind=?').get(kind).n;
+const count = (kind) =>
+  db
+    .prepare(
+      "SELECT count(*) AS n FROM events WHERE kind=? AND (? != 'action' OR COALESCE(json_extract(value,'$.source'),'agent') != 'operator')"
+    )
+    .get(kind, kind).n;
 let idleTurns = 0;
 await fs.mkdir(path.join(data, 'turns'), { recursive: true });
 const env = {

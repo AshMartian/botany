@@ -62,6 +62,7 @@ import { startIrrigation } from '@/services/IrrigationService';
 import BuildingSpawnService, { removedSites } from '@/services/BuildingSpawnService';
 import PlayerInitService from '@/services/PlayerInitService';
 import { startSharedView } from '@/services/shared/SharedView';
+import { sharedStatus } from '@/services/shared/SharedClient';
 import CrosshairInitService from '@/services/CrosshairInitService';
 import TerrainInitService from '@/services/TerrainInitService';
 
@@ -287,6 +288,12 @@ export default class Game {
         const buildingStore = useBuildingStore();
         const machineStore = useMachineStore();
         return {
+          multiplayer: {
+            code: sharedStatus.code,
+            name: sharedStatus.name,
+            connection: sharedStatus.connection,
+            peers: sharedStatus.peers.map((p) => ({ id: p.id, name: p.name, pose: p.pose })),
+          },
           terrainChart: WorldManager.terrainChart,
           terrainOrigin: WorldManager.getTerrainOrigin(),
           geographicOrigin: WorldManager.getSpatialOrigin(),

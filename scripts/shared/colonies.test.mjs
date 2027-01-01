@@ -285,6 +285,11 @@ test('nearby peers receive live poses and committed changes over the event strea
     const messages = colonies.metrics.poseMessages;
     await call(route + '/pulse', { pose: { x: 3746, y: 270, z: 3744, yaw: 0 } }, a);
     assert.equal(colonies.metrics.poseMessages, messages);
+    await call(route + '/profile', { name: 'QA stream callsign' }, a);
+    const renamed = decoder.decode((await reader.read()).value);
+    assert.match(renamed, /"type":"pose"/);
+    assert.match(renamed, /"name":"QA stream callsign"/);
+    await call(route + '/profile', { name: 'QA stream callsign' }, a);
     const lease = await call(route + '/begin', { region: 'home', after: 0 }, a);
     await call(
       route + '/commit',
@@ -296,7 +301,9 @@ test('nearby peers receive live poses and committed changes over the event strea
       },
       a
     );
-    assert.match(decoder.decode((await reader.read()).value), /"type":"changed"/);
+    const change = decoder.decode((await reader.read()).value);
+    assert.match(change, /"type":"changed"/);
+    assert.doesNotMatch(change, /"type":"pose"/);
   } finally {
     clearTimeout(deadline);
     controller.abort();
@@ -497,6 +504,97 @@ test('keeps 4096 worker receipts per room and fences an evicted request after re
     } finally {
       db.close();
     }
+  } finally {
+    await h.close();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('callsign edits identify only the authenticated explorer and survive rejoin and restart', async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'terraform-profile-'));
+  const file = path.join(dir, 'save.sqlite');
+  let h = await host(file);
+  try {
+    assert.equal((await h.request('/health')).playerNames, 1);
+    const a = await h.request('', {
+      connection: connection('profile-a'),
+      name: 'QA entry fixture',
+      workerSaves: 2,
+    });
+    const route = '/' + a.code;
+    const b = await h.request(route + '/join', {
+      connection: connection('profile-b'),
+      name: 'QA observer',
+      workerSaves: 2,
+    });
+    assert.equal(a.playerName, 'QA entry fixture');
+    assert.equal(b.playerName, 'QA observer');
+    await h.request(route + '/pulse', { pose: { x: 3744, y: 14, z: 3744 } }, a);
+    await h.request(route + '/pulse', { pose: { x: 3750, y: 14, z: 3744 } }, b);
+    const lease = await h.request(route + '/begin', { region: 'home' }, a);
+    const save = await h.request(
+      route + '/commit',
+      {
+        region: 'home',
+        base: lease.revision,
+        fence: lease.fence,
+        requestId: 'profile-save-fixture',
+        patches: [
+          patch('profile-site', { id: 'profile-site', owner: a.playerId }),
+          {
+            db: 'game-inventory',
+            store: 'player-inventories',
+            key: a.playerId,
+            value: [{ id: 'iron', quantity: 12 }],
+          },
+        ],
+      },
+      a
+    );
+    assert.equal(save.status, 200);
+    const before = await h.request(route + '/state?after=0', undefined, a);
+    const renamed = await h.request(
+      route + '/profile',
+      { name: 'QA harbor fixture', id: b.playerId },
+      a
+    );
+    assert.deepEqual(renamed, { status: 200, id: a.playerId, name: 'QA harbor fixture' });
+    const presence = await h.request(route + '/pulse', {}, b);
+    assert.equal(presence.peers.find((p) => p.id === a.playerId).name, 'QA harbor fixture');
+    assert.deepEqual(await h.request(route + '/state?after=0', undefined, a), before);
+    for (const name of ['', 'x'.repeat(25), 'bad\nname', 'edge\t', 'bad\u0085name', 1])
+      assert.equal((await h.request(route + '/profile', { name }, a)).status, 400);
+    assert.deepEqual(
+      await h.request(route + '/profile', { name: 'QA harbor fixture' }, a),
+      renamed
+    );
+    const resumed = await h.request(route + '/join', {
+      token: a.token,
+      connection: connection('profile-resume'),
+      name: 'Ignored join label',
+      workerSaves: 2,
+    });
+    assert.equal(resumed.playerId, a.playerId);
+    assert.equal(resumed.token, a.token);
+    assert.equal(resumed.name, a.name);
+    assert.equal(resumed.playerName, 'QA harbor fixture');
+    assert.equal((await h.request(route + '/profile', { name: 'Stale overwrite' }, a)).status, 401);
+    const other = await h.request(route + '/join', {
+      token: b.token,
+      connection: connection('observer-resume'),
+      workerSaves: 2,
+    });
+    assert.equal(other.playerName, 'QA observer');
+    await h.close();
+    h = await host(file);
+    const reopened = await h.request(route + '/join', {
+      token: a.token,
+      connection: connection('profile-restart'),
+      workerSaves: 2,
+    });
+    assert.equal(reopened.playerName, 'QA harbor fixture');
+    assert.equal(reopened.playerId, a.playerId);
+    assert.deepEqual(await h.request(route + '/state?after=0', undefined, reopened), before);
   } finally {
     await h.close();
     await rm(dir, { recursive: true, force: true });

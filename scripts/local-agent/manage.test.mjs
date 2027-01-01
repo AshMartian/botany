@@ -1,0 +1,199 @@
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { createServer } from 'node:http';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import test from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { MAP_WIDTH, MAP_HEIGHT } from './contract.mjs';
+const cli = fileURLToPath(new URL('manage.mjs', import.meta.url));
+async function fixture(t) {
+  const data = await mkdtemp(path.join(tmpdir(), 'terraform-cli-'));
+  t.after(() => rm(data, { recursive: true, force: true }));
+  return data;
+}
+function invoke(data, args, extra = {}) {
+  return new Promise((resolve, reject) => {
+    const child = spawn(process.execPath, [cli, ...args], {
+      env: { ...process.env, TERRAFORM_AGENT_DATA: data, ...extra },
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    let stdout = '',
+      stderr = '';
+    child.stdout.on('data', (x) => {
+      stdout += x;
+    });
+    child.stderr.on('data', (x) => {
+      stderr += x;
+    });
+    const timer = setTimeout(() => child.kill('SIGKILL'), 10000);
+    child.once('error', reject);
+    child.once('exit', (code) => {
+      clearTimeout(timer);
+      resolve({ code, stdout, stderr });
+    });
+  });
+}
+test('CLI attributes operator and agent calls distinctly and reports controller failures', async (t) => {
+  const data = await fixture(t),
+    bodies = [];
+  const server = createServer(async (req, res) => {
+    let text = '';
+    for await (const chunk of req) text += chunk;
+    const body = JSON.parse(text);
+    bodies.push(body);
+    res.setHeader('content-type', 'application/json');
+    if (body.command === 'ship') {
+      res.writeHead(400);
+      res.end('{"error":"No fuel"}');
+    } else res.end(JSON.stringify({ accepted: body }));
+  });
+  await new Promise((resolve) => server.listen(path.join(data, 'control.sock'), resolve));
+  t.after(() => new Promise((resolve) => server.close(resolve)));
+  for (const args of [
+    ['walk-to', '4256', '3744', '2'],
+    ['inspect', 'site-id'],
+    ['checkpoint'],
+    ['name', 'Chosen operator'],
+  ]) {
+    const r = await invoke(data, args);
+    assert.equal(r.code, 0, r.stderr);
+    assert.equal(bodies.at(-1).operator, true);
+  }
+  assert.equal(bodies.at(-1).chosenBy, 'operator');
+  let r = await invoke(data, ['name', 'Chosen agent'], { TERRAFORM_AGENT_CALLER: 'agent' });
+  assert.equal(r.code, 0, r.stderr);
+  assert.equal(bodies.at(-1).operator, false);
+  assert.equal(bodies.at(-1).chosenBy, 'agent');
+  r = await invoke(data, ['fly-to', '4256', '3744', '--acknowledge-risk']);
+  assert.equal(r.code, 0, r.stderr);
+  assert.equal(bodies.at(-1).seconds, 15);
+  assert.equal(bodies.at(-1).acknowledgeRisk, true);
+  r = await invoke(data, ['call', '{"command":"view","mode":"atlas","operator":true}'], {
+    TERRAFORM_AGENT_CALLER: 'agent',
+  });
+  assert.equal(r.code, 0, r.stderr);
+  assert.equal(bodies.at(-1).operator, false);
+  r = await invoke(data, ['ship', 'refuel']);
+  assert.notEqual(r.code, 0);
+  assert.match(r.stderr, /No fuel/);
+});
+test('terrain preparation rejects both map boundaries before fetching or changing config', async (t) => {
+  const data = await fixture(t);
+  const config = { game: 'http://127.0.0.1:14175/', modelURL: 'http://127.0.0.1:1235/v1' };
+  await writeFile(path.join(data, 'config.json'), JSON.stringify(config));
+  for (const args of [
+    [String(MAP_WIDTH), '3744'],
+    ['4256', String(MAP_HEIGHT)],
+    ['NaN', '3744'],
+    ['4256', '3744', '0'],
+  ]) {
+    const r = await invoke(data, ['pack', ...args]);
+    assert.notEqual(r.code, 0);
+    assert.match(r.stderr, /finite map coordinates/);
+  }
+  assert.deepEqual(JSON.parse(await readFile(path.join(data, 'config.json'), 'utf8')), config);
+});
+
+test('operator input cannot keep an idle model campaign alive', async (t) => {
+  const { DatabaseSync } = await import('node:sqlite');
+  const data = await fixture(t);
+  const db = new DatabaseSync(path.join(data, 'research.sqlite'));
+  db.exec('CREATE TABLE events(id INTEGER PRIMARY KEY, at TEXT, run TEXT, kind TEXT, value TEXT)');
+  db.close();
+  const model = createServer((req, res) => {
+    res.setHeader('content-type', 'application/json');
+    res.end('{"data":[{"id":"test-local"}]}');
+  });
+  await new Promise((resolve) => model.listen(0, '127.0.0.1', resolve));
+  t.after(() => new Promise((resolve) => model.close(resolve)));
+  const controller = createServer(async (req, res) => {
+    for await (const ignored of req) void ignored;
+    res.end('{}');
+  });
+  await new Promise((resolve) => controller.listen(path.join(data, 'control.sock'), resolve));
+  t.after(() => new Promise((resolve) => controller.close(resolve)));
+  await writeFile(
+    path.join(data, 'config.json'),
+    JSON.stringify({
+      modelHost: 'existing-llama-swap',
+      modelURL: `http://127.0.0.1:${model.address().port}/v1`,
+      model: 'test-local',
+    })
+  );
+  await writeFile(
+    path.join(data, 'goal.json'),
+    JSON.stringify({ paused: false, objective: 'Read current quest' })
+  );
+  const fake = path.join(data, 'hermes-stub.mjs');
+  await writeFile(
+    fake,
+    `#!${process.execPath}\nimport{DatabaseSync}from'node:sqlite';import path from'node:path';const db=new DatabaseSync(path.join(process.env.TERRAFORM_AGENT_DATA,'research.sqlite'));db.prepare('INSERT INTO events(at,run,kind,value) VALUES(?,?,?,?)').run('now','operator','action',JSON.stringify({source:'operator'}));db.close();`,
+    { mode: 0o700 }
+  );
+  const entry = fileURLToPath(new URL('run.mjs', import.meta.url));
+  const result = await new Promise((resolve, reject) => {
+    const child = spawn(process.execPath, [entry], {
+      env: {
+        ...process.env,
+        TERRAFORM_AGENT_DATA: data,
+        TERRAFORM_AGENT_EPISODES: '4',
+        TERRAFORM_HERMES_BIN: fake,
+      },
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    let stderr = '';
+    child.stderr.on('data', (x) => {
+      stderr += x;
+    });
+    child.stdout.resume();
+    const timer = setTimeout(() => child.kill('SIGKILL'), 10000);
+    child.once('error', reject);
+    child.once('exit', (code) => {
+      clearTimeout(timer);
+      resolve({ code, stderr });
+    });
+  });
+  assert.equal(result.code, 0, result.stderr);
+  const saved = new DatabaseSync(path.join(data, 'research.sqlite'));
+  const turns = saved
+    .prepare("SELECT value FROM events WHERE kind='model-turn'")
+    .all()
+    .map((x) => JSON.parse(x.value));
+  const issues = saved
+    .prepare("SELECT value FROM events WHERE kind='incident'")
+    .all()
+    .map((x) => JSON.parse(x.value));
+  saved.close();
+  assert.equal(turns.length, 3);
+  assert.ok(turns.every((x) => x.actions === 0));
+  assert.equal(issues[0].observed.idleTurns, 3);
+});
+
+test('profile persists one game curriculum and keeps inference and tools local', async (t) => {
+  const data = await fixture(t);
+  await writeFile(
+    path.join(data, 'config.json'),
+    JSON.stringify({
+      game: 'http://127.0.0.1:14175/',
+      modelURL: 'http://127.0.0.1:1235/v1',
+      model: 'test-local',
+      modelHost: 'existing-llama-swap',
+    })
+  );
+  const r = await invoke(data, ['profile']);
+  assert.equal(r.code, 0, r.stderr);
+  const result = JSON.parse(r.stdout),
+    config = JSON.parse(await readFile(path.join(data, 'hermes/config.yaml'), 'utf8'));
+  const skill = await readFile(result.skill, 'utf8');
+  assert.ok(skill.endsWith(config.agent.system_prompt));
+  assert.match(skill, /name: terraform-player/);
+  assert.equal(config.model.context_length, 65536);
+  assert.equal(config.model.base_url, 'http://127.0.0.1:1235/v1');
+  assert.deepEqual(config.toolsets.cli, ['mcp-terraform']);
+  assert.deepEqual(config.fallback_models, []);
+  assert.equal(config.mcp_servers.terraform.sampling.enabled, false);
+  assert.ok(config.agent.disabled_toolsets.includes('terminal'));
+  assert.equal(result.playbookHash.length, 64);
+});

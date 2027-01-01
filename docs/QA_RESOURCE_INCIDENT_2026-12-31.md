@@ -52,6 +52,17 @@ The private `resume-manifest.json` records all 13 game peers, their branches, re
 
 ## Verification
 
+Guarded command output belongs to its `terraform-qa-<UUID>.scope` in the journal.
+The publisher service log shows its admission line but can omit the child test
+failure details after the child moves into that scope. Read the named scope with
+`journalctl _SYSTEMD_USER_UNIT=terraform-qa-<UUID>.scope --no-pager`, or filter by
+the recorded child PID. An empty publisher-only log is not evidence that a check
+passed. Preserve the candidate revision and exact scope/PID with the failure.
+
+Navigation QA later found a separate startup stall with healthy host headroom: visor and fog injections both declared `ttRay` in the same fragment scope. The player remained at “Spawning player…” and the trace contained shader compilation errors. Namespacing visor locals preserves the optics and fog algorithms; a regression checks the actual combined blocks. Corrected desktop trials reached the player and completed paid native flight, return and reload. The failed artifact remains under `hermes-nav-01/evidence/navigation-01/`; it must not be retried as a presumed resource problem without inspecting rendering evidence.
+
+The next controller trial exposed a private QA-host setup gap: `/build-info.json` returned Vite HTML. The QA host now identifies source builds explicitly with Git revision/dirty state; production identity parsing stays strict. Metadata failure captures a diagnostic and closes the context so trace/video can finalize. The failed trial is retained separately under `navigation-02/`, and the subsequent actual-controller navigation trial passed.
+
 Use the isolated launcher and temporary-cache tests and the release shell fixture first. They create their own state and short owned processes. The publisher-restrictions no-op passed with NoNewPrivileges and PrivateTmp. TypeScript passed. The guard suite passed 15 tests, the temporary-cache test passed, and release shell fixtures passed. Focused ESLint passed. Direct and nested browser-kind tests also verify isolation without breaking child systemd access. Real blank-browser probes exercised both bundled and distro Chromium: the first proved both migrated to application scopes; disabling their session bus kept both in the owned scope, and both closed without leftover PIDs. Recheck this behavior after changing the launcher. Retained browser probe evidence is beside the incident snapshots. Keep normal gameplay acceptance separate: this infrastructure patch does not establish a new colony strategy or validate the unfinished local-player features.
 
 The official release passed 518 test files (3,885 tests, two skipped), production compilation and the touch browser check, then served `aae82008453a8d80677cc52094e6d0dce214bc98`. The follow-up swap telemetry has an additional pure parser test. The installed launcher and publisher were compared with canonical main. An older owner's 45-minute service override was backed up and retired by that owner; the effective service deadline is one hour. The installer reported an unsupported chmod on the NTFS hook file after updating the tools and units: both hooks were then verified byte-identical to the committed script and executable, and the path unit was restarted to finish installation. No unrelated hooks or overrides were replaced.
