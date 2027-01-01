@@ -11,6 +11,8 @@ import type { PioneerWrecks } from '@/models/starship/WreckInventory';
 import { PIONEER_WRECKS_CHANGED, PIONEER_WRECKS_LOADED } from '@/models/starship/WreckEvents';
 import { gameSaves, saveClientGeneration, setGameSaveClient } from '@/services/GameSaves';
 import { createTestGameClient } from '../persistence/testTransport';
+import * as tiles from '@/models/navigation/LiveMapTileAdapter';
+import * as landingSites from '@/models/navigation/LandingSites';
 
 const renderer = vi.hoisted(() => ({
   focus: vi.fn(),
@@ -199,4 +201,32 @@ it('requires fresh acceptance when the survey changes the risk classification', 
   await fireEvent.click(low);
   expect(acceptance().checked).toBe(false);
   expect(land().disabled).toBe(true);
+});
+
+it('does not replace a landing selection after the player starts acknowledging its risk', async () => {
+  vi.spyOn(useInventoryStore(), 'loadWrecks').mockResolvedValue({ version: 1, wrecks: [] });
+  let finish!: (tile: { width: number; height: number; heights: Float32Array }) => void;
+  const pending = new Promise<{ width: number; height: number; heights: Float32Array }>((resolve) => {
+    finish = resolve;
+  });
+  const overview = vi.fn(() => pending);
+  const adapter = vi.spyOn(tiles, 'getLiveMapTileAdapter').mockReturnValue({ overview } as never);
+  const candidates = vi.spyOn(landingSites, 'shoreLandingCandidates').mockReturnValue([
+    { name: 'Later suggestion', point: { x: 500, z: 600 }, elevation: 300, margin: 44 },
+  ]);
+  try {
+    render(OrbitalMap, { props: { arrival: true } });
+    await waitFor(() => expect(overview).toHaveBeenCalled());
+    const acceptance = screen.getByRole('checkbox', { name: 'Land with unverified elevation' });
+    await fireEvent.pointerDown(acceptance);
+    await fireEvent.click(acceptance);
+    renderer.focus.mockClear();
+    finish({ width: 1, height: 1, heights: new Float32Array([NaN]) });
+    await waitFor(() => expect(candidates).toHaveBeenCalled());
+    expect(renderer.focus).not.toHaveBeenCalledWith({ x: 500, z: 600 });
+    expect((acceptance as HTMLInputElement).checked).toBe(true);
+  } finally {
+    adapter.mockRestore();
+    candidates.mockRestore();
+  }
 });

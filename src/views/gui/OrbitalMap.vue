@@ -237,7 +237,12 @@
                 {{ height >= seaLevel ? 'above' : 'below' }} planning water
               </p>
               <label v-if="risk !== 'highland'" class="toggle"
-                ><input type="checkbox" v-model="acceptRisk" />{{
+                ><input
+                  type="checkbox"
+                  v-model="acceptRisk"
+                  @pointerdown="lockArrivalSelection"
+                  @change="lockArrivalSelection"
+                />{{
                   risk === 'unknown'
                     ? 'Land with unverified elevation'
                     : 'Accept future flood exposure'
@@ -684,6 +689,9 @@ async function refreshSuggestions(): Promise<void> {
   }
 }
 let selectionTouched = false;
+function lockArrivalSelection(): void {
+  selectionTouched = true;
+}
 function chooseSuggestion(value: IconSelectValue): void {
   suggestedIndex.value = value;
   const site = suggestions.value[Number(value)];
