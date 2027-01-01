@@ -1,11 +1,13 @@
 <script setup lang="ts">
 import { computed, ref, onBeforeUnmount, toRaw, watch, onMounted } from 'vue';
+import { useColonyStore } from '@/stores/colonyStore';
+import { conditionFactor } from '@/models/machines/ServiceJobs';
 import { terrCWorkSite } from '@/models/machines/TerrCLocal';
 import WorldManager from '@/models/terrain/WorldManager';
 import { useBuildingStore } from '@/stores/buildingStore';
 import { useMachineStore } from '@/stores/machineStore';
 import { useProductionStore } from '@/stores/productionStore';
-import { mountWorkArm } from '@/services/WorkArm';
+import { mountWorkArm, workArmReady } from '@/services/WorkArm';
 import { excavationSitePoint } from '@/services/ExcavationRoots';
 import { operator, toolTarget, type Aim } from '@/models/machines/ToolControl';
 import { stockSize, bufferCapacity } from '@/models/machines/Production';
@@ -16,6 +18,7 @@ import { useDialogFocus } from './useDialogFocus';
 import WorldBuildIcon from './WorldBuildIcon.vue';
 const props = defineProps<{ id: string; embedded?: boolean }>();
 const emit = defineEmits<{ exit: []; feedback: [message: string] }>();
+const colony = useColonyStore();
 const buildings = useBuildingStore(),
   machines = useMachineStore(),
   production = useProductionStore();
@@ -53,10 +56,13 @@ const lock = computed(() => {
   if (!machines.isMachineEnabled(props.id) || !machines.isMachinePowered(props.id, 'excavator_01'))
     return 'Restore power to Terr-C';
   if (unit.value?.condition === 0) return 'Repair Terr-C';
+  if (workArmReady[props.id] === false) return 'Changing attachment…';
   if (unit.value?.terrC && unit.value.terrC.phase !== 'working')
     return unit.value.status || 'Returning home';
   if (unit.value?.drill && unit.value.drill.travel > 0)
-    return unit.value.drill.phase === 'return' ? unit.value.status || 'Returning ore drill home' : 'Returning ore drill home before changing tools';
+    return unit.value.drill.phase === 'return'
+      ? unit.value.status || 'Returning ore drill home'
+      : 'Returning ore drill home before changing tools';
   if (stored.value >= max) return 'Empty the output buffer';
   if (reserve.value?.left === 0) return 'Reserve exhausted';
   if (!target.value) return 'End of feed · change the heading';
@@ -84,16 +90,24 @@ function enter() {
       props.id,
       anchor.value,
       () => {
-        const t =
-          (!unit.value?.terrC || unit.value.terrC.phase === 'working') && !unit.value?.drill?.travel
-            ? target.value
-            : undefined;
+        const t = target.value;
         return t
           ? {
               target: t.center,
               radius: t.radius,
               bucket: aim.value.tool === 'bucket',
               cutting: pending.value,
+              receipt: operator.value?.result?.receipt,
+              travelling: !!unit.value?.terrC && unit.value.terrC.phase !== 'working',
+              clock: colony.data.clock,
+              rate:
+                unit.value?.mine?.workRate ??
+                (machines.powerDispatch.siteEfficiency?.get(props.id) ??
+                  machines.powerGridStats.efficiency) * conditionFactor(unit.value?.condition),
+              active:
+                machines.isMachineEnabled(props.id) &&
+                machines.isMachinePowered(props.id, 'excavator_01') &&
+                unit.value?.condition !== 0,
               overhead: high.value,
             }
           : undefined;
@@ -147,16 +161,34 @@ watch([lock, pending, () => operator.value?.result?.status], () => {
           : operator.value?.result?.status || '')
     );
 });
-defineExpose({
-  park: () => {
-    if (pending.value) {
-      emit('feedback', 'Finishing cut before changing mode…');
+async function park() {
+  if (pending.value || workArmReady[props.id] === false) {
+    const powered =
+      machines.isMachineEnabled(props.id) &&
+      machines.isMachinePowered(props.id, 'excavator_01') &&
+      unit.value?.condition !== 0;
+    if (powered) {
+      emit('feedback', 'Finishing cut and securing attachment…');
       return false;
     }
-    leave();
-    return true;
-  },
-});
+    if (pending.value) {
+      // Cancel only unfinished work. Accepted cuts, stock and carried material stay intact.
+      const saved = await production.transact(({ production: state }) => {
+        const u = state.units[props.id];
+        if (u) u.progress = 0;
+        return 'Unfinished stroke cancelled; carried material retained';
+      }, true);
+      if (!saved) {
+        emit('feedback', production.message);
+        return false;
+      }
+    }
+  }
+  leave();
+  return true;
+}
+defineExpose({ park });
+
 watch(
   () => aim.value.tool,
   (tool) => {
@@ -184,7 +216,7 @@ function key(e: KeyboardEvent) {
   e.stopImmediatePropagation();
   if (e.key === 'Escape') {
     if (props.embedded) emit('exit');
-    else leave();
+    else void park();
     return;
   }
   if (e.code === 'KeyV' && !e.repeat) high.value = !high.value;
@@ -228,7 +260,7 @@ function key(e: KeyboardEvent) {
         <div class="arm-view">
           <button type="button" @click="high = !high">
             {{ high ? 'Side view' : 'High view' }} <kbd>V</kbd></button
-          ><button v-if="!embedded" type="button" data-testid="arm-exit" @click="leave">
+          ><button v-if="!embedded" type="button" data-testid="arm-exit" @click="park">
             Resume auto <kbd>Esc</kbd>
           </button>
         </div>

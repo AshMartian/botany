@@ -1,3 +1,9 @@
+import { mineWorldPoint } from './MineNavigation';
+import { TerrCTrackMotion } from '@/models/building/TerrCTracks';
+import { Mesh } from '@babylonjs/core';
+import { TerrCToolMotion, TERR_C_TRAVEL_CONTACT } from './TerrCToolMotion';
+import { TerrCHopperView } from './TerrCHopperView';
+import { workArmVisible, workArmOwnsRig } from './WorkArm';
 import { solarAnimator } from './SolarAnimation';
 import { climateAt } from '@/models/MarsClimate';
 import { worldPosition } from '@/models/machines/Spatial';
@@ -13,7 +19,7 @@ import { productionPower } from '@/models/machines/TransferFlow';
 import { useColonyStore } from '@/stores/colonyStore';
 import { updateOreRig } from '@/models/building/OreRig';
 import { Vector3 } from '@babylonjs/core';
-import { getBackhoeRig, poseBackhoeContact, ensureAuger } from '@/models/building/BackhoeRig';
+import { getBackhoeRig, poseBackhoeContact } from '@/models/building/BackhoeRig';
 import {
   BACKHOE_CYCLE_SECONDS,
   BACKHOE_STROKES,
@@ -61,6 +67,9 @@ export function startMachineActivity(scene: Scene) {
     { progress: number; elapsed: number; key: string; rigId: number }
   >();
   const soils = new Map<string, BackhoeSoilView>();
+  const tools = new Map<string, TerrCToolMotion>();
+  const hoppers = new Map<string, TerrCHopperView>();
+  const tracks = new Map<string, TerrCTrackMotion>();
   const quarryCache = new Map<
     string,
     { key: string; progress: number; at: number; strokes: QuarryStroke[] | undefined }
@@ -144,6 +153,7 @@ export function startMachineActivity(scene: Scene) {
       const drive = scene.getTransformNodeByName(`placed_${site.id}_auger_drive`);
       if (!drive || drive.isDisposed()) continue;
       const unit = data.units[site.id];
+      const homeSite = site;
       if ((unit?.terrC || localPoses.has(site.id)) && pilotedExcavator.value !== site.id) {
         if (unit?.terrC) localPoses.add(site.id);
         else localPoses.delete(site.id);
@@ -158,7 +168,18 @@ export function startMachineActivity(scene: Scene) {
           root.position.y += (site.position.y - root.position.y) * t;
           root.position.z += (site.position.z - root.position.z) * t;
           const q = site.rotation;
-          root.rotationQuaternion = new Quaternion(q.x, q.y, q.z, q.w);
+          const target = new Quaternion(q.x, q.y, q.z, q.w);
+          const current = root.rotationQuaternion ?? Quaternion.FromEulerVector(root.rotation);
+          const angle = 2 * Math.acos(Math.min(1, Math.abs(Quaternion.Dot(current, target))));
+          root.rotationQuaternion = Quaternion.Slerp(
+            current,
+            target,
+            Math.min(
+              1,
+              (1.5 * Math.min(0.1, scene.getEngine().getDeltaTime() / 1000)) /
+                Math.max(0.001, angle)
+            )
+          );
           root.computeWorldMatrix(true);
         }
       }
@@ -179,7 +200,7 @@ export function startMachineActivity(scene: Scene) {
           unit?.mine?.workRate ??
           machines.powerDispatch?.siteEfficiency?.get(site.id) ??
           machines.powerGridStats.efficiency,
-        condition: unit?.condition,
+        condition: unit?.mine ? undefined : unit?.condition,
         canWork: production.ready && excavatorWorkEligible(site, data, oreCursorAdvanced),
       });
       const attachment = scene.getTransformNodeByName(`placed_${site.id}_backhoe`);
@@ -191,25 +212,115 @@ export function startMachineActivity(scene: Scene) {
         (operator.value?.id === site.id
           ? (operator.value.tool ?? (unit?.oreDepositId ? 'vein' : 'bucket')) !== 'bucket'
           : !!unit?.oreDepositId || unit?.excavationPlan?.mode === 'tunnel');
-      if (boring) ensureAuger(drive);
+      const root = scene.getTransformNodeByName(`placed_${site.id}_root`);
+      const mechanismPower = machineActivity({
+        enabled: true,
+        powerFraction:
+          unit?.mine?.workRate ??
+          machines.powerDispatch?.siteEfficiency?.get(site.id) ??
+          machines.powerGridStats.efficiency,
+        condition: unit?.mine ? undefined : unit?.condition,
+        canWork: true,
+      }).rate;
+      const manual =
+        operator.value?.id === site.id && (!unit?.terrC || unit.terrC.phase === 'working');
+      const actorOwns =
+        operator.value?.id === site.id && workArmVisible[site.id] && workArmOwnsRig[site.id];
+      const travel =
+        pilotedExcavator.value === site.id ||
+        (!!unit?.terrC && unit.terrC.phase !== 'working') ||
+        unit?.mine?.advance !== undefined ||
+        manual;
+      let toolReady = false;
+      if (root) {
+        const crawler = scene.getTransformNodeByName(`placed_${site.id}_crawler`),
+          belt = scene.getMeshByName(`placed_${site.id}_track_belts`);
+        let track = tracks.get(site.id);
+        if ((!track || track.crawler !== crawler) && crawler && belt instanceof Mesh)
+          tracks.set(site.id, (track = new TerrCTrackMotion(crawler, belt)));
+        track?.update();
+        let hopper = hoppers.get(site.id);
+        if (!hopper || hopper.root !== root) {
+          hopper?.dispose();
+          hoppers.set(site.id, (hopper = new TerrCHopperView(root)));
+        }
+        const hq = homeSite.rotation;
+        hopper.setHomeReceiver(
+          new Vector3(homeSite.position.x, homeSite.position.y, homeSite.position.z),
+          new Quaternion(hq.x, hq.y, hq.z, hq.w)
+        );
+        if (unit?.quarryPlan && unit.mine?.lift && (unit.terrC?.route?.unload ?? 0) > 0) {
+          const distance = unit.terrC!.route!.unload;
+          const a = mineWorldPoint(unit.quarryPlan, distance),
+            b = mineWorldPoint(unit.quarryPlan, distance + 0.1);
+          const point = WorldManager.toEngine(new Vector3(a.x, a.y, a.z));
+          const next = WorldManager.toEngine(new Vector3(b.x, b.y, b.z));
+          const delta = next.subtract(point);
+          hopper.setLandingReceiver(
+            point,
+            Quaternion.FromEulerAngles(
+              -Math.atan2(delta.y, Math.hypot(delta.x, delta.z)),
+              Math.atan2(delta.x, delta.z),
+              0
+            )
+          );
+        }
+        hopper.update(
+          unit,
+          scene.getEngine().getDeltaTime() / 1000,
+          machines.isMachineEnabled(site.id) && mechanismPower > 0
+        );
+      }
       if (rig) {
-        rig.root.setEnabled(!boring && !unit?.borer && operator.value?.id !== site.id);
+        let tool = tools.get(site.id);
+        if (!tool || tool.rig !== rig)
+          tools.set(
+            site.id,
+            (tool = new TerrCToolMotion(
+              rig,
+              drive,
+              boring ? 'drill' : 'bucket',
+              colony.data.clock,
+              travel && !unit?.terrC?.stowRemaining
+            ))
+          );
+        if (unit?.excavationScoop)
+          tool.acceptReceipt(
+            unit.excavationScoop.key + ':' + unit.excavationScoop.ordinal,
+            unit.excavationScoop.volume
+          );
+        if (actorOwns) tool.synchronize(colony.data.clock);
+        toolReady =
+          !actorOwns &&
+          tool.update(
+            boring ? 'drill' : 'bucket',
+            travel,
+            machines.isMachineEnabled(site.id),
+            mechanismPower,
+            colony.data.clock,
+            scene.getEngine().getDeltaTime() / 1000
+          );
+        if (tool.motion) soils.get(site.id)?.update(tool.motion, tool.receiptVolume);
+        if (!machines.isMachineEnabled(site.id) || mechanismPower <= 0) soils.get(site.id)?.pause();
+        const hidden = !!unit?.borer || (manual && workArmVisible[site.id] === true);
+        if (!actorOwns) rig.bucket.setEnabled(true);
+        if (actorOwns) {
+          rig.root.setEnabled(true);
+          drive.setEnabled(false);
+        } else if (hidden) {
+          rig.root.setEnabled(false);
+          drive.setEnabled(false);
+        }
         rig.root.metadata = {
           ...rig.root.metadata,
           mechanismActivity: activity.state,
           mechanismRate: activity.rate,
         };
-        drive.setEnabled(boring && operator.value?.id !== site.id);
-        soils.get(site.id)?.pause();
-        if (
-          !unit?.excavationScoop ||
-          boring ||
-          operator.value?.id === site.id ||
-          pilotedExcavator.value === site.id
-        )
+        if ((!unit?.excavationScoop && !tool.motion) || tool.active === 'drill' || hidden)
           soils.get(site.id)?.clear();
         if (
           !boring &&
+          (toolReady || tool.stage === 'deploying') &&
           unit &&
           operator.value?.id !== site.id &&
           pilotedExcavator.value !== site.id
@@ -327,16 +438,23 @@ export function startMachineActivity(scene: Scene) {
               );
               poseBackhoeContact(
                 rig,
-                new Vector3(motion.contact.x, motion.contact.y, motion.contact.z),
-                motion.curl
+                tool.stage === 'deploying'
+                  ? Vector3.Lerp(
+                      TERR_C_TRAVEL_CONTACT,
+                      new Vector3(motion.contact.x, motion.contact.y, motion.contact.z),
+                      tool.deployment
+                    )
+                  : new Vector3(motion.contact.x, motion.contact.y, motion.contact.z),
+                tool.stage === 'deploying' ? 1 + (motion.curl - 1) * tool.deployment : motion.curl
               );
+              if (['return', 'lower', 'cut'].includes(motion.stage)) tool.receiptPending = false;
               if (scoop) {
                 let soil = soils.get(site.id);
                 if (!soil || soil.rig !== rig) {
                   soil?.dispose();
                   soils.set(site.id, (soil = new BackhoeSoilView(rig)));
                 }
-                soil.update(motion, scoop.volume);
+                soil.update(motion, scoop.volume, contacts(scoop));
               } else soils.get(site.id)?.update(motion, 0);
               if (activity.rate <= 0) soils.get(site.id)?.pause();
               rig.root.metadata = {
@@ -353,9 +471,13 @@ export function startMachineActivity(scene: Scene) {
       }
       const dt = Math.min(0.1, scene.getEngine().getDeltaTime() / 1000);
       const deposit = unit?.oreDepositId ? data.ore?.deposits[unit.oreDepositId] : undefined;
-      updateOreRig(drive, site, unit, deposit, dt * activity.rate);
+      if (toolReady) updateOreRig(drive, site, unit, deposit, dt * activity.rate);
       const spinning = !unit?.drill || unit.drill.phase === 'boring';
-      drive.rotation.y = advanceMechanismPhase(drive.rotation.y, spinning ? activity.rate : 0, dt);
+      drive.rotation.y = advanceMechanismPhase(
+        drive.rotation.y,
+        spinning && toolReady ? activity.rate : 0,
+        dt
+      );
       drive.metadata = {
         ...drive.metadata,
         mechanismActivity: activity.state,
@@ -369,10 +491,15 @@ export function startMachineActivity(scene: Scene) {
     for (const id of oreCursors.keys())
       if (!live.has(id)) {
         oreCursors.delete(id);
+        localPoses.delete(id);
         quarryCache.delete(id);
         clocks.delete(id);
         soils.get(id)?.dispose();
         soils.delete(id);
+        tools.delete(id);
+        tracks.delete(id);
+        hoppers.get(id)?.dispose();
+        hoppers.delete(id);
       }
   });
   const stop = () => {
@@ -386,6 +513,10 @@ export function startMachineActivity(scene: Scene) {
     clocks.clear();
     for (const soil of soils.values()) soil.dispose();
     soils.clear();
+    tools.clear();
+    tracks.clear();
+    for (const hopper of hoppers.values()) hopper.dispose();
+    hoppers.clear();
     quarryCache.clear();
   };
   scene.onDisposeObservable.addOnce(stop);

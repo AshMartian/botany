@@ -780,6 +780,7 @@ export class ExcavationService {
       const credited = this.bankCut(production, this.workfaceKey(origin), result);
       return {
         credited,
+        receipt: { id: target.strokeId, volume: result.removedVolume },
         status:
           result.removedVolume.toFixed(1) +
           ' m³ removed · ' +

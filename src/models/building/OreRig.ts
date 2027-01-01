@@ -266,3 +266,41 @@ export function updateOreRig(
   if (distance > bitLength) link(rig.rod, joint, top);
   else rig.rod.setEnabled(false);
 }
+
+const retracts = new WeakMap<
+  TransformNode,
+  { crawler: Vector3; parts: { mesh: Mesh; at: Vector3; length: number }[] }
+>();
+/** Withdraw actual shaft/carriage before changing attachments. No work/custody writes. */
+export function retractOreRig(drive: TransformNode, fraction: number) {
+  const rig = rigs.get(drive);
+  if (!rig) return;
+  let snapshot = retracts.get(drive);
+  if (!snapshot || fraction <= 0) {
+    snapshot = {
+      crawler: rig.crawler.position.clone(),
+      parts: [rig.shaft, rig.rod, rig.boom].map((mesh) => ({
+        mesh,
+        at: mesh.position.clone(),
+        length: mesh.scaling.y,
+      })),
+    };
+    retracts.set(drive, snapshot);
+  }
+  const t = Math.max(0, Math.min(1, fraction));
+  for (const { mesh, at, length } of snapshot.parts) {
+    mesh.scaling.y = Math.max(0.001, length * (1 - t));
+    mesh.position.copyFrom(Vector3.Lerp(at, rig.cap.position, t));
+  }
+  rig.crawler.position.copyFrom(
+    Vector3.Lerp(snapshot.crawler, rig.home, Math.max(0, (t - 0.5) * 2))
+  );
+  if (t === 1) {
+    rig.mount.setEnabled(false);
+    rig.cargo.setEnabled(false);
+    drive.parent = rig.station;
+    drive.position.copyFrom(rig.rest);
+    rig.key = '';
+    retracts.delete(drive);
+  }
+}

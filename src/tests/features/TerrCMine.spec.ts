@@ -156,6 +156,7 @@ describe('mine movement and custody', () => {
     f.unit.terrC!.position = f.unit.terrC!.work = { x: 0, y: 0, z: 5 };
     holdTerrCOutput(f.unit, 'regolith');
     beginMineReturn(f.unit);
+    for (let n = 0; n < 3; n++) advanceTerrCLocal(home, f.state, f.unit, f.nav, f.live, 1, 32);
     advanceTerrCLocal(home, f.state, f.unit, f.nav, f.live, 0.1, 32);
     expect(f.unit.terrC!.yaw).toBeCloseTo(-Math.PI / 2);
     expect(f.unit.terrC!.route!.position).toBeCloseTo(4.85);
@@ -166,7 +167,7 @@ describe('mine movement and custody', () => {
     expect(advanceMineWork(home, f.state, f.unit, f.nav, f.live, 1)).toBe(false);
     expect(f.unit.mine?.frontier).toBe(0);
     f.unit.excavationWorkState = 'complete';
-    for (let n = 0; n < 4; n++)
+    for (let n = 0; n < 7; n++)
       expect(advanceMineWork(home, f.state, f.unit, f.nav, f.live, 1)).toBe(true);
     expect(f.unit.mine?.frontier).toBeCloseTo(2.5);
     expect(f.unit.excavationWorkState).toBe('working');
@@ -183,7 +184,7 @@ describe('mine movement and custody', () => {
       if (kind === 'roof') f.nav.rigClear = () => false;
       if (kind === 'unloaded') f.nav.ground.sample = () => null;
       if (kind === 'unsupported') f.nav.ground.sample = (p) => (p.x > 1 ? -5 : 0);
-      advanceMineWork(home, f.state, f.unit, f.nav, f.live, 1);
+      for (let n = 0; n < 4; n++) advanceMineWork(home, f.state, f.unit, f.nav, f.live, 1);
       expect(f.unit.mine?.frontier).toBe(0);
       expect(f.unit.status).toContain('blocked');
       const restored = restoreProduction(JSON.parse(JSON.stringify(f.state)));
@@ -206,7 +207,7 @@ describe('mine movement and custody', () => {
     holdTerrCOutput(f.unit, 'regolith');
     expect(f.unit.terrC!.phase).toBe('return');
     f.unit.stock.regolith = 31;
-    for (let n = 0; n < 5; n++) {
+    for (let n = 0; n < 14; n++) {
       const trip = advanceTerrCLocal(home, f.state, f.unit, f.nav, f.live, 1, 32);
       for (const [id, q] of Object.entries(trip.unloadedItems ?? {}))
         f.unit.stock[id] = (f.unit.stock[id] ?? 0) + q;
@@ -216,8 +217,9 @@ describe('mine movement and custody', () => {
     const restored = restoreProduction(JSON.parse(JSON.stringify(f.state))),
       u = restored.units.mine;
     u.stock.regolith = 0;
-    const trip = advanceTerrCLocal(home, restored, u, f.nav, f.live, 1, 32);
-    expect(trip.unloadedItems).toEqual({ regolith: 7 });
+    let trip;
+    for (let n = 0; n < 4; n++) trip = advanceTerrCLocal(home, restored, u, f.nav, f.live, 1, 32);
+    expect(trip!.unloadedItems).toEqual({ regolith: 7 });
     expect(hopperSize(u)).toBe(0);
     expect(u.terrC?.phase).toBe('outbound');
     expect(
@@ -240,16 +242,71 @@ describe('mine movement and custody', () => {
     expect(f.unit.terrC!.route!.unload).toBeCloseTo(s);
     f.unit.terrC!.route!.position = s;
     f.unit.terrC!.position = minePathPoint(f.plan, s);
-    advanceTerrCLocal(home, f.state, f.unit, f.nav, f.live, 1, 32);
+    for (let n = 0; n < 8; n++) advanceTerrCLocal(home, f.state, f.unit, f.nav, f.live, 1, 32);
     expect(hopperSize(f.unit)).toBe(8);
+    expect(f.unit.terrC!.unloading).toBeUndefined();
     f.unit.mine!.lift.parcels = [];
-    advanceTerrCLocal(home, f.state, f.unit, f.nav, f.live, 1, 32);
+    for (let n = 0; n < 4; n++) advanceTerrCLocal(home, f.state, f.unit, f.nav, f.live, 1, 32);
     expect(hopperSize(f.unit)).toBe(0);
     expect(f.unit.mine!.lift.parcels).toHaveLength(1);
     expect(f.unit.mine!.lift.parcels[0].remaining).toBeCloseTo(
       -minePathPoint(f.plan, s).y + mineSurfaceLength(f.plan)
     );
     expect(f.unit.stock).toEqual({});
+  });
+  it('retains a timed lift batch across reload and transfers only available capacity', () => {
+    const f = fixture(mineCoilStart(plan()) + 2 * Math.PI * MINE_RADIUS + 8),
+      s = mineLanding(f.plan, f.unit.mine!.frontier);
+    f.unit.mine!.lift = {
+      built: 8,
+      sections: 7,
+      assembly: 0,
+      parcels: [
+        { item: 'regolith', amount: 8, remaining: 30 },
+        { item: 'regolith', amount: 7, remaining: 20 },
+      ],
+    };
+    for (let n = 0; n < 8; n++) holdTerrCOutput(f.unit, 'regolith');
+    f.unit.terrC!.route!.position = s;
+    f.unit.terrC!.position = minePathPoint(f.plan, s);
+    for (let n = 0; n < 9; n++) advanceTerrCLocal(home, f.state, f.unit, f.nav, f.live, 1, 32);
+    expect(f.unit.terrC!.unloading).toEqual({ elapsed: 1, amount: 1, destination: 'lift' });
+    expect(hopperSize(f.unit)).toBe(8);
+    expect(f.unit.mine!.lift.parcels.reduce((n, p) => n + p.amount, 0)).toBe(15);
+    const restored = restoreProduction(JSON.parse(JSON.stringify(f.state))),
+      u = restored.units.mine;
+    advanceTerrCLocal(home, restored, u, f.nav, f.live, 0, 32);
+    expect(u.terrC!.unloading!.elapsed).toBe(1);
+    for (let n = 0; n < 2; n++) advanceTerrCLocal(home, restored, u, f.nav, f.live, 1, 32);
+    expect(hopperSize(u)).toBe(7);
+    expect(u.mine!.lift!.parcels.reduce((n, p) => n + p.amount, 0)).toBe(16);
+    expect(u.terrC!.phase).toBe('return');
+    for (let n = 0; n < 3; n++) advanceTerrCLocal(home, restored, u, f.nav, f.live, 1, 32);
+    expect(hopperSize(u)).toBe(7);
+    expect(u.terrC!.unloading).toBeUndefined();
+    u.mine!.lift!.parcels = [];
+    for (let n = 0; n < 4; n++) advanceTerrCLocal(home, restored, u, f.nav, f.live, 1, 32);
+    expect(hopperSize(u)).toBe(0);
+    expect(u.mine!.lift!.parcels).toHaveLength(1);
+    expect(u.mine!.lift!.parcels[0].amount).toBe(7);
+    expect(u.terrC!.phase).toBe('outbound');
+    expect(hopperSize(f.unit)).toBe(8);
+  });
+  it('replans a smaller home discharge batch when space is taken before commit', () => {
+    const f = fixture();
+    for (let n = 0; n < 8; n++) holdTerrCOutput(f.unit, 'regolith');
+    for (let n = 0; n < 5; n++) advanceTerrCLocal(home, f.state, f.unit, f.nav, f.live, 1, 32);
+    expect(f.unit.terrC!.unloading).toEqual({ elapsed: 1, amount: 8, destination: 'home' });
+    f.unit.stock.regolith = 31;
+    const replanned = advanceTerrCLocal(home, f.state, f.unit, f.nav, f.live, 1, 32);
+    expect(replanned.unloadedItems).toBeUndefined();
+    expect(f.unit.terrC!.unloading).toEqual({ elapsed: 0, amount: 1, destination: 'home' });
+    expect(hopperSize(f.unit)).toBe(8);
+    let accepted;
+    for (let n = 0; n < 3; n++)
+      accepted = advanceTerrCLocal(home, f.state, f.unit, f.nav, f.live, 1, 32);
+    expect(accepted!.unloadedItems).toEqual({ regolith: 1 });
+    expect(hopperSize(f.unit)).toBe(7);
   });
   it('finishes depth by flushing a partial hopper, and explicit recall disables the mine', () => {
     const f = fixture(mineRouteLength(plan()));

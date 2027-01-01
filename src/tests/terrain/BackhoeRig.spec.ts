@@ -129,3 +129,88 @@ describe('articulated bucket rig', () => {
     }
   });
 });
+
+it('leads an inward cut with the evaluated teeth, detects a backwards stroke and a flipped bucket', () => {
+  const engine = new NullEngine(),
+    scene = new Scene(engine);
+  try {
+    const chassis = new TransformNode('chassis', scene);
+    const mat = new StandardMaterial('steel', scene);
+    const rig = buildBackhoe(chassis, 'direction', mat, mat);
+    const mesh = rig.bucket.getChildMeshes(true)[0] as Mesh;
+    const vertices = mesh.getVerticesData(VertexBuffer.PositionKind)!;
+    const tooth: Vector3[] = [],
+      heel: Vector3[] = [];
+    for (let i = 0; i < vertices.length; i += 3) {
+      const p = Vector3.FromArray(vertices, i);
+      if (p.z < -0.75) tooth.push(p);
+      if (p.z > 0.4) heel.push(p);
+    }
+    expect(tooth.length).toBeGreaterThan(0);
+    expect(heel.length).toBeGreaterThan(0);
+    const average = (points: Vector3[]) =>
+      points.reduce((sum, p) => sum.add(p), Vector3.Zero()).scale(1 / points.length);
+    const lip = average(tooth),
+      back = average(heel);
+    for (const yaw of [0, Math.PI / 2, Math.PI, -1.2]) {
+      chassis.rotation.y = yaw;
+      for (const phase of [0.85, 0.92, 1]) {
+        const stroke = { start: { x: 0, y: -0.15, z: 5 }, end: { x: 0, y: -0.15, z: 3.9 } };
+        const pose = backhoeMotion(phase, stroke);
+        poseBackhoeContact(
+          rig,
+          new Vector3(pose.contact.x, pose.contact.y, pose.contact.z),
+          pose.curl
+        );
+        const direction = Vector3.TransformNormal(
+          new Vector3(0, 0, -1),
+          chassis.computeWorldMatrix(true)
+        ).normalize();
+        const alignment = () => {
+          rig.bucket.computeWorldMatrix(true);
+          const w = mesh.computeWorldMatrix(true);
+          return Vector3.Dot(
+            Vector3.TransformCoordinates(lip, w)
+              .subtract(Vector3.TransformCoordinates(back, w))
+              .normalize(),
+            direction
+          );
+        };
+        expect(alignment()).toBeGreaterThan(0.35);
+        expect(-alignment()).toBeLessThan(-0.35); // Reversed stroke must fail the same measurement.
+        mesh.rotation.y = Math.PI;
+        expect(alignment()).toBeLessThan(0); // Geometry negative control, endpoints unchanged.
+        mesh.rotation.y = 0;
+      }
+    }
+  } finally {
+    scene.dispose();
+    engine.dispose();
+  }
+});
+
+it('supports the evaluated lowest steel on a gravity-level floor with pitched and rolled tracks', () => {
+  const e = new NullEngine(),
+    s = new Scene(e),
+    r = new TransformNode('ramp', s),
+    m = new StandardMaterial('m', s);
+  try {
+    const rig = buildBackhoe(r, 'ramp', m, m),
+      mesh = rig.bucket.getChildMeshes(true)[0] as Mesh;
+    r.rotation.set(0.23, 1.1, -0.12);
+    for (const curl of [0, 0.5, 1]) {
+      const contact = new Vector3(0, -0.2, 5),
+        ground = Vector3.TransformCoordinates(contact, r.computeWorldMatrix(true));
+      poseBackhoeContact(rig, contact, curl);
+      const world = mesh.computeWorldMatrix(true),
+        points = mesh.getVerticesData(VertexBuffer.PositionKind)!;
+      let min = Infinity;
+      for (let i = 0; i < points.length; i += 3)
+        min = Math.min(min, Vector3.TransformCoordinates(Vector3.FromArray(points, i), world).y);
+      expect(min).toBeCloseTo(ground.y, 4);
+    }
+  } finally {
+    s.dispose();
+    e.dispose();
+  }
+});

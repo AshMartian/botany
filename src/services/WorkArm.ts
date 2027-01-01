@@ -13,17 +13,32 @@ import { coatedMetal } from '@/models/scene/SurfaceMaterials';
 import { registerObjectShadow } from '@/models/scene/ObjectShadows';
 import type { WorldPoint } from '@/models/machines/Spatial';
 import WorldManager from '@/models/terrain/WorldManager';
+import { shallowReactive } from 'vue';
+import { advanceManualArm, manualArmState } from '@/models/terrain/ManualArmMotion';
 
+import { getBackhoeRig, poseBackhoeContact } from '@/models/building/BackhoeRig';
+import { backhoeMotion, type ScoopContact } from '@/models/terrain/BackhoeMotion';
+import { BackhoeSoilView } from './BackhoeSoilView';
+import { TerrCToolMotion, TERR_C_TRAVEL_CONTACT } from './TerrCToolMotion';
+
+export const workArmReady = shallowReactive<Record<string, boolean>>({});
+export const workArmVisible = shallowReactive<Record<string, boolean>>({});
+export const workArmOwnsRig = shallowReactive<Record<string, boolean>>({});
 export interface ArmPose {
   target: WorldPoint;
   radius: number;
   bucket: boolean;
   cutting: boolean;
   overhead: boolean;
+  clock?: number;
+  active?: boolean;
+  rate?: number;
+  travelling?: boolean;
+  /** Only an authoritative saved cut may create visible carried soil. */
+  receipt?: { id: string; volume: number };
 }
-
-/** Local attachment on the Terr-C mast. All lengths are metres. The elbow
- * uses a two-link solve and the rams telescope between their real pin joints. */
+/** The world backhoe, its exact steel profile and its rams remain the same rig
+ * across autonomous work, manual crowding and the drill-carriage handoff. */
 export function mountWorkArm(
   scene: Scene,
   id: string,
@@ -32,12 +47,16 @@ export function mountWorkArm(
   onLost: () => void
 ) {
   const root = scene.getTransformNodeByName('placed_' + id + '_root');
+  const attachment = scene.getTransformNodeByName('placed_' + id + '_backhoe');
+  const rig = attachment && getBackhoeRig(attachment);
   const base = WorldManager.getGlobalPlayerPosition();
   if (
     !root?.isEnabled() ||
+    !rig ||
     !window.terrainManager?.sampleHeightAtEngine(origin.x - base.x, origin.z - base.z)
   )
     throw Error('Move closer to operate the arm.');
+  workArmReady[id] = workArmVisible[id] = workArmOwnsRig[id] = false;
   const previous = scene.activeCamera;
   const cam = new FreeCamera('terr-c-tool-camera', Vector3.Zero(), scene);
   cam.minZ = 0.1;
@@ -109,8 +128,11 @@ export function mountWorkArm(
     registerObjectShadow(m);
     return (a: Vector3, b: Vector3) => {
       const d = b.subtract(a);
+      const length = d.length();
+      m.setEnabled(length > 0.005);
+      if (length <= 0.005) return;
       m.position.copyFrom(a.add(b).scale(0.5));
-      m.scaling.y = d.length();
+      m.scaling.y = length;
       m.rotationQuaternion = Quaternion.FromUnitVectorsToRef(
         Vector3.Up(),
         d.normalize(),
@@ -118,39 +140,8 @@ export function mountWorkArm(
       );
     };
   }
-  const first = new TransformNode('upper link', scene),
-    second = new TransformNode('lower link', scene);
-  const shovel = new TransformNode('shovel', scene),
-    drill = new TransformNode('cutting head', scene);
-  for (const n of [first, second, shovel, drill]) n.parent = pivot;
-  const a = 4,
-    b = 4.15;
-  for (const [link, l] of [
-    [first, a],
-    [second, b],
-  ] as const) {
-    box(link, dark, 0, 0, l / 2, 0.34, 0.32, l);
-    pin(link, dark, 0, 0, 0, 0.28, 0.72);
-    for (const s of [-1, 1]) {
-      box(link, ochre, s * 0.198, 0, l / 2, 0.085, 0.39, l);
-      box(link, steel, s * 0.244, 0.01, l * 0.72, 0.012, 0.085, 0.62);
-      pin(link, ochre, s * 0.305, 0, 0, 0.21, 0.14);
-      pin(link, steel, s * 0.383, 0, 0, 0.115, 0.03);
-    }
-    for (let i = 0; i < 5; i++)
-      box(link, i % 2 ? dark : gold, 0, 0.17, 0.43 + i * 0.14, 0.33, 0.018, 0.13);
-  }
-  const rams = [-1, 1].map((s) => ({
-    s,
-    tube: rod(dark, 0.085),
-    piston: rod(steel, 0.048),
-    line: rod(dark, 0.038),
-  }));
-  pin(shovel, dark, 0, 0, 0, 0.19, 1.14);
-  box(shovel, dark, 0, -0.45, 0.18, 1.62, 0.95, 0.16, -0.31);
-  box(shovel, ochre, 0, -0.89, -0.08, 1.66, 0.17, 0.86, 0.24);
-  for (const s of [-1, 1]) box(shovel, ochre, s * 0.77, -0.5, -0.02, 0.13, 0.94, 0.76, -0.12);
-  for (let i = -3; i <= 3; i++) box(shovel, steel, i * 0.22, -0.82, -0.59, 0.137, 0.17, 0.42, 0.22);
+  const drill = new TransformNode('cutting head', scene);
+  drill.parent = pivot;
   const feed = new TransformNode('boring carriage', scene);
   feed.parent = pivot;
   const shaft = rod(steel, 0.153, feed);
@@ -176,34 +167,26 @@ export function mountWorkArm(
   ring.material = signal;
   ring.isPickable = false;
   ring.parent = pivot;
-  const mount = new Vector3(0, 2.79, 0);
-  // The turret rises from the rear rotating base independently of the
-  // fixed extraction auger. The pin must stay seated throughout a full slew.
-  for (const [y, h, r, mat] of [
-    [1.6, 0.19, 0.43, dark],
-    [1.84, 0.32, 0.37, ochre],
-    [2.17, 0.6, 0.275, steel],
-    [2.55, 0.22, 0.32, dark],
-  ] as const) {
-    pin(pivot, mat, 0, y, 0, r, h).rotation.z = 0;
-  }
-  for (const side of [-1, 1]) {
-    box(pivot, ochre, side * 0.245, 2.58, 0, 0.105, 0.54, 0.4);
-    box(shovel, dark, side * 0.735, -0.88, -0.039, 0.15, 0.24, 0.86, 0.17);
-    box(first, dark, side * 0.21, 0.232, a * 0.46, 0.06, 0.072, a * 0.86);
-    box(second, dark, side * 0.21, 0.232, b * 0.52, 0.06, 0.072, b * 0.84);
-    for (const z of [a * 0.5, b * 0.38]) {
-      const parent = z === a * 0.5 ? first : second;
-      pin(parent, dark, side * 0.269, 0, z, 0.136, 0.16);
-      pin(parent, steel, side * 0.36, 0, z, 0.079, 0.047);
-    }
-  }
+
+  const soil = new BackhoeSoilView(rig);
+  let motion: ReturnType<typeof manualArmState> | undefined;
+  let heldTarget: WorldPoint | undefined;
+  let seenReceipt: string | undefined,
+    sampledReceipt = false;
+  let accepted:
+    | { cut: ScoopContact; next: ScoopContact; volume: number; elapsed: number }
+    | undefined;
+  let lastContact: Vector3 | undefined, cutStart: Vector3 | undefined;
+  let travelController: TerrCToolMotion | undefined,
+    travelClock = 0;
   let yaw = NaN,
     armReach = 0,
-    plunge = 0,
     spin = 0,
-    closed = false;
-  let tilt = 0;
+    closed = false,
+    tilt = 0,
+    entryRemaining = 3;
+  pivot.setEnabled(false);
+  let visualTime: number | undefined;
   const start = scene.onBeforeRenderObservable.add(() => {
     if (closed) return;
     if (
@@ -216,61 +199,216 @@ export function mountWorkArm(
       return;
     }
     const data = pose();
-    pivot.setEnabled(!!data);
-    if (!data) return;
-    const { target: t, bucket, cutting, overhead } = data;
+    if (!data) {
+      pivot.setEnabled(false);
+      workArmReady[id] = false;
+      soil.pause();
+      return;
+    }
+    const { cutting, overhead } = data;
+    const requested = data.bucket ? 'bucket' : 'drill';
+    motion ??= manualArmState(requested);
+    if (
+      !heldTarget ||
+      (!accepted && motion.tool === requested && data.active !== false && !document.hidden)
+    )
+      heldTarget = { x: data.target.x, y: data.target.y, z: data.target.z };
+    const t = heldTarget;
     const dx = t.x - origin.x,
       dz = t.z - origin.z,
       reach = Math.hypot(dx, dz);
     const dt = Math.min(0.08, scene.getEngine().getDeltaTime() / 1000),
       blend = 1 - Math.exp(-9 * dt);
+    const rate =
+      data.rate === undefined
+        ? 1
+        : Math.max(0, Math.min(1, Number.isFinite(data.rate) ? data.rate : 0));
+    let frame = dt;
+    if (data.clock !== undefined) {
+      visualTime ??= data.clock;
+      frame = Math.min(dt, Math.max(0, data.clock - visualTime));
+      visualTime = data.active === false || document.hidden ? data.clock : visualTime + frame;
+    }
+    const poweredDt = data.active !== false && !document.hidden ? frame * rate : 0;
+    entryRemaining = Math.max(0, entryRemaining - poweredDt);
+    const previouslyVisible = workArmVisible[id] === true;
+    workArmVisible[id] = entryRemaining === 0;
+    const visible = previouslyVisible && workArmVisible[id];
+    pivot.setEnabled(visible);
+    workArmOwnsRig[id] = visible;
     const bearing = Math.atan2(dx, dz);
     if (!Number.isFinite(yaw)) yaw = bearing;
-    yaw += Math.atan2(Math.sin(bearing - yaw), Math.cos(bearing - yaw)) * blend;
+    if (!accepted)
+      yaw +=
+        Math.atan2(Math.sin(bearing - yaw), Math.cos(bearing - yaw)) *
+        (1 - Math.exp(-9 * poweredDt));
     pivot.rotation.y = yaw;
-    plunge += (Number(cutting) - plunge) * blend;
-    const desired = bucket ? reach : Math.min(4, reach);
-    tilt += (Number(overhead) - tilt) * blend;
-    armReach = armReach ? armReach + (desired - armReach) * blend : desired;
-    const wrist = new Vector3(0, bucket ? 1.35 - 1.05 * plunge : 1.95 - 0.53 * plunge, armReach);
-    const dy = wrist.y - mount.y,
-      d = Math.hypot(armReach, dy);
-    const angle =
-      Math.atan2(dy, armReach) + Math.acos(Math.min(1, (a * a + d * d - b * b) / (2 * a * d)));
-    const elbow = new Vector3(0, mount.y + a * Math.sin(angle), a * Math.cos(angle));
-    first.position.copyFrom(mount);
-    first.rotation.x = -angle;
-    second.position.copyFrom(elbow);
-    second.rotation.x = -Math.atan2(wrist.y - elbow.y, wrist.z - elbow.z);
-    for (const { s, tube, piston, line } of rams) {
-      const low = Vector3.Lerp(mount, elbow, 0.5),
-        high = Vector3.Lerp(elbow, wrist, 0.38);
-      low.x = high.x = s * 0.3;
-      const mid = Vector3.Lerp(low, high, 0.57);
-      tube(low, mid);
-      piston(mid, high);
-      line(new Vector3(s * 0.31, 2.4, 0), low);
+    pivot.computeWorldMatrix(true);
+    const chassisInverse = rig.root.parent!.computeWorldMatrix(true).clone().invert();
+    const localContact = (y: number, z: number) =>
+      Vector3.TransformCoordinates(
+        Vector3.TransformCoordinates(new Vector3(0, y, z), pivot.getWorldMatrix()),
+        chassisInverse
+      );
+    if (!sampledReceipt) {
+      sampledReceipt = true;
+      seenReceipt = data.receipt?.id;
+    } else if (data.receipt && data.receipt.id !== seenReceipt) {
+      seenReceipt = data.receipt.id;
+      if (
+        visible &&
+        motion.tool === 'bucket' &&
+        lastContact &&
+        Number.isFinite(data.receipt.volume) &&
+        data.receipt.volume > 0
+      ) {
+        const end = lastContact.clone();
+        const next = localContact(t.y - origin.y + 1.1, reach + 0.55);
+        accepted = {
+          cut: { start: cutStart?.clone() ?? end.clone(), end },
+          next: { start: next, end: next },
+          volume: data.receipt.volume,
+          elapsed: 0,
+        };
+      }
     }
-    shovel.setEnabled(bucket);
-    shovel.position.copyFrom(wrist);
-    shovel.rotation.x = -0.5 + 0.92 * plunge;
-    const face = new Vector3(0, t.y - origin.y + 0.53 + 0.37 * (1 - plunge), reach);
-    drill.setEnabled(!bucket);
-    feed.setEnabled(!bucket);
+    let bucket = motion.tool === 'bucket';
+    if (visible) {
+      rig.root.setEnabled(true);
+      if (data.travelling) {
+        const drive = scene.getTransformNodeByName('placed_' + id + '_auger_drive');
+        if (drive) {
+          travelController ??= new TerrCToolMotion(rig, drive, 'bucket', travelClock);
+          if (accepted) {
+            travelController.acceptReceipt(seenReceipt!, accepted.volume);
+            accepted = undefined;
+          }
+          travelClock += frame;
+          travelController.update(
+            'bucket',
+            true,
+            data.active !== false && !document.hidden,
+            rate,
+            travelClock,
+            frame
+          );
+          if (travelController.motion)
+            soil.update(travelController.motion, travelController.receiptVolume);
+          else soil.clear();
+          if (!poweredDt) soil.pause();
+          workArmOwnsRig[id] = travelController.stage !== 'travel';
+        }
+      } else if (travelController) {
+        travelController = undefined;
+        const point = Vector3.TransformCoordinates(
+          Vector3.TransformCoordinates(TERR_C_TRAVEL_CONTACT, rig.root.parent!.getWorldMatrix()),
+          pivot.getWorldMatrix().clone().invert()
+        );
+        motion = manualArmState(requested);
+        motion.contact = { y: point.y, z: point.z };
+      } else if (accepted) {
+        bucket = true;
+        accepted.elapsed = Math.min(4.2, accepted.elapsed + poweredDt);
+        const carried = backhoeMotion(accepted.elapsed / 5, accepted.next, accepted.cut);
+        poseBackhoeContact(
+          rig,
+          new Vector3(carried.contact.x, carried.contact.y, carried.contact.z),
+          carried.curl
+        );
+        soil.update(carried, accepted.volume, accepted.cut);
+        if (!poweredDt) soil.pause();
+        rig.root.metadata = {
+          ...rig.root.metadata,
+          manualReceipt: seenReceipt,
+          bucketStage: carried.stage,
+          bucketLoad: carried.load,
+        };
+        if (accepted.elapsed >= 4.2) {
+          const desired = Vector3.TransformCoordinates(
+            Vector3.TransformCoordinates(
+              new Vector3(carried.contact.x, carried.contact.y, carried.contact.z),
+              rig.root.parent!.getWorldMatrix()
+            ),
+            pivot.getWorldMatrix().clone().invert()
+          );
+          motion.contact = { y: desired.y, z: desired.z };
+          motion.pitch = -0.5;
+          motion.deployment = 1;
+          motion.stage = 'ready';
+          motion.cutting = false;
+          motion.recovery = 1;
+          accepted = undefined;
+          soil.clear();
+        }
+      } else {
+        const wasCutting = motion.cutting;
+        advanceManualArm(
+          motion,
+          {
+            tool: requested,
+            cutting,
+            active: data.active !== false && !document.hidden,
+            reach,
+            floor: t.y - origin.y,
+          },
+          poweredDt
+        );
+        bucket = motion.tool === 'bucket';
+        const contact = localContact(motion.contact.y, motion.contact.z);
+        if (bucket) {
+          poseBackhoeContact(rig, contact, Math.max(0, Math.min(1, (motion.pitch + 0.5) / 0.92)));
+          if (motion.cutting && !wasCutting) cutStart = contact.clone();
+          if (motion.cutting) lastContact = contact.clone();
+        } else poseBackhoeContact(rig, contact, 1);
+        soil.clear();
+      }
+      if (workArmOwnsRig[id]) rig.bucket.setEnabled(bucket);
+    }
+    workArmReady[id] =
+      visible &&
+      (data.travelling
+        ? travelController?.stage === 'travel'
+        : !accepted && motion.stage === 'ready' && motion.tool === requested);
+    const actualWristWorld = rig.bucket.computeWorldMatrix(true).getTranslation();
+    const wrist = Vector3.TransformCoordinates(
+      actualWristWorld,
+      pivot.getWorldMatrix().clone().invert()
+    );
+    armReach = wrist.z;
+    const desired = Math.min(4, reach),
+      plunge = motion.cutting ? Math.min(1, motion.stroke / 5) : 0;
+    const face = Vector3.Lerp(
+      wrist,
+      new Vector3(0, t.y - origin.y + 0.53 + 0.37 * (1 - plunge), reach),
+      motion.deployment
+    );
+    drill.setEnabled(!bucket && !data.travelling);
+    feed.setEnabled(!bucket && !data.travelling);
     if (!bucket) {
-      // Feed an articulated extension through the collar, not through the
-      // intact roof above an inclined or deep horizontal bore.
-      const entry = new Vector3(0, Math.max(-0.47, face.y + 0.02), desired);
+      const entry = Vector3.Lerp(
+        wrist,
+        new Vector3(0, Math.max(-0.47, face.y + 0.02), desired),
+        motion.deployment
+      );
       const tip = reach <= 4.01 ? face : entry;
       housing.position.copyFrom(wrist);
       shaft(wrist, tip);
       casing(wrist, Vector3.Lerp(wrist, tip, 0.44));
       stem(tip, reach <= 4.01 ? tip.add(new Vector3(0, 0.01, 0)) : face);
       drill.position.copyFrom(face);
-      spin += dt * (cutting ? 8 : 0.65);
+      spin += poweredDt * (motion.cutting ? 8 : 0);
       drill.rotation.y = spin;
     }
-    const marker = bucket ? reach : desired;
+    pivot.metadata = {
+      manualTool: motion.tool,
+      manualToolStage: accepted ? 'finishing-load' : motion.stage,
+      manualDeployment: motion.deployment,
+      manualStroke: motion.stroke,
+      receipt: accepted ? seenReceipt : undefined,
+      contact: { x: 0, y: motion.contact.y, z: motion.contact.z },
+    };
+    tilt += (Number(overhead) - tilt) * blend;
+    const marker = data.bucket ? reach : desired;
     const mx = pivot.position.x + Math.sin(yaw) * marker,
       mz = pivot.position.z + Math.cos(yaw) * marker;
     ring.position.set(
@@ -306,7 +444,12 @@ export function mountWorkArm(
   scene.activeCamera = cam;
   return () => {
     closed = true;
+    delete workArmReady[id];
+    delete workArmVisible[id];
+    delete workArmOwnsRig[id];
     scene.onBeforeRenderObservable.remove(start);
+    soil.dispose();
+    rig.bucket.setEnabled(true);
     if (scene.activeCamera === cam) scene.activeCamera = previous?.isDisposed() ? null : previous;
     pivot.dispose();
     for (const mat of [steel, dark, ochre, gold, signal]) mat.dispose();

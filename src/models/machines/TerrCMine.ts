@@ -6,7 +6,13 @@ import type {
 } from './Production';
 import { worldPosition } from './Spatial';
 import { groundDistance, segmentClear } from './GroundNavigation';
-import { beginMineReturn, hopperSize, terrCGround } from './TerrCLocal';
+import {
+  beginMineReturn,
+  hopperSize,
+  terrCGround,
+  consumeTerrCStow,
+  TERR_C_STOW_SECONDS,
+} from './TerrCLocal';
 import { mineRouteLength, minePathPoint, MINE_SECTION } from '../terrain/MinePath';
 import { bufferCapacity, storeOutput } from './FactoryFlow';
 
@@ -128,6 +134,11 @@ export function advanceMineWork(
   if (mine.advance === undefined) {
     if (unit.excavationWorkState !== 'complete') return false;
     mine.advance = Math.min(length, mine.frontier + 2.5);
+    local.stowRemaining = TERR_C_STOW_SECONDS;
+  }
+  if (consumeTerrCStow(local, power)) {
+    unit.status = 'Stowing arm for mine travel';
+    return true;
   }
   const nextDistance = Math.min(mine.advance, mine.frontier + 0.75 * power),
     next = nav.minePoint(plan, nextDistance);
