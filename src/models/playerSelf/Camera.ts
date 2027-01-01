@@ -2,6 +2,9 @@ import { doorwayInfluence } from '@/models/building/PressureDoors';
 import { shuttleObstruction } from '@/services/DistrictRoutes';
 import { pickWorldRay } from '@/models/terrain/TerrainRayPicker';
 import performanceService from '@/services/PerformanceService';
+import { getPlayerHeadPose } from '@/models/common/character/HeadPose';
+import { animationCameraDirector, animationCameraSnapshot } from './AnimationCamera';
+import { isPlayerViewMesh } from '@/models/scene/ViewRay';
 import {
   Vector3,
   UniversalCamera,
@@ -12,6 +15,8 @@ import {
   Scalar, // Added Scalar
   Observer, // Added Observer
   StandardMaterial,
+  Quaternion,
+  Camera as SceneCamera,
 } from '@babylonjs/core';
 import { usePlayerStore, Player } from '@/stores/playerStore';
 import { useAppStore } from '@/stores/appStore';
@@ -47,6 +52,13 @@ export default class Camera {
   private characterRoot?: AbstractMesh;
   private helmetDirty = true;
   private meshObserver?: Observer<AbstractMesh>;
+  private playerId = '';
+  private cameraObserver?: Observer<SceneCamera>;
+
+  get isAnimationCameraActive() {
+    const state = animationCameraSnapshot(this.scene, this.playerId);
+    return state.active || state.pending > 0;
+  }
 
   public get mode() {
     return usePlayerCameraStore().mode;
@@ -111,6 +123,7 @@ export default class Camera {
     this.babylonCamera = new UniversalCamera('playerCamera', Vector3.Zero(), this.scene);
 
     const store = usePlayerStore();
+    this.playerId = store.selfPlayerId ?? '';
     this.player = store.selfPlayer ?? null; // Use nullish coalescing
     this.characterRoot = this.scene.getMeshById('characterRoot_' + store.selfPlayerId) ?? undefined;
     this.meshObserver = this.scene.onNewMeshAddedObservable.add(() => {
@@ -189,17 +202,24 @@ export default class Camera {
   }
 
   private attachCamera() {
-    // Store the observer
+    // Handoffs must cancel ownership even while another camera renders.
     this._beforeRenderObserver = this.scene.onBeforeRenderObservable.add(() => {
-      // Guard against running if meshHead is not valid or disposed
-      if (!this.meshHead || this.meshHead.isDisposed() || !this.meshHead.position) {
-        // console.warn("Camera attachCamera skipped: meshHead invalid or disposed.");
-        return null;
-      }
-
+      if (
+        this.scene.activeCamera !== this.babylonCamera ||
+        this.machine.isOpen ||
+        this.machine.workshop
+      )
+        animationCameraDirector(this.scene, this.playerId).cancel();
+    });
+    // Read the final animation/IK/tool/gaze pose, just before the camera draws.
+    this.cameraObserver = this.scene.onBeforeCameraRenderObservable.add((view) => {
+      if (view !== this.babylonCamera || !this.meshHead || this.meshHead.isDisposed()) return;
       const start = performanceService.begin();
       try {
         this.follow(this.meshHead);
+        // Babylon cached the scene matrices before this late camera callback.
+        // Refresh them so GPU uniforms/culling and the reticle use this eye now.
+        this.scene.updateTransformMatrix(true);
       } finally {
         performanceService.end('camera.occlusion', start);
       }
@@ -217,28 +237,38 @@ export default class Camera {
     this.followingFirstPerson = firstPerson;
     this.setHelmetView(firstPerson);
     if (firstPerson) {
-      // The collision body's eye anchor is independent of the animated neck,
-      // IK, tool strokes and landing roll. Looking never moves the viewpoint.
-      const frame = this.shell?.metadata?.frame;
-      const eyeAdjustment =
-        ((frame?.neck ?? 100) - 100) * 0.001 + ((frame?.head ?? 100) - 100) * 0.00117;
-      camera.position.copyFrom(head.position);
-      camera.position.y -= 0.535 - eyeAdjustment;
-      // Mount at the visor rather than the neck's centre. This gives a clear
-      // sightline down past the chest to the animated legs and boots.
-      // Stay inside the collision body's 30 cm horizontal radius, with room
-      // for the torso's forward sway while walking and braking.
-      const visor = Scalar.Clamp((0.26 * (frame?.depth ?? 100)) / 100, 0.26, 0.28);
-      camera.position.x += Math.sin(head.rotation.y) * visor;
-      camera.position.z += Math.cos(head.rotation.y) * visor;
-      camera.rotation.set(
-        Scalar.Clamp(head.rotation.x, -Math.PI / 2, Math.PI / 2),
-        head.rotation.y,
-        0
-      );
+      const pose = getPlayerHeadPose(this.scene, this.playerId);
+      if (pose?.valid) {
+        camera.position.copyFrom(pose.position);
+        camera.rotationQuaternion = pose.cameraRotation.clone();
+        camera.rotation.copyFrom(pose.cameraRotation.toEulerAngles());
+        this.setHelmetView(Vector3.Distance(pose.position, pose.headPosition) < 0.4);
+      } else {
+        // Fallback during loading or for an unsupported/missing rig only.
+        camera.rotationQuaternion = null;
+        const frame = this.shell?.metadata?.frame;
+        const eyeAdjustment =
+          ((frame?.neck ?? 100) - 100) * 0.001 + ((frame?.head ?? 100) - 100) * 0.00117;
+        camera.position.copyFrom(head.position);
+        camera.position.y -= 0.535 - eyeAdjustment;
+        // Mount at the visor rather than the neck's centre. This gives a clear
+        // sightline down past the chest to the animated legs and boots.
+        // Stay inside the collision body's 30 cm horizontal radius, with room
+        // for the torso's forward sway while walking and braking.
+        const visor = Scalar.Clamp((0.26 * (frame?.depth ?? 100)) / 100, 0.26, 0.28);
+        camera.position.x += Math.sin(head.rotation.y) * visor;
+        camera.position.z += Math.cos(head.rotation.y) * visor;
+        camera.rotation.set(
+          Scalar.Clamp(head.rotation.x, -Math.PI / 2, Math.PI / 2),
+          head.rotation.y,
+          0
+        );
+      }
       this.actualDistance = 0;
+      this.applyAnimationCamera(head);
       return;
     }
+    camera.rotationQuaternion = null;
     this.followingWorkshop = !!workshop;
     const turn = switching ? 1 : 1 - Math.pow(0.8, frames);
     const yawDelta = head.rotation.y + (workshop?.yaw ?? 0) - camera.rotation.y;
@@ -331,6 +361,64 @@ export default class Camera {
     // vertically up still works when the shoulder boom reaches the ground.
     camera.rotation.set(pitch, yaw, 0);
     camera.position.copyFrom(pivot).addInPlace(offset.scaleInPlace(reach / distance));
+    this.applyAnimationCamera(head);
+  }
+
+  private applyAnimationCamera(head: AbstractMesh) {
+    const director = animationCameraDirector(this.scene, this.playerId);
+    const pose = getPlayerHeadPose(this.scene, this.playerId);
+    const eye = pose?.valid
+      ? pose.position
+      : head.position.add(
+          new Vector3(Math.sin(head.rotation.y) * 0.26, -0.535, Math.cos(head.rotation.y) * 0.26)
+        );
+    const shot = director.resolve({
+      anchor: head.position.subtract(new Vector3(0, 1.05, 0)),
+      eye,
+      yaw: head.rotation.y,
+    });
+    if (!shot || shot.weight <= 0) return;
+    const camera = this.babylonCamera;
+    const destination = shot.position.clone();
+    const ground = window.terrainManager?.sampleHeightAtEngine(destination.x, destination.z)?.y;
+    const focusGround = window.terrainManager?.sampleHeightAtEngine(shot.focus.x, shot.focus.z)?.y;
+    if (ground !== undefined && (focusGround === undefined || shot.focus.y >= focusGround - 0.6))
+      destination.y = Math.max(destination.y, ground + 0.18);
+    const span = destination.subtract(shot.focus),
+      length = span.length();
+    if (length > 1e-5) {
+      const ray = new Ray(shot.focus, span.scale(1 / length), length);
+      const hit = pickWorldRay(
+        this.scene,
+        ray,
+        (mesh) =>
+          !mesh.isDisposed() &&
+          mesh.isEnabled() &&
+          !isPlayerViewMesh(mesh, this.playerId) &&
+          (mesh.checkCollisions || mesh.metadata?.pioneerCameraObstacle === true)
+      );
+      const obstruction = Math.min(
+        hit?.hit ? hit.distance : Infinity,
+        shuttleObstruction(this.scene, ray)
+      );
+      if (obstruction < length)
+        destination
+          .copyFrom(shot.focus)
+          .addInPlace(ray.direction.scale(Math.max(0.1, obstruction - 0.16)));
+    }
+    const from =
+      camera.rotationQuaternion ??
+      Quaternion.RotationYawPitchRoll(camera.rotation.y, camera.rotation.x, camera.rotation.z);
+    camera.position.copyFrom(Vector3.Lerp(camera.position, destination, shot.weight));
+    camera.rotationQuaternion = Quaternion.Slerp(from, shot.rotation, shot.weight).normalize();
+    camera.rotation.copyFrom(camera.rotationQuaternion.toEulerAngles());
+    this.actualDistance = -Vector3.Distance(camera.position, shot.focus);
+    const headCentre = pose?.valid
+      ? pose.headPosition
+      : eye.subtract(
+          new Vector3(Math.sin(head.rotation.y) * 0.26, 0, Math.cos(head.rotation.y) * 0.26)
+        );
+    this.setHelmetView(Vector3.Distance(camera.position, headCentre) < 0.4);
   }
 
   // --- Add this cleanup method ---
@@ -338,6 +426,9 @@ export default class Camera {
     console.log('🧹 Cleaning up Camera instance...');
 
     this.setHelmetView(false);
+    if (!this.scene.isDisposed) animationCameraDirector(this.scene, this.playerId).cancel();
+    if (this.cameraObserver) this.scene.onBeforeCameraRenderObservable.remove(this.cameraObserver);
+    this.cameraObserver = undefined;
     this.invisibleHelmet?.dispose();
     this.invisibleHelmet = undefined;
     if (this.meshObserver) this.scene.onNewMeshAddedObservable.remove(this.meshObserver);

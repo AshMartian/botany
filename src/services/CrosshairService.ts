@@ -23,7 +23,14 @@ import { centerViewRay, isPlayerViewMesh } from '@/models/scene/ViewRay';
 import { pickWorldRay } from '@/models/terrain/TerrainRayPicker';
 import performanceService from '@/services/PerformanceService';
 // src/services/CrosshairService.ts
-import { Scene, PickingInfo, Observer, Nullable, type AbstractMesh } from '@babylonjs/core';
+import {
+  Scene,
+  PickingInfo,
+  Observer,
+  Nullable,
+  type AbstractMesh,
+  type Camera,
+} from '@babylonjs/core';
 import {
   usePlayerStore,
   type PlayerState,
@@ -150,7 +157,10 @@ class CrosshairService {
     for (const owner of this.heldActions.keys()) this.endHold(owner);
   };
   private currentHit: PickingInfo | null = null;
-  private observer: Nullable<Observer<Scene>> = null;
+  private observer: Nullable<Observer<Camera>> = null;
+  private inputBlocked() {
+    return isGameplayInputBlocked() || !!globalThis.camera?.isAnimationCameraActive;
+  }
   // private interactionText = ''; // Removed as interactions are now managed in playerStore
   // private interactionKey = 'F'; // Removed as interactions are now managed in playerStore
   private isInteractionReady = true;
@@ -173,7 +183,9 @@ class CrosshairService {
     this.registerInteractionHandler(this.surveyHandler);
 
     // Global gamepad ownership lives in GamepadInput, including before a mission.
-    this.observer = this.scene.onBeforeRenderObservable.add(() => {
+    // The player camera first consumes the final animated head pose.
+    this.observer = this.scene.onBeforeCameraRenderObservable.add((view) => {
+      if (view !== this.scene?.activeCamera) return;
       this.performCrosshairRaycast();
       this.repeatHeldActions();
     });
@@ -201,7 +213,7 @@ class CrosshairService {
 
     hideBrush();
     const glance = useMachineGlanceStore();
-    if (isGameplayInputBlocked()) {
+    if (this.inputBlocked()) {
       observeActionCooldowns([]);
       resourceInspection.value = null;
       glance.aim();
@@ -323,7 +335,8 @@ class CrosshairService {
     const link = hit?.hit ? connectionTarget(hit) : undefined;
     const focus = hit?.pickedPoint ?? undefined;
     // A distant readout must not relabel or remap the scanner's primary action.
-    const remoteSurvey = hit && hit.distance > this.maxDistance && this.surveyHandler.canInteract(null);
+    const remoteSurvey =
+      hit && hit.distance > this.maxDistance && this.surveyHandler.canInteract(null);
     if (remoteSurvey) glance.aim();
     else if (meta?.personalStarship && hit)
       glance.aimWorldTarget(pioneerTargetGlance(), hit.distance <= this.maxDistance, focus);
@@ -384,7 +397,8 @@ class CrosshairService {
       this.publishPrompts(prompts);
     } else {
       const offered: Prompts = [];
-      if (remoteSurvey || this.surveyHandler.canInteract(null)) provide(offered, this.surveyHandler, null);
+      if (remoteSurvey || this.surveyHandler.canInteract(null))
+        provide(offered, this.surveyHandler, null);
       // No valid hit for non-placement interactions, or placement handler is active
       this.currentHit = null; // Clear current hit if no valid non-placement interaction target
       this.publishPrompts(offered);
@@ -411,7 +425,7 @@ class CrosshairService {
 
   /** The controller owns hardware keys. Keep machine remapping and held tool logic here. */
   public pressKey(key: string) {
-    if (!this.isInitialized || isGameplayInputBlocked()) return;
+    if (!this.isInitialized || this.inputBlocked()) return;
     const action = useMachineGlanceStore().card
       ? useMachineControlsStore().lookup('key', key)
       : key;
@@ -445,8 +459,7 @@ class CrosshairService {
 
   /** Each key or pointer owns its hold. Never carry a hold onto another target/tool. */
   public beginHold(owner: string, key: string): boolean {
-    if (!this.isInitialized || isGameplayInputBlocked() || this.heldActions.has(owner))
-      return false;
+    if (!this.isInitialized || this.inputBlocked() || this.heldActions.has(owner)) return false;
     const action = this.displayed(key);
     if (!action || (action.disabled && !this.providerWaiting(action))) return false;
     // A preview edit is a single step per press, including touch and gamepad.
@@ -479,7 +492,7 @@ class CrosshairService {
 
   private repeatHeldActions(): void {
     if (!this.heldActions.size) return;
-    if (isGameplayInputBlocked() || document.hidden) return this.releaseTool();
+    if (this.inputBlocked() || document.hidden) return this.releaseTool();
     const inventory = useInventoryStore();
     for (const [owner, held] of this.heldActions) {
       // A one-shot stays latched until key/pointer release, even if pending text changes.
@@ -530,7 +543,7 @@ class CrosshairService {
   /** A navigation arrival may collect the exact loose item originally tapped. */
   public pickupTapped(hit: PickingInfo): boolean {
     const mesh = hit.pickedMesh;
-    if (!isTapPickup(mesh) || isGameplayInputBlocked()) return false;
+    if (!isTapPickup(mesh) || this.inputBlocked()) return false;
     const foot = this.scene?.getMeshByName('playerFoot_' + usePlayerStore().selfPlayerId);
     if (!foot || !hit.pickedPoint || foot.position.subtract(hit.pickedPoint).length() > 3.5)
       return false;
@@ -556,7 +569,7 @@ class CrosshairService {
 
   /** Keyboard and touch buttons use the same current target, eligibility and cooldown. */
   public interact(key = 'F', held?: HeldAction): boolean {
-    if (!this.isInitialized || isGameplayInputBlocked()) return false;
+    if (!this.isInitialized || this.inputBlocked()) return false;
     const displayed = this.displayed(key);
     if (!displayed || displayed.disabled) return false;
     const pressedKey = displayed.key.toUpperCase();
@@ -623,7 +636,7 @@ class CrosshairService {
       }, duration);
       handler.onInteract(this.currentHit, pressedKey, this.resourceReporter(displayed));
       if (!held) handler.endStroke?.();
-      if (isGameplayInputBlocked()) this.releaseTool();
+      if (this.inputBlocked()) this.releaseTool();
       return true;
     }
     return false;
@@ -694,7 +707,7 @@ class CrosshairService {
       useMachineControlsStore().connected = false;
     }
     if (this.observer && this.scene) {
-      this.scene.onBeforeRenderObservable.remove(this.observer);
+      this.scene.onBeforeCameraRenderObservable.remove(this.observer);
       this.observer = null;
     }
     this.releaseTool();

@@ -14,7 +14,8 @@ import {
   PBRMaterial,
 } from '@babylonjs/core';
 import Animation from './Animation';
-import { mountHeadLook } from './HeadLook';
+import { landingRollGazeWeight, mountHeadLook } from './HeadLook';
+import { mountPlayerHeadPose } from './HeadPose';
 import { usePlayerCameraStore } from '@/stores/playerCameraStore';
 import ContainerManager from '@/models/scene/ContainerManager';
 import Rotation from './Rotation';
@@ -37,7 +38,8 @@ export default class Character {
   rotation?: Rotation;
   ikController?: PlayerIKController;
   private fitShell?: (roll?: number, fall?: number) => void;
-  private look?: () => void;
+  private look?: ReturnType<typeof mountHeadLook>;
+  private headPose?: ReturnType<typeof mountPlayerHeadPose>;
   offsetY: number;
   statePlayer: Player;
   particleSystem: ParticleSystem;
@@ -153,6 +155,21 @@ export default class Character {
         this.look = mountHeadLook(container.skeletons[0], this.meshHead, this.meshBody);
       this.setAnimations();
       this.setIK(container.skeletons[0]);
+      if (
+        this.playerId === store.selfPlayerId &&
+        this.meshRoot &&
+        this.meshHead &&
+        this.meshBody &&
+        container.skeletons[0]
+      )
+        this.headPose = mountPlayerHeadPose(
+          this.scene,
+          this.playerId,
+          container.skeletons[0],
+          this.meshRoot,
+          this.meshHead,
+          this.meshBody
+        );
       this.setSounds();
 
       this.observer = this.scene.onBeforeRenderObservable.add(() => {
@@ -356,7 +373,10 @@ export default class Character {
       if (this.playerId === usePlayerStore().selfPlayerId) {
         if (usePlayerCameraStore().mode === 'first-person' && this.meshBody)
           this.meshBody.rotation.y = this.meshFoot.rotation.y;
-        this.look?.();
+        // Ease gaze out before the tumble and back in during standing recovery.
+        // The camera shot can pull out without snapping the attached eye mount.
+        this.look?.(landingRollGazeWeight(roll));
+        this.headPose?.publish(this.look?.getWeight() ?? 1);
       }
 
       if (this.particleSystem.isAlive()) {
@@ -383,7 +403,10 @@ export default class Character {
     this.isDisposed = true;
     this.ikController?.dispose();
     this.ikController = undefined;
+    this.look?.dispose();
     this.look = undefined;
+    this.headPose?.dispose();
+    this.headPose = undefined;
     this.rotation?.dispose();
     this.animation?.dispose();
 

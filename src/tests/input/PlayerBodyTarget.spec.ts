@@ -70,6 +70,11 @@ it.each([-0.26, -3])(
     };
     aim();
     expect(usePlayerStore().interactions[0]?.text).toBe('Collect Regolith');
+    Object.assign(globalThis.camera!, { isAnimationCameraActive: true });
+    expect(crosshair.interact('F')).toBe(false);
+    expect(crosshair.beginHold('animation', 'F')).toBe(false);
+    expect(collect).not.toHaveBeenCalled();
+    Object.assign(globalThis.camera!, { isAnimationCameraActive: false });
     expect(crosshair.interact('F')).toBe(true);
     expect(collect).toHaveBeenCalledTimes(1);
     const navigation = new TapNavigation(scene);

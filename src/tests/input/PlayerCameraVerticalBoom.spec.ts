@@ -41,7 +41,10 @@ function setup(width = 390, height = 844, touch = true) {
   return head;
 }
 function settle() {
-  for (let frame = 0; frame < 180; frame++) scene.onBeforeRenderObservable.notifyObservers(scene);
+  for (let frame = 0; frame < 180; frame++) {
+    scene.onBeforeRenderObservable.notifyObservers(scene);
+    scene.onBeforeCameraRenderObservable.notifyObservers(camera.babylonCamera);
+  }
   camera.babylonCamera.getViewMatrix(true);
 }
 

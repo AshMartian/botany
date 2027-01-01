@@ -43,8 +43,9 @@ afterEach(() => {
 });
 function frame() {
   scene.onBeforeRenderObservable.notifyObservers(scene);
+  scene.onBeforeCameraRenderObservable.notifyObservers(camera.babylonCamera);
 }
-it('mounts the eye on the collision body and never inherits pitch translation', () => {
+it('uses the collision eye only as a missing-rig loading fallback', () => {
   usePlayerCameraStore().mode = 'first-person';
   frame();
   const origin = camera.babylonCamera.position.clone();
