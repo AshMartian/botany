@@ -211,6 +211,7 @@ export function mountWorkArm(
   let secureFace: Vector3 | undefined, secureDock: Vector3 | undefined;
   let lastDrillFace: Vector3 | undefined, lastDrillDock: Vector3 | undefined;
   const requestPark = () => {
+    if (closed) return;
     parking = true;
     workArmParking[id] = true;
     workArmReady[id] = false;
@@ -236,6 +237,7 @@ export function mountWorkArm(
     };
   };
   const detach = () => {
+    if (closed) return;
     requestPark();
     if (detached) return;
     const finalPose = pose();
@@ -285,7 +287,7 @@ export function mountWorkArm(
   const start = scene.onBeforeRenderObservable.add(() => {
     if (closed) return;
     if (root.isDisposed() || scene.isDisposed) {
-      retire();
+      invalidated();
       return;
     }
     if (
@@ -625,14 +627,20 @@ export function mountWorkArm(
     else detach();
   }) as WorkArmHandle;
   handle.requestPark = requestPark;
-  handle.isParked = () => parked;
+  handle.isParked = () => parked || closed;
   handle.detach = () => {
     if (parked) retire();
     else detach();
   };
   actors.set(root, handle);
-  const sceneDisposal = scene.onDisposeObservable.addOnce(retire);
-  const rootDisposal = root.onDisposeObservable.addOnce(retire);
+  const invalidated = () => {
+    if (closed) return;
+    const notify = !detached;
+    retire();
+    if (notify) onLost();
+  };
+  const sceneDisposal = scene.onDisposeObservable.addOnce(invalidated);
+  const rootDisposal = root.onDisposeObservable.addOnce(invalidated);
   const disposeSubscriptions = () => {
     scene.onDisposeObservable.remove(sceneDisposal);
     root.onDisposeObservable.remove(rootDisposal);

@@ -116,7 +116,10 @@ function enter() {
             }
           : undefined;
       },
-      leave
+      () => {
+        leave();
+        emit('feedback', 'Terr-C unavailable · close Drive and retry');
+      }
     );
     operator.value = { id: props.id, tool: aim.value.tool };
     open.value = true;
@@ -165,7 +168,7 @@ onMounted(() => {
   if (props.embedded) enter();
 });
 watch([lock, pending, () => operator.value?.result?.status], () => {
-  if (props.embedded)
+  if (props.embedded && open.value)
     emit(
       'feedback',
       lock.value ||

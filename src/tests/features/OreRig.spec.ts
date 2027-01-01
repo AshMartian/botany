@@ -41,10 +41,13 @@ it('withdraws the real cutter before folding and redeploys continuously from the
     const drive = scene.getTransformNodeByName('placed_retract_auger_drive')!;
     const crawler = scene.getTransformNodeByName('placed_retract_crawler')!;
     ensureAuger(drive);
-    updateOreRig(drive, site, unit, deposit, 0);
+    // Finish the current visual feed interval before recording the fully
+    // extended reference; redeployment also consumes simulation time.
+    updateOreRig(drive, site, unit, deposit, 1);
     const cap = scene.getMeshByName('placed_retract_ore_head')!;
     const tip = () =>
       Vector3.TransformCoordinates(new Vector3(0, -0.65, 0), drive.computeWorldMatrix(true));
+    // World-space matrices use Float32 at kilometre coordinates; allow 2 mm.
     const before = JSON.stringify({ unit, deposit }),
       extended = tip(),
       body = crawler.position.clone();
@@ -52,15 +55,16 @@ it('withdraws the real cutter before folding and redeploys continuously from the
       Vector3.Up(),
       drive.computeWorldMatrix(true)
     ).normalize();
+    expect(Vector3.Distance(extended, drillPose(site, deposit, unit)!.tip)).toBeLessThan(0.002);
     expect(retractOreRig(drive, 0)).toBe(true);
-    expect(Vector3.Distance(tip(), extended)).toBeLessThan(1e-5);
+    expect(Vector3.Distance(tip(), extended)).toBeLessThan(0.002);
     retractOreRig(drive, 0.25);
     expect(Vector3.Distance(tip(), extended)).toBeGreaterThan(0.1);
-    expect(Vector3.Cross(tip().subtract(extended), boreAxis).length()).toBeLessThan(1e-4);
+    expect(Vector3.Cross(tip().subtract(extended), boreAxis).length()).toBeLessThan(0.002);
     expect(crawler.position.equalsWithEpsilon(body)).toBe(true);
     const held = tip();
     for (let i = 0; i < 10; i++) retractOreRig(drive, 0.25);
-    expect(Vector3.Distance(tip(), held)).toBeLessThan(1e-5);
+    expect(Vector3.Distance(tip(), held)).toBeLessThan(0.002);
     const originalHead = cap.position.clone();
     retractOreRig(drive, 0.65);
     expect(Vector3.Distance(cap.position, originalHead)).toBeGreaterThan(0.1);
@@ -75,16 +79,16 @@ it('withdraws the real cutter before folding and redeploys continuously from the
     expect(drive.position.asArray()).toEqual([0, 1.6, 1.45]);
     const compact = tip();
     retractOreRig(drive, 1);
-    expect(Vector3.Distance(tip(), compact)).toBeLessThan(1e-5);
+    expect(Vector3.Distance(tip(), compact)).toBeLessThan(0.002);
     drive.metadata = { ...drive.metadata, oreRedeploy: true };
     updateOreRig(drive, site, unit, deposit, 0);
-    expect(Vector3.Distance(tip(), compact)).toBeLessThan(1e-5);
+    expect(Vector3.Distance(tip(), compact)).toBeLessThan(0.002);
     expect(drive.metadata.oreRedeploy).toBeUndefined();
     for (let i = 0; i < 31; i++) updateOreRig(drive, site, unit, deposit, 0.1);
     expect(Vector3.Distance(tip(), extended)).toBeLessThan(0.002);
     const second = tip();
     retractOreRig(drive, 0);
-    expect(Vector3.Distance(tip(), second)).toBeLessThan(1e-5);
+    expect(Vector3.Distance(tip(), second)).toBeLessThan(0.002);
     expect(JSON.stringify({ unit, deposit })).toBe(before);
     const freshRoot = createProceduralBuilding('excavator', 'placed_fresh', scene);
     freshRoot.position.copyFrom(root.position);
@@ -93,7 +97,9 @@ it('withdraws the real cutter before folding and redeploys continuously from the
     fresh.metadata = { ...fresh.metadata, oreRedeploy: true };
     const docked = fresh.computeWorldMatrix(true).getTranslation().clone();
     updateOreRig(fresh, site, unit, deposit, 0);
-    expect(Vector3.Distance(fresh.computeWorldMatrix(true).getTranslation(), docked)).toBeLessThan(1e-5);
+    expect(Vector3.Distance(fresh.computeWorldMatrix(true).getTranslation(), docked)).toBeLessThan(
+      0.002
+    );
   } finally {
     scene.dispose();
     engine.dispose();

@@ -108,8 +108,14 @@ function assemble(drive: TransformNode) {
   // A newly requested attachment starts from the hardware already visible at
   // the dock; its lazy links have not received a bore pose yet.
   const inverse = station.computeWorldMatrix(true).clone().invert();
-  const head = Vector3.TransformCoordinates(chuck.computeWorldMatrix(true).getTranslation(), inverse);
-  const center = Vector3.TransformCoordinates(drive.computeWorldMatrix(true).getTranslation(), inverse);
+  const head = Vector3.TransformCoordinates(
+    chuck.computeWorldMatrix(true).getTranslation(),
+    inverse
+  );
+  const center = Vector3.TransformCoordinates(
+    drive.computeWorldMatrix(true).getTranslation(),
+    inverse
+  );
   cap.position.copyFrom(head);
   bearing.position.copyFrom(center);
   link(shaft, head, center.add(up.scale(bitLength / 2)));

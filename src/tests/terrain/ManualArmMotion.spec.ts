@@ -289,13 +289,7 @@ it.each(['bucket', 'drill'] as const)(
       if (clock) data.clock! += seconds;
       scene.onBeforeRenderObservable.notifyObservers(scene);
     };
-    const handle = mountWorkArm(
-      scene,
-      'C',
-      { x: 0, y: 0, z: 0 },
-      () => data,
-      vi.fn()
-    );
+    const handle = mountWorkArm(scene, 'C', { x: 0, y: 0, z: 0 }, () => data, vi.fn());
     try {
       for (let i = 0; i < 6; i++) tick();
       expect(workArmReady.C).toBe(true);
@@ -326,15 +320,9 @@ it.each(['bucket', 'drill'] as const)(
       detachedState.enabled = false;
       handle.detach();
       expect(scene.activeCamera?.name).not.toBe('terr-c-tool-camera');
-      expect(() =>
-        mountWorkArm(
-          scene,
-          'C',
-          { x: 0, y: 0, z: 0 },
-          () => data,
-          vi.fn()
-        )
-      ).toThrow(/securing/);
+      expect(() => mountWorkArm(scene, 'C', { x: 0, y: 0, z: 0 }, () => data, vi.fn())).toThrow(
+        /securing/
+      );
       detachedState.clock += 10;
       scene.onBeforeRenderObservable.notifyObservers(scene);
       expect(handle.isParked()).toBe(false);

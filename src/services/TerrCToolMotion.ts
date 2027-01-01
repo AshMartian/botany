@@ -85,8 +85,7 @@ export class TerrCToolMotion {
     }
     if (this.stage === 'travel' && !travel && dt > 0) {
       this.active = request;
-      if (request === 'drill')
-        this.drive.metadata = { ...this.drive.metadata, oreRedeploy: true };
+      if (request === 'drill') this.drive.metadata = { ...this.drive.metadata, oreRedeploy: true };
       this.elapsed = 0;
       this.stage = 'deploying';
     }

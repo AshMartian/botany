@@ -4,6 +4,7 @@ import { buildBackhoe } from '@/models/building/BackhoeRig';
 import {
   mountWorkArm,
   workArmOwnsRig,
+  workArmParking,
   workArmReady,
   workArmVisible,
   type ArmPose,
@@ -90,7 +91,8 @@ function fixture(centralStage = 'travel') {
           active: driver.enabled && driver.powered && driver.rate > 0,
         }
       : undefined;
-  const mount = () => mountWorkArm(scene, 'C', { x: 0, y: 0, z: 0 }, read, vi.fn());
+  const lost = vi.fn();
+  const mount = () => mountWorkArm(scene, 'C', { x: 0, y: 0, z: 0 }, read, lost);
   const handle = mount();
   const render = () => scene.onBeforeRenderObservable.notifyObservers(scene);
   const tick = (elapsed = 1, advanceClock = true) => {
@@ -123,6 +125,7 @@ function fixture(centralStage = 'travel') {
     tick,
     advance,
     acquire,
+    lost,
     wrist,
     omitTarget: () => {
       supplied = false;
@@ -131,6 +134,17 @@ function fixture(centralStage = 'travel') {
 }
 
 describe('manual arm actor lifecycle with the actual world rig', () => {
+  it('releases a disposed model without trapping exit or resurrecting a parking lease', () => {
+    const f = fixture();
+    f.acquire();
+    f.scene.getTransformNodeByName('placed_C_root')!.dispose();
+    expect(f.lost).toHaveBeenCalledTimes(1);
+    expect(f.handle.isParked()).toBe(true);
+    expect(workArmOwnsRig.C).toBeUndefined();
+    f.handle.requestPark();
+    f.handle.detach();
+    expect(workArmParking.C).toBeUndefined();
+  });
   it('can detach before the first observer and retire the pending actor without blocking remount', () => {
     const f = fixture();
     f.handle.detach();

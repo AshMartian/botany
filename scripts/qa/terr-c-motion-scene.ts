@@ -227,16 +227,32 @@ function unitAt(time: number): ProductionUnit {
 function oreAt(time: number) {
   const home = WorldManager.toGlobal(Vector3.Zero());
   const site: ProductionSite = {
-    id: 'motion_probe', blueprintId: 'excavator_01', position: Vector3.Zero(),
+    id: 'motion_probe',
+    blueprintId: 'excavator_01',
+    position: Vector3.Zero(),
     globalPosition: { x: home.x, y: home.y, z: home.z },
   };
-  const center = engineToOre(Vector3.TransformCoordinates(new Vector3(0, -6, 10), Matrix.RotationY(yaw)));
+  const center = engineToOre(
+    Vector3.TransformCoordinates(new Vector3(0, -6, 10), Matrix.RotationY(yaw))
+  );
   const surface = engineToOre(new Vector3(0, 0, 0));
-  const deposit: OreDeposit = { id: 'synthetic-vein', itemId: 'iron_ore', center,
-    surfaceY: surface.y, radius: 3.75, capacity: 48, spent: 0 };
-  const unit: ProductionUnit = { stock: {}, batches: 0,
-    progress: Math.min(5, Math.max(0, (time - 13.6) * 1.6)), oreCursor: 2,
-    oreDepositId: deposit.id, drill: { phase: 'boring', travel: 1, stroke: 2 } };
+  const deposit: OreDeposit = {
+    id: 'synthetic-vein',
+    itemId: 'iron_ore',
+    center,
+    surfaceY: surface.y,
+    radius: 3.75,
+    capacity: 48,
+    spent: 0,
+  };
+  const unit: ProductionUnit = {
+    stock: {},
+    batches: 0,
+    progress: Math.min(5, Math.max(0, (time - 13.6) * 1.6)),
+    oreCursor: 2,
+    oreDepositId: deposit.id,
+    drill: { phase: 'boring', travel: 1, stroke: 2 },
+  };
   return { site, deposit, unit };
 }
 function reset() {
@@ -312,7 +328,11 @@ function step(time: number, dt: number) {
       const deployed = controller.stage === 'deploying' ? controller.deployment : 1;
       poseBackhoeContact(
         rig,
-        Vector3.Lerp(TERR_C_TRAVEL_CONTACT, new Vector3(cut.start.x, cut.start.y, cut.start.z), deployed),
+        Vector3.Lerp(
+          TERR_C_TRAVEL_CONTACT,
+          new Vector3(cut.start.x, cut.start.y, cut.start.z),
+          deployed
+        ),
         1 - deployed
       );
     }
@@ -358,10 +378,13 @@ function measure() {
       curl: motion.curl,
       load: time < 10 ? motion.load : 0,
     },
-    oreRig: { cutter: drive.computeWorldMatrix(true).getTranslation().asArray(),
+    oreRig: {
+      cutter: drive.computeWorldMatrix(true).getTranslation().asArray(),
       crawler: crawlerNode.position.asArray(),
       chuck: scene.getTransformNodeByName('motion_probe_chuck')?.position.asArray(),
-      enabled: drive.isEnabled(), parent: drive.parent?.name },
+      enabled: drive.isEnabled(),
+      parent: drive.parent?.name,
+    },
     hopper: root.metadata?.terrCHopper ?? null,
     tracks: { ...trackMesh.metadata },
     receiver: root.metadata?.terrCHopper?.receiverWorld,
