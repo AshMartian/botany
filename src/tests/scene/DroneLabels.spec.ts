@@ -137,3 +137,27 @@ it('keeps the focused run and its ends while bounding names at a crowded hub', (
   expect(focus('pump', false).has('garden')).toBe(false);
   expect(focus('isolated', false)).toEqual(new Set(['isolated']));
 });
+
+it('spreads port labels below a compact inspector even when all anchors project above it', () => {
+  const markers = [85, 77, 101, 93, 77, 109].map((width, i) => ({
+    x: 160 + i,
+    y: 5,
+    rx: 11,
+    ry: 11,
+    width,
+    id: String(i),
+  }));
+  const labels = layoutLabels(markers, 320, 267, 568, 44, { x: 160, y: 5, rx: 60, ry: 60 });
+  expect(labels.size).toBe(markers.length);
+  for (const [i, marker] of markers.entries()) {
+    const { end } = labels.get(marker.id)!;
+    expect(end.y).toBeGreaterThanOrEqual(289);
+    for (const other of markers.slice(0, i)) {
+      const point = labels.get(other.id)!.end;
+      expect(
+        Math.abs(end.y - point.y) >= 44 ||
+          Math.abs(end.x - point.x) >= (marker.width + other.width) / 2
+      ).toBe(true);
+    }
+  }
+});
