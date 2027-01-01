@@ -99,9 +99,22 @@ include an overview, oblique view, ground view and action mappings.
   passed. The final water-collection step failed because the harness remained
   on Operate; it now selects the tank's Inventory tab before bottling. This run
   remains a failed diagnostic continuation, not the clean campaign acceptance.
-- Verification of the sustained campaign is pending.
+- `gamepad-bindings-05`: the refreshed command omitted the hardware-renderer
+  setting and used SwiftShader. Two gameplay cases timed out at frame waits;
+  the owned run was stopped and its helpers were confirmed gone. These failures
+  and partial evidence remain retained.
+- `gamepad-bindings-06`: the corrected hardware/system-Chromium command passed
+  all four desktop/390 px cases in 1.2 minutes.
+- `gamepad-colony-13`: the reload-only diagnostic passed Inventory-tab water
+  collection (carried water 18 → 19), retained structures/services, both input
+  audits, both mutation audits and zero page errors. No new grants were added.
+- `gamepad-colony-full-01`: the clean funded run paid for all 12 production/power
+  structures, then exposed a harness assumption: a new save has no `lines` array
+  before its first connection. Empty connection lists now use the normal empty
+  default. Its original failure save and source identity are retained.
+- Verification of the complete sustained campaign is pending.
 
-Targeted checks currently pass: type checking, 75 UI/input tests in ten files,
+Targeted checks currently pass: type checking, 76 UI/input tests in eleven files,
 and ten runner-contract checks. The final combined source needs its release
 checks and successful full replay before this is an acceptance pass.
 
@@ -125,7 +138,10 @@ machine remaps, and place the action glyph on the right of Build buttons. Native
 menu actions receive a nearby badge while focused or hovered by the controller
 pointer. The shared routing predicate suppresses Select prompts during on-foot
 Jump input. The independent hint UI review passed desktop and constrained renders;
-the sustained-colony verdict remains pending.
+the sustained-colony verdict remains pending. A later source review also caught
+option-command shortcut metadata overriding a picker's activation key. Generic
+focused hints now use Enter (Space for marked hold actions); a regression covers
+E/F/Q option metadata. Independent review closed that finding.
 
 Durable local evidence: `/mnt/TeeBee/agent-sandboxes/gamepad-colony-evidence-2027-01-01/`. Only this task’s ignored artifacts were moved from the pressured primary volume; all failure saves and traces are retained.
 

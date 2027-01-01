@@ -87,7 +87,7 @@ export default function (options = {}) {
         ['reserve', 'replicator'],
       ]) {
         if (
-          (await qa.state()).production.lines.some(
+          ((await qa.state()).production.lines ?? []).some(
             (l) =>
               l.kind === 'wire' &&
               ((l.from === qa.aliases[from] && l.to === qa.aliases[to]) ||
@@ -106,7 +106,9 @@ export default function (options = {}) {
         );
         await pad.activate(ui.getByTestId('world-connect'));
         await qa.waitFor((s) =>
-          s.production.lines.some((l) => l.from === qa.aliases[from] && l.to === qa.aliases[to])
+          (s.production.lines ?? []).some(
+            (l) => l.from === qa.aliases[from] && l.to === qa.aliases[to]
+          )
         );
       }
       if (fromHaul) {
@@ -332,7 +334,7 @@ export default function (options = {}) {
         ['tank', 'garden2'],
       ]) {
         if (
-          (await qa.state()).production.lines.some(
+          ((await qa.state()).production.lines ?? []).some(
             (l) => l.kind === 'pipe' && l.from === qa.aliases[from] && l.to === qa.aliases[to]
           )
         )
@@ -348,7 +350,9 @@ export default function (options = {}) {
         );
         await pad.activate(ui.getByTestId('world-connect'));
         await qa.waitFor((s) =>
-          s.production.lines.some((l) => l.from === qa.aliases[from] && l.to === qa.aliases[to])
+          (s.production.lines ?? []).some(
+            (l) => l.from === qa.aliases[from] && l.to === qa.aliases[to]
+          )
         );
       }
       for (const name of ['garden1', 'garden2']) {
