@@ -93,6 +93,16 @@ export class GamepadDriver {
   async focus(control) {
     await this.pointer(false);
     await control.waitFor({ state: 'visible' });
+    for (let n = 0; ; n++) {
+      if (
+        await control.evaluate(
+          (e) => !e.matches(':disabled,[aria-disabled=true]') && !e.closest('[inert]')
+        )
+      )
+        break;
+      if (n >= 200) throw Error('Controller target stayed unavailable');
+      await this.page.waitForTimeout(50);
+    }
     for (let n = 0; n < 220; n++) {
       const route = await control.evaluate((target) => {
         if (document.activeElement === target) return { done: true };

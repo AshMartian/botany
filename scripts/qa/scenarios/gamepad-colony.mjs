@@ -120,8 +120,16 @@ export default function (options = {}) {
         (s) => (s.production.units[qa.aliases.replicator]?.stock.wire ?? 0) >= 3,
         90_000
       );
+      const packCount = (s, id) =>
+        s.inventory.filter((i) => i.id === id).reduce((n, i) => n + i.quantity, 0);
+      const beforeWire = packCount(await qa.state(), 'wire');
       await pad.activate(
         inspector.getByRole('button', { name: 'Take 3 Wire to pack', exact: true })
+      );
+      await qa.waitFor(
+        (s) =>
+          !s.production.units[qa.aliases.replicator].stock.wire &&
+          packCount(s, 'wire') === beforeWire + 3
       );
       qa.check(
         'component-crafted-and-collected',
@@ -139,6 +147,10 @@ export default function (options = {}) {
       );
       await pad.activate(
         inspector.getByRole('button', { name: 'Take 1 Survey Shovel to pack', exact: true })
+      );
+      await qa.waitFor(
+        (s) =>
+          !s.production.units[qa.aliases.replicator].stock.shovel && packCount(s, 'shovel') >= 1
       );
       await qa.walk();
       await pad.tap(8);
@@ -209,7 +221,12 @@ export default function (options = {}) {
         (s) => (s.production.units[qa.aliases.refinery]?.stock.iron ?? 0) >= 1,
         90_000
       );
+      const beforeIron = packCount(await qa.state(), 'iron');
       await pad.activate(refinery.getByRole('button', { name: 'Collect Iron', exact: true }));
+      await qa.waitFor(
+        (s) =>
+          !s.production.units[qa.aliases.refinery].stock.iron && packCount(s, 'iron') > beforeIron
+      );
       qa.check(
         'ore-refined-and-collected',
         !(await qa.state()).production.units[qa.aliases.refinery].stock.iron
@@ -297,6 +314,7 @@ export default function (options = {}) {
         await pad.activate(
           inspector.getByRole('button', { name: 'Load soil & sow 14', exact: true })
         );
+        await qa.waitFor((s) => s.production.soy[qa.aliases[name]]?.planted === 14);
         qa.check(
           name + '-sown',
           (await qa.state()).production.soy[qa.aliases[name]].planted === 14
