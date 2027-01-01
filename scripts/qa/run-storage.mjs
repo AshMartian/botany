@@ -98,7 +98,9 @@ export function qaStorageRoot(override = process.env.TERRAFORM_QA_ROOT, { scratc
   if ([0x01021994, 0x858458f6].includes(Number(statfsSync(parent).type) >>> 0))
     throw Error('QA storage must not use RAM-backed storage.');
   if (scratch && Buffer.byteLength(path.join(root, 's', '0'.repeat(12))) > 60)
-    throw Error('QA root is too long for Chromium scratch (maximum 60 bytes).');
+    throw Error(
+      'QA root is too long for Chromium IPC scratch (maximum 60 bytes); choose a short private disk-backed directory without symlink components.'
+    );
   return root;
 }
 export function validateQaEvidenceRoot(value) {
