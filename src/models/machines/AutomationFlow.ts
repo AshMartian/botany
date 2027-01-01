@@ -539,7 +539,7 @@ export function automationFlow({
     if (type === METHANE_GENERATOR.host)
       return blocked(methaneStatus(unit), 'Load Methane and Oxygen or connect both gas pipes.');
     if (type === 'solar_array_01')
-      return reading('ready', 'No sunlight', 'Use stored power, wind or methane until sunrise.');
+      return reading('ready', 'No solar output', 'Check the array or use stored power, wind or methane.');
     if (type === 'wind_turbine_01')
       return reading('ready', 'Calm wind', 'Output resumes above 3 m/s.');
     if (type === POWERPACK.host) {

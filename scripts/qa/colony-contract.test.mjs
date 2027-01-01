@@ -16,6 +16,7 @@ test('fresh strategy trials reject each kind of setup assistance', () => {
     { layout: [{ name: 'depot', blueprint: 'storage_depot_01', x: 0, z: 8 }] },
     { inventory: { iron: 1 } },
     { terrain: 'flat' },
+    { clock: 0 },
   ])
     assert.throws(() => validateScenario({ ...fresh(), ...setup }), /Fresh runs cannot seed/);
   assert.equal(validateScenario(fresh()).mode, 'fresh');
@@ -105,4 +106,11 @@ test('prepared support deficits are bounded and fixture-only', () => {
   assert.equal(validateScenario({ ...base, layout: [{ ...base.layout[0], supportOffset: -0.6 }] }).layout[0].supportOffset, -0.6);
   for (const supportOffset of [NaN, -1.1, Infinity])
     assert.throws(() => validateScenario({ ...base, layout: [{ ...base.layout[0], supportOffset }] }), /finite/);
+});
+
+test('only fixtures may declare an initial durable clock', () => {
+  const base = scenario();
+  assert.equal(validateScenario({ ...base, clock: 840 }).clock, 840);
+  for (const clock of [-1, NaN, Infinity])
+    assert.throws(() => validateScenario({ ...base, clock }), /Fixture clock/);
 });
