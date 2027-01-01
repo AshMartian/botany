@@ -123,17 +123,20 @@ export async function startSharedView(scene: Scene) {
   });
   // Like FieldSurvey markers, project in CSS pixels after the camera has rendered.
   // Measure only on resize/rename, never force layout in the render loop.
-  const canvas = scene.getEngine().getRenderingCanvas()!;
-  const hud = canvas.parentElement?.querySelector('.game-hud');
+  const canvas = scene.getEngine().getRenderingCanvas();
+  const hud = canvas?.parentElement?.querySelector('.game-hud');
   const dimensions = new WeakMap<Element, ResizeObserverSize>();
-  const resize = new ResizeObserver((entries) => {
-    for (const entry of entries) dimensions.set(entry.target, entry.borderBoxSize[0]);
-  });
-  resize.observe(canvas);
+  const resize =
+    canvas && typeof ResizeObserver !== 'undefined'
+      ? new ResizeObserver((entries) => {
+          for (const entry of entries) dimensions.set(entry.target, entry.borderBoxSize[0]);
+        })
+      : null;
+  if (canvas) resize?.observe(canvas);
   const selfBody = scene.getMeshByName('playerFoot_' + player);
   const clip = Vector4.Zero();
   const names = scene.onAfterRenderObservable.add(() => {
-    if (!visuals.size) return;
+    if (!canvas || !resize || !visuals.size) return;
     const size = dimensions.get(canvas);
     const camera = scene.activeCamera;
     if (!size || !camera) return;
@@ -262,9 +265,9 @@ export async function startSharedView(scene: Scene) {
             'position:absolute;left:0;top:0;height:1px;background:#a5e6ef;transform-origin:0 50%;pointer-events:none;visibility:hidden;';
           hud?.prepend(leader);
           hud?.prepend(label);
-          resize.observe(label);
+          resize?.observe(label);
           root.onDisposeObservable.addOnce(() => {
-            resize.unobserve(label);
+            resize?.unobserve(label);
             label.remove();
             leader.remove();
             material.dispose();
@@ -293,7 +296,7 @@ export async function startSharedView(scene: Scene) {
     unbind();
     scene.onBeforeRenderObservable.remove(observer);
     scene.onAfterRenderObservable.remove(names);
-    resize.disconnect();
+    resize?.disconnect();
     for (const { root } of visuals.values()) root.dispose();
   });
   // Changes can arrive while the engine is loading, before a view exists.
