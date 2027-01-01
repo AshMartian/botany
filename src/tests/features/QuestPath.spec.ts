@@ -114,16 +114,11 @@ it('credits commits only, including a real blueprint delivery and no repeated re
   await gameSaves().flush();
   expect(c.data.xp).toBe(3);
   const replicator = b.placedBuildings.find((building) => building.blueprintId === 'replicator_01')!;
-  Object.assign(unitFor(p.data, replicator.id), {
-    recipeId: 'refine_iron_ore',
-    batches: 1,
-    progress: 0,
-    status: 'Processing',
-  });
-  await add('iron_ore', 2);
-  const supplyGoal = { Iron: 2 };
+  expect(await p.configureProcessor(replicator.id, 'craft_wire', 1), p.message).toBe(true);
+  await add('iron', 2);
+  const supplyGoal = { Wire: 6 };
   const step = p.supplyPlan(supplyGoal).steps.find(
-    (entry) => entry.id === replicator.id && entry.load.iron_ore
+    (entry) => entry.id === replicator.id && entry.load.iron
   );
   expect(step).toBeDefined();
   expect(await p.loadSupply(supplyGoal, step!), p.message).toBe(true);
