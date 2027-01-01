@@ -168,7 +168,9 @@ for (const width of [1280, 390]) {
         running: true,
         jump: false,
         escapes: 0,
+        done: 0,
       });
+      document.querySelector('[data-gamepad-close]')!.addEventListener('click', () => audit.done++);
       window.addEventListener(
         'keydown',
         (event) => {
@@ -194,9 +196,9 @@ for (const width of [1280, 390]) {
     const audit = await page.evaluate(() => {
       const a = (window as any).__connectionCloseAudit;
       a.running = false;
-      return { jump: a.jump, escapes: a.escapes };
+      return { jump: a.jump, escapes: a.escapes, done: a.done };
     });
-    expect(audit).toEqual({ jump: false, escapes: 1 });
+    expect(audit).toEqual({ jump: false, escapes: 0, done: 1 });
     expect(await pad.physicalInputs()).toEqual([]);
     expect(errors).toEqual([]);
     await info.attach('controller-connection-actions.json', {

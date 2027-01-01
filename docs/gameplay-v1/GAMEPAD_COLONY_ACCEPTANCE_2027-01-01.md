@@ -145,6 +145,11 @@ include an overview, oblique view, ground view and action mappings.
   8.2874 kWh. Reload retained structures, services and crops; water collection
   increased carried water from 18 to 19. Both input audits found zero trusted
   physical inputs, both mutation audits passed, and no page errors occurred.
+- `gamepad-bindings-07`: the four existing browser cases passed. The new paid
+  connection regression demonstrated that the opener's Escape only returned
+  from connection detail, leaving the drone menu open. Contextual toggles now
+  invoke the existing Done button, including its pending-operation lock and
+  normal focus return. B/Escape retains hierarchical Back behavior.
 - Final combined verification is pending for the additional saved-A opener,
   alternate RT selection/hold and menu-to-field carry suppression repairs.
   The dedicated connection regression pays for a wire through controller UI;

@@ -229,7 +229,8 @@ it('selects once with RT in an A-owned world menu and consumes the closing press
   useMachineControlsStore().bindings.pad.F = 'A';
   buildings.enterWorldBuild('connection');
   gamepadUI.opener = { menu: buildings.worldBuild!, pad: 0 };
-  document.body.innerHTML = '<section role="dialog"><button id="zoom">Zoom</button></section>';
+  document.body.innerHTML =
+    '<section role="dialog" data-testid="world-build-view"><button id="zoom">Zoom</button><button id="done" data-gamepad-close>Done</button></section>';
   const button = document.getElementById('zoom')!;
   const activate = vi.fn();
   button.onclick = activate;
@@ -241,13 +242,17 @@ it('selects once with RT in an A-owned world menu and consumes the closing press
   pad.buttons[7].pressed = false;
   sample();
   expect(activate).toHaveBeenCalledTimes(1);
-  const close = vi.fn((event: KeyboardEvent) => {
-    if (event.code !== 'Escape') return;
-    event.preventDefault();
+  const close = vi.fn(() => {
     buildings.exitWorldBuild();
     button.parentElement!.remove();
   });
-  document.body.addEventListener('keydown', close);
+  const done = document.getElementById('done') as HTMLButtonElement;
+  done.onclick = close;
+  done.disabled = true;
+  tap(0);
+  expect(close).not.toHaveBeenCalled();
+  expect(buildings.worldBuild).not.toBeNull();
+  done.disabled = false;
   pad.buttons[0].pressed = true;
   sample();
   sample();
@@ -256,7 +261,6 @@ it('selects once with RT in an A-owned world menu and consumes the closing press
   expect(usePlayerStore().selfPlayer?.move.jump).toBe(false);
   pad.buttons[0].pressed = false;
   sample();
-  document.body.removeEventListener('keydown', close);
   tap(0);
   expect(gamepadUI.opener).toBeNull();
 });

@@ -355,6 +355,18 @@ export class GamepadInput {
     }, 0);
   };
   private closeConsole() {
+    // A contextual toggle leaves the world screen, while Back/Escape may only
+    // dismiss its current connection, route or inspector. Reuse Done so locks,
+    // placement cancellation and canvas focus follow the normal UI action.
+    if (worldMenuContext() && !useMachineStore().isOpen) {
+      const done = document.querySelector<HTMLButtonElement>(
+        '[data-testid=world-build-view] [data-gamepad-close]'
+      );
+      if (done) {
+        if (!done.disabled) done.click();
+        return;
+      }
+    }
     // Use the normal dialog dismissal path, including draft capture and focus return.
     const root =
       document.activeElement instanceof HTMLElement && document.activeElement !== document.body
