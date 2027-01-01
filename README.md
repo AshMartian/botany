@@ -2,7 +2,7 @@
 
 A Mars exploration, terraforming, base-building, and co-op colony simulation built with **Babylon.js**, **Vue 3**, **TypeScript**, and **Tauri**, with an integrated **Node.js + SQLite shared-colony server** inside this repository.
 
-[Wiki & Tutorials](https://github.com/AshMartian/botany/wiki) · [Media Gallery](https://github.com/AshMartian/botany/wiki/Media-Gallery) · [Shared Colonies Server](docs/SHARED_COLONIES.md) · [Playwright Testing Strategy](config/playwright/README.md)
+[Wiki & Tutorials](https://github.com/AshMartian/Terraform-Together/wiki) · [Media Gallery](https://github.com/AshMartian/Terraform-Together/wiki/Media-Gallery) · [Shared Colonies Server](docs/SHARED_COLONIES.md) · [Playwright Testing Strategy](config/playwright/README.md)
 
 ![Terraform Together colony overview](docs/biology/colony.jpg)
 
@@ -57,8 +57,8 @@ Play co-op in persistent shared colonies using an eight-character join code. The
 
 Detailed feature walkthroughs, biology guides, construction references, engineering audits, and the full screenshot/GIF/video gallery live in the auto-generated **GitHub Wiki**:
 
-- **[Wiki Home](https://github.com/AshMartian/botany/wiki)** — categorized index of all `docs/` pages
-- **[Media Gallery](https://github.com/AshMartian/botany/wiki/Media-Gallery)** — every screenshot, GIF, and MP4/WebM clip organized by feature
+- **[Wiki Home](https://github.com/AshMartian/Terraform-Together/wiki)** — categorized index of all `docs/` pages
+- **[Media Gallery](https://github.com/AshMartian/Terraform-Together/wiki/Media-Gallery)** — every screenshot, GIF, and MP4/WebM clip organized by feature
 - **[Biology & Flora](docs/biology/)** · **[Construction](docs/construction/README.md)** · **[Roads & Logistics](docs/roads/)** · **[Gameplay Docs](docs/gameplay-v1/)**
 
 The wiki is automatically built from `docs/` via `scripts/wiki/generate-wiki.mjs` and published on pushes to `main` by `.github/workflows/wiki.yml`. You can build or validate it locally:

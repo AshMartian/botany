@@ -162,7 +162,7 @@ function buildHomePage(pages, mediaFiles) {
   const lines = [
     '# Terraform Together Wiki',
     '',
-    'Welcome to the auto-generated **Terraform Together** documentation wiki. Every page here is built directly from [`docs/`](https://github.com/AshMartian/botany/tree/main/docs) in the repository along with screenshots, GIFs, and gameplay videos.',
+    'Welcome to the auto-generated **Terraform Together** documentation wiki. Every page here is built directly from [`docs/`](https://github.com/AshMartian/Terraform-Together/tree/main/docs) in the repository along with screenshots, GIFs, and gameplay videos.',
     '',
   ];
 
@@ -308,7 +308,7 @@ function main() {
     fs.writeFileSync(path.join(outDir, '_Sidebar.md'), buildSidebar(pages));
     fs.writeFileSync(
       path.join(outDir, '_Footer.md'),
-      'Generated automatically from [`docs/`](https://github.com/AshMartian/botany/tree/main/docs) via `npm run wiki:generate`.\n',
+      'Generated automatically from [`docs/`](https://github.com/AshMartian/Terraform-Together/tree/main/docs) via `npm run wiki:generate`.\n',
     );
     fs.writeFileSync(path.join(outDir, 'Media-Gallery.md'), buildMediaGallery(mediaFiles));
   }
