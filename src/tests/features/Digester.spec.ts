@@ -4,6 +4,8 @@ import { createPinia, setActivePinia } from 'pinia';
 import { it, expect } from 'vitest';
 import { COMPOSTER, AWAIT_NUTRIENTS, newBiosphere } from '@/models/biology/Biosphere';
 import { type SiteLine, port } from '@/models/building/SitePlan';
+import { FOOD_LIFE } from '@/models/machines/Freshness';
+import { organicRoom } from '@/models/machines/OrganicInlet';
 import { bufferCapacity } from '@/models/machines/FactoryFlow';
 import { DIGESTER, DIGEST_SECONDS, digesterStatus } from '@/models/machines/Digester';
 import { automationFlow } from '@/models/machines/AutomationFlow';
@@ -119,8 +121,8 @@ it('shows water and either feedstock, then switches to progress and collection',
     }).machines.get(digester.id);
   expect(read()?.missing).toEqual([
     { itemId: 'water', quantity: 1 },
-    { itemId: 'biomass', quantity: 1 },
-    { itemId: 'food', quantity: 1, alternative: true },
+    { itemId: 'spoiled_food', quantity: 1 },
+    { itemId: 'biomass', quantity: 1, alternative: true },
   ]);
   stock.water = 1;
   stock.food = 1;
@@ -130,7 +132,7 @@ it('shows water and either feedstock, then switches to progress and collection',
   expect(read()).toMatchObject({ state: 'ready', label: '1 nutrients · 1 methane' });
 });
 
-it('loads food by hand, delivers nutrients and persists two soil', async () => {
+it('loads food by hand, delivers nutrients and persists two enriched soil', async () => {
   localStorage.clear();
   setActivePinia(createPinia());
   const player = digester.placedByPlayerId;
@@ -163,12 +165,16 @@ it('loads food by hand, delivers nutrients and persists two soil', async () => {
   }
   expect(await production.transfer(reclaimer.id, 'nutrients', 1, 'deposit')).toBe(true);
   expect(await step(8)).toBe(true);
-  expect(await production.transfer(reclaimer.id, 'soil', 2, 'withdraw')).toBe(true);
+  expect(await production.transfer(reclaimer.id, 'enriched_soil', 2, 'withdraw')).toBe(true);
   production.$reset();
   expect(await production.load()).toBe(true);
-  expect(pack.getItemById('soil')?.quantity).toBe(2);
+  expect(pack.getItemById('enriched_soil')?.quantity).toBe(2);
   expect(pack.getItemById('methane')?.quantity).toBe(1);
-  expect(production.data.units.reclaimer.stock).toEqual({ nutrients: 0, regolith: 0, soil: 0 });
+  expect(production.data.units.reclaimer.stock).toEqual({
+    nutrients: 0,
+    regolith: 0,
+    enriched_soil: 0,
+  });
   expect(production.data.units.digester.stock).toEqual({
     water: 0,
     food: 0,
@@ -196,17 +202,19 @@ it('runs a mixed Auto inlet and routes nutrients, soil and usable methane to thr
   expect(port('pipe', DIGESTER, true, 'oxygen')).toBe(false);
   expect(port('pipe', DIGESTER, false, 'methane')).toBe(false);
   state.biology = { ...newBiosphere(), waste: 10 };
-  unitFor(state, 'store').stock = { food: 1, biomass: 1, water: 2 };
+  unitFor(state, 'store').stock = { food: 1, spoiled_food: 1, biomass: 1, water: 2 };
   unitFor(state, 'reclaimer').stock = { regolith: 2 };
   unitFor(state, 'gen').stock = { oxygen: 4 };
-  run(state, 39, sites);
+  run(state, 4, sites);
+  expect(state.units.digester.stock).toEqual({ spoiled_food: 1 });
+  run(state, 35, sites);
   state = reload(state);
   run(state, 100, sites);
-  expect(state.units.soil.stock.soil).toBe(4);
+  expect(state.units.soil.stock.enriched_soil).toBe(4);
   expect(state.biology?.waste).toBe(10);
-  expect(state.units.store.stock).toEqual({ food: 0, biomass: 0, water: 0 });
+  expect(state.units.store.stock).toEqual({ food: 1, spoiled_food: 0, biomass: 0, water: 0 });
   expect(state.units.digester.stock).toEqual({
-    food: 0,
+    spoiled_food: 0,
     biomass: 0,
     water: 0,
     nutrients: 0,
@@ -259,7 +267,7 @@ it.each(['digest_crop_residue', 'digest_soy_food'])(
       water: 0,
       regolith: 0,
       methane: 1,
-      soil: 2,
+      enriched_soil: 2,
     });
     expect(state.completed).toEqual({ [id]: 1, enrich_soil: 1 });
   }
@@ -280,4 +288,142 @@ it('keeps regolith for a dedicated nutrient line and resumes waste recycling whe
   run(state, 8, sites);
   expect(state.biology.waste).toBe(0);
   expect(u.stock).toEqual({ regolith: 0, soil: 1 });
+});
+
+it.each(['storage_depot_01', 'hydroponics_01', 'freezer_01', 'restaurant_01', 'grocery_01'])(
+  'routes only spoiled food from %s to an automatic digester',
+  (blueprint) => {
+    const state = newProduction();
+    const source = site('source', blueprint, -8);
+    const sites = [source, digester];
+    state.lines = [line('source', 'digester')];
+    unitFor(state, source.id).stock = { food: 1, spoiled_food: 1 };
+    unitFor(state, digester.id).stock = { water: 2 };
+    run(state, 80, sites);
+    expect(state.units.source.stock).toEqual({ food: 1, spoiled_food: 0 });
+    expect(state.units.digester.stock).toEqual({
+      spoiled_food: 0,
+      water: 1,
+      methane: 1,
+      nutrients: 1,
+    });
+  }
+);
+
+it('honors an explicit fresh-food line without exporting meal counter reservations', () => {
+  const state = newProduction();
+  const chest = site('chest', 'freezer_01', -8);
+  const counter = site('counter', 'restaurant_01', 8);
+  state.lines = [chest, counter].map((s) => ({
+    ...line(s.id, 'digester'),
+    auto: false,
+    item: 'food',
+  }));
+  for (const source of [chest, counter]) unitFor(state, source.id).stock.food = 1;
+  unitFor(state, digester.id).stock.water = 2;
+  run(state, 80, [chest, counter, digester]);
+  expect(state.units.counter.stock.food).toBe(1);
+  expect(state.units.chest.stock.food).toBe(0);
+  expect(state.units.digester.stock).toMatchObject({ water: 1, nutrients: 1, methane: 1 });
+  expect(state.units.digester.foodAges).toBeUndefined();
+});
+
+it('prioritizes waste over biomass on junction routes without consuming the last water slot', () => {
+  const state = newProduction();
+  const store = site('store', 'storage_depot_01', -8);
+  state.lines = [line('store', 'joint'), line('joint', 'digester')];
+  state.conveyorJunctions = [{ id: 'joint', globalPosition: { x: -4, y: 0.29, z: 0 } }];
+  unitFor(state, store.id).stock = { food: 1, spoiled_food: 1, biomass: 1 };
+  run(state, 1, [store, digester]);
+  expect(state.conveyorParcels?.[0]?.item).toBe('spoiled_food');
+  run(state, 20, [store, digester]);
+  expect(state.units.digester.stock.spoiled_food).toBe(1);
+  expect(organicRoom(DIGESTER, { nutrients: 7 }, 'spoiled_food', 8)).toBe(0);
+  expect(organicRoom(DIGESTER, { spoiled_food: 7 }, 'water', 8)).toBe(1);
+});
+
+it('preserves the oldest portion on a belt, spoils it in transit and forwards the waste', () => {
+  let state = newProduction();
+  const store = site('store', 'storage_depot_01', -16);
+  const grocery = site('shop', 'grocery_01', -8);
+  const sites = [store, grocery, digester];
+  state.lines = [line('store', 'joint'), line('joint', 'shop'), line('shop', 'digester')];
+  state.conveyorJunctions = [{ id: 'joint', globalPosition: { x: -12, y: 0.29, z: 0 } }];
+  const shelf = unitFor(state, store.id);
+  shelf.stock.food = 2;
+  shelf.foodAges = { 0: 1, [FOOD_LIFE - 2]: 1 };
+  unitFor(state, digester.id).stock.water = 1;
+  run(state, 1, sites);
+  expect(state.conveyorParcels?.[0]?.foodAges).toEqual({ [FOOD_LIFE - 1]: 1 });
+  state = reload(state);
+  run(state, 1, sites);
+  expect(state.conveyorParcels?.[0]?.item).toBe('spoiled_food');
+  state = reload(state);
+  run(state, 90, sites);
+  expect(state.conveyorParcels).toHaveLength(0);
+  expect(state.units.shop.stock).toEqual({ spoiled_food: 0, food: 1 });
+  expect(state.units.digester.stock).toMatchObject({ nutrients: 1, methane: 1 });
+});
+
+it.each([true, false])('delivers exactly one enriched soil dose to a garden (Auto %s)', (auto) => {
+  const state = newProduction();
+  const garden = site('garden', 'hydroponics_01', 16);
+  state.lines = [{ ...line('reclaimer', 'garden'), auto, item: 'enriched_soil' }];
+  unitFor(state, reclaimer.id).stock = { enriched_soil: 2, soil: 1 };
+  run(state, 16, [reclaimer, garden]);
+  expect(state.units.garden.stock).toEqual({ enriched_soil: 1 });
+  expect(state.units.reclaimer.stock).toEqual({ enriched_soil: 1, soil: 1 });
+});
+
+it('holds expired portions for a connected digester even when a mixed depot line runs first', () => {
+  const state = newProduction();
+  const garden = site('garden', 'hydroponics_01', -8);
+  const store = site('store', 'storage_depot_01', -16);
+  state.lines = [line('garden', 'store'), line('garden', 'digester')];
+  unitFor(state, garden.id).stock = { spoiled_food: 2, food: 1 };
+  run(state, 20, [garden, store, digester]);
+  expect(state.units.store.stock).toEqual({ food: 1 });
+  expect(state.units.digester.stock).toEqual({ spoiled_food: 1 });
+  expect(state.units.garden.stock).toEqual({ spoiled_food: 1, food: 0 });
+});
+
+it('turns an expired garden ration into five new meals over four harvests without pack transfers', async () => {
+  const { growSoy } = await import('@/stores/soyActions');
+  const { newSoyTray } = await import('@/models/biology/Soy');
+  const { ColonyDraft } = await import('@/services/ColonySession');
+  const { initial } = await import('@/models/ColonyState');
+  const garden = site('garden', 'hydroponics_01', -8);
+  const sites = [garden, digester, reclaimer];
+  let production = newProduction();
+  production.soy = { garden: newSoyTray(14) };
+  production.biology = newBiosphere();
+  production.lines = [
+    line('garden', 'digester'),
+    line('digester', 'reclaimer'),
+    line('reclaimer', 'garden'),
+  ];
+  const bin = unitFor(production, garden.id);
+  bin.stock.food = 1;
+  bin.foodAges = { [FOOD_LIFE - 1]: 1 };
+  unitFor(production, digester.id).stock.water = 1;
+  unitFor(production, reclaimer.id).stock.regolith = 1;
+  run(production, 20, sites);
+  production = reload(production);
+  run(production, 65, sites);
+  expect(production.units.garden.stock.enriched_soil).toBe(1);
+  expect(production.units.digester.stock.methane).toBe(1);
+  expect(production.units.reclaimer.stock.enriched_soil).toBe(1);
+  const colony = new ColonyDraft(initial());
+  colony.data.food = 1;
+  const water = new Map([
+    ['garden', { litresPerMinute: 1, clients: 1, links: [], status: 'Irrigating', storedDelta: 0, drawn: 0 }],
+  ]);
+  const draft = { production, colony, items: [], polarSpent: {} };
+  for (let i = 0; i < 120; i++) {
+    run(production, 1, sites);
+    growSoy(draft, sites, water);
+  }
+  expect(reload(production).units.garden.stock.food).toBe(5);
+  expect(production.soy?.garden.harvests).toBe(4);
+  expect(draft.items).toEqual([]);
 });

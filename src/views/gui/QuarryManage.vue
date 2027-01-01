@@ -6,6 +6,7 @@ import { useProductionStore } from '@/stores/productionStore';
 import { useMachineStore } from '@/stores/machineStore';
 import { quarryArea } from '@/models/terrain/QuarryPlan';
 import WorldBuildIcon from './WorldBuildIcon.vue';
+import MineManage from './MineManage.vue';
 const props = defineProps<{ site: PlacedBuildingData }>();
 const buildings = useBuildingStore(),
   production = useProductionStore(),
@@ -16,13 +17,16 @@ const locked = computed(
     !production.ready ||
     buildings.isPlacementPending ||
     buildings.isPlacing ||
-    !!buildings.worldBuild ||
+    !!buildings.worldBuild?.moving ||
     !!(unit.value?.borer || unit.value?.drill?.item || unit.value?.goalDrill)
 );
 function open() {
   if (locked.value) return;
+  const returnToWorld = !!buildings.worldBuild;
   buildings.enterWorldBuild(props.site.id);
   if (buildings.worldBuild) {
+    buildings.worldBuild.focusId = props.site.id;
+    buildings.worldBuild.quarryReturn = returnToWorld;
     buildings.worldBuild.quarryId = props.site.id;
     machines.closeMachine();
   }
@@ -37,6 +41,7 @@ function open() {
       {{ quarryArea(unit.quarryPlan).toFixed(0) }} m² surface opening · digs away from base
     </p>
     <p v-else>Plan a sloped quarry and estimate its yield.</p>
+    <MineManage :id="site.id" />
   </div>
 </template>
 <style scoped>

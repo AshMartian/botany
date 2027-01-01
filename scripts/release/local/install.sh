@@ -26,6 +26,7 @@ else
   rm "$home/tools/host.next"
 fi
 install -m755 scripts/release/local/publish.sh "$home/tools/"
+install -m644 scripts/qa/host-resources.mjs "$home/tools/"
 cp scripts/release/local/{check.mjs,dependency-cache.cjs,integration.sh} "$home/tools/"
 ln -sfnT ../deps/node_modules "$home/tools/node_modules"
 # The deployment shell is also available to main commits predating PWA packaging.
@@ -53,9 +54,9 @@ Description=Validate and publish the latest local Terraform Together main
 [Service]
 Type=oneshot
 ExecStart=%h/.local/share/terraform-ipad/tools/publish.sh --queued
-# Outer supervisor budget for the complete validated release under host load.
+# Outer supervisor budget for the full guarded validation under host load.
 # Individual checks and their deadlines remain in publish.sh and the test runner.
-TimeoutStartSec=45min
+TimeoutStartSec=60min
 Nice=10
 IOSchedulingClass=idle
 PrivateTmp=true

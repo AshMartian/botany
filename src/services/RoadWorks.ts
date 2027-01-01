@@ -51,7 +51,7 @@ function obstructions(state: ProductionState, sites: PlacedBuildingData[]) {
     [...sites, ...conveyorSites(state, WorldManager.getSpatialOrigin())],
     lines,
     natural,
-    (id) => !!state.units[id]?.expanded
+    (id) => state.units[id]?.expanded ?? false
   );
   for (const route of lanes.get(toRaw(window.scene)) ?? []) {
     if (route.levelA === -1) continue;

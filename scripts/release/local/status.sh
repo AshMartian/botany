@@ -5,14 +5,14 @@ cd "$(git rev-parse --show-toplevel)"
 home=$HOME/.local/share/terraform-ipad
 url=${TERRAFORM_PLAY_URL:-https://ashbox.tailb01c12.ts.net:4175}
 tip=$(git rev-parse HEAD)
-# Allow a complete 45-minute publisher run plus queue/host overhead. This remains
-# a stall timeout, refreshed only for this exact submission when main advances.
-wait_seconds=${TERRAFORM_RELEASE_WAIT_SECONDS:-3600}
-if [[ ! $wait_seconds =~ ^[1-9][0-9]{0,4}$ ]] || (( wait_seconds > 86400 )); then
+# Allow the publisher's full one-hour validation budget plus queue handoff.
+# This remains a stall timeout, refreshed only for this exact submission.
+stall_limit=${TERRAFORM_RELEASE_WAIT_SECONDS:-3900}
+if [[ ! $stall_limit =~ ^[1-9][0-9]{0,4}$ ]] || (( stall_limit > 86400 )); then
   echo 'TERRAFORM_RELEASE_WAIT_SECONDS must be whole seconds from 1 to 86400.' >&2
   exit 2
 fi
-deadline=$((SECONDS + wait_seconds))
+deadline=$((SECONDS + stall_limit))
 while :; do
   main=$(git rev-parse refs/heads/main)
   live=$(curl --max-time 8 -fsS -H 'Cache-Control: no-cache' "$url/build-info.json" |
@@ -37,7 +37,7 @@ while :; do
   # queued or validating. Unrelated work cannot extend a failed tip's wait.
   if [[ "$main" != "${previous_main:-}" ]] &&
      grep -Fqx -- "$tip" "$home"/pending/* "$home"/build.????????/request 2>/dev/null; then
-    deadline=$((SECONDS + wait_seconds))
+    deadline=$((SECONDS + stall_limit))
   fi
   previous_main=$main
   [[ ${1:-} == --wait && $SECONDS -lt $deadline ]] || break

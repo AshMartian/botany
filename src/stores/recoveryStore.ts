@@ -44,7 +44,8 @@ export function recoveryPaidMaterials(site: PlacedBuildingData, production: Prod
     }
   }
   if (production.units[site.id]?.expanded)
-    for (const [item, q] of Object.entries(EXPANSION_COST)) paid[item] = (paid[item] ?? 0) + q;
+    for (const [item, q] of Object.entries(EXPANSION_COST))
+      paid[item] = (paid[item] ?? 0) + q * Number(production.units[site.id].expanded);
   if (
     site.blueprintId === GRID_BATTERY.host &&
     production.units[site.id]?.reserveKwh !== undefined
@@ -184,12 +185,20 @@ export const useRecoveryStore = defineStore('recovery', {
       if (existing && (existing.phase !== 'reserved' || !!existing.kit !== (mode === 'pack')))
         return 'Complete or cancel the original recovery first.';
       if (pilotedExcavator.value === id) return 'Park the excavator first.';
+      if (state.units[id]?.mine?.lift)
+        return 'Return home, empty and remove the material lift before packing or dismantling.';
+      if (state.units[id]?.mine?.enabled) return 'Pause the mine before packing or dismantling.';
       if (state.units[id]?.terrC)
         return 'Return Terr-C home and unload before packing or dismantling.';
+      if (state.units[id]?.mine) return 'Retire the mine plan before packing or dismantling.';
       if (b.isPlacementPending) return 'Finish the current construction first.';
       if (b.placedBuildings.some((s) => s.foundationId === id))
         return 'Remove all modules from this foundation first.';
-      if (c.residents.some((r) => r.home === id || r.dome === id || r.resumeDome === id || r.meal?.site === id))
+      if (
+        c.residents.some(
+          (r) => r.home === id || r.dome === id || r.resumeDome === id || r.meal?.site === id
+        )
+      )
         return 'Occupied · rehouse residents or wait for their visit to end.';
       if (occupied(source)) return 'Move clear of the structure and wait for visitors to leave.';
       if (source.blueprintId === FARM && Object.keys(state.biology?.planters?.[id] ?? {}).length)
@@ -341,7 +350,7 @@ export const useRecoveryStore = defineStore('recovery', {
                               reserveKwh: unit?.reserveKwh,
                               powerpackModules: unit?.powerpackModules,
                               residue: unit?.residue && { ...unit.residue },
-                              ...(unit?.expanded ? { expanded: true as const } : {}),
+                              ...(unit?.expanded ? { expanded: unit.expanded } : {}),
                             }
                           : undefined;
                       (production.recovery ??= {})[key] = {

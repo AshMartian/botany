@@ -1,5 +1,6 @@
 import { terrCWorkSite } from '@/models/machines/TerrCLocal';
 import { quarryAtWorkface } from './QuarryView';
+import { mineLiftPoint, mineFeederLength } from '@/models/terrain/MinePath';
 import { quarryWorkKey, quarryWorkStrokes } from '@/models/terrain/QuarryPlan';
 import { quarryReserve } from '@/models/terrain/QuarryReserve';
 import { oreGeographicPoint } from '@/models/terrain/OreCoordinates';
@@ -27,7 +28,13 @@ import {
   rubbleWorkKey,
 } from '@/models/terrain/BackhoeWorkPlan';
 import { groundDeposit, type ExcavationWorkResult } from '@/models/machines/Production';
-import { prepareView, type ViewJob, type ViewResult } from '@/models/terrain/ExcavationView';
+import {
+  prepareView,
+  viewSectorAffected,
+  viewWorkset,
+  type ViewJob,
+  type ViewResult,
+} from '@/models/terrain/ExcavationView';
 import { stabilizeExcavation } from '@/models/terrain/ExcavationOperations';
 import { toolTarget, type Aim, type ToolResult } from '@/models/machines/ToolControl';
 import { remoteHeight, remoteGrid } from './RemoteTerrain';
@@ -497,7 +504,7 @@ export class ExcavationService {
       if (!unit?.terrC) continue;
       const point = excavationSitePoint(terrCWorkSite(site, unit));
       const p = orePointInFrame(point, activeOreFrame(), center);
-      brush.protectedColumns!.push({ x: p.x, z: p.z, top: p.y + 3, bottom: p.y - .6, radius: 2 });
+      brush.protectedColumns!.push({ x: p.x, z: p.z, top: p.y + 3, bottom: p.y - 0.6, radius: 2 });
     }
     if (!isVolumeBrush(brush)) throw new Error('Invalid excavation brush.');
     const { bodies, regions, beforeOre } = this.oreRegions(
@@ -695,6 +702,67 @@ export class ExcavationService {
     production.ore = result.ore;
     cutRoots(production.biology, result.rootVolumes);
     return credited;
+  }
+
+  /** A paid modular lift bores its own narrow shaft; all spoil uses the same ledger. */
+  extendMineLift(site: ProductionSite, production: ProductionState, from: number, to: number) {
+    const unit = production.units[site.id],
+      lift = unit?.mine?.lift;
+    if (!this.ready || !unit.quarryPlan || !lift)
+      return { ready: false, status: 'Load the lift shaft' };
+    const source = excavationSitePoint(site),
+      plan = quarryAtWorkface(unit.quarryPlan, source);
+    const strokeId = `mine-lift:${plan.id}:${from}`;
+    if (
+      production.excavation?.autoOrdinal[strokeId] === 1 ||
+      Object.values(production.excavation?.patches ?? {}).some((p) =>
+        p.cuts.some((c) => c.id === strokeId)
+      )
+    )
+      return { ready: true, status: 'Lift shaft section already cleared' };
+    // Overlap commissioned sections and breach the native top triangle. The
+    // surveyed point can differ slightly from the triangulated surface.
+    const center = mineLiftPoint(plan, (from + to) / 2 - (lift.headRise ?? 0)),
+      axis = { x: 0, y: (to - from) / 2 + 0.25, z: 0 };
+    const geographic = oreGeographicPoint({
+      center,
+      frame: plan.frame,
+      registration: plan.registration,
+    });
+    const reserve = quarryReserve(
+      geographic,
+      (from + to) / 2,
+      production.groundSpent,
+      production.groundCapacity,
+      production.groundAliases
+    );
+    if (reserve.left < 1)
+      return { ready: false, status: 'Lift shaft reserve exhausted · inspect the mine' };
+    (production.groundCapacity ??= {})[reserve.key] ??= reserve.capacity;
+    try {
+      const cut = this.cut(production, center, 0.6, false, strokeId, axis, true, true, {
+        quarryColumn: true,
+      });
+      // Compaction can merge the shaft cylinders and replace their brush IDs.
+      // A durable receipt prevents replaying paid sections or claiming spoil again.
+      cut.state.autoOrdinal = { ...cut.state.autoOrdinal, [strokeId]: 1 };
+      const credited = this.bankCut(production, 'mine-lift:' + reserve.key, cut);
+      if (credited) {
+        production.groundSpent[reserve.key] = (production.groundSpent[reserve.key] ?? 0) + 1;
+        lift.parcels.push({
+          item: 'regolith',
+          amount: 1,
+          remaining: to + mineFeederLength(plan, lift),
+        });
+      }
+      return { ready: true, status: 'Lift section installed' };
+    } catch (error) {
+      return {
+        ready: false,
+        pending: error instanceof ExcavationPending,
+        status: error instanceof Error ? error.message : 'Lift shaft blocked',
+      };
+    }
   }
 
   /** One operator input cuts exactly one local solid, even if the buffer of
@@ -1309,6 +1377,21 @@ export class ExcavationService {
         const index = new Map<Mesh, number>();
         const point = ({ x, y, z }: Vector3) => ({ x, y, z });
         const origins = plans.map(({ patch }) => point(orePointToEngine(patch.origin)));
+        const changes: Pick<SavedVolumePatch, 'origin' | 'width' | 'depth'>[] = plans
+          .filter(({ patch, sig }) => this.meshes.get(patch.key)?.signature !== sig)
+          .map(({ patch }) => patch);
+        // Removed surfaces can expose a neighbor too. Their metadata is canonical,
+        // not an engine-origin coordinate from a different chart.
+        for (const [key, entry] of this.meshes)
+          if (!live.has(key)) {
+            const m = entry.mesh.metadata;
+            changes.push({
+              origin: { x: m.volumeOriginX, y: 0, z: m.volumeOriginZ },
+              width: m.volumeWidth,
+              depth: m.volumeDepth,
+            });
+          }
+        const refreshAll = chunks !== this.lastChunks || originKey !== this.lastOrigin;
         const bases = new Set(plans.map((p) => p.base));
         // AO rays travel at most 3 m plus bias. Include adjacent uncut grids at seams.
         for (const chunk of manager.loadedChunks.values()) {
@@ -1347,6 +1430,7 @@ export class ExcavationService {
             grid: index.get(base)!,
             origin: origins[i],
             sealed,
+            refresh: refreshAll || viewSectorAffected(patch, changes),
             existing: m
               ? {
                   positions: m.getVerticesData('position') as Float32Array,
@@ -1378,7 +1462,7 @@ export class ExcavationService {
             })),
           });
         }
-        return { kind: 'view', grids, sectors, masks };
+        return { kind: 'view', grids, sectors: viewWorkset(sectors), masks };
       };
       try {
         const identity = JSON.stringify([

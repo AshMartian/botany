@@ -36,7 +36,10 @@ range. Screen coordinates and global map coordinates are different APIs.
 
 Every action invalidates UI references. Observe again before clicking. Existing
 structures are inspection-only. Construction requires reaching the outpost zone
-and being beyond existing depots. This is a cooperative QA guard, not a security
+and being beyond existing depots. Crafting and supply commands use the same spending boundary;
+observations distinguish personal stock from eligible nearby storage. Catalog
+Available counts can include other players’ depots and are not the player’s pack.
+This is a cooperative QA guard, not a security
 boundary against a modified client. The actual room still trusts invited clients.
 
 The same controls have a CLI, from the canonical checkout:

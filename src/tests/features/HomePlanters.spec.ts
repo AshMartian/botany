@@ -411,3 +411,70 @@ it('keeps lobby lighting separate between towers and scales forest lanterns with
   expect(gold.emissiveIntensity).toBeCloseTo(0.7);
   expect(scene.lights.length).toBe(count);
 });
+
+it('picks a real soy cup only on harvest and drops the pods before parking', async () => {
+  const root = await spawn('hydroponics_01');
+  const data = useProductionStore().data;
+  // Cup zero belongs to a specialty plant. At harvest 12, skip it to reach cup three.
+  plant({ [homePlanters({ blueprintId: 'hydroponics_01' })[0].id]: herb });
+  data.soy = { home: { ...newSoyTray(13), harvests: 11, progress: SOY_SECONDS } };
+  await nextTick();
+  step();
+  const arm = root.getChildMeshes().filter((m) => m.name.includes('_harvester_'));
+  const claw = arm.find((m) => m.name.endsWith('_claw'))!;
+  const pods = arm.find((m) => m.name.endsWith('_pods'))!;
+  const crop = root.getChildMeshes().find((m) => m.name.endsWith('_soy'))!;
+  const ripe = crop.getTotalIndices();
+  const rest = claw.computeWorldMatrix(true).getTranslation();
+  const visible = () => arm.filter((m) => m.isEnabled() && m.isVisible);
+  expect(visible()).toHaveLength(1);
+  expect(pods.isVisible).toBe(false);
+  expect(arm.every((m) => !m.isPickable && !m.checkCollisions)).toBe(true);
+  const tray = data.soy.home;
+  tray.harvests++;
+  tray.progress = 0;
+  await nextTick();
+  const clearance = 1.837 * Math.cos(Math.PI / 32) - 0.036;
+  for (let i = 1; i <= 18; i++) {
+    step();
+    for (const mesh of visible()) {
+      const matrix = mesh.computeWorldMatrix(true);
+      const positions = mesh.getVerticesData('position')!;
+      let radius = 0;
+      for (let j = 0; j < positions.length; j += 3) {
+        const v = Vector3.TransformCoordinates(Vector3.FromArray(positions, j), matrix);
+        radius = Math.max(radius, Math.hypot(v.x, v.y - 0.42, v.z));
+      }
+      expect(radius, mesh.name).toBeLessThan(clearance);
+    }
+    if (i === 8) {
+      expect(crop.getTotalIndices()).toBe(ripe);
+      const tip = claw.getAbsolutePosition();
+      expect(tip.x).toBeCloseTo(1.19 * Math.sin(2 * Math.PI / 3));
+      expect(tip.z).toBeCloseTo(-1.19 / 2);
+    }
+    if (i === 9) {
+      expect(pods.isVisible).toBe(true);
+      expect(crop.getTotalIndices()).toBeLessThan(ripe);
+    }
+    if (i === 17) expect(pods.getAbsolutePosition().y).toBeLessThan(1.5);
+  }
+  expect(visible()).toHaveLength(1);
+  expect(claw.computeWorldMatrix(true).getTranslation().equalsWithEpsilon(rest)).toBe(true);
+  expect(pods.isVisible).toBe(false);
+  expect(tray.harvests).toBe(12);
+  camera.position.z = 80;
+  step();
+  tray.harvests++;
+  await nextTick();
+  step();
+  expect(visible()).toHaveLength(1);
+  camera.position.z = 0;
+  step();
+  tray.harvests++;
+  await nextTick();
+  step();
+  BuildingSpawnService.despawnSingleBuilding(scene, 'home');
+  step();
+  expect(arm.every((mesh) => mesh.isDisposed())).toBe(true);
+});

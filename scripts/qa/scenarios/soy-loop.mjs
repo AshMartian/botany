@@ -100,7 +100,7 @@ export default {
     await button(/^Sow 14/);
     await waitFor((s) => tray(s).planted === 14 && stock(s, 'soy_seed') === 34);
     await waitFor((s) => tray(s).biomass === 4, 60000);
-    await button(/Collect 4 biomass/);
+    await button(/Collect 4/);
     await waitFor((s) => stock(s, 'biomass') === 4);
     await close();
     await qa.inspect('reclaimer');
@@ -119,7 +119,7 @@ export default {
     const fuel = await waitFor((s) => stock(s, 'methane') === 1);
     check(
       'biomass-spent-once',
-      !stock(fuel, 'biomass') && !tray(fuel).biomass && fuel.colony.food === 4,
+      !stock(fuel, 'biomass') && !tray(fuel).biomass && fuel.colony.food === 1 && fuel.production.units[id].stock.food === 3,
       fuel.inventory
     );
     await checkpoint('fuel');
@@ -135,7 +135,7 @@ export default {
         tray.soil &&
         !tray.planted &&
         tray.harvests === 4 &&
-        s.colony.food === 4 &&
+        s.colony.food === 1 && s.production.units[qa.aliases.garden].stock.food === 3 &&
         stock(s, 'soy_seed') === 62 &&
         stock(s, 'soil') === 1 &&
         stock(s, 'methane') === 1,

@@ -1,3 +1,6 @@
+import { factoryFootprint } from '@/models/building/FactoryLayout';
+import { activeHours, supportsActiveHours, type ActiveHours } from '@/models/machines/ActiveHours';
+import { FLOODLIGHT, floodlightSettings, type FloodlightSettings } from '@/models/building/FloodlightSpec';
 import { afterCommit, withSharedMutation, type RoomOwner } from '@/services/shared/SharedActions';
 import { rememberConstruction, replayConstruction } from './constructionHistoryActions';
 import {
@@ -101,6 +104,8 @@ function editStructures<T>(edit: (store: SaveObjectStore) => Promise<T>, room?: 
 }
 
 export interface PlacedBuildingData {
+  floodlight?: FloodlightSettings;
+  activeHours?: ActiveHours;
   parentDomeId?: string;
   /** One bit per fully funded daughter. Dismantling never regrows a spent bud. */
   expandedBuds?: number;
@@ -204,6 +209,7 @@ export interface BuildingState {
     junctionLine?: string;
     drawPad?: boolean;
     quarryId?: string;
+    quarryReturn?: boolean;
     outline?: PolygonPad;
     floorPlan?: FloorPlan;
     fabPricing?: FabPricing;
@@ -247,6 +253,49 @@ async function holdPlacement<T>(
   }
 }
 
+async function saveSiteControls(
+  buildings: {
+    sitesById: ReadonlyMap<string, PlacedBuildingData>;
+    isPlacementPending: boolean;
+    placementError: string | null;
+  },
+  id: string,
+  patch: { floodlight: FloodlightSettings } | { activeHours?: ActiveHours },
+  parent?: RoomOwner
+): Promise<boolean> {
+  if (buildings.isPlacementPending) return false;
+  const prior = buildings.sitesById.get(id);
+  if (!prior) return false;
+  const baseline = (site: PlacedBuildingData) =>
+    JSON.stringify('floodlight' in patch
+      ? floodlightSettings(site.floodlight)
+      : activeHours(site.activeHours));
+  const original = baseline(prior);
+  return holdPlacement(
+    buildings,
+    async (room) => {
+      try {
+        await editStructures(async (store) => {
+          const saved: PlacedBuildingData | undefined = await store.get(id);
+          if (!saved || saved.blueprintId !== prior.blueprintId || baseline(saved) !== original)
+            throw Error('Settings changed. Reopen the controls and try again.');
+          await store.put({ ...saved, ...patch });
+        }, room);
+        afterCommit(room, () => {
+          const current = buildings.sitesById.get(id);
+          if (current?.blueprintId === prior.blueprintId) Object.assign(current, patch);
+        });
+        buildings.placementError = null;
+        return true;
+      } catch (error) {
+        buildings.placementError = error instanceof Error ? error.message : 'Could not save settings.';
+        return false;
+      }
+    },
+    parent
+  );
+}
+
 function finishPlacement(state: BuildingState) {
   state.placementBlock = '';
   if (state.worldBuild) delete state.worldBuild.moving;
@@ -286,6 +335,8 @@ function ownSite(site: PlacedBuildingData): PlacedBuildingData {
     }),
     ...(site.pendingPipeSplice && { pendingPipeSplice: ownLines(site.pendingPipeSplice) }),
     ...(site.lineage && { lineage: { ...site.lineage } }),
+    ...(site.activeHours && { activeHours: activeHours(site.activeHours) }),
+    ...(site.floodlight && { floodlight: floodlightSettings(site.floodlight) }),
     ...(site.floorPlan && { floorPlan: copyPlan(site.floorPlan) }),
     ...(site.domeFurniture && { domeFurniture: domeItems(site) }),
     ...(site.paidMaterials && { paidMaterials: { ...site.paidMaterials } }),
@@ -459,7 +510,12 @@ export async function savedQuarryReplacement(
 }
 
 async function loadPlacedBuildingsFromDB(): Promise<PlacedBuildingData[]> {
-  return getBuildingDb().getAll<PlacedBuildingData>(STORE_NAME, 'buildings');
+  const sites = await getBuildingDb().getAll<PlacedBuildingData>(STORE_NAME, 'buildings');
+  for (const site of sites) {
+    if (site.floodlight) site.floodlight = floodlightSettings(site.floodlight);
+    if (site.activeHours) site.activeHours = activeHours(site.activeHours);
+  }
+  return sites;
 }
 
 async function removePlacedBuildingFromDB(
@@ -681,6 +737,12 @@ export const useBuildingStore = defineStore('building', {
     },
     configuredBlueprint(blueprint: IBuildObject): IBuildObject {
       const source = this.moveSource();
+      if (source?.factoryLayout === 1 && blueprint.id === source.blueprintId) {
+        const expanded = useProductionStore().data.units[source.id]?.expanded ?? false;
+        const shape = factoryFootprint(expanded);
+        return { ...blueprint, previewFactoryExpansion: expanded, foundationFootprint: shape,
+          footprintRadius: Math.hypot(shape.width, shape.depth) / 2 };
+      }
       if (source && blueprint.id === source.blueprintId)
         return {
           ...blueprint,
@@ -710,6 +772,19 @@ export const useBuildingStore = defineStore('building', {
       const claim = claimId ? useProductionStore().data.recovery?.[claimId] : undefined;
       if (blueprint.id === POWERPACK.host && claim?.blueprintId === POWERPACK.host)
         return { ...blueprint, previewPowerpackModules: powerpackModules(claim.kit) };
+      if (
+        blueprint.id === 'industrial_factory_01' &&
+        claim?.blueprintId === blueprint.id &&
+        claim.kit?.expanded
+      ) {
+        const shape = factoryFootprint(claim.kit.expanded);
+        return {
+          ...blueprint,
+          previewFactoryExpansion: claim.kit.expanded,
+          foundationFootprint: shape,
+          footprintRadius: Math.hypot(shape.width, shape.depth) / 2,
+        };
+      }
       const stage =
         claim?.blueprintId === blueprint.id && claim.kit?.upgradeLevel !== undefined
           ? structureUpgrade({ blueprintId: blueprint.id, upgradeLevel: claim.kit.upgradeLevel })
@@ -936,6 +1011,20 @@ export const useBuildingStore = defineStore('building', {
           this.isPlacementPending = false;
         }
       }, parent);
+    },
+    async configureActiveHours(id: string, value?: ActiveHours, parent?: RoomOwner): Promise<boolean> {
+      const site = this.sitesById.get(id);
+      const next = activeHours(value);
+      if (!site || !supportsActiveHours(site) || (value && !next)) return false;
+      return saveSiteControls(this, id, { activeHours: next }, parent);
+    },
+    async configureFloodlight(
+      id: string,
+      value: FloodlightSettings,
+      parent?: RoomOwner
+    ): Promise<boolean> {
+      if (this.sitesById.get(id)?.blueprintId !== FLOODLIGHT.id) return false;
+      return saveSiteControls(this, id, { floodlight: floodlightSettings(value) }, parent);
     },
     async refurnish(id: string, draft: DomeItem[], parent?: RoomOwner): Promise<boolean> {
       if (this.isPlacementPending) return false;

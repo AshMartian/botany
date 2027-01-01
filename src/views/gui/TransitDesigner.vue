@@ -39,7 +39,7 @@ const target = ref(''),
   roadLift = ref(0);
 const mode = ref<RoutePlan['kind'] | 'basement'>('tube');
 const reversed = ref(false);
-const expanded = (id: string) => !!production.data.units[id]?.expanded;
+const expanded = (id: string) => production.data.units[id]?.expanded ?? false;
 const ground = (x: number, z: number) => window.terrainManager?.sampleHeightAtEngine(x, z)?.y;
 const distance = (s: PlacedBuildingData) =>
   Math.hypot(s.position.x - props.site.position.x, s.position.z - props.site.position.z);
@@ -205,7 +205,7 @@ async function apply(reset = false) {
         rest,
         state.lines,
         roadBarriers(localRoads(state.roads)),
-        (id) => !!state.units[id]?.expanded
+        (id) => state.units[id]?.expanded ?? false
       );
       if (!link) throw Error(error ?? 'Route unavailable.');
       if (plan.levelA === -1) boreTransit(state, link);

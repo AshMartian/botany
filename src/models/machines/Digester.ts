@@ -1,3 +1,4 @@
+import { consumeFood } from './Freshness';
 import type { ProductionSite, ProductionState, ProductionUnit } from './Production';
 import { conveyorPaths } from './ConveyorNetwork';
 import { organicRoom } from './OrganicInlet';
@@ -28,7 +29,13 @@ export function nutrientReceivers(state: ProductionState, sites: readonly Produc
 }
 
 export function digesterFeed(stock: ProductionUnit['stock']) {
-  return stock.biomass ? 'biomass' : stock.food ? 'food' : undefined;
+  return stock.spoiled_food
+    ? 'spoiled_food'
+    : stock.biomass
+      ? 'biomass'
+      : stock.food
+        ? 'food'
+        : undefined;
 }
 
 // The inspector also reads this between simulation ticks, just after a transfer.
@@ -40,7 +47,11 @@ export function digesterStatus(stock: ProductionUnit['stock']) {
   )
     return 'Take outputs';
   if (!stock.water) return 'Load water';
-  return feed ? 'Digesting ' + feed : 'Load biomass or food';
+  return feed === 'spoiled_food'
+    ? 'Digesting waste'
+    : feed
+      ? 'Digesting ' + feed
+      : 'Load waste or biomass';
 }
 
 // A batch replaces two buffered items with two outputs. Settle both together,
@@ -51,6 +62,7 @@ export function advanceDigester(unit: ProductionUnit, efficiency: number) {
   if (!unit.stock.water || !feed) return;
   unit.progress += efficiency;
   if (unit.progress + 1e-9 < DIGEST_SECONDS) return;
+  if (feed === 'food') consumeFood(unit, 1);
   unit.stock[feed]--;
   unit.stock.water--;
   storeOutput(unit, 'nutrients', 1);

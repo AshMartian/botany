@@ -1,6 +1,6 @@
 import { AbstractMesh, Camera, Matrix, Scene, TransformNode, Vector3 } from '@babylonjs/core';
 
-import { extension } from './FactoryLayout';
+import { floorExtension } from './FactoryLayout';
 interface Room {
   root: TransformNode;
   doors: TransformNode[];
@@ -76,7 +76,8 @@ function install(scene: Scene, rooms: Map<TransformNode, Room>) {
         hasCutaway(room.root) ||
         cam.mode !== Camera.PERSPECTIVE_CAMERA ||
         !!scene.clipPlane ||
-        Vector3.DistanceSquared(position, room.root.position) <= 18 * 18 ||
+        Vector3.DistanceSquared(position, room.root.position) <=
+          (18 + floorExtension(room.root.metadata?.expanded)) ** 2 ||
         room.doors.some((d) => d.position.x !== 0 || !d.isEnabled());
       if (visible === room.visible) continue;
       room.visible = visible;
@@ -104,14 +105,15 @@ function install(scene: Scene, rooms: Map<TransformNode, Room>) {
     for (const { root, doors } of rooms.values()) {
       if (
         hasCutaway(root) ||
-        Vector3.DistanceSquared(cam.globalPosition, root.position) > 121 ||
+        Vector3.DistanceSquared(cam.globalPosition, root.position) >
+          (11 + floorExtension(root.metadata?.expanded)) ** 2 ||
         doors.some((d) => d.position.x !== 0 || !d.isEnabled()) ||
         !root.isEnabled()
       )
         continue;
       root.computeWorldMatrix().invertToRef(inverse);
       Vector3.TransformCoordinatesToRef(cam.globalPosition, inverse, eye);
-      const extra = root.metadata?.expanded ? extension : 0;
+      const extra = floorExtension(root.metadata?.expanded);
       if (
         Math.abs(eye.x) > 6.14 + extra - pad ||
         Math.abs(eye.z) > 5.13 - pad ||

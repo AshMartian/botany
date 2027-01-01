@@ -7,6 +7,7 @@ import { colonyBrowserOptions } from './colony-options.mjs';
 import { chromium } from '@playwright/test';
 import { createServer, loadEnv } from 'vite';
 import { temporaryViteCache } from './temporary-cache.mjs';
+import { assertQaAdmission } from './host-resources.mjs';
 import { installTelemetry, readTelemetry } from './telemetry.mjs';
 import { validateScenario, measureLayout, durableLayout } from './colony-contract.mjs';
 
@@ -36,8 +37,10 @@ export async function fixtureItems(
 /** A fresh browser and local server per run. All setup writes finish before input play begins. */
 export async function runColonyScenario(scenario, options = {}) {
   validateScenario(scenario);
+  assertQaAdmission(); // Public and preview targets skip the local Vite cache.
   const root = process.cwd();
   const target = colonyBrowserOptions(scenario, options);
+  const devUrl = target.devUrl;
   const publicUrl = target.url,
     touch = target.touch,
     viewport = target.context.viewport;
@@ -56,6 +59,7 @@ export async function runColonyScenario(scenario, options = {}) {
         ? 'Prepared colony feature test; no progression claim'
         : 'Fresh-save input playtest',
     setup: {
+      terrain: scenario.terrain ?? 'natural',
       location: scenario.location ?? null,
       startingFuel: scenario.startingFuel ?? null,
       layout: scenario.layout ?? [],
@@ -92,6 +96,15 @@ export async function runColonyScenario(scenario, options = {}) {
     if (!options['prior-report']) throw Error('Resume requires --prior-report');
     const previous = JSON.parse(await fs.readFile(continuation.report, 'utf8'));
     retainedStorage = JSON.parse(await fs.readFile(continuation.save, 'utf8'));
+    // Isolated QA ports are interchangeable; browser storage is origin-scoped.
+    // Preserve every saved record while restoring the one local QA origin.
+    const targetOrigin = new URL(publicUrl ?? devUrl ?? `http://127.0.0.1:${options.port ?? 4192}`).origin;
+    const localOrigins = retainedStorage.origins.filter((o) =>
+      ['127.0.0.1', 'localhost'].includes(new URL(o.origin).hostname)
+    );
+    const originMapping =
+      localOrigins.length === 1 ? { from: localOrigins[0].origin, to: targetOrigin } : undefined;
+    if (originMapping) localOrigins[0].origin = targetOrigin;
     Object.assign(aliases, previous.aliases);
     report.setup.continuation = {
       ...continuation,
@@ -99,6 +112,7 @@ export async function runColonyScenario(scenario, options = {}) {
       reportSha256: hash(await fs.readFile(continuation.report)),
       newGrants: 0,
       newStructures: 0,
+      originMapping,
     };
   }
   const abort = (reason) => {
@@ -297,17 +311,26 @@ export async function runColonyScenario(scenario, options = {}) {
         );
         const width =
           typeof c.workingWidth === 'number' ? c.workingWidth * innerWidth : viewport.width;
-        const x = viewport.x + width / 2,
-          y = innerHeight * 0.55;
-        const dx = Math.max(-150, Math.min(150, x - point.x));
-        const dy = Math.max(-150, Math.min(150, y - point.y));
+        const panel = document
+          .querySelector('[data-testid="building-inspector"]')
+          ?.getBoundingClientRect();
+        const bottomPanel = panel && panel.width > innerWidth * 0.7;
+        const bottom = bottomPanel ? Math.min(innerHeight, panel.top) : innerHeight;
+        const targetX = viewport.x + width / 2;
+        const targetY = bottomPanel ? (72 + bottom) / 2 : innerHeight * 0.55;
+        const dx = Math.max(-150, Math.min(150, targetX - point.x));
+        const dy = Math.max(-150, Math.min(150, targetY - point.y));
+        let gesture;
+        for (const fx of [0.5, 0.25, 0.7]) {
+          for (const fy of [0.55, 0.4, 0.7]) {
+            const x = viewport.x + width * fx, y = Math.max(90, bottom * fy);
+            if (document.elementFromPoint(x,y)?.closest('[data-testid="world-ground"]')) {gesture = {x,y}; break;}
+          }
+          if (gesture) break;
+        }
         return {
-          x,
-          y,
-          dx,
-          dy,
-          error: Math.hypot(x - point.x, y - point.y),
-          clear: !!document.elementFromPoint(x, y)?.closest('[data-testid="world-ground"]'),
+          x: gesture?.x ?? targetX, y: gesture?.y ?? targetY, dx, dy,
+          error: Math.hypot(targetX - point.x, targetY - point.y), clear: !!gesture,
         };
       }, id);
       if (pan.error < 25) break;
@@ -489,10 +512,11 @@ export async function runColonyScenario(scenario, options = {}) {
         ? 'touchscreen/form input and disclosed keyboard navigation after declared setup'
         : 'keyboard/pointer/UI after declared setup',
       publicUrl: publicUrl?.href ?? null,
+      localDevUrl: devUrl?.href ?? null,
       profile: touch ? 'touch' : 'desktop',
       clockMode: 'real time; no injected ticks',
     });
-    if (!publicUrl)
+    if (!publicUrl && !devUrl)
       server = await createServer({
         root,
         logLevel: 'warn',
@@ -519,7 +543,7 @@ export async function runColonyScenario(scenario, options = {}) {
         },
       });
     if (server) await server.listen();
-    log(publicUrl ? 'public-server' : 'server-ready', { url: publicUrl?.href ?? null });
+    log(publicUrl ? 'public-server' : devUrl ? 'local-dev-server' : 'server-ready', { url: (publicUrl ?? devUrl)?.href ?? null });
     const renderer = options.renderer ?? 'hardware';
     if (!['hardware', 'software'].includes(renderer))
       throw Error('Renderer must be hardware or software');
@@ -548,6 +572,17 @@ export async function runColonyScenario(scenario, options = {}) {
     });
     await context.tracing.start({ screenshots: true, snapshots: true });
     page = await context.newPage();
+    if (scenario.terrain === 'flat') {
+      const raw = Buffer.alloc(128 * 128 * 2);
+      for (let i = 0; i < 128 * 128; i++) raw.writeUInt16LE(32768, i * 2);
+      await page.route('https://ashmartian.com/mars/patch_*.raw', (route) =>
+        route.fulfill({ body: raw, contentType: 'application/octet-stream' })
+      );
+      log('seed-flat-terrain', {
+        rawHeight: 32768,
+        scope: 'Declared fixture; not planetary terrain acceptance',
+      });
+    }
     page.setDefaultTimeout(30_000);
     // Cold isolated Vite optimizers can take over two minutes on a busy host.
     // This only affects loading the game, never the scenario's real-time play budget.
@@ -575,16 +610,19 @@ export async function runColonyScenario(scenario, options = {}) {
         throw Error('Public game must identify a clean release');
     }
     if (scenario.location && !continuation) {
-      await page.addInitScript(({latitude,longitude})=>{
-        if(!localStorage.getItem('playerGlobalPosition'))
-          localStorage.setItem('playerGlobalPosition', JSON.stringify({
-            position:{x:(longitude+180)/360,z:(90-latitude)/180}
-          }));
+      await page.addInitScript(({ latitude, longitude }) => {
+        if (!localStorage.getItem('playerGlobalPosition'))
+          localStorage.setItem(
+            'playerGlobalPosition',
+            JSON.stringify({
+              position: { x: (longitude + 180) / 360, z: (90 - latitude) / 180 },
+            })
+          );
       }, scenario.location);
       log('seed-location', scenario.location);
     }
     await page.goto(
-      new URL('/?quality=low', publicUrl ?? 'http://127.0.0.1:' + (options.port ?? 4192)).href,
+      new URL('/?quality=low', publicUrl ?? devUrl ?? 'http://127.0.0.1:' + (options.port ?? 4192)).href,
       {
         waitUntil: 'domcontentloaded',
       }

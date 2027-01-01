@@ -48,12 +48,12 @@ it('selects the correct floor slot, prices machines and locks removal behind a c
   expect(view.queryByLabelText('Automatic recipe')).toBeNull();
   expect(view.getByTestId('flight-deck')).toBeTruthy();
   expect(view.getAllByTestId(/^factory-bay-/).map((el) => el.dataset.testid?.slice(-1))).toEqual([
-    '2',
-    '5',
-    '1',
-    '4',
     '0',
+    '1',
+    '2',
     '3',
+    '4',
+    '5',
   ]);
   await fireEvent.click(button('bay-5'));
   await fireEvent.click(button('kind-press'));

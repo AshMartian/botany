@@ -160,6 +160,7 @@ export const useMachineGlanceStore = defineStore('machineGlance', () => {
     circuits: machines.irrigation,
     stored: colony.data.stored,
     disabled: machines.disabledBuildingIds,
+    scheduledOff: machines.scheduledOff,
     efficiency: machines.powerGridStats.efficiency,
     growLights: machines.powerDispatch.growLights,
     generationKw: machines.powerDispatch.generationKw,
@@ -322,7 +323,7 @@ export const useMachineGlanceStore = defineStore('machineGlance', () => {
       production.data.recovery?.['building:' + target.value]?.phase === 'reserved'
     )
       return;
-    return machines.disabledBuildingIds[target.value] ? 'Enable' : 'Standby';
+    return machines.manuallyDisabled[target.value] ? 'Enable' : 'Standby';
   });
   function aim(
     id = '',

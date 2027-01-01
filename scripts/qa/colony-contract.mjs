@@ -15,7 +15,10 @@ export function validateScenario(scenario) {
     throw Error('Use the mature-colony runner for more than 100 structures');
   if (
     scenario.mode === 'fresh' &&
-    (scenario.location || scenario.layout?.length || Object.keys(scenario.inventory ?? {}).length)
+    (scenario.terrain ||
+      scenario.location ||
+      scenario.layout?.length ||
+      Object.keys(scenario.inventory ?? {}).length)
   )
     throw Error('Fresh runs cannot seed a location, structures or inventory; use player UI');
   if (scenario.startingFuel !== undefined) {
@@ -23,6 +26,8 @@ export function validateScenario(scenario) {
     if (scenario.mode !== 'fixture' || !Number.isFinite(fuel) || fuel < 0 || fuel > 1)
       throw Error('Use startingFuel only in fixtures, as a fraction from 0 to 1');
   }
+  if (scenario.terrain !== undefined && scenario.terrain !== 'flat')
+    throw Error('Fixture terrain must be flat or omitted for natural terrain');
   if (scenario.location) {
     const { latitude, longitude } = scenario.location;
     if (

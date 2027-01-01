@@ -401,7 +401,7 @@
                 </div>
 
                 <div class="place-actions" role="group" :aria-label="blueprint.name + ' placement'">
-                  <button
+                  <BuildAction
                     type="button"
                     class="action-button place-button"
                     :disabled="materials.pending || buildingStore.isPlacementPending"
@@ -409,7 +409,7 @@
                     @click="previewInDrone(blueprint.id)"
                   >
                     <WorldBuildIcon name="drone" /> Build in 3D
-                  </button>
+                  </BuildAction>
                   <button
                     type="button"
                     class="action-button foot-button"
@@ -454,6 +454,7 @@ import InfoTooltip from './InfoTooltip.vue';
 import { useBuildingInspectorStore } from '@/stores/buildingInspectorStore';
 import FactoryPowerSummary from './FactoryPowerSummary.vue';
 import WorldBuildIcon from './WorldBuildIcon.vue';
+import BuildAction from './BuildAction.vue';
 import { useFabrication, type BookPage } from './useFabrication';
 import RecipeBook from './RecipeBook.vue';
 import SitePlanner from './SitePlanner.vue';
@@ -1392,15 +1393,6 @@ onUnmounted(() => {
 .foot-button:hover:not(:disabled) {
   background: #1e475e;
 }
-.place-button {
-  background: #80e5ff;
-  color: #052232;
-}
-
-.place-button:hover:not(:disabled) {
-  background: #a3eeff;
-}
-
 .action-button:disabled {
   background: rgba(51, 65, 85, 0.6);
   border-color: rgba(148, 163, 184, 0.2);

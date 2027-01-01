@@ -65,6 +65,7 @@ it('keeps native touch scrolling and lets the grip drag vertically', async () =>
   const { ui, card } = fixture();
   const grip = card.querySelector('.handle');
   if (!grip) throw Error('Missing grip');
+  expect(grip.childElementCount).toBe(0);
   await pointer(card, 'pointerdown', 12, 50, 'touch');
   await pointer(card, 'pointermove', 12, 100, 'touch');
   await pointer(card, 'pointercancel', 12, 100, 'touch');

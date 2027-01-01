@@ -7,6 +7,7 @@ import {
 import { test, expect } from '@playwright/test';
 import fs from 'node:fs';
 import { ready, failureState, snapshot } from './helpers/excavatorReview';
+import { beginTerrainLatency, finishTerrainLatency } from './helpers/terrainLatency';
 test.afterEach(async ({ page }, info) => failureState(page, info));
 // Flat RAW + owned auger are engineering setup. Bore input, worker, inventory,
 // CSG, picking, support and persisted reload all use the compiled game.
@@ -70,6 +71,7 @@ test('auger worker cuts irregular ground across a patch corner and restores exac
   });
   await startTerrainCapture(page, touch);
   console.log('AUGER_QA capture start', info.project.name);
+  await beginTerrainLatency(page);
   if (touch) await bore.tap();
   else await page.keyboard.press('KeyF');
   // Duplicate physical input during pending/cooldown must not be accepted twice.
@@ -87,6 +89,7 @@ test('auger worker cuts irregular ground across a patch corner and restores exac
     )
     .toBeGreaterThan(before.excavation?.removedVolume ?? 0);
   await ready(page);
+  await finishTerrainLatency(page, info, 'first');
   await stopTerrainCapture(page, info, 'terrain-performance-first');
   await assertTerrainShaderCache(page, info, 'first');
   console.log('AUGER_QA first cut', info.project.name);
@@ -133,6 +136,7 @@ test('auger worker cuts irregular ground across a patch corner and restores exac
   // Warm follow-up action: no screenshots, ray-grid sampling or readbacks during capture.
   await expect(bore).toBeEnabled();
   await startTerrainCapture(page, touch);
+  await beginTerrainLatency(page);
   if (touch) await bore.tap();
   else await page.keyboard.press('KeyF');
   await expect
@@ -146,6 +150,7 @@ test('auger worker cuts irregular ground across a patch corner and restores exac
     )
     .toBeGreaterThan(first.excavation.removedVolume);
   await ready(page);
+  await finishTerrainLatency(page, info, 'repeat');
   await stopTerrainCapture(page, info, 'terrain-performance-repeat');
   await assertTerrainShaderCache(page, info, 'repeat');
   await assertTerrainAlbedo(page, info, 'auger-overlap');
