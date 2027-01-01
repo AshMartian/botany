@@ -106,3 +106,13 @@ Accordingly, the bounded visual surfaces can pass while performance remains an o
 ## Publisher execution budget
 
 The final first-milestone publisher succeeds under a new owned Ashbox-only systemd drop-in, `80-visual-performance-audit-budget.conf`, setting `TimeoutStartSec=45min`. It is loaded without restarting or killing an active publication; identity checks preserve the active PID/invocation/start time and existing storage settings. The installed source release scripts and their default budget remain unchanged. This administrative validation budget is not a gameplay latency relaxation. The isolated release harness passes in an owner-correct `/dev/shm` temporary root; earlier mapped-filesystem ownership refusals remain retained and no safety checks are removed.
+
+## Resource incident and current validation status
+
+The private recovery run `visual-performance-pose-source-desktop-01` is interrupted during cold setup, before player-ready: zero gameplay checks, no resource action and no new checkpoint. It is neither a product failure nor a recovery pass. Its report/trace/video and original durable inputs are preserved. The owner cooperatively stops only its runner, process group and private port; no unrelated previews or live games are stopped.
+
+The shared-host incident is recorded in [QA resource admission](../QA_RESOURCE_INCIDENT_2026-12-31.md). Canonical main now supplies a FIFO admission lane with bounded CPU/memory and cleanup for browsers, compilers, tests, builds and installs. Subsequent checks use that launcher one job at a time; resource-blocked or interrupted setup is kept distinct from gameplay failure. Large unique evidence stays on disk. Only this owner's already-empty temporary directories are removed; shared dependencies, saves, profiles and other worktrees remain intact.
+
+After the guarded publisher is integrated and installed, the owner backs up and retires the earlier 45-minute host-only override at an inactive service boundary. The effective canonical deadline becomes 60 minutes, with the same service invocation, no restart and unchanged CPU/memory limits. Current publication must use the canonical guarded tools; it must not reinstall the old worktree's publisher.
+
+At this checkpoint the autosave repair remains unpublished and its desktop/touch gameplay recovery is pending. The 13 native tests and types passed before the last main/resource merges; the combined checks are queued again. Existing visual passes retain their original compiled identities. A future successful continuation will be recorded with its own source/entry, report and durable-save hashes rather than rewriting the failed short-walk result.
