@@ -102,10 +102,10 @@ require_space() {
 admitted() {
   local kind=$1 status
   shift
-  # Keep FIFO position through a busy host queue. The one-hour service deadline
-  # still bounds all waits and work. Only pre-launch timeout (75) may retry;
+  # Keep FIFO position through a busy host queue, including long bounded jobs.
+  # The one-hour service deadline still bounds all waits and work. Only pre-launch timeout (75) may retry;
   # failed checks must still fail the release.
-  if node "$home/tools/host-resources.mjs" run --kind="$kind" --wait-ms=900000 -- "$@"; then
+  if node "$home/tools/host-resources.mjs" run --kind="$kind" --wait-ms=3600000 -- "$@"; then
     return 0
   else
     status=$?

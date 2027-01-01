@@ -116,7 +116,7 @@ import { appendFileSync, mkdirSync, symlinkSync, writeFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
 const [run, kind, wait, sep, cmd, first] = process.argv.slice(2);
 assert.deepEqual([run, sep], ['run', '--']);
-assert.equal(wait, '--wait-ms=900000');
+assert.equal(wait, '--wait-ms=3600000');
 if (kind === '--kind=test')
   assert.deepEqual(process.argv.slice(8), ['--minWorkers=1', '--maxWorkers=2', 'src/tests']);
 appendFileSync(process.env.log, [kind, cmd, first].join(' ') + '\n');
