@@ -27,6 +27,7 @@ import { useProductionStore } from '@/stores/productionStore';
 import { useColonyStore } from '@/stores/colonyStore';
 import { useTerrainStore, type TerrainChunkData } from '@/stores/terrainStore';
 import { usePlayerStore } from '@/stores/playerStore';
+import { usePlayerCameraStore } from '@/stores/playerCameraStore';
 import { newProduction, type ProductionState } from '@/models/machines/Production';
 import WorldManager from '@/models/terrain/WorldManager';
 import BuildingSpawnService, { removedSites } from '@/services/BuildingSpawnService';
@@ -39,7 +40,8 @@ export async function startSharedView(scene: Scene) {
     production = useProductionStore(),
     colony = useColonyStore(),
     terrain = useTerrainStore(),
-    players = usePlayerStore();
+    players = usePlayerStore(),
+    playerCamera = usePlayerCameraStore();
   const visuals = new Map<
     string,
     {
@@ -207,7 +209,13 @@ export async function startSharedView(scene: Scene) {
         bottom: height / 2 + 24,
       },
     ];
-    if (selfBody && ['playerCamera', 'player'].includes(camera.name)) {
+    // In first person the camera is inside this invisible collision capsule;
+    // projecting its bounds would make the whole viewport a label obstacle.
+    if (
+      selfBody &&
+      playerCamera.mode === 'third-person' &&
+      ['playerCamera', 'player'].includes(camera.name)
+    ) {
       selfBody.computeWorldMatrix();
       const points = selfBody
         .getBoundingInfo()

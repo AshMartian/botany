@@ -186,6 +186,17 @@ test('two players chat, whisper, emote, retain separate robots, and recover on r
         second.evaluate((id) => !!(window as any).scene.getNodeByName('shared-rig-' + id), ids.a)
       )
       .toBe(true);
+    // Face one another through ordinary movement so the gesture remains legible.
+    await facePeer(first, ids.b);
+    await first.locator('#canvas').focus();
+    await first.keyboard.down('KeyW');
+    await first.waitForTimeout(120);
+    await first.keyboard.up('KeyW');
+    await facePeer(second, ids.a);
+    const peerName = second.locator(`[data-shared-name="${ids.a}"]`);
+    await expect(peerName).toHaveText('Harbor');
+    await expect(peerName).toBeVisible();
+    await captureUi(second, info, 'remote-third-person-name.png');
     await second.locator('#canvas').focus();
     await second.keyboard.press('KeyV'); // Ordinary first-person view excludes the viewing robot.
     await expect
@@ -203,6 +214,7 @@ test('two players chat, whisper, emote, retain separate robots, and recover on r
         )
     );
     await facePeer(second, ids.a);
+    await expect(peerName).toBeVisible();
     await captureUi(second, info, 'remote-idle-first-person.png');
     const idleGeometry = await robotGeometry(second, ids.a);
     await writeFile(

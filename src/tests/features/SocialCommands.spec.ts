@@ -93,6 +93,9 @@ it('resolves quoted callsigns, explicit channels and emotes without implicit goa
   expect(() =>
     chatCommand('/w Ridge hi', 'global', [...players, { id: 'crew-3', name: 'Ridge' }])
   ).toThrow('several');
+  expect(
+    chatCommand('/w crew-1 hi', 'global', [...players, { id: 'crew-3', name: 'crew-1' }])
+  ).toMatchObject({ target: 'crew-1', text: 'hi' });
 });
 it('maps six clockwise radial sectors with a neutral cancellation zone', () => {
   expect(emoteSlot(0, 0)).toBe(-1);

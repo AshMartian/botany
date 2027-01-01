@@ -169,7 +169,7 @@ The social milestone adds player-local activity, per-player cosmetic profiles,
 cached Terr-A rigs, six replicated gestures and durable bounded chat. Read the
 [implementation audit and acceptance](MULTIPLAYER_SOCIAL_AUDIT_2027-01-01.md) for
 the verification state and limits. `npm run test:shared:social` runs the social
-and existing two-player browser scenarios through the shared host admission lane.
+two-player browser scenarios through the shared host admission lane.
 
 Enter opens chat; H opens the numbered emote wheel. On a standard controller,
 R3 toggles the wheel in the field, the left stick selects, A performs and B
@@ -190,4 +190,4 @@ One fenced simulation owner advances the union of player neighbourhoods and
 resource/trade dependencies. The existing shared pantry, clock, research and
 climate remain aggregates. The production wire record is still monolithic:
 activity scoping does not claim independently streamed regional ledgers or a
-measured32-renderer capacity.
+measured 32-renderer capacity.

@@ -11,9 +11,10 @@ export function chatCommand(
     const match = /^\/(?:w|dm|goal)\s+(?:"([^"]+)"|(\S+))\s+(.+)$/i.exec(text);
     if (!match) throw Error('Use /w "Callsign" message, or /w player-id message.');
     const name = match[1] || match[2];
-    const matches = players.filter(
-      (p) => p.id === name || p.name.toLowerCase() === name.toLowerCase()
-    );
+    const exactId = players.find((p) => p.id === name);
+    const matches = exactId
+      ? [exactId]
+      : players.filter((p) => p.name.toLowerCase() === name.toLowerCase());
     if (matches.length !== 1)
       throw Error(
         matches.length

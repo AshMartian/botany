@@ -111,13 +111,13 @@ streamed regional records. Large saves can therefore still send a large changed
 production record. A claim of scalable region streaming needs its own measured
 ledger migration, wire-byte budgets and busy-world load trial.
 
-Functional chassis modules retain their existing colony-wide gameplay effect; cosmetic shell settings are personal. The same Body-before-root initializer preserves the existing bind frame for local and remote rigs. Detailed nearby rigs switch to cheap colored silhouettes beyond 64 m, remote shadows are omitted, and at most one new avatar is fabricated per rendered frame. Empty process-local room caches are bounded; the SQLite rows remain durable. Completed avatar fabrication batches release their scene-disposal callbacks, and already-disposed scenes do not retain pending fabrication requests. This cleanup awaits the final browser run.
+Functional chassis modules retain their existing colony-wide gameplay effect; cosmetic shell settings are personal. The same Body-before-root initializer preserves the existing bind frame for local and remote rigs. Detailed nearby rigs switch to cheap colored silhouettes beyond 64 m, remote shadows are omitted, and at most one new avatar is fabricated per rendered frame. Empty process-local room caches are bounded; the SQLite rows remain durable. Completed avatar fabrication batches release their scene-disposal callbacks, and already-disposed scenes do not retain pending fabrication requests. This cleanup passed the final social browser run.
 
 The first `localActivity:1` join durably prevents older whole-world clients from owning simulation in that room. They can remain connected for presence and paid actions, but need the current frontend to become simulation owners. This policy survives a backend restart.
 
 World data survives host restart. Presence and emotes are ephemeral. An empty
 world does no simulation and needs no server entity timer; idle live clients send
-heartbeats at 1 Hz, hidden clients at 0.25 Hz, moving clients at most 4 Hz. Visibility transitions send immediately. A final scheduling correction prevents pose changes from bypassing the hidden-tab budget; final browser validation remains pending. Room-wide
+heartbeats at 1 Hz, hidden clients at 0.25 Hz, moving clients at most 4 Hz. Visibility transitions send immediately. Hidden-tab scheduling prevents pose changes from bypassing that budget; the social browser scenarios passed with this correction. Room-wide
 appearance/roster broadcasts occur on membership/profile changes, rather than on
 every movement packet. Presence checks are bounded by the 32-peer cap and handle
 raster wrapping and polar charts.
@@ -128,75 +128,70 @@ and existing agent client. No live shared-world fixture funding is authorized.
 
 ## Verification record
 
-Run 04 passed TypeScript, all 13 HTTP protocol tests, all 82 focused activity,
-persistence, production and rig tests, and both new social browser scenarios.
-The browser used two independent ordinary new players at 1280×800 and emulated
-touch at 844×390/390×844. Actual input covered global/local/DM, an explicit goal
-request through the compiled observation bridge, failed-DM correction, held W
-inside chat, keyboard and standard-Gamepad emotes, and identity/chat/profile
-recovery on reload.
+TypeScript and 83 focused activity, persistence, production, profile-race and rig
+cases passed. All 13 HTTP protocol cases passed against the unchanged server
+stage. The final social run passed both scenarios in50.5s: two independent normal
+new players at1280×800, plus emulated touch at844×390 and390×844. Actual inputs
+covered global/local/DM, structured goal relay through the compiled observation
+bridge, failed-DM correction, held W inside chat, keyboard and sampled standard
+Gamepad emotes, identity/chat/profile recovery and delayed-profile reload without
+a default design overwriting the saved design.
 
-The remote idle, wave and customized-body images now show the complete peer.
-Indexed skinned vertices place the feet about 3 cm above sampled terrain, with a
-1.678 m default body and wave width 1.19 m versus 0.766 m idle. The shared rig
-initializer resets Body before the loader root: Babylon bakes reset transforms
-into children, and the opposite order moved the loader mirror into the armature.
-The local player's existing initialization order is preserved.
+Personal appearance checks verified one upload for a changed selection, zero for
+the same selection, Undo, a prepared503 retaining the confirmed130% width,
+visible feedback, ordinary80→130 retry and reload recovery. The existing workshop
+has no extra Save/Apply step. The default peer body is complete and grounded,
+about1.678m tall with feet about3cm above terrain. Its indexed wave width is
+about1.187m versus0.769m at idle; the final side-on PNG partly occludes the arm.
+The earlier close wave capture remains clearer evidence of the gesture.
 
-The independent reviewer accepted remote visibility, chat follow, explicit goal
-labels, 44 px header targets and appearance failure/recovery. One remaining
-landscape density request made the conditional New messages cue content-sized
-while retaining its 44 px hit height; its final capture is pending run 05.
+The independent UI reviewer accepted the compact121×44 history cue, touch
+composer, controls and recovery. It then found that first-person camera placement
+inside the invisible self capsule could hide peer names. The final source gates
+that obstacle to third-person mode and adds first/third-person visible-name
+assertions. The user requested immediate deployment before that additional
+queued browser check started, so those new assertions and the final name-fix
+capture remain unverified. No extra browser was launched or left running.
 
-Personal design checks observe one upload for a changed selection, zero for the
-same selection, Undo, a prepared 503 response retaining the confirmed 130% width,
-visible retry feedback, ordinary 80→130 retry, and reload recovery. The workshop
-uses its existing feedback dock and adds no Save/Apply. Initial profile creation
-and subsequent personal edits share one queue; a delayed background frame cannot
-overwrite a newer edit. Functional core appearance follows the colony's existing
-active module without republishing personal profiles. Final source review also gates initial profile creation on an authoritative roster response, and prevents delayed own-roster echoes from replacing acknowledged local edits. A new focused regression and delayed-profile browser reload assertion are prepared but unrun; the focused total becomes 83 on success.
+All seven remaining shared regressions passed in3.5minutes: native airborne
+checkpoint/reload and normal Autoland, SQL-held/lost refuelling replies, large
+save/terrain responsiveness, desktop/touch direct-link correction, delayed legacy
+models with an intervening peer deposit, and desktop/touch recovery interrupting
+Tracks, Dig and a picker. Three earlier shared scenarios also passed: paid
+construction/finite stock/terrain/reload, rejected undo/dismantle conservation,
+and touch unknown-code recovery. Pioneer setup now reaches35m before the
+checkpoint, above Autoland's20m safety clearance. No flight product code changed.
 
-The broader regression run passed shared paid construction/finite stock/terrain
-and save recovery, rejected undo/dismantle conservation, and touch unknown-code
-correction. Its older Pioneer scenario was updated for native airborne reload:
-the trace proves exact fuel/identity restoration, while the first setup tried
-Autoland below its 20 m safety clearance and then correctly crashed while coasting.
-Run 05 raises the launch to 35 m before checkpoint/reload, uses normal Autoland and
-Exit, and then continues lost-refuelling-reply checks. It also runs the six
-remaining large-reset/link/recovery scenarios. These results remain pending;
-there is no verified frontend release claim yet.
-
-Native pilot presence now uses the existing inertial-vector-to-map conversion.
-The hidden pilot body is not a terrain-chart address, so treating it as one could
-wake unrelated map regions. A focused test covers this distinction. Very distant
-orbital height is bounded only for the presence envelope; flight physics and
-saved kinematics are unchanged.
+The83-case run's browser startup was infrastructure-blocked by the newly merged
+QA tool requiring private permissions on a shared default directory. Its helpers
+were confirmed closed. The browser-only retry used the same port and existing
+owned disk scratch root with private permissions; no shared directory was changed.
+A later queued name check was closed before admission at the user's request.
 
 These are feature acceptance scenarios, not funded fresh-save strategy claims.
-The 32-online roster, long-history prefill and503 response are explicitly prepared
-fixtures. They do not establish 32 rendered-player performance. Physical controller
-operation, an actual mobile software keyboard and physical iPad performance remain
-unverified. Remote presentation currently covers personal shell, walking/idle and
-emotes; held equipment/action and vehicle models are separate renderers.
+The32-online roster, long-history prefill and503 response are prepared fixtures;
+they do not establish32 rendered-player performance. Physical controller,
+physical iPad and a real mobile software keyboard remain unverified. Remote
+presentation covers personal shell, walking/idle and emotes; held equipment,
+actions and vehicle models remain separate renderers.
 
-Live baseline observations showed zero server entity ticks and about 71–100 MiB
-host service memory at different times, not a calibrated load benchmark. The
-SQLite file was 13,463,552 bytes with a 4,441,392 byte WAL at the initial observation.
-All tests use isolated databases. No live EWDSSUWB fixture funding, profile reset
-or model-host restart was performed by this work.
+Desktop chat is Enter/type/Enter; emotes H/1–6. Sampled controller input is
+R3/stick/A, with B/R3 cancel and neutral release before movement. Touch chat costs
+three navigation taps from the world before typing/Send, and Sit costs five taps.
+Reading older history adds one intentional New messages action to return live.
+Workshop Undo proves cosmetic correction, not world undo.
 
-Input accounting: desktop message Enter/type/Enter; emote H/1–6; sampled standard
-controller R3/stick/A with B/R3 to cancel and neutral release before movement.
-Touch chat costs 3 taps from the world (navigation → mission menu → Chat & emotes),
-plus typing/Send. The 1-click counter starts inside the menu. Touch Sit costs 5 taps
-from the world. Returning from deliberately reading history is one New messages
-action. Workshop Undo proves cosmetic correction, not world undo.
+The backend-only ready stage5a7020cf integrated at83432e16. Release validation
+passed types,555 test files/4,220 cases with two existing skips, build and browser.
+A committed-source host bundle passed syntax and in-memory health checks, then
+the coordinated owner activated it at21:25:15UTC. Internal and HTTPS health both
+report social1/localActivity1/playerNames1/workerSaves2 and zero entity ticks.
+The same physical SQLite database retained all five worlds and19 player IDs;
+the separate4174 game was preserved. This frontend is submitted through the
+normal local-main publisher, whose final validation remains required.
 
-Evidence is retained outside commits under the multiplayer-social playtest
-artifacts. The server-only ready commit 5a7020cf was integrated and its clean
-release served at 83432e16. That stage passed types, 555 test files with 4,220
-passing cases and two existing skips, production build and final browser checks.
-The private committed-source host bundle and in-memory probe are queued; backend
-activation and frontend acceptance/publication are still pending. The agent thread owns the
-private operator binding, durable control-message consumption and factual
-acknowledgment; its integration is not claimed live by this audit.
+All tests use isolated databases. No live world funding, profile reset or model
+host restart was performed. The local-agent thread owns private operator binding,
+durable control consumption and factual acknowledgment; live goal execution is
+not claimed by this audit. Unique evidence is retained outside commits under the
+multiplayer-social playtest archive.
