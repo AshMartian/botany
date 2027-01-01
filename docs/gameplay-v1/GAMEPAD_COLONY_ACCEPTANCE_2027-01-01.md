@@ -61,7 +61,19 @@ include an overview, oblique view, ground view and action mappings.
   test also failed to acquire its controller scope after loading an auger. The
   harness now holds button samples through two real animation frames rather than
   a fixed 80 ms interval, and verifies focus before continuing.
-- Verification of the repaired full campaign and constrained view is pending.
+- `gamepad-bindings-02`: both binding tests and original phone controls passed.
+  The desktop prepared worksite aim failed after returning from the drone. The
+  declared aiming fixture now uses first person and direct target angles; actual
+  F and RT inputs still exercise the production interaction path.
+- `gamepad-bindings-03`: all four browser cases passed, including F→F/RT→RT,
+  phone tools/text/menu input, keyboard/Xbox/PlayStation Build and saved remapping.
+  The reviewed phone settings selectors use shared artwork at 95 × 44 px, fixing
+  Cross/Square/Triangle names wrapping into tall columns.
+- `gamepad-colony-06`: the exact-save continuation paid for all 12 production/power
+  structures and two wire runs. The next inspection stopped on a harness pointer
+  overshoot. Stick pulses now span two actual frames and neutralize immediately;
+  inspection panning selects the real Pan control before LT dragging.
+- Verification of the sustained campaign is pending.
 
 Targeted checks currently pass: type checking, 46 UI/input tests in seven files,
 and nine runner-contract checks. The final combined source needs its release
@@ -84,4 +96,9 @@ fastest path. Walking, pointer steering, holds and waits are recorded separately
 The reusable hint components are documented in [Input hints](../INPUT_HINTS.md).
 They support keyboard keycaps, Xbox labels and PlayStation shapes, use saved
 machine remaps, and place the action glyph on the right of Build buttons. Native
-menu actions receive a nearby badge while focused.
+menu actions receive a nearby badge while focused or hovered by the controller
+pointer. The shared routing predicate suppresses Select prompts during on-foot
+Jump input. The independent hint UI review passed desktop and constrained renders;
+the sustained-colony verdict remains pending.
+
+Durable local evidence: `/mnt/TeeBee/agent-sandboxes/gamepad-colony-evidence-2027-01-01/`. Only this task’s ignored artifacts were moved from the pressured primary volume; all failure saves and traces are retained.

@@ -153,6 +153,8 @@ export default function (options = {}) {
       );
       await qa.checkpoint('controller-equipped-shovel');
       await pad.tap(8);
+      // Leave the paid machine footprints before testing a ground tool.
+      await pad.walkTo({ x: origin.x + 30, z: origin.z + 8 }, 1.5);
       await pad.axes(0, -0.7, 0, 1);
       await page.waitForTimeout(750);
       await pad.axes();
@@ -196,22 +198,27 @@ export default function (options = {}) {
         inspector.getByRole('combobox', { name: 'Building task', exact: true }),
         'orders'
       );
-      await pad.choose(
-        inspector.getByRole('combobox', { name: 'Automatic recipe', exact: true }),
-        'refine_iron_ore'
-      );
-      await pad.activate(inspector.getByTestId('queue-order'));
+      const refinery = inspector.getByTestId('refinery-panel');
+      await pad.activate(refinery.getByRole('button', { name: 'Batches', exact: true }));
+      await pad.activate(refinery.getByRole('button', { name: 'Iron', exact: true }));
+      const wetRecovery = refinery.getByRole('checkbox');
+      if (await wetRecovery.isChecked()) await pad.activate(wetRecovery);
+      await pad.activate(refinery.getByTestId('queue-order'));
       await pad.activate(inspector.getByRole('button', { name: /Load 2 Iron Ore/ }));
       await qa.waitFor(
         (s) => (s.production.units[qa.aliases.refinery]?.stock.iron ?? 0) >= 1,
         90_000
       );
-      await pad.activate(inspector.getByRole('button', { name: /Take 1 Iron to pack/ }));
+      await pad.activate(refinery.getByRole('button', { name: 'Collect Iron', exact: true }));
       qa.check(
         'ore-refined-and-collected',
         !(await qa.state()).production.units[qa.aliases.refinery].stock.iron
       );
       await qa.inspect('hauler');
+      if ((await qa.state()).production.units[qa.aliases.hauler]?.autopilot) {
+        await pad.activate(inspector.getByTestId('console-autopilot'));
+        await qa.waitFor((s) => !s.production.units[qa.aliases.hauler]?.autopilot, 120_000);
+      }
       await pad.choose(
         inspector.getByRole('combobox', { name: 'Pickup buffer', exact: true }),
         qa.aliases.excavator
