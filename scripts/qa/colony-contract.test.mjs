@@ -99,3 +99,10 @@ test('declared gas fixtures use the crafting registry and unknown grants fail be
     /Unknown fixture inventory item: methane/
   );
 });
+
+test('prepared support deficits are bounded and fixture-only', () => {
+  const base = scenario();
+  assert.equal(validateScenario({ ...base, layout: [{ ...base.layout[0], supportOffset: -0.6 }] }).layout[0].supportOffset, -0.6);
+  for (const supportOffset of [NaN, -1.1, Infinity])
+    assert.throws(() => validateScenario({ ...base, layout: [{ ...base.layout[0], supportOffset }] }), /finite/);
+});

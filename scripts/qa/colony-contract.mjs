@@ -41,11 +41,12 @@ export function validateScenario(scenario) {
     names.add(site.name);
     if (
       !site.blueprint ||
-      ![site.x, site.z, site.yaw ?? 0].every(Number.isFinite) ||
+      ![site.x, site.z, site.yaw ?? 0, site.supportOffset ?? 0].every(Number.isFinite) ||
+      Math.abs(site.supportOffset ?? 0) > 1 ||
       Math.hypot(site.x, site.z) > 512
     )
       throw Error(
-        'Layout needs a blueprint, finite metre offsets within 512 m, and optional yaw in degrees'
+        'Layout needs a blueprint, finite metre offsets within 512 m, optional yaw in degrees and support offset within 1 m'
       );
   }
   for (const quantity of Object.values(scenario.inventory ?? {}))

@@ -79,9 +79,9 @@ export default function scenario(options = {}) {
         await world.getByRole('button', { name: 'Zoom out', exact: true }).click();
       qa.log('placement-camera-setup', { zoomOutClicks: 2 });
       if (!qa.aliases.factory) {
-        const placementClicks = await countUiClicks(page);
+        const placementClicks = await countUiClicks(page, qa.touch);
         await qa.place('industrial_factory_01', { name: 'factory', x: 0, z: 12, turns: rotated ? 3 : 0 });
-        qa.log('factory-placement-input-count', { clicks: await placementClicks.count(), input: 'pointer adapter', rotationSteps: rotated ? 3 : 0 });
+        qa.log('factory-placement-input-count', { clicks: await placementClicks.count(), input: qa.touch ? 'touchend' : 'click', rotationSteps: rotated ? 3 : 0 });
         await placementClicks.stop();
       } else {
         const retained = await qa.state();

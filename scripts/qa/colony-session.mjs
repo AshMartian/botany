@@ -368,11 +368,12 @@ export async function runColonyScenario(scenario, options = {}) {
     const market = ui.getByTestId('structure-market');
     if (!(await market.isVisible())) {
       const back = ui.getByTestId('back-to-market');
-      if (await back.isVisible()) await back.click();
-      else await ui.getByRole('button', { name: 'Structures', exact: true }).click();
+      if (await back.isVisible()) await activate(back);
+      else await activate(ui.getByRole('button', { name: 'Structures', exact: true }));
     }
-    await market.getByTestId('blueprint-' + blueprint).hover();
-    await market.getByTestId('build-blueprint-' + blueprint).click();
+    if (touch) await activate(market.getByTestId('blueprint-' + blueprint));
+    else await market.getByTestId('blueprint-' + blueprint).hover();
+    await activate(market.getByTestId('build-blueprint-' + blueprint));
     await market.waitFor({ state: 'hidden' });
     const prior = await state();
     // Projection reads the live camera; the actual pick, quote and payment use UI input.
@@ -410,17 +411,16 @@ export async function runColonyScenario(scenario, options = {}) {
     );
     if (!hit)
       throw Error('Placement point is covered or outside the view; pan/zoom with player controls');
-    await page.mouse.click(point.x, point.y);
+    if (touch) await page.touchscreen.tap(point.x, point.y);
+    else await page.mouse.click(point.x, point.y);
     for (let i = 0; i < Math.abs(turns); i++)
-      await ui
-        .getByRole('button', { name: turns > 0 ? 'Rotate right' : 'Rotate left', exact: true })
-        .click();
+      await activate(ui.getByRole('button', { name: turns > 0 ? 'Rotate right' : 'Rotate left', exact: true }));
     const button = ui.getByTestId('world-place');
     await button.waitFor({ state: 'visible' });
     // Wait for the normal priced/validated affordance, including streamed borders.
     // Locator input remains the only confirmation and cannot click a disabled build.
     try {
-      await button.click({ timeout: 10000 });
+      await activate(button, { timeout: 10000 });
     } catch (error) {
       throw Error('Placement rejected; inspect preview costs, terrain and clearance', { cause: error });
     }
@@ -675,6 +675,8 @@ export async function runColonyScenario(scenario, options = {}) {
                 placed.position.z
               );
               if (!ground) throw Error('Terrain not loaded for ' + site.name);
+              // Explicit prepared-fixture support deficit; never applied during paid play.
+              placed.position.y += site.supportOffset ?? 0;
               const angle = ((site.yaw ?? 0) * Math.PI) / 360;
               placed.rotation = { x: 0, y: Math.sin(angle), z: 0, w: Math.cos(angle) };
               const v = window.scene.activeCamera.position
