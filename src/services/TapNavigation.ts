@@ -1,3 +1,4 @@
+import { interiorTarget, isRoomMesh } from './InteriorTarget';
 import { localGround } from '@/models/machines/GroundNavigation';
 import {
   Color3,
@@ -5,6 +6,7 @@ import {
   Vector3,
   type AbstractMesh,
   type LinesMesh,
+  type Node,
   type PickingInfo,
   type Scene,
 } from '@babylonjs/core';
@@ -75,7 +77,8 @@ export function tapPickCoordinates(
 /** Metadata can live on an indicator child or its placed-building parent. */
 export function tappedTarget(hit: PickingInfo | null): TapTarget | null {
   if (!hit?.hit || !hit.pickedPoint || !hit.pickedMesh) return null;
-  let node: any = hit.pickedMesh;
+  // A loose object may be parented to the room for positioning only.
+  let node: Node | null = isTapPickup(hit.pickedMesh) ? null : hit.pickedMesh;
   while (node) {
     const metadata = node.metadata?.station ?? node.metadata;
     if (
@@ -181,22 +184,26 @@ export class TapNavigation {
       engine.getRenderHeight(),
       engine.getHardwareScalingLevel()
     );
-    let hit = this.scene.pick(
-      p.x,
-      p.y,
-      (m) =>
-        m.isEnabled() &&
-        m.isVisible &&
-        m.isPickable &&
-        !m.name.startsWith('player') &&
-        !m.name.startsWith('Terr-A') &&
-        !m.name.startsWith('character') &&
-        !m.metadata?.tapNavigation
-    );
+    const pickable = (m: AbstractMesh) =>
+      m.isEnabled() &&
+      m.isVisible &&
+      m.isPickable &&
+      !m.name.startsWith('player') &&
+      !m.name.startsWith('Terr-A') &&
+      !m.name.startsWith('character') &&
+      !m.metadata?.tapNavigation;
+    const direct = this.scene.pick(p.x, p.y, pickable);
+    let hit = interiorTarget(direct, (ray) => this.scene.pickWithRay(ray, pickable));
+    if (direct?.hit && !hit) {
+      // Keep an ordinary floor tap available for walking, never as a console.
+      if (direct.pickedPoint && direct.pickedMesh && (direct.getNormal(true, false)?.y ?? 0) > 0.7)
+        return this.go({ point: direct.pickedPoint.clone(), mesh: direct.pickedMesh, hit: direct });
+      return false;
+    }
     // An articulated machine can have empty space between its visible parts.
     // Treat a tap inside that machine's own bounds as selecting it, unless a
     // nearer surface occludes it. The choice still uses this tap's ray.
-    if (!tappedTarget(hit)?.buildingId) {
+    if (!tappedTarget(hit)?.buildingId && !isTapPickup(hit?.pickedMesh)) {
       const building = this.scene.pickWithBoundingInfo(
         p.x,
         p.y,
@@ -204,6 +211,7 @@ export class TapNavigation {
           m.isEnabled() &&
           m.isVisible &&
           m.isPickable &&
+          !isRoomMesh(m) &&
           (m.metadata?.station?.type === 'placedBuilding' || m.metadata?.type === 'placedBuilding')
       );
       if (building?.hit && (!hit?.hit || building.distance <= hit.distance + 0.05)) {
