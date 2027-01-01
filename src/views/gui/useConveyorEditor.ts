@@ -1,3 +1,4 @@
+import { pipeAnchors } from '@/models/building/PipeHeight';
 import { computed, ref, type Ref } from 'vue';
 import {
   conveyorAnchors,
@@ -124,7 +125,9 @@ export function useConveyorEditor(
   const anchors = computed(() => {
     const a = source.value,
       b = destination.value;
-    if (!a || draft.value.kind !== 'belt') return [];
+    if (!a) return [];
+    if (draft.value.kind === 'pipe') return pipeAnchors(draft.value, a.position, b?.position ?? a.position, context.value.ground);
+    if (draft.value.kind !== 'belt') return [];
     if (b) return conveyorAnchors(line.value, a, b, context.value);
     const start = socket(true)?.position;
     if (!start) return [];
@@ -217,7 +220,7 @@ export function useConveyorEditor(
     const bend = draft.value.bends[selected.value];
     if (!bend) return;
     if (value === undefined) delete bend.y;
-    else bend.y = +value.toFixed(6);
+    else if (Number.isFinite(value)) bend.y = +Math.max(draft.value.kind === 'pipe' ? -8 : -48, Math.min(draft.value.kind === 'pipe' ? 8 : 48, value)).toFixed(6);
   }
   function remove() {
     if (selected.value !== undefined) draft.value.bends.splice(selected.value, 1);

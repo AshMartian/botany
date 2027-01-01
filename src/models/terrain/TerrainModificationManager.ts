@@ -1,3 +1,5 @@
+import type { GradeLevel } from '@/models/building/BuildHeight';
+import { worldPosition } from '@/models/machines/Spatial';
 import { factoryFootprint } from '@/models/building/FactoryLayout';
 import { type RoomOwner } from '@/services/shared/SharedActions';
 import type { RecordTerrainChange } from '@/services/GameSaves';
@@ -466,7 +468,12 @@ export default class TerrainModificationManager {
           chunkUpdates.set(d.vertexIndex, currentDelta);
         }
         // A support plane must retain even sub-centimetre corrections.
-        this.processBatchUpdate(targetChunkId, 1e-6, room);
+        const point = worldPosition({ position: { x: engineX, y: targetHeight, z: engineZ } }, WorldManager.getSpatialOrigin());
+        const grade: GradeLevel | undefined = targetChunkId === chunkId ? {
+          id: point.x.toFixed(8) + ':' + point.z.toFixed(8), point,
+          radius: footprint ? foundationRadius(footprint.footprint) : innerRadius,
+        } : undefined;
+        this.processBatchUpdate(targetChunkId, 1e-6, room, grade);
       }
 
       if (innerRadius > 0 && targetMesh.metadata?.terrainChunk?.paintSplatAtLocal) {
@@ -752,7 +759,7 @@ export default class TerrainModificationManager {
   /**
    * Process all pending updates for a chunk in a single batch
    */
-  private processBatchUpdate(chunkId: string, threshold = 0.05, room?: RoomOwner): void {
+  private processBatchUpdate(chunkId: string, threshold = 0.05, room?: RoomOwner, grade?: GradeLevel): void {
     // --- ADDED Store Access Here ---
     const terrainStore = useTerrainStore();
     // --- END ADD ---
@@ -836,7 +843,7 @@ export default class TerrainModificationManager {
       if (batchStoreUpdates.length > 0) {
         const base = mesh.metadata?.terrainChunk?.getBaseGrid?.();
         void terrainStore
-          .updateVerticesBatch(WorldManager.persistenceKey(chunkId), batchStoreUpdates, base, room)
+          .updateVerticesBatch(WorldManager.persistenceKey(chunkId), batchStoreUpdates, base, room, grade)
           .catch((error) => {
             console.error(`Failed to persist terrain vertex updates for chunk ${chunkId}:`, error);
           });

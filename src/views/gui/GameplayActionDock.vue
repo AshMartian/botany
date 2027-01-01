@@ -22,6 +22,7 @@
     </div>
     <ToolSettingsOverlay v-show="!ship.watching && !ship.boarding && !ship.disembarking" />
     <ResourceInspection v-show="!ship.watching && !ship.boarding && !ship.disembarking" />
+    <OnFootElevation v-if="buildings.isPlacing && !buildings.worldBuild && !ship.watching && !ship.boarding && !ship.disembarking" />
     <CrosshairTooltip
       v-if="!ship.watching && !ship.boarding && !ship.disembarking"
       docked
@@ -39,6 +40,7 @@ import { useStarshipStore } from '@/stores/starshipStore';
 import ToolSettingsOverlay from './ToolSettingsOverlay.vue';
 import ResourceInspection from './ResourceInspection.vue';
 import CrosshairTooltip from './CrosshairTooltip.vue';
+import OnFootElevation from './OnFootElevation.vue';
 import ShipPanel from './ShipPanel.vue';
 const buildings = useBuildingStore();
 const app = useAppStore();

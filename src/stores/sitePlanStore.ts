@@ -148,7 +148,8 @@ export const useSitePlanStore = defineStore('sitePlan', {
             draft,
             planningSites(state.production, sites, WorldManager.getSpatialOrigin()),
             allLines(state.production),
-            editId
+            editId,
+            liveConveyorContext(state.production, WorldManager.getSpatialOrigin())
           );
           if (!sites.some((b) => b.id === draft.from) || !sites.some((b) => b.id === draft.to))
             throw Error('Plan the run until both ports are built.');
