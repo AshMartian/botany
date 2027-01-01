@@ -11,6 +11,22 @@ export async function startAtConstructionSite(page: Page) {
   });
 }
 
+/** A flat raster still has procedural surface detail. Start near its stationary
+ * point, well away from patch edges, for a repeatable zero-fill history trial. */
+export async function startOnLevelPlot(page: Page) {
+  const raw = Buffer.alloc(128 * 128 * 2);
+  for (let i = 0; i < 128 ** 2; i++) raw.writeUInt16LE(32768, i * 2);
+  await page.route('https://ashmartian.com/mars/patch_*.raw', (route) =>
+    route.fulfill({ body: raw, contentType: 'application/octet-stream' })
+  );
+  await page.addInitScript(() => {
+    if (!localStorage.getItem('playerGlobalPosition'))
+      localStorage.setItem('playerGlobalPosition', JSON.stringify({
+        position: { x: 3613 / 18432, z: 3770 / 9216 }, timestamp: Date.now(),
+      }));
+  });
+}
+
 /** Reveal an occasional command without changing the active tool until chosen. */
 export async function chooseWorldTool(page: Page, name: string, touch = false) {
   const world = page.getByTestId('world-build-view');
