@@ -39,6 +39,16 @@ The complete journey, fresh funded refill and touch trials then found three bloc
 
 Corrections extend landing certification across the whole stair corridor and exit, choose reachable uphill foot support near the deployed ramp, copy polar harvest coordinates explicitly, distinguish the green LANDING contact from the white SHIP marker, invalidate stale departure quotes, and label altitude ASL. Astra reproduced the unsafe airborne route numerically before proposing a bounded safer candidate; terrain and fuel rejection must remain authoritative. Fresh gameplay verification is required before release.
 
+## Guarded run 14
+
+Draft `ba2ea7c4` passed type checking and all 451 tests in 45 files. The exact shore replay selected the same position with a 90° heading: walking-corridor grade was 0.09913, compared with 1.8456 for the rejected orientation. Walking, seven paid refills from prepared gases and stair boarding passed. Live launch reached periapsis 6,710 m above the 6,000 m atmosphere, apoapsis 7,308 m, eccentricity 0.00808 and 43.7063% fuel.
+
+The full journey **failed**. An incomplete-foot terrain sample at 4,378 m clearance cancelled the orbital route and started an unnecessary local landing. The commanded point silently changed, and controlled touchdown occurred roughly 56.7 km from the accepted site. Its 0.416 m/s contact does not establish destination success. The trace and raw recording remain in `pioneer-journey-02`; no completed second-site exit or reload is claimed. Astra identified the unconditional contact-recovery branch before rebase commit. Recovery must be limited to near-ground flight and genuine diversion must be visible.
+
+The separate fresh-save refill objective passed in `pioneer-funded-current-02`: normal polar selection, 40 successful gains from 76 G attempts (37 frozen CO₂ and 3 water ice), ordinary recipes, and payment of 1 methane plus 4 oxygen raised fuel from 30% to 40%. Initial-stock check to refill took 55.323 seconds. Missing-reagent rejection, depletion, remaining stock and fuel survived reload. This is one feasibility trial, not an optimal collection strategy. The overall raw trial failed a supplementary whole-globe red-pixel threshold including the unlit hemisphere. Preserved lit-region measurements show 97.48% blue when flooded, 97.15% red when dry and 97.16% red after settling; a corrected dedicated visual check remains required.
+
+The touch trial reached the correct rotated pad at controlled 1.648 m/s contact with no teleport, but an overly strict centre-equality assertion stopped it before exit/reload. It also exposed stale route-error feedback and a noncancelable touchend console error. The independent UI verdict remains **Revise**. Run 14 is terminal; its helpers, port and admission ticket were cleared before further source edits.
+
 ## Known coordinate limit
 
 [The explicit scene/physics metric](PIONEER_FLIGHT_TERRAIN_METRIC.md) preserves existing colonies and old flight snapshots. The legacy raster chart still differs from a spherical tangent metric away from the equator. Exact high-latitude globe-to-fine alignment remains unresolved and must not be described as fully seamless. Native height values also have no verified real-Mars metre datum.

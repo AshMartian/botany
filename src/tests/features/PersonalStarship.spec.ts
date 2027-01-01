@@ -900,6 +900,40 @@ it('clears only the missing-waypoint blocker as soon as an atlas waypoint is cho
   }
 });
 
+it('retires a rejected route only when a different waypoint is saved successfully', async () => {
+  const r = await runtimeShip();
+  const navigation = useNavigationStore();
+  const far = { x: 3744, z: 8000 };
+  const near = { x: 3804, z: 3744 };
+  try {
+    r.handle.pilot();
+    await navigation.setWaypoint(far);
+    await vi.waitFor(() => expect(r.state.routePlan?.requestedWaypoint).toEqual(far));
+    expect(await r.handle.setAutopilot(true)).toBe(false);
+    expect(r.state.routePlan?.abortReason).toBe('insufficient-fuel');
+    const rejection = r.state.error;
+    expect(rejection).toContain('Insufficient fuel for waypoint');
+    await navigation.setWaypoint(far, 'Same location');
+    expect(r.state.error).toBe(rejection);
+    const failure = failRecord('terraform-navigation-v1');
+    expect(await navigation.setWaypoint(near)).toBe(false);
+    failure.mockRestore();
+    expect(navigation.waypoint).toEqual(far);
+    expect(r.state.error).toBe(rejection);
+    expect(await navigation.setWaypoint(near)).toBe(true);
+    expect(r.state.error).toBe('');
+    await vi.waitFor(() => expect(r.state.routePlan?.requestedWaypoint).toEqual(near));
+    expect(r.state.routePlan?.feasible).toBe(true);
+    expect(r.state.mode).toBe('manual');
+    expect(await r.handle.setAutopilot(true, far)).toBe(false);
+    r.state.error = 'Landing checkpoint unavailable.';
+    await navigation.setWaypoint({ x: 3805, z: 3744 });
+    expect(r.state.error).toBe('Landing checkpoint unavailable.');
+  } finally {
+    r.dispose();
+  }
+});
+
 // Hold the real terrain await inside the controller. Deferring a wrapper
 // around previewLanding would skip the generation and cancellation race.
 function holdLandingTerrain(point: { x: number; z: number }) {
@@ -1690,6 +1724,7 @@ it('executes an admitted launch with finite measured thrust and cancels guidance
     expect(r.state.altitude).toBeGreaterThan(30);
     expect(r.state.fuel).toBeLessThan(0.95);
     expect(r.state.maneuver).toBe('launch');
+    expect(r.state.maneuverPhase).toBe('Ascent');
     const redirect = vi.spyOn(r.handle, 'setAutopilot');
     await useNavigationStore().setWaypoint({ x: 3804, z: 3744 });
     expect(redirect).not.toHaveBeenCalled();
@@ -2363,6 +2398,184 @@ it('explains a maneuver refusal while a different ship command owns the busy sta
     r.dispose();
   }
 });
+
+it('keeps the Journey 02 orbit and destination when a foot crosses an unloaded chunk', async () => {
+  const r = await runtimeShip(undefined, undefined, 'profile');
+  try {
+    vi.spyOn(r.engine, 'getDeltaTime').mockReturnValue(50);
+    // Pre-command sample at 104.4416 s in the recorded tangent frame, in SI units.
+    await r.state.write((s) => {
+      s.fuel = 0.43706314314951095;
+    });
+    r.handle.pilot();
+    const e = r.state.flightEnvironment!;
+    const ground = 277.8709546891956;
+    const frame = { x: 769.1840063862219, z: 6878.352293992776 };
+    e.anchor = { x: 0, y: ground * e.metresPerSceneUnit!, z: 0 };
+    e.frameRadius = e.planet.radius + e.anchor.y;
+    r.state.flightGeographicAnchor = frame;
+    Object.assign(r.state.flight!, {
+      position: { x: -85.36427700379318, y: 7183.943944204926, z: 1242.1083225900638 },
+      velocity: { x: -20.478098102879322, y: -8.174597625832055, z: 297.9702631730866 },
+      pitch: 2.723669169007082,
+      yaw: -0.06861741317910033,
+      roll: -0.011129101111224655,
+      angularVelocity: { x: 0, y: 0, z: 0 },
+      throttle: 0,
+    });
+    r.state.landed = false;
+    const destination = { x: 10183, z: 5719 };
+    const terrain = holdLandingTerrain(destination);
+    terrain.region.heightAtOffset.mockReturnValue(273.4205765366554);
+    terrain.release();
+    expect(await r.handle.setAutopilot(true, destination), r.state.error).toBe(true);
+    const course = r.state.activeRoutePlan;
+    const commanded = r.state.commandedLandingTarget;
+    expect(course?.orbital).toBe(true);
+    expect(course?.deorbitSeconds).toBeGreaterThan(90);
+    const fuel = r.state.fuel;
+    terrain.prepare.mockClear();
+    let missing = 0;
+    vi.mocked(window.terrainManager!.sampleHeightAtEngine).mockImplementation((x, z) => {
+      const p = flightPositionToScene(r.state.flight!.position, e);
+      if (p.z > 155 && Math.hypot(x - p.x, z - p.z) > 0.2) {
+        missing++;
+        return null;
+      }
+      return { y: ground, chunkId: '5_54' };
+    });
+    await advanceUntil(r, () => r.state.flightElapsedSeconds >= 2, 60);
+    expect(missing).toBeGreaterThan(0);
+    expect(r.state.altitude).toBeGreaterThan(4000);
+    expect(r.state.routeElapsedSeconds).toBeCloseTo(2, 6);
+    expect(r.state.mode).toBe('autopilot');
+    expect(r.state.status).toContain('coast');
+    expect(r.state.landingPhase).toBe('');
+    expect(r.state.landingTargetStatus).toBe('Supported ground');
+    expect(r.state.activeRoutePlan).toBe(course);
+    expect(r.state.commandedLandingTarget).toEqual(commanded);
+    expect(r.state.flightGeographicAnchor).toEqual(frame);
+    expect(r.state.fuel).toBe(fuel);
+    expect(terrain.prepare).not.toHaveBeenCalled();
+    expect(window.game!.teleportToVirtualPosition).not.toHaveBeenCalled();
+  } finally {
+    r.dispose();
+  }
+});
+
+it('preserves a commanded descent over partial support through a real terrain rebase', async () => {
+  const r = await runtimeShip(undefined, undefined, 'profile');
+  try {
+    vi.spyOn(r.engine, 'getDeltaTime').mockReturnValue(20);
+    r.handle.pilot();
+    const e = r.state.flightEnvironment!;
+    const frame = r.state.flightGeographicAnchor!;
+    const destination = { x: frame.x, z: frame.z + 120 };
+    const angle = (120 * Math.PI) / e.planet.addressHeight;
+    const radius = flightTerrainRadius(e, 20.16) + 80;
+    const up = { x: 0, y: Math.cos(angle), z: Math.sin(angle) };
+    Object.assign(r.state.flight!, {
+      position: planetPositionToLocal({ x: 0, y: radius * up.y, z: radius * up.z }, e),
+      velocity: { x: 0, y: -3 * up.y, z: -3 * up.z },
+      pitch: angle,
+      yaw: 0,
+      roll: 0,
+    });
+    r.state.landed = false;
+    expect(await r.handle.setAutopilot(true, destination), r.state.error).toBe(true);
+    const commanded = r.state.commandedLandingTarget;
+    const terrain = holdLandingTerrain(destination);
+    const p = flightPositionToScene(r.state.flight!.position, e);
+    vi.mocked(window.terrainManager!.sampleHeightAtEngine).mockImplementation((x, z) =>
+      Math.hypot(x - p.x, z - p.z) < 0.2 ? { y: 20, chunkId: '29_30' } : null
+    );
+    r.scene.onBeforeRenderObservable.notifyObservers(r.scene);
+    expect(terrain.prepare).toHaveBeenCalledOnce();
+    expect(r.state.landingPhase).toBe('');
+    const inertial = () => {
+      const env = r.state.flightEnvironment!;
+      const ship = r.state.flight!;
+      return [localPositionToPlanet(ship.position, env), ship.velocity].map((v) => {
+        const q = planetVectorToGlobe(v, r.state.flightGeographicAnchor!, env.planet);
+        return new Vector3(q.x, q.y, q.z);
+      });
+    };
+    const before = inertial();
+    terrain.release();
+    await vi.waitFor(() => expect(terrain.region.commit).toHaveBeenCalledOnce());
+    inertial().forEach((v, i) => expect(Vector3.Distance(v, before[i])).toBeLessThan(1e-7));
+    expect(r.state.activeRoutePlan?.requestedWaypoint).toEqual(destination);
+    expect(r.state.commandedLandingTarget).toEqual(commanded);
+    expect(r.state.routeElapsedSeconds).toBe(0);
+    r.scene.onBeforeRenderObservable.notifyObservers(r.scene);
+    expect(r.state.routeElapsedSeconds).toBeGreaterThan(0);
+    expect(r.state.error).toBe('');
+  } finally {
+    r.dispose();
+  }
+});
+
+it.each(['centre', 'footprint'] as const)(
+  'brakes for missing %s support near ground and keeps flying during a genuine diversion',
+  async (missing) => {
+    const r = await runtimeShip();
+    try {
+      vi.spyOn(r.engine, 'getDeltaTime').mockReturnValue(20);
+      r.handle.pilot();
+      const navigation = useNavigationStore();
+      const pin = { x: 3804, z: 3744 };
+      await navigation.setWaypoint(pin);
+      await vi.waitFor(() => expect(r.state.routePlan?.requestedWaypoint).toEqual(pin));
+      expect(await r.handle.setAutopilot(true)).toBe(true);
+      const target = r.state.commandedLandingTarget;
+      expect(target).not.toBeNull();
+      const terrain = holdLandingTerrain(r.state.flightGeographicAnchor!);
+      const { x, z } = r.state.flight!.position;
+      if (missing === 'footprint')
+        vi.mocked(window.terrainManager!.sampleHeightAtEngine).mockImplementation((px, pz) =>
+          Math.hypot(px - x, pz - z) < 0.2 ? { y: 20, chunkId: '29_29' } : null
+        );
+      r.state.flight!.position.y += 4;
+      r.state.landed = false;
+      r.scene.onBeforeRenderObservable.notifyObservers(r.scene);
+      expect(r.state.landingPhase).toBe('braking');
+      expect(r.state.error).toMatch(/Waypoint flight interrupted.*nearby landing site/);
+      expect(r.state.activeRoutePlan).toBeNull();
+      expect(r.state.activeRouteEnvironment).toBeNull();
+      expect(r.state.activeRouteGeographicAnchor).toBeNull();
+      expect(r.state.commandedLandingTarget).toBeNull();
+      expect(r.state.landingTarget).toBeNull();
+      expect(r.state.landingTargetKind).toBeNull();
+      expect(r.state.routeElapsedSeconds).toBe(0);
+      const elapsed = r.state.flightElapsedSeconds;
+      await advanceUntil(r, () => r.state.flightElapsedSeconds >= elapsed + 0.06, 5);
+      expect(r.state.flightElapsedSeconds).toBeGreaterThan(elapsed);
+      expect(r.state.mode).toBe('autopilot');
+      expect(r.state.landingPhase).toBe('braking');
+      expect(r.state.landed).toBe(false);
+      expect(terrain.prepare).toHaveBeenCalledOnce();
+      vi.mocked(window.terrainManager!.sampleHeightAtEngine).mockReturnValue({
+        y: 20,
+        chunkId: '29_29',
+      });
+      terrain.release();
+      await vi.waitFor(() => expect(terrain.region.commit).toHaveBeenCalledOnce());
+      await advanceUntil(r, () => r.state.landingPhase === 'descent', 100);
+      expect(r.state.landingPhase).toBe('descent');
+      r.scene.onBeforeRenderObservable.notifyObservers(r.scene);
+      expect(r.state.maneuverPhase).toContain('Final approach');
+      expect(r.state.commandedLandingTarget).not.toBeNull();
+      expect(r.state.commandedLandingTarget).not.toEqual(target);
+      expect(r.state.landingTargetKind).toBe('terrain');
+      expect(r.state.activeRoutePlan).toBeNull();
+      expect(r.state.error).toContain('Waypoint flight interrupted');
+      expect(navigation.waypoint).toEqual(pin);
+      expect(window.game!.teleportToVirtualPosition).not.toHaveBeenCalled();
+    } finally {
+      r.dispose();
+    }
+  }
+);
 
 it.each(['centre', 'footprint'] as const)(
   'keeps controls and camera ticking when %s terrain support is missing',

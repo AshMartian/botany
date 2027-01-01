@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { Vector3 } from '@babylonjs/core';
 import { createFlightRoute, flightRouteGuidance } from '@/models/starship/FlightRoutes';
 import { stepRocketFlight, type RocketFlightState } from '@/models/starship/FlightDynamics';
 import {
@@ -134,6 +135,17 @@ describe('airborne hop handover', () => {
 });
 
 describe('continuous destination flight', () => {
+  it('retains the atlas coordinates of a Vector3 Autoland diversion after serialization', () => {
+    const wanted = new Vector3(42, 200, 84);
+    const route = createFlightRoute(start, e, { ...request(350), requestedWaypoint: wanted });
+    expect(wanted.asArray()).toEqual([42, 200, 84]);
+    wanted.set(0, 0, 0);
+    expect(route.requestedWaypoint).toStrictEqual({ x: 42, z: 84 });
+    expect(JSON.parse(JSON.stringify(route)).requestedWaypoint).toEqual(
+      request(350).requestedWaypoint
+    );
+  });
+
   it('rolls out a finite-thrust near hop without mutating or prepaying the live state', () => {
     const before = JSON.stringify(start),
       p = createFlightRoute(start, e, request(350));

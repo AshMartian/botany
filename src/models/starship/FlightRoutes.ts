@@ -370,7 +370,8 @@ function createFlightRouteCandidate(
   if (inOrbit) normal = unit(cross(up, tangent));
   const distance = Math.acos(clamp(dot(up, unit(target)), -1, 1)) * length(target);
   const p: FlightRoutePlan = {
-    requestedWaypoint: { ...request.requestedWaypoint },
+    // An Autoland diversion can supply a Babylon Vector3 with prototype getters.
+    requestedWaypoint: { x: request.requestedWaypoint.x, z: request.requestedWaypoint.z },
     landingTarget: { ...target },
     planeNormal: normal,
     departureRadius: length(r),

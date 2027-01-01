@@ -248,9 +248,9 @@
       </div>
     </div>
     <p v-if="telemetry" class="flight-budget" :class="{ low: !telemetry.landingReserve.adequate }">
-      Δv {{ number(telemetry.availableDeltaV, 0) }} m/s · Landing reserve
+      Δv {{ number(telemetry.availableDeltaV, 0) }} m/s · Direct descent
       {{ number(telemetry.landingReserve.fuelFraction * 100, 1) }}%
-      <span v-if="!telemetry.landingReserve.adequate"> · Below reserve</span>
+      <span v-if="!telemetry.landingReserve.adequate"> · Below descent budget</span>
     </p>
     <p v-if="ship.error" class="flight-error" role="alert">{{ ship.error }}</p>
   </section>

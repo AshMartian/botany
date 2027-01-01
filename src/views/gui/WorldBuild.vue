@@ -3782,7 +3782,7 @@ onBeforeUnmount(() => {
       @pointerdown.prevent="down"
       @pointermove="move"
       @pointerleave="clearHover"
-      @touchend.prevent
+      @touchend="$event.cancelable && $event.preventDefault()"
       @pointerup="up"
       @pointercancel="up($event, true)"
       @lostpointercapture="up($event, true)"

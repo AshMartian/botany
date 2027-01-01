@@ -885,11 +885,11 @@ export function startPersonalStarship(scene: Scene): PersonalStarship {
     contactDrillSeconds = 0;
     contactSpin.setAll(0);
   }
-  function clearManeuver() {
+  function clearManeuver({ keepSurfaceLoad = false } = {}) {
     // Superseded surveys must not publish a late target. A route accepting
     // its own survey has already released the controller in surveyLanding.
     if (pendingAutopilot && surveyAbort) cancelRouteSurvey();
-    landingGeneration++;
+    if (!keepSurfaceLoad) landingGeneration++;
     activeRoute = null;
     publishActiveRoute(null);
     state.routeElapsedSeconds = 0;
@@ -900,6 +900,26 @@ export function startPersonalStarship(scene: Scene): PersonalStarship {
     activeManeuver = null;
     state.maneuver = null;
     state.maneuverPhase = '';
+  }
+  function brakeForMissingSupport() {
+    if (
+      state.mode !== 'autopilot' ||
+      state.landingPhase === 'braking' ||
+      state.landingPhase === 'loading'
+    )
+      return;
+    const diverted = !!state.activeRoutePlan;
+    // Reuse the pending terrain request. Its commit must not restore the old target.
+    clearManeuver({ keepSurfaceLoad: true });
+    autoTarget = null;
+    state.landingTarget = null;
+    state.landingTargetKind = null;
+    state.landingTargetSlope = null;
+    state.landingPhase = 'braking';
+    state.maneuverPhase = 'Retrograde braking · landing reserve in use';
+    state.error = diverted
+      ? 'Waypoint flight interrupted. Diverting to a nearby landing site after losing terrain support.'
+      : 'Landing support unavailable. Braking while terrain loads. Manual controls remain active.';
   }
   function localFlightRequirement(target: Vector3) {
     if (!state.flight) return 1;
@@ -1537,6 +1557,7 @@ export function startPersonalStarship(scene: Scene): PersonalStarship {
       if (
         state.mode === 'autopilot' &&
         state.landingPhase === 'braking' &&
+        !surfaceLoading &&
         landingBraked(state.flight, environment())
       ) {
         void chooseBrakedLandingSite();
@@ -1595,9 +1616,8 @@ export function startPersonalStarship(scene: Scene): PersonalStarship {
             height = (x: number, z: number) => flightHeight(x, z);
           const support = assessLandingContacts({ x: p.x, z: p.z, height });
           if (support.reason === 'unloaded') {
-            activeRoute = null;
-            autoTarget = null;
-            state.landingPhase = 'braking';
+            state.landingTargetStatus = 'Landing feet awaiting fine terrain';
+            brakeForMissingSupport();
             command = landingBrakeCommand(state.flight, environment());
           } else if (resolveFinalApproach()) command = poweredLandingCommand();
           else command = { sas: true, throttle: 0 };
@@ -1617,7 +1637,7 @@ export function startPersonalStarship(scene: Scene): PersonalStarship {
         command = maneuverGuidance(f, e, activeManeuver);
         state.maneuverPhase =
           state.maneuver === 'launch' && t.altitude < activeManeuver.targetAltitude * 0.9
-            ? 'Powered ascent'
+            ? 'Ascent'
             : state.maneuver === 'deorbit'
               ? 'Retrograde burn'
               : 'Matching orbital velocity';
@@ -1686,18 +1706,13 @@ export function startPersonalStarship(scene: Scene): PersonalStarship {
       )
         void prepareSurface();
       // Unknown fine terrain is a recoverable flight condition, never a stopped loop.
-      surfaceBlocked = floor === undefined && clearance < SURFACE.missingSupportWarningMetres;
+      const nearSurface = clearance < SURFACE.missingSupportWarningMetres;
+      surfaceBlocked = floor === undefined && nearSurface;
       if (surfaceBlocked) {
         state.landingTargetStatus = 'Fine support loading · flight continues';
         if (!surfaceLoading && state.flightElapsedSeconds >= nextSurfaceAttempt)
           void prepareSurface();
-        if (state.mode === 'autopilot' && clearance < 150) {
-          activeRoute = null;
-          autoTarget = null;
-          state.landingPhase = 'braking';
-          state.error =
-            'Landing support unavailable. Braking while terrain loads; manual controls remain active.';
-        }
+        brakeForMissingSupport();
       }
       if (floor === undefined && clearance < 0) {
         const r = length(radial),
@@ -1777,7 +1792,8 @@ export function startPersonalStarship(scene: Scene): PersonalStarship {
           autoTarget = null;
         }
       } else {
-        if (contacts && !contact?.complete) {
+        // A foot probe can miss a chunk boundary kilometres below an orbital coast.
+        if (nearSurface && contacts && !contact?.complete) {
           surfaceBlocked = true;
           state.landingTargetStatus = 'Landing feet awaiting fine terrain';
           if (floor !== undefined && f.position.y < (floor + 0.16) * k && f.velocity.y < 0) {
@@ -1786,11 +1802,7 @@ export function startPersonalStarship(scene: Scene): PersonalStarship {
           }
           if (!surfaceLoading && state.flightElapsedSeconds >= nextSurfaceAttempt)
             void prepareSurface();
-          if (state.mode === 'autopilot') {
-            activeRoute = null;
-            autoTarget = null;
-            state.landingPhase = 'braking';
-          }
+          brakeForMissingSupport();
         }
         contactSettledSeconds = 0;
         contactDrillSeconds = 0;
@@ -2326,14 +2338,28 @@ export function startPersonalStarship(scene: Scene): PersonalStarship {
     () => app.mapOpen,
     () => resetFlightInput()
   );
-  let confirmedWaypoint = useNavigationStore().waypoint;
+  const navigation = useNavigationStore();
+  let confirmedWaypoint = navigation.waypoint;
+  let rejectedRoute: { point: MapPoint | null; message: string } | undefined;
+  function rejectRoute(point: MapPoint | null, message: string) {
+    rejectedRoute = { point, message };
+    state.error = message;
+    return false;
+  }
   const onWaypoint = watch(
-    [() => useNavigationStore().waypoint, () => useNavigationStore().pending.waypoint],
+    [() => navigation.waypoint, () => navigation.pending.waypoint],
     ([point, saving]) => {
-      if (saving) return;
+      if (saving || navigation.errors.waypoint) return;
       if (point?.x === confirmedWaypoint?.x && point?.z === confirmedWaypoint?.z) return;
       confirmedWaypoint = point && { ...point };
-      if (point && current()) {
+      if (point && Number.isFinite(point.x) && Number.isFinite(point.z) && current()) {
+        if (
+          rejectedRoute &&
+          (point.x !== rejectedRoute.point?.x || point.z !== rejectedRoute.point?.z)
+        ) {
+          if (state.error === rejectedRoute.message) state.error = '';
+          rejectedRoute = undefined;
+        }
         if (
           state.piloting &&
           state.mode === 'autopilot' &&
@@ -2344,13 +2370,6 @@ export function startPersonalStarship(scene: Scene): PersonalStarship {
           void handle.setAutopilot(true, point);
         else void handle.previewLanding(point);
       }
-      if (
-        point &&
-        Number.isFinite(point.x) &&
-        Number.isFinite(point.z) &&
-        state.error === 'Set a waypoint in the atlas before engaging autopilot.'
-      )
-        state.error = '';
     },
     { flush: 'post' }
   );
@@ -2778,10 +2797,7 @@ export function startPersonalStarship(scene: Scene): PersonalStarship {
         return false;
       }
       const point = destination ?? useNavigationStore().waypoint;
-      if (!point) {
-        state.error = 'Set a waypoint in the atlas before engaging autopilot.';
-        return false;
-      }
+      if (!point) return rejectRoute(null, 'Set a waypoint in the atlas before engaging autopilot.');
       if (pendingAutopilot) {
         if (
           Math.abs(pendingAutopilot.point.x - point.x) < 0.01 &&
@@ -2813,17 +2829,20 @@ export function startPersonalStarship(scene: Scene): PersonalStarship {
           return false;
         if (!surveyed) {
           if (state.mode === 'autopilot' && state.activeRoutePlan)
-            state.error =
-              'Landing survey failed. Previous course retained. Choose another target.';
+            return rejectRoute(
+              destinationPoint,
+              'Landing survey failed. Previous course retained. Choose another target.'
+            );
           return false;
         }
         const plan = state.routePlan,
           target = state.landingTarget;
         if (!plan?.feasible || !target) {
-          state.error = flightRouteBlocker(plan?.abortReason);
-          if (state.mode === 'autopilot' && state.activeRoutePlan)
-            state.error += ' Previous course retained.';
-          return false;
+          const retained = state.mode === 'autopilot' && state.activeRoutePlan;
+          return rejectRoute(
+            destinationPoint,
+            flightRouteBlocker(plan?.abortReason) + (retained ? ' Previous course retained.' : '')
+          );
         }
         clearManeuver();
         activeRoute = JSON.parse(JSON.stringify(plan));
@@ -2960,7 +2979,8 @@ export function startPersonalStarship(scene: Scene): PersonalStarship {
         state.mode = 'autopilot';
         state.error = '';
         state.maneuverPhase = 'Retrograde braking · landing reserve in use';
-        if (landingBraked(state.flight, environment())) return chooseBrakedLandingSite();
+        if (!surfaceLoading && landingBraked(state.flight, environment()))
+          return chooseBrakedLandingSite();
         return true;
       })().finally(() => {
         pendingLand = undefined;
