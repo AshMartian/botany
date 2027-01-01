@@ -213,7 +213,10 @@ test('traversal, long roots, nonprivate directories and symlink roots fail close
     assert.throws(() => createQaRun({ task: 'okay', label: value, root }), /slug/);
   }
   assert.throws(() => qaStorageRoot('relative'), /absolute/);
-  assert.throws(() => qaStorageRoot(root + '/too-long-'.repeat(10)), /too long/);
+  assert.throws(
+    () => qaStorageRoot(root + '/too-long-'.repeat(10)),
+    /too long for Chromium IPC scratch.*short private disk-backed directory/
+  );
   chmodSync(target, 0o777);
   assert.throws(() => make(target), /Unsafe private/);
   assert.equal(existsSync(path.join(root, 'escape')), false);
