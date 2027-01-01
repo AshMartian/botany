@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { captureControlPointer } from '@/services/ControlPointer';
 import { computed, ref } from 'vue';
 import { useDialogFocus } from './useDialogFocus';
 import AssetControls from './AssetControls.vue';
@@ -188,7 +189,7 @@ function endStroke() {
 function start(e: PointerEvent) {
   if (e.button !== 0 || !e.isPrimary) return;
   pointer = e.pointerId;
-  (e.currentTarget as HTMLElement).setPointerCapture(pointer);
+  captureControlPointer(e);
   stroke(e);
 }
 function stepTo(i: number) {

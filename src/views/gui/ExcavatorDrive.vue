@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { captureControlPointer } from '@/services/ControlPointer';
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef } from 'vue';
 import { useBuildingStore } from '@/stores/buildingStore';
 import { useProductionStore } from '@/stores/productionStore';
@@ -47,7 +48,7 @@ function stop() {
 }
 function press(e: PointerEvent, code: string) {
   if (e.button !== 0 || busy.value) return;
-  (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+  captureControlPointer(e);
   touches.set(e.pointerId, code);
   sync();
 }

@@ -1,0 +1,13 @@
+# Gameplay and controller controls audit
+
+The prior standard-gamepad poll lived in CrosshairService, acted only on a machine glance, and sampled only eight buttons. Walking, looking, held tools, menu focus, main menu, text entry and spatial UI had no common controller route. The machine dialog ignored its opening F action after opening. Inventory and hotbar item containers were pointer-only.
+
+The player needs to select a tool, act on a target, inspect the result and return to the same world. These are prerequisites for gathering and building. Each extra input must either choose a different outcome or protect an actual command; closing the same console requires no new decision. The implementation reuses existing action holds, button handlers, picker/tab key handlers, immediate settings, Escape dismissals and pointer gestures.
+
+Before (code audit): keyboard console F → Escape, two keys; F → F left the console open. Gamepad machine A → menu navigation was blocked. After: F → F, or default RT → RT, two presses, with B/Escape as recovery. View toggles the pack and Menu toggles mission controls. A selects; D-pad/left stick navigates spatially; LB/RB traverses every control. Bumpers select hotbar slots in the field, including empty hands, and turn a placement both ways. RT holds actions, X uses the secondary action and Y uses the third action. The existing saved machine bindings remain intact and take priority over overlapping field buttons. For a console mapped to A, RT selects inside it and A closes.
+
+R3 enables a controller pointer for spatial interfaces: left stick points, A clicks, LT drags, right stick scrolls/zooms. Controller gestures use each existing surface's handlers. A shared capture helper leaves the synthetic controller pointer under controller ownership while preserving native capture for real pointers. Selecting a text field opens a controller keyboard; Cancel preserves the old value, Done uses the field's existing input/change/blur path and restores focus. Quality settings and selectors still apply on selection without an added confirmation.
+
+The global poll starts with the application and is disposed with it. It releases owned movement, jumps, tool holds, flight keys and drags on blur, hidden document, device removal, pad replacement and shutdown. Held buttons on connection cannot execute until released. Menus stop gameplay inputs. Standard mapping is required; physical device compatibility still requires attended hardware verification.
+
+Validation and independent review results will be recorded below after the bounded browser run. This is a controls fixture, not a fresh-save economy or strategy claim.

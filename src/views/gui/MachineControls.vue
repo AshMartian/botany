@@ -25,9 +25,24 @@ defineEmits<{ (event: 'back'): void }>();
   <section class="bindings">
     <h2 id="mission-menu-title">Machine controls</h2>
     <p>
-      Aim at a machine to open its console or use the action shown. Aim at the status light for live
-      stats and the optional standby switch. Aim at a line to edit it or use the quick fix shown.
+      Move with the left stick; look with the right. RT uses the aimed action and closes its
+      console.
     </p>
+    <details>
+      <summary>Controller navigation</summary>
+      <p>
+        Menu opens mission controls. View opens or closes your pack. A selects; B goes back. Use the
+        D-pad or left stick to browse, and LB/RB to move between controls.
+      </p>
+      <p>
+        In the field: A jumps, L3 sprints, LB/RB select tools. D-pad: up Build, down Quests, left
+        Atlas, right Tool settings.
+      </p>
+      <p>
+        R3 toggles pointer mode. Left stick moves the pointer, A clicks, LT drags, and right stick
+        scrolls or zooms. Select a text field to type with the controller.
+      </p>
+    </details>
     <div class="row captions"><span>Action</span><span>Keyboard</span><span>Gamepad</span></div>
     <div class="row" v-for="id in commands" :key="id">
       <strong>{{ titles[id] }}</strong>

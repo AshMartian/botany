@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { captureControlPointer } from '@/services/ControlPointer';
 import WorldBuildIcon from './WorldBuildIcon.vue';
 import { ref } from 'vue';
 import { swapBay, defaultLayout } from '@/services/CrewRoute';
@@ -18,7 +19,7 @@ function pick(i: number) {
 function down(e: PointerEvent, i: number) {
   if (e.button !== 0 || !e.isPrimary) return;
   start = i;
-  (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+  captureControlPointer(e);
 }
 function up(e: PointerEvent) {
   if (start < 0 || !e.isPrimary) return;
