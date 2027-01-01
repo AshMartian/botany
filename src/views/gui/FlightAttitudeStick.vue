@@ -26,6 +26,7 @@
   </div>
 </template>
 <script setup lang="ts">
+import { captureControlPointer } from '@/services/ControlPointer';
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { flightStickInput } from '@/models/starship/FlightStick';
 const props = withDefaults(defineProps<{ disabled?: boolean; active?: boolean }>(), {
@@ -67,7 +68,7 @@ function start(event: PointerEvent) {
   if (props.disabled || !props.active || pointer.value !== null || event.button !== 0) return;
   pointer.value = event.pointerId;
   try {
-    surface.value?.setPointerCapture?.(event.pointerId);
+    captureControlPointer(event,surface.value??null);
   } catch {
     /* Synthetic pointer. */
   }

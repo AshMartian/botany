@@ -1,4 +1,5 @@
 import { interiorTarget, isRoomMesh } from './InteriorTarget';
+import { isPlayerViewMesh } from '@/models/scene/ViewRay';
 import { localGround } from '@/models/machines/GroundNavigation';
 import {
   Color3,
@@ -184,10 +185,12 @@ export class TapNavigation {
       engine.getRenderHeight(),
       engine.getHardwareScalingLevel()
     );
+    const playerId = usePlayerStore().selfPlayerId;
     const pickable = (m: AbstractMesh) =>
       m.isEnabled() &&
       m.isVisible &&
       m.isPickable &&
+      !isPlayerViewMesh(m, playerId) &&
       !m.name.startsWith('player') &&
       !m.name.startsWith('Terr-A') &&
       !m.name.startsWith('character') &&

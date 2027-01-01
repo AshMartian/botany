@@ -13,6 +13,9 @@ import { useInventoryStore } from '@/stores/inventoryStore';
 import { useBuildingStore } from '@/stores/buildingStore';
 import { useMachineStore } from '@/stores/machineStore';
 import { useAppStore } from '@/stores/appStore';
+import { usePlayerCameraStore } from '@/stores/playerCameraStore';
+import { useStarshipStore } from '@/stores/starshipStore';
+import { useNotificationStore } from '@/stores/notificationStore';
 
 // Keep track of controller instances for HMR cleanup
 let currentControllerInstance: Controller | null = null;
@@ -47,6 +50,8 @@ export default class Controller {
   // --- Properties to hold listeners/observers for cleanup ---
   private canvasDrag?: CameraDrag;
   private held = new Set<string>();
+  private cameraChange = 0;
+  private cameraFailureNotice?: number;
   private _pointerMoveListener: ((e: MouseEvent) => void) | null = null;
 
   constructor() {
@@ -146,6 +151,36 @@ export default class Controller {
       return;
     }
     if (event.repeat) return;
+    if (code === 'KeyV' && !buildings.isPlacing) {
+      const ship = useStarshipStore();
+      if (ship.piloting || ship.boarding || ship.disembarking || ship.watching) return;
+      event.preventDefault();
+      const view = usePlayerCameraStore();
+      if (view.saving) return;
+      const generation = ++this.cameraChange;
+      const pending = view.toggleMode();
+      const request = view.request;
+      void pending.then(() => {
+        if (generation !== this.cameraChange || request !== view.request) return;
+        const notices = useNotificationStore();
+        if (view.storageMessage && !app.isMobile) {
+          if (!notices.queue.some((notice) => notice.id === this.cameraFailureNotice))
+            this.cameraFailureNotice = notices.notify(
+              'info',
+              'Camera view not saved',
+              'Press V to try again.'
+            );
+          // Explain the reverted view before queued quest announcements.
+          const failure = notices.queue.find((notice) => notice.id === this.cameraFailureNotice);
+          if (failure && notices.queue[0] !== failure)
+            notices.queue = [failure, ...notices.queue.filter((notice) => notice.id !== failure.id)];
+        } else if (!view.storageMessage && this.cameraFailureNotice !== undefined) {
+          notices.dismiss(this.cameraFailureNotice);
+          this.cameraFailureNotice = undefined;
+        }
+      });
+      return;
+    }
     if (buildings.isPlacing && event.shiftKey) {
       const turn = placementTurnKey(event);
       if (turn !== undefined) {
@@ -217,6 +252,11 @@ export default class Controller {
   }
 
   public cleanup(): void {
+    this.cameraChange++;
+    if (this.cameraFailureNotice !== undefined) {
+      useNotificationStore().dismiss(this.cameraFailureNotice);
+      this.cameraFailureNotice = undefined;
+    }
     window.removeEventListener('keydown', this.keyDown);
     window.removeEventListener('keyup', this.keyUp, true);
     window.removeEventListener('blur', this.resetKeys);

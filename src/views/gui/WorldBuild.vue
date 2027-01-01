@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { captureControlPointer } from '@/services/ControlPointer';
 import { solarOperation } from '@/models/machines/SolarArray';
 import { floorExtension } from '@/models/building/FactoryLayout';
 import FloodlightAim from './FloodlightAim.vue';
@@ -2938,7 +2939,7 @@ function down(e: PointerEvent) {
   stopHover();
   surfaceElement.value?.focus({ preventScroll: true });
   if (gesture && e.pointerType !== 'touch') return;
-  (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+  captureControlPointer(e);
   if (controls.touchDown(e)) {
     cancelGesture();
     return;

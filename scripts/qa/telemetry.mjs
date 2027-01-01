@@ -1,10 +1,10 @@
 /** Browser-side observation only: no store, pose, clock or balance writes. */
 export async function installTelemetry(
   page,
-  { allowAtlasTravel = false, allowSurfaceHandover = false } = {}
+  { allowAtlasTravel = false, allowSurfaceHandover = false, allowSourceImports = true } = {}
 ) {
   return page.evaluate(
-    async ({ allowAtlasTravel, allowSurfaceHandover }) => {
+    async ({ allowAtlasTravel, allowSurfaceHandover, allowSourceImports }) => {
       if (window.__lateAudit?.scene === window.scene) return window.__lateAudit?.capabilities;
       window.__lateAudit?.disposeAtlasGuard?.();
       const Vector3 = window.scene.activeCamera.position.constructor;
@@ -23,17 +23,19 @@ export async function installTelemetry(
       let personalShip = null,
         worldManager = null,
         playerStore = null;
-      try {
-        const [shipModule, worldModule, playerModule] = await Promise.all([
-          import('/src/services/PersonalStarship.ts'),
-          import('/src/models/terrain/WorldManager.ts'),
-          import('/src/stores/playerStore.ts'),
-        ]);
-        personalShip = shipModule.getPersonalStarship(window.scene);
-        worldManager = worldModule.default;
-        playerStore = playerModule.usePlayerStore();
-      } catch {
-        // Older revisions do not expose a personal shuttle service.
+      if (allowSourceImports) {
+        try {
+          const [shipModule, worldModule, playerModule] = await Promise.all([
+            import('/src/services/PersonalStarship.ts'),
+            import('/src/models/terrain/WorldManager.ts'),
+            import('/src/stores/playerStore.ts'),
+          ]);
+          personalShip = shipModule.getPersonalStarship(window.scene);
+          worldManager = worldModule.default;
+          playerStore = playerModule.usePlayerStore();
+        } catch {
+          // Older revisions do not expose a personal shuttle service.
+        }
       }
       // Optional diagnostic for a retained orbital fixture on a source build. The
       // ship streams terrain below itself, never a scenario-selected coordinate.
@@ -309,6 +311,8 @@ export async function installTelemetry(
           width: engine.getRenderWidth(),
           height: engine.getRenderHeight(),
           videoHasAudio: false,
+          sourceImportsAllowed: allowSourceImports,
+          personalShuttleGuard: !!personalShip,
           calibratedPerformance: false,
         },
         forbiddenCalls: forbidden,
@@ -416,6 +420,7 @@ export async function installTelemetry(
     {
       allowAtlasTravel: allowAtlasTravel === true,
       allowSurfaceHandover: allowSurfaceHandover === true,
+      allowSourceImports: allowSourceImports === true,
     }
   );
 }

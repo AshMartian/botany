@@ -4,7 +4,7 @@ import { useSurveyToolStore } from '@/stores/surveyToolStore';
 import { inspectionReach, resourceInspection, showResourceInspection } from './ResourceInspection';
 import { interiorTarget } from './InteriorTarget';
 import { connectionTarget } from './ConnectionTarget';
-import { MachinePad, useMachineControlsStore } from '@/stores/machineControlsStore';
+import { useMachineControlsStore } from '@/stores/machineControlsStore';
 import { hideBrush } from './ToolPreview';
 import {
   actionIdentity,
@@ -19,7 +19,7 @@ import { useInventoryStore } from '@/stores/inventoryStore';
 import { collectionReach } from '@/models/common/character/ToolMotion';
 import { collectionMotion } from '@/models/common/character/ActionMotion';
 import { useMachineGlanceStore } from '@/stores/machineGlanceStore';
-import { centerViewRay } from '@/models/scene/ViewRay';
+import { centerViewRay, isPlayerViewMesh } from '@/models/scene/ViewRay';
 import { pickWorldRay } from '@/models/terrain/TerrainRayPicker';
 import performanceService from '@/services/PerformanceService';
 // src/services/CrosshairService.ts
@@ -172,35 +172,10 @@ class CrosshairService {
     this.scene = globalThis.scene;
     this.registerInteractionHandler(this.surveyHandler);
 
-    const controls = useMachineControlsStore(),
-      pad = new MachinePad();
-    let supported = typeof navigator.getGamepads === 'function';
-    // Set up the observer for continuous raycast
+    // Global gamepad ownership lives in GamepadInput, including before a mission.
     this.observer = this.scene.onBeforeRenderObservable.add(() => {
       this.performCrosshairRaycast();
       this.repeatHeldActions();
-      if (!supported) return;
-      let pads;
-      try {
-        pads = navigator.getGamepads();
-      } catch {
-        supported = false;
-        controls.connected = false;
-        return;
-      }
-      const { connected, press } = pad.sample(pads);
-      if (controls.connected !== connected) controls.connected = connected;
-      if (
-        !press ||
-        !useMachineGlanceStore().card ||
-        !this.currentHit ||
-        document.hidden ||
-        !document.hasFocus() ||
-        document.activeElement?.closest('input,select,textarea,[contenteditable=true]')
-      )
-        return;
-      const action = controls.lookup('pad', press);
-      if (action) this.interact(action);
     });
 
     this.isInitialized = true;
@@ -281,6 +256,7 @@ class CrosshairService {
     const ray = centerViewRay(camera, Math.max(range, inspectionReach(tool)));
     const arm = new PickingInfo();
     const targetPredicate = (mesh: AbstractMesh) => {
+      if (isPlayerViewMesh(mesh, playerStore.selfPlayerId)) return false;
       // These meshes are visible to the reticle only. Keep ordinary geometry
       // in the same depth comparison so a wall still obscures the controls.
       if (

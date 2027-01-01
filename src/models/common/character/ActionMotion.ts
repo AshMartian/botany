@@ -12,17 +12,24 @@ export const actionMotions = {
 export type ActionMotion = keyof typeof actionMotions;
 /** Metres and milliseconds for the current Humanoit actor; validated against its actual skin. */
 export const collectionMotion = {
-  reachM: 0.72,
-  minReachM: 0.3,
+  reachM: 1,
+  minReachM: 0.18,
   minHeightM: 0.04,
   maxHeightM: 0.85,
-  approachM: 0.6,
+  approachM: 0.85,
   arrivalToleranceM: 0.1,
   palmPaddingM: 0.015,
   contactToleranceM: 0.05,
   cancelTravelM: 0.32,
   maxDropM: 0.6,
   weightShiftM: 0.14,
+  extendedShiftStartM: 0.72,
+  maxExtendedShiftM: 0.28,
+  nearShiftM: -0.18,
+  nearExtraDropM: 0.16,
+  nearBendRad: 0.65,
+  nearCollarDropM: 0.05,
+  nearSupportSpanM: 0.2,
   cadenceMs: 675,
 } as const;
 export const easeMotion = (value: number) => {
