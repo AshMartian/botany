@@ -1,9 +1,12 @@
+import { seedLegacyTerrainLocation } from './helpers/excavatorReview';
 import { chooseWorldTool } from './helpers/construction';
 import { test, expect } from '@playwright/test';
 for (const kind of ['gas', 'belt', 'wire', 'water'] as const)
   test('live ' + kind + ' outlet shares and priority persist', async ({ page }, info) => {
     const errors: string[] = [];
     page.on('pageerror', (err) => errors.push(err.message));
+    // Saved-location engineering fixture; this does not test a fresh Pioneer arrival.
+    await seedLegacyTerrainLocation(page);
     await page.goto('/?quality=high');
     await page.locator('.play .button').first().click();
     await page.waitForFunction(() => (window as any).__GAME_DEBUG__?.getState().isPlayerSpawned);
@@ -75,6 +78,7 @@ for (const kind of ['gas', 'belt', 'wire', 'water'] as const)
         await ui.locator('[data-pin="' + id + '"]').click({ timeout: 5000 });
       await page.getByTestId('world-connect').click();
     }
+    await ui.getByRole('tab', { name: 'Connections', exact: true }).click();
     const panel = page.getByTestId('branch-controls');
     await expect(panel).toBeVisible({ timeout: 7000 });
     await expect
@@ -86,11 +90,11 @@ for (const kind of ['gas', 'belt', 'wire', 'water'] as const)
     const size = page.viewportSize();
     if (!dock || !size) throw Error('Missing camera controls');
     expect(dock.y + dock.height).toBeGreaterThan(size.height - 30);
-    const infoButton = controls.getByRole('button', { name: 'Camera controls' });
+    const infoButton = controls.getByTestId('build-grid-mode');
     await infoButton.click();
-    await expect(page.getByRole('tooltip')).toContainText('pinch');
+    await expect(page.locator('.icon-select-popup .camera-reference')).toContainText('pinch');
     await page.keyboard.press('Escape');
-    await expect(page.getByRole('tooltip')).toHaveCount(0);
+    await expect(page.locator('.icon-select-popup')).toHaveCount(0);
     const slider = panel.getByRole('slider').first();
     await slider.scrollIntoViewIfNeeded();
     const rect = await slider.boundingBox();

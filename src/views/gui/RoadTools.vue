@@ -19,7 +19,7 @@ import { commitRoad, localRoads, roadEstimate } from '@/services/RoadWorks';
 import { renderRoads } from '@/services/RoadRenderer';
 import MaterialSupplySummary from './MaterialSupplySummary.vue';
 import WorldBuildIcon from './WorldBuildIcon.vue';
-const props = defineProps<{ locked: boolean }>();
+const props = defineProps<{ locked: boolean; gridSnap?: (p: Point2) => Point2 }>();
 defineEmits<{ mix: [] }>();
 const production = useProductionStore(),
   materials = useMaterialStore(),
@@ -280,27 +280,32 @@ function pick(p?: Point2, dragStart?: Point2, handle?: string) {
     select(waypoint);
     if (dragStart) {
       const w = waypoints.value[waypoint];
-      w.x = Math.round(p.x * 2) / 2;
-      w.z = Math.round(p.z * 2) / 2;
+      const point = props.gridSnap?.(p) ?? {
+        x: Math.round(p.x * 2) / 2,
+        z: Math.round(p.z * 2) / 2,
+      };
+      w.x = point.x;
+      w.z = point.z;
     }
     return;
   }
   if (handle === 'A' || handle === 'B') {
     if (!edit.value && dragStart) {
-      if (handle === 'A') a.value = snapRoad(roads.value, p, b.value);
-      else b.value = snapRoad(roads.value, p, a.value);
+      if (handle === 'A') a.value = snapRoad(roads.value, p, b.value, props.gridSnap);
+      else b.value = snapRoad(roads.value, p, a.value, props.gridSnap);
     }
     return;
   }
   if (!a.value) {
-    a.value = snapRoad(roads.value, dragStart ?? p);
+    a.value = snapRoad(roads.value, dragStart ?? p, undefined, props.gridSnap);
     if (!dragStart) return;
   }
   if (!b.value || (dragStart && !edit.value)) {
-    b.value = snapRoad(roads.value, p, a.value);
+    b.value = snapRoad(roads.value, p, a.value, props.gridSnap);
     return;
   }
-  if (!dragStart) insert({ x: Math.round(p.x * 2) / 2, z: Math.round(p.z * 2) / 2 });
+  if (!dragStart)
+    insert(props.gridSnap?.(p) ?? { x: Math.round(p.x * 2) / 2, z: Math.round(p.z * 2) / 2 });
 }
 
 const profile = computed(() => {

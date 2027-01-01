@@ -6,6 +6,7 @@ import type { Point2 } from '@/models/machines/Spatial';
 import { useColonyStore } from '@/stores/colonyStore';
 import WorldBuildIcon from './WorldBuildIcon.vue';
 
+const emit = defineEmits<{ visibility: [visible: boolean] }>();
 const props = defineProps<{
   home: Point2;
   reach: number;
@@ -14,6 +15,7 @@ const props = defineProps<{
 }>();
 const colony = useColonyStore();
 const visible = ref(true);
+watch(visible, (value) => emit('visibility', value), { immediate: true });
 const cells = shallowRef<ReturnType<typeof constructionIce>['cells']>([]);
 // Prefer the centre of the visible part of each lens. Omit thin slivers and
 // never intercept a tap on a reading, it belongs to the ground underneath.
@@ -37,7 +39,8 @@ const labels = computed(() => {
 watch(
   [
     () => visible.value && !colony.data.waterFrameBroken,
-    () => props.home,
+    () => props.home.x,
+    () => props.home.z,
     () => props.reach,
     () => colony.data.waterFrame?.origin.x,
     () => colony.data.waterFrame?.origin.z,
@@ -125,12 +128,6 @@ watch(
   border: 1px solid #7abbef77;
   border-radius: 6px;
   background: linear-gradient(90deg, #052bc4, #0af0ff);
-}
-/* The phone toolbar wraps to two 44px rows. */
-@media (max-width: 580px) and (orientation: portrait) {
-  .ice-key.ice-key {
-    top: calc(max(6px, env(safe-area-inset-top)) + 118px);
-  }
 }
 @media (max-width: 540px) {
   .ice-key.ice-key {

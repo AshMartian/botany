@@ -2,12 +2,28 @@ import { NullEngine, Scene, VertexBuffer } from '@babylonjs/core';
 import { expect, it } from 'vitest';
 import { CELL, MAX_LENS_LITRES, surveyLocal } from '@/models/machines/Irrigation';
 import { constructionIce, reachableLenses } from '@/services/ConstructionIce';
+import { resourceToLocal } from '@/models/machines/Spatial';
 
 const home = { x: 5.9, z: -5.9 };
 const context = {
   engineOrigin: { x: -560, z: 832 },
   resourceFrame: { version: 1 as const, origin: { x: -608, z: 796 } },
 };
+it('keeps projected water cells and pump readings aligned in a polar chart', () => {
+  const polar = {
+    engineOrigin: { x: 300, z: 800, chart: 'north' as const },
+    resourceFrame: { version: 1 as const, origin: { x: 1000, z: 900 } },
+  };
+  const home = resourceToLocal({ x: 5, z: -5 }, polar);
+  const grid = reachableLenses(home, 14, polar);
+  const keys = new Set(grid.map((c) => c.resource.key));
+  for (const cell of grid) expect(surveyLocal(cell, {}, polar).key).toBe(cell.resource.key);
+  for (let x = -13; x <= 13; x++)
+    for (let z = -13; z <= 13; z++) {
+      if (x * x + z * z < 196)
+        expect(keys.has(surveyLocal({ x: home.x + x, z: home.z + z }, {}, polar).key)).toBe(true);
+    }
+});
 it('includes partial edge cells and shares the pump coordinate frame across engine shifts', () => {
   const grid = reachableLenses(home, 14, context);
   const keys = new Set(grid.map((cell) => cell.resource.key));
