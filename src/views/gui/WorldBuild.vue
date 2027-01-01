@@ -3563,10 +3563,12 @@ function key(e: KeyboardEvent) {
     return;
   }
   if (target?.closest?.('.building-inspector') && e.key !== 'Escape') return;
-  // The inspector's information layer consumes Escape before the world-level close action.
+  // Let the information layer close or scroll before world controls consume its keys.
   if (
-    (e.code === 'Escape' || e.key === 'Escape') &&
-    document.querySelector('.command-tooltip[role="tooltip"],.catalog-popover[role="dialog"]')
+    (['Escape', 'PageUp', 'PageDown'].includes(e.key) &&
+      document.querySelector('.command-tooltip[role="tooltip"]')) ||
+    ((e.code === 'Escape' || e.key === 'Escape') &&
+      document.querySelector('.catalog-popover[role="dialog"]'))
   )
     return;
   if (planning.value) {

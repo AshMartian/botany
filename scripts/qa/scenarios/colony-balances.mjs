@@ -210,6 +210,28 @@ export default function scenario(options = {}) {
           content: el.scrollHeight,
         }));
         if (scroll.content > scroll.height + 1) {
+          if (options['keyboard-check'] === 'true') {
+            const before = (await q.state()).camera.position;
+            await page.keyboard.press('PageDown');
+            check(
+              label + '-keyboard-scrolls-detail',
+              await tooltip.evaluate((el) => el.scrollTop > 0),
+              scroll
+            );
+            const after = (await q.state()).camera.position;
+            check(
+              label + '-keyboard-keeps-camera-still',
+              Math.hypot(after.x - before.x, after.y - before.y, after.z - before.z) < 0.01,
+              { before, after }
+            );
+            await page.keyboard.press('PageUp');
+            check(
+              label + '-keyboard-scrolls-back',
+              await tooltip.evaluate((el) => el.scrollTop < 1),
+              scroll
+            );
+            q.log('supplemental-keyboard-input', { resource, PageDown: 1, PageUp: 1 });
+          }
           if (options.profile === 'desktop') await page.keyboard.press('PageDown');
           else
             await q.drag(

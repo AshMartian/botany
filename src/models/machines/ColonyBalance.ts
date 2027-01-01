@@ -96,11 +96,13 @@ export function colonyMaterialBalances(input: ColonyBalanceInput): MaterialBalan
     const efficiency = Math.max(0, Math.min(1, power(site))) * conditionFactor(unit?.condition);
     const running = readings.get(id)?.state === 'running';
 
-    if (type === FARM && tray?.planted && tray.soil) {
+    if (type === FARM && tray?.planted && tray.soil && readings.get(id)?.state !== 'blocked') {
       const water = circuits.get(id)?.litresPerMinute ?? 0;
-      const yieldRate = (60 / SOY_SECONDS) * Math.min(tray.planted / SOY_POTS, water);
-      flow('supply', 'food', yieldRate, id);
-      flow('supply', 'biomass', yieldRate, id);
+      const cycles = (60 / SOY_SECONDS) * Math.min(1, (water * SOY_POTS) / tray.planted);
+      const crop = tray.planted / SOY_POTS;
+      const bonus = Number(!!tray.enrichedPots && tray.enrichedPots <= tray.planted);
+      flow('supply', 'food', cycles * (crop + bonus), id);
+      flow('supply', 'biomass', cycles * crop, id);
     }
     if (
       bed?.nutrients &&

@@ -172,4 +172,20 @@ describe('colony cycle balances', () => {
     bay.status = 'Power deficit';
     expect(rows(input).methane.supply).toBe(0);
   });
+
+  it('respects blocked local food bins, enriched crop yield and the digester waste priority', () => {
+    const input = fixture();
+    input.readings = new Map([['farm', { state: 'blocked', label: 'Buffer full', detail: '' }]]);
+    input.production.units.farm.stock = { food: 7, spoiled_food: 1 };
+    expect(rows(input).food).toMatchObject({ stored: 14, supply: 0 });
+    expect(rows(input).biomass.supply).toBe(0);
+    input.readings = new Map([['farm', { state: 'running', label: '', detail: '' }]]);
+    const tray = input.production.soy?.farm;
+    if (!tray) throw Error('Missing fixture tray');
+    tray.enrichedPots = 14;
+    input.production.units.farm.stock = {};
+    input.production.units.digester.stock.spoiled_food = 1;
+    expect(rows(input).food.supply).toBe(4);
+    expect(rows(input).biomass).toMatchObject({ supply: 2, demand: 0 });
+  });
 });
