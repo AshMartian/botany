@@ -92,7 +92,7 @@ async function nativeZoom(qa, origin) {
   }
 }
 
-async function reachInstrument(qa, targetId, optionsForReach = {}) {
+export async function reachInstrument(qa, targetId, optionsForReach = {}) {
   const page = qa.page;
   const trace = [];
   const observe = () =>
