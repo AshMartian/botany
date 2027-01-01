@@ -8,14 +8,32 @@ async function diagnosticView(qa) {
     const scene = window.scene;
     const body = scene.getTransformNodeByName('placed_' + id + '_crawler');
     const camera = scene.activeCamera;
+    const disabledLayers = new Set();
     const update = () => {
       if (body.isDisposed() || camera.isDisposed() || scene.activeCamera !== camera) return;
       const point = body.computeWorldMatrix(true).getTranslation();
-      const target = point.clone(); target.y += 2.8;
-      const eye = point.clone(); eye.x += .3; eye.y += 5.7; eye.z -= 10;
+      const target = point.clone();
+      target.y += 3.4;
+      const eye = point.clone();
+      eye.x += 3;
+      eye.y += 6.2;
+      eye.z -= 12;
       if (typeof camera.setPosition === 'function') {
-        camera.setTarget(target); camera.setPosition(eye);
-      } else { camera.position.copyFrom(eye); camera.setTarget(target); }
+        camera.setTarget(target);
+        camera.setPosition(eye);
+      } else {
+        camera.position.copyFrom(eye);
+        camera.setTarget(target);
+      }
+      // SelectionOutlineLayer is not HighlightLayer. Suppress only render
+      // cues, including any recreated selection layer, while keeping picking.
+      for (const layer of scene.effectLayers ?? []) {
+        const kind = layer.getClassName();
+        if (layer.name === 'drone-outline' || kind === 'SelectionOutlineLayer' || kind === 'HighlightLayer') {
+          layer.isEnabled = false;
+          disabledLayers.add(layer.name + ':' + kind);
+        }
+      }
     };
     // Keep this diagnostic observation on the moving steel, independently of
     // the inspector's original surface focus. One observer per private scene.
@@ -25,26 +43,29 @@ async function diagnosticView(qa) {
     scene.metadata.terrCMotionDiagnosticObserver = scene.onBeforeRenderObservable.add(update);
     update();
     const point = body.computeWorldMatrix(true).getTranslation();
-    const target = point.clone(); target.y += 2.8;
+    const target = point.clone();
+    target.y += 3.4;
     let outlines = 0;
     for (const mesh of scene.meshes) {
       if (mesh.renderOutline || mesh.renderOverlay) outlines++;
       mesh.renderOutline = false;
       mesh.renderOverlay = false;
     }
-    for (const layer of scene.effectLayers ?? [])
-      if (layer.getClassName() === 'HighlightLayer') layer.isEnabled = false;
     return {
       kind: 'declared diagnostic live-colony camera; not normal player camera acceptance',
       eye: camera.position.asArray(),
       target: target.asArray(),
       body: point.asArray(),
       outlines,
+      disabledLayers: [...disabledLayers],
+      activeSelectionLayers: (scene.effectLayers ?? []).filter(layer =>
+        (layer.name === 'drone-outline' || layer.getClassName() === 'SelectionOutlineLayer') && layer.isEnabled).length,
       terrainHidden: false,
       preserve: 'terrain,collision,navigation,picking,clock,save,inventory,player',
     };
   }, qa.aliases.mine);
   qa.log('diagnostic-underground-view', view);
+  qa.check('diagnostic-selection-layer-is-render-disabled', view.activeSelectionLayers === 0, view);
 }
 
 export default {
@@ -59,7 +80,7 @@ export default {
         'Use the separately prepared underground save and its prior-report; this scenario grants nothing during play.'
       );
     qa.note(
-      'OFFLINE PREPARED FIXTURE: copied r10 paid-lift colony with the same declared constant RAW terrain; authored saved excavation corridor to first32m spiral landing (~9.28m below original surface,8.2m clearance), advanced rig to35m, seeded8 hopper regolith and commissioned an additional lift section. This is animation/custody evidence, not funded underground progression. Original save untouched. Preparation/provenance: /mnt/sammy/qa/terr-c-motion/underground-fixture/.'
+      'OFFLINE PREPARED FIXTURE: copied r10 paid-lift colony with the same declared constant RAW terrain; authored saved excavation corridor to first32m spiral landing (~9.28m below original surface,8.2m clearance), advanced rig to35m, seeded8 hopper regolith and commissioned an additional lift section. This is animation/custody evidence, not funded underground progression. Original save untouched. The separately named daylight observation variant sets clock20 before loading; no clock changes occur during play. Preparation/provenance: /mnt/sammy/qa/terr-c-motion/underground-fixture/.'
     );
     const { page, aliases, activate, check } = qa;
     const { captureUi } = await uiAuditHelper();
@@ -90,7 +111,11 @@ export default {
             ?.computeWorldMatrix(true)
             .getTranslation()
             .asArray(),
-          homePose: window.scene.getTransformNodeByName('placed_' + id + '_root_home_dock')?.computeWorldMatrix(true).getTranslation().asArray(),
+          homePose: window.scene
+            .getTransformNodeByName('placed_' + id + '_root_home_dock')
+            ?.computeWorldMatrix(true)
+            .getTranslation()
+            .asArray(),
           hopper: root?.metadata?.terrCHopper,
           total,
           receiver: window.scene
@@ -200,7 +225,11 @@ export default {
             ?.computeWorldMatrix(true)
             .getTranslation()
             .asArray(),
-          homePose: window.scene.getTransformNodeByName('placed_' + id + '_root_home_dock')?.computeWorldMatrix(true).getTranslation().asArray(),
+          homePose: window.scene
+            .getTransformNodeByName('placed_' + id + '_root_home_dock')
+            ?.computeWorldMatrix(true)
+            .getTranslation()
+            .asArray(),
           hopper: root?.metadata?.terrCHopper,
           total,
           receiver: window.scene
