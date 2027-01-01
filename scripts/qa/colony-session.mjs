@@ -6,7 +6,8 @@ import { build } from 'esbuild';
 import { colonyBrowserOptions } from './colony-options.mjs';
 import { chromium } from '@playwright/test';
 import { createServer, loadEnv } from 'vite';
-import { temporaryViteCache } from './temporary-cache.mjs';
+import { createQaRun } from './run-storage.mjs';
+import { temporaryViteCache, diskEvidenceRoot } from './temporary-cache.mjs';
 import { assertQaAdmission } from './host-resources.mjs';
 import { installTelemetry, readTelemetry } from './telemetry.mjs';
 import { validateScenario, measureLayout, durableLayout } from './colony-contract.mjs';
@@ -17,6 +18,42 @@ const simpleName = (name) => {
   if (!/^[a-zA-Z0-9][\w-]*$/.test(name)) throw Error('Use a simple evidence name');
   return name;
 };
+function replayArgs(argv) {
+  const redactions = [];
+  const sensitive =
+    /(auth|password|secret|token|credential|cookie|api[-_]?key|invite|join[-_]?code)/i;
+  const args = argv.map((arg) => {
+    const match = /^--([^=]+)=(.*)$/.exec(arg);
+    if (!match) return arg;
+    const [, key, value] = match;
+    if (sensitive.test(key)) {
+      redactions.push(key);
+      return `--${key}=[redacted]`;
+    }
+    if (['url', 'dev-url'].includes(key)) {
+      try {
+        const url = new URL(value);
+        let changed = false;
+        for (const name of [...url.searchParams.keys()]) {
+          if (sensitive.test(name)) {
+            url.searchParams.set(name, '[redacted]');
+            changed = true;
+          }
+        }
+        if (url.hash) {
+          url.hash = '';
+          changed = true;
+        }
+        if (changed) redactions.push(`${key} query/fragment`);
+        return `--${key}=${url.href}`;
+      } catch {
+        return arg;
+      }
+    }
+    return arg;
+  });
+  return { args, redactions };
+}
 
 // Playwright serializes this function for fixture setup. No pack writes here.
 export async function fixtureItems(
@@ -40,16 +77,110 @@ export async function runColonyScenario(scenario, options = {}) {
   validateScenario(scenario);
   assertQaAdmission(); // Public and preview targets skip the local Vite cache.
   const root = process.cwd();
-  let pad;
   const target = colonyBrowserOptions(scenario, options);
-  const devUrl = target.devUrl;
-  const publicUrl = target.url,
-    touch = target.touch,
-    viewport = target.context.viewport;
   const label = simpleName(options.label ?? new Date().toISOString().replace(/[:.]/g, '-'));
-  const out = path.resolve(options['evidence-root'] ?? 'playtest-results/colony', label);
-  await fs.mkdir(path.dirname(out), { recursive: true });
-  await fs.mkdir(out); // Never replace evidence, even after an interrupted run.
+  const legacyRoot =
+    options['evidence-root'] == null ? null : diskEvidenceRoot(options['evidence-root']);
+  const runStorage = createQaRun({ task: 'colony', label });
+  const out = legacyRoot ? path.join(legacyRoot, label) : runStorage.evidence;
+  let report;
+  const lifecycle = { helpersStarted: false, helpersClosed: false };
+  try {
+    if (legacyRoot) {
+      await fs.mkdir(legacyRoot, { recursive: true, mode: 0o700 });
+      await fs.mkdir(out, { mode: 0o700 });
+      await fs.writeFile(
+        path.join(runStorage.evidence, 'output.json'),
+        JSON.stringify({ out }, null, 2)
+      );
+    }
+    report = await runManagedColony(scenario, options, {
+      root,
+      target,
+      label,
+      out,
+      runStorage,
+      lifecycle,
+    });
+    return report;
+  } catch (error) {
+    await fs.writeFile(
+      path.join(runStorage.evidence, 'setup-failure.json'),
+      JSON.stringify({ result: 'fail', error: error.stack ?? String(error), out }, null, 2)
+    );
+    throw error;
+  } finally {
+    if (!lifecycle.helpersStarted || lifecycle.helpersClosed) {
+      try {
+        const finished = runStorage.finish(
+          report?.interrupted ? 'interrupted' : (report?.result ?? 'failed'),
+          { out }
+        );
+        if (finished.scratchCleanup?.retained) {
+          const detail = { out, reason: finished.scratchCleanup.reason };
+          await fs.writeFile(
+            path.join(runStorage.evidence, 'scratch-retained.json'),
+            JSON.stringify(detail, null, 2)
+          );
+          console.error(`[${label}] retaining managed scratch: ${detail.reason}`);
+          if (report) report.scratchCleanup = detail;
+        } else if (report) {
+          report.scratchCleanup = { retained: false };
+        }
+      } catch (error) {
+        if (report) {
+          report.result = 'fail';
+          report.storageCleanupError = String(error);
+        }
+        await fs.writeFile(
+          path.join(runStorage.evidence, 'cleanup-retained.json'),
+          JSON.stringify({ out, reason: String(error) }, null, 2)
+        );
+        console.error(`[${label}] retaining managed scratch after cleanup error: ${error.message}`);
+      }
+    } else {
+      const detail = { out, reason: 'Browser or server helper shutdown was not confirmed.' };
+      await fs.writeFile(
+        path.join(runStorage.evidence, 'cleanup-retained.json'),
+        JSON.stringify(detail, null, 2)
+      );
+      console.error(`[${label}] retaining managed scratch: ${detail.reason}`);
+      if (report) {
+        report.result = 'fail';
+        report.scratchCleanup = { retained: true, reason: detail.reason };
+      }
+    }
+    if (report && legacyRoot) report.managedRun = runStorage.manifestPath;
+    if (report) await fs.writeFile(path.join(out, 'report.json'), JSON.stringify(report, null, 2));
+    console.log(
+      JSON.stringify(
+        {
+          result: report?.result ?? 'fail',
+          mode: report?.mode,
+          out,
+          failure: report?.failure,
+          managedRun: runStorage.manifestPath,
+          scratchCleanup: report?.scratchCleanup ?? { retained: true },
+        },
+        null,
+        2
+      )
+    );
+  }
+}
+
+async function runManagedColony(
+  scenario,
+  options,
+  { root, target, label, out, runStorage, lifecycle }
+) {
+  let pad;
+  const {
+    devUrl,
+    url: publicUrl,
+    touch,
+    context: { viewport },
+  } = target;
   const report = {
     label,
     mode: scenario.mode,
@@ -95,30 +226,6 @@ export async function runColonyScenario(scenario, options = {}) {
     ? { save: path.resolve(options.resume), report: path.resolve(options['prior-report'] ?? '') }
     : null;
   let retainedStorage;
-  if (continuation) {
-    if (!options['prior-report']) throw Error('Resume requires --prior-report');
-    const previous = JSON.parse(await fs.readFile(continuation.report, 'utf8'));
-    retainedStorage = JSON.parse(await fs.readFile(continuation.save, 'utf8'));
-    // Isolated QA ports are interchangeable; browser storage is origin-scoped.
-    // Preserve every saved record while restoring the one local QA origin.
-    const targetOrigin = new URL(publicUrl ?? devUrl ?? `http://127.0.0.1:${options.port ?? 4192}`)
-      .origin;
-    const localOrigins = retainedStorage.origins.filter((o) =>
-      ['127.0.0.1', 'localhost'].includes(new URL(o.origin).hostname)
-    );
-    const originMapping =
-      localOrigins.length === 1 ? { from: localOrigins[0].origin, to: targetOrigin } : undefined;
-    if (originMapping) localOrigins[0].origin = targetOrigin;
-    Object.assign(aliases, previous.aliases);
-    report.setup.continuation = {
-      ...continuation,
-      saveSha256: hash(await fs.readFile(continuation.save)),
-      reportSha256: hash(await fs.readFile(continuation.report)),
-      newGrants: 0,
-      newStructures: 0,
-      originMapping,
-    };
-  }
   const abort = (reason) => {
     report.interrupted = reason;
     void context?.close().catch(() => {});
@@ -659,6 +766,31 @@ export async function runColonyScenario(scenario, options = {}) {
     log('view', { name });
   }
   try {
+    if (continuation) {
+      if (!options['prior-report']) throw Error('Resume requires --prior-report');
+      const previous = JSON.parse(await fs.readFile(continuation.report, 'utf8'));
+      retainedStorage = JSON.parse(await fs.readFile(continuation.save, 'utf8'));
+      // Isolated QA ports are interchangeable; browser storage is origin-scoped.
+      // Preserve every saved record while restoring the one local QA origin.
+      const targetOrigin = new URL(
+        publicUrl ?? devUrl ?? `http://127.0.0.1:${options.port ?? 4192}`
+      ).origin;
+      const localOrigins = retainedStorage.origins.filter((o) =>
+        ['127.0.0.1', 'localhost'].includes(new URL(o.origin).hostname)
+      );
+      const originMapping =
+        localOrigins.length === 1 ? { from: localOrigins[0].origin, to: targetOrigin } : undefined;
+      if (originMapping) localOrigins[0].origin = targetOrigin;
+      Object.assign(aliases, previous.aliases);
+      report.setup.continuation = {
+        ...continuation,
+        saveSha256: hash(await fs.readFile(continuation.save)),
+        reportSha256: hash(await fs.readFile(continuation.report)),
+        newGrants: 0,
+        newStructures: 0,
+        originMapping,
+      };
+    }
     const revision = execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
     const dirty = execFileSync('git', ['status', '--porcelain'], { encoding: 'utf8' });
     // Hash the actual runtime and runner, including uncommitted/untracked source files.
@@ -679,10 +811,16 @@ export async function runColonyScenario(scenario, options = {}) {
       'index.html',
     ])
       sourceHashes[file] = hash(await fs.readFile(path.join(root, file)));
-    if (options.scenarioFile)
+    let scenarioSha256;
+    if (options.scenarioFile) {
+      scenarioSha256 = hash(await fs.readFile(options.scenarioFile));
       await fs.copyFile(options.scenarioFile, path.join(out, 'scenario.mjs'));
+    }
     await write('provenance.json', {
       root,
+      managedRun: runStorage.manifestPath,
+      evidence: out,
+      scratch: runStorage.scratch,
       revision,
       dirty,
       sourceHashes,
@@ -699,11 +837,41 @@ export async function runColonyScenario(scenario, options = {}) {
       profile: touch ? 'touch' : 'desktop',
       clockMode: 'real time; no injected ticks',
     });
-    if (!publicUrl && !devUrl)
+    const invocation = replayArgs(process.argv.slice(2));
+    await write('replay-input.json', {
+      schema: 'terraform-qa-replay-input/v1',
+      command: [process.execPath, path.relative(root, process.argv[1]), ...invocation.args],
+      cwd: root,
+      redactions: invocation.redactions,
+      provenance: 'provenance.json',
+      revision,
+      dirty: dirty.length > 0,
+      packageLockSha256: sourceHashes['package-lock.json'],
+      scenario: options.scenarioFile ? { artifact: 'scenario.mjs', sha256: scenarioSha256 } : null,
+      setup: {
+        mode: scenario.mode,
+        location: scenario.location ?? null,
+        assistance: scenario.assistance ?? [],
+      },
+      target: {
+        profile: touch ? 'touch' : 'desktop',
+        viewport,
+        origin: publicUrl?.origin ?? devUrl?.origin ?? null,
+      },
+      runtime: {
+        node: process.version,
+        platform: process.platform,
+        arch: process.arch,
+        renderer: options.renderer ?? 'hardware',
+      },
+      continuation: continuation ? { save: continuation.save, report: continuation.report } : null,
+    });
+    if (!publicUrl && !devUrl) {
+      lifecycle.helpersStarted = true;
       server = await createServer({
         root,
         logLevel: 'warn',
-        cacheDir: temporaryViteCache(),
+        cacheDir: temporaryViteCache({ scratch: runStorage.scratch }),
         plugins: [
           {
             name: 'colony-qa-no-watch',
@@ -725,6 +893,7 @@ export async function runColonyScenario(scenario, options = {}) {
           watch: null,
         },
       });
+    }
     if (server) await server.listen();
     log(publicUrl ? 'public-server' : devUrl ? 'local-dev-server' : 'server-ready', {
       url: (publicUrl ?? devUrl)?.href ?? null,
@@ -733,7 +902,9 @@ export async function runColonyScenario(scenario, options = {}) {
     if (!['hardware', 'software'].includes(renderer))
       throw Error('Renderer must be hardware or software');
     report.renderer = renderer;
+    lifecycle.helpersStarted = true;
     browser = await chromium.launch({
+      env: { ...process.env, ...runStorage.env },
       executablePath:
         process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH || '/usr/bin/chromium-browser',
       headless: !options.headed,
@@ -1071,6 +1242,7 @@ export async function runColonyScenario(scenario, options = {}) {
     }
     await cleanup(() => browser?.close());
     await cleanup(() => server?.close());
+    lifecycle.helpersClosed = cleanupErrors.length === 0;
     if (cleanupErrors.length) {
       report.cleanupErrors = cleanupErrors;
       report.result = 'fail';
@@ -1078,12 +1250,5 @@ export async function runColonyScenario(scenario, options = {}) {
     if (report.interrupted) report.result = 'fail';
     await write('report.json', report);
   }
-  console.log(
-    JSON.stringify(
-      { result: report.result, mode: report.mode, out, failure: report.failure },
-      null,
-      2
-    )
-  );
   return report;
 }
