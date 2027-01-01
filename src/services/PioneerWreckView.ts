@@ -267,7 +267,7 @@ export function startPioneerWreckView(scene: Scene): PioneerWreckView {
         }
         for (const finish of finishes)
           if (finish instanceof PBRMaterial) {
-            finish.albedoColor = finish.albedoColor.scale(0.48);
+            finish.albedoColor = finish.albedoColor.scale(0.16);
             finish.emissiveColor = Color3.Black();
           }
         ship.setLanding(0);
