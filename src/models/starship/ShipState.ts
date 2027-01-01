@@ -3,6 +3,9 @@ import type { FlightEnvironment } from './PlanetFlight';
 
 // Shared with the save worker. Keep the scene, Pinia and Babylon out of this graph.
 export const STARSHIP_STORAGE_KEY = 'terraform-personal-starship-v1';
+/** Rounded gameplay reserve; the separate real-scale mission study predicts about
+ * 29% (docs/PIONEER_ARRIVAL_SCIENCE.md). Saved balances remain authoritative. */
+export const INITIAL_SHIP_PROPELLANT_FRACTION = 0.3;
 /** Match the transaction's full-tank tolerance in every player action. */
 export const isPropellantFull = (fuel: number) => fuel >= 1 - 1e-8;
 export interface StarshipAnchor {
@@ -44,7 +47,7 @@ export function newShip(): DurableShip {
     revision: 'initial',
     anchor: null,
     arrivalSeen: false,
-    fuel: 0.3,
+    fuel: INITIAL_SHIP_PROPELLANT_FRACTION,
     airborne: false,
     crewAboard: false,
     flightSnapshot: null,

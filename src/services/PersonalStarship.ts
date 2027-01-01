@@ -112,7 +112,7 @@ import {
 export interface PersonalStarship {
   arrive(signal?: AbortSignal): Promise<void>;
   summon(): Promise<boolean>;
-  arriveAt(point: MapPoint, signal?: AbortSignal): Promise<boolean>;
+  arriveAt(point: MapPoint, signal?: AbortSignal, skipAnimation?: AbortSignal): Promise<boolean>;
   pilot(): boolean;
   previewLanding(point: MapPoint): Promise<boolean>;
   board(): Promise<boolean>;
@@ -324,7 +324,8 @@ export function startPersonalStarship(scene: Scene): PersonalStarship {
     // decorative geometry part of the player's physical collision hull.
     if (mesh.isVisible && mesh.material && mesh.material.alpha >= 1)
       mesh.metadata = { ...mesh.metadata, pioneerCameraObstacle: true, personalStarship: true };
-    if (mesh !== hullCollider && mesh !== stairs.mesh) registerObjectShadow(mesh, true);
+    if (mesh !== hullCollider && mesh !== stairs.mesh && !mesh.metadata?.exhaust)
+      registerObjectShadow(mesh, true);
   }
 
   function foot() {
@@ -2191,8 +2192,8 @@ export function startPersonalStarship(scene: Scene): PersonalStarship {
           : 2;
       return 2;
     },
-    async arriveAt(point, signal) {
-      if (!current() || state.busy) return false;
+    async arriveAt(point, signal, skipAnimation) {
+      if (!current() || state.busy || signal?.aborted) return false;
       if (state.arrivalSeen) {
         state.error = 'Arrival is complete. Use the ship flight controls.';
         return false;
@@ -2250,13 +2251,25 @@ export function startPersonalStarship(scene: Scene): PersonalStarship {
           return false;
         }
         if (!at) return false;
-        if (!(await saveLanding(at, initialPose)) || !current()) return false;
+        if (!(await saveLanding(at, initialPose)) || !current() || signal?.aborted) return false;
         app.setWorldLoading(wasLoading);
-        await handle.arrive(signal);
-        return current() && !state.error;
+        // Skipping the movie must not cancel the required native terrain load.
+        // Only the presentation phase consumes the separate skip signal.
+        const presentation = new AbortController();
+        const skip = () => presentation.abort();
+        signal?.addEventListener('abort', skip, { once: true });
+        skipAnimation?.addEventListener('abort', skip, { once: true });
+        if (signal?.aborted || skipAnimation?.aborted) skip();
+        try {
+          await handle.arrive(presentation.signal);
+        } finally {
+          signal?.removeEventListener('abort', skip);
+          skipAnimation?.removeEventListener('abort', skip);
+        }
+        return current() && !signal?.aborted && !state.error;
       } finally {
         if (current()) app.setWorldLoading(wasLoading);
-        if (current() && state.error) avatar()?.setEnabled(true);
+        if (current() && (state.error || signal?.aborted)) avatar()?.setEnabled(true);
       }
     },
     canBoard() {

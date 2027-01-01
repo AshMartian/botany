@@ -1,0 +1,168 @@
+import {
+  Color3, Constants, DynamicTexture, FresnelParameters, MeshBuilder,
+  PBRMaterial, type Scene, StandardMaterial, Texture, TransformNode, Vector3,
+} from '@babylonjs/core';
+import { ARRIVAL_ORBIT, marsOrbitAt, transferAt, transferPosition } from '@/models/starship/ArrivalOrbit';
+import type { ArrivalFrame } from '@/models/starship/ArrivalTimeline';
+import { CHART } from './ArrivalVehicle';
+
+const tau = 2 * Math.PI;
+const color = Color3.FromHexString;
+
+function globe(scene: Scene, name: 'earth' | 'mars', high: boolean) {
+  const earth = name === 'earth';
+  const root = new TransformNode('arrival-' + name, scene);
+  const sphere = MeshBuilder.CreateSphere(name + '-globe', { diameter: 2, segments: high ? 80 : 48 }, scene);
+  sphere.parent = root;
+  const surface = new PBRMaterial(name + '-map', scene);
+  surface.metallic = 0;
+  surface.roughness = earth ? 0.65 : 0.92;
+  surface.albedoColor = color(earth ? '#246599' : '#ad6746').toLinearSpace();
+  sphere.material = surface;
+  // Don't bind an incomplete texture. A slow or missing map must never block playback.
+  const map = new Texture('/resources/images/' + (earth
+    ? 'earth/blue-marble-2048.png' : 'mars/mars_2k_color.jpg'), scene, false, false);
+  map.uScale = -1;
+  map.isBlocking = false;
+  const bind = () => {
+    if (scene.isDisposed) return;
+    surface.albedoColor.set(1, 1, 1);
+    surface.albedoTexture = map;
+  };
+  if (map.isReady()) bind();
+  else map.onLoadObservable.addOnce(bind);
+
+  const air = MeshBuilder.CreateSphere(name + '-limb', { diameter: earth ? 2.022 : 2.012, segments: 56 }, scene);
+  const haze = new StandardMaterial(name + '-haze', scene);
+  haze.disableLighting = true;
+  haze.emissiveColor = color(earth ? '#579bff' : '#ff965c');
+  haze.opacityFresnelParameters = new FresnelParameters({
+    leftColor: Color3.White(), rightColor: Color3.Black(), power: 4,
+  });
+  haze.alphaMode = Constants.ALPHA_ADD;
+  haze.alpha = earth ? 0.74 : 0.47;
+  air.parent = root;
+  air.material = haze;
+  root.setEnabled(false);
+  return { root, sphere };
+}
+
+function orbitLine(parent: TransformNode, name: string, points: Vector3[], ink: string, dashed = false) {
+  const scene = parent.getScene();
+  const line = dashed
+    ? MeshBuilder.CreateLineSystem(name, {
+      lines: Array.from({ length: Math.floor(points.length / 4) }, (_, i) => points.slice(i * 4, i * 4 + 3)),
+    }, scene)
+    : MeshBuilder.CreateLines(name, { points }, scene);
+  line.color = color(ink);
+  line.parent = parent;
+  return line;
+}
+
+function circle(radius: number) {
+  return Array.from({ length: 193 }, (_, i) =>
+    new Vector3(radius * Math.cos(tau * i / 192), radius * Math.sin(tau * i / 192), 0));
+}
+
+function label(parent: TransformNode, name: string, tint: string) {
+  const scene = parent.getScene();
+  const texture = new DynamicTexture('label-' + name, { width: 512, height: 96 }, scene, true);
+  texture.hasAlpha = true;
+  texture.drawText(name, null, 68, 'bold 60px sans-serif', tint, 'transparent', true);
+  const paint = new StandardMaterial('label-' + name, scene);
+  paint.disableLighting = true;
+  paint.emissiveTexture = texture;
+  paint.opacityTexture = texture;
+  const plane = MeshBuilder.CreatePlane('label-' + name, { width: 80, height: 15 }, scene);
+  plane.material = paint;
+  plane.parent = parent;
+  return plane;
+}
+
+function ellipse(deorbit: boolean) {
+  const start = ARRIVAL_ORBIT.capturePeriodS / 2;
+  const axis = marsOrbitAt(0).ship;
+  return Array.from({ length: 161 }, (_, i) => {
+    const seconds = deorbit ? start + ARRIVAL_ORBIT.toEntryTimeS * i / 160 : start * i / 80;
+    // Reflect the outbound arc about the line of apsides for the bound, pre-survey ellipse.
+    if (!deorbit && seconds > start) {
+      const p = marsOrbitAt(2 * start - seconds).ship;
+      const d = 2 * (p.x * axis.x + p.y * axis.y) / (axis.x ** 2 + axis.y ** 2);
+      return new Vector3(axis.x * d - p.x, axis.y * d - p.y, 0);
+    }
+    const p = marsOrbitAt(seconds).ship;
+    return new Vector3(p.x, p.y, 0);
+  });
+}
+
+/** Same two textured globes serve the local shots and the north-up solar chart. */
+export function createArrivalCharts(scene: Scene, high: boolean) {
+  const earth = globe(scene, 'earth', high), mars = globe(scene, 'mars', high);
+  const { au } = CHART;
+  const solar = new TransformNode('arrival-transfer-diagram', scene);
+  const intercept = transferAt(1).intercept.x * au;
+  orbitLine(solar, 'Earth orbit', circle(au), '#395066');
+  orbitLine(solar, 'Mars orbit', circle(-intercept), '#665047');
+  const path = Array.from({ length: 241 }, (_, i) => {
+    const p = transferPosition(i / 240);
+    return new Vector3(p.x * au, p.y * au, -1);
+  });
+  orbitLine(solar, 'Future trajectory', path, '#8aa0b1', true);
+  const route = MeshBuilder.CreateTube('Flown trajectory', { path, radius: 0.73, tessellation: 6 }, scene);
+  const paint = new StandardMaterial('Flown trajectory', scene);
+  paint.disableLighting = true;
+  paint.emissiveColor = color('#77ebe4');
+  route.material = paint;
+  route.parent = solar;
+  const indices = route.getTotalIndices();
+  const target = orbitLine(solar, 'Mars intercept', circle(14), '#ffbf87');
+  target.position.set(intercept, 0, -3);
+  const sun = MeshBuilder.CreateSphere('Sun', { diameter: 24 }, scene);
+  sun.parent = solar;
+  const light = new StandardMaterial('Sun', scene);
+  light.disableLighting = true;
+  light.emissiveColor = color('#ffdc91');
+  sun.material = light;
+  const earthLabel = label(solar, 'Earth', '#a9dafe');
+  const marsLabel = label(solar, 'Mars', '#ffc69c');
+  const targetLabel = label(solar, 'Intercept', '#ffc69c');
+  const parking = orbitLine(earth.root, 'Parking orbit',
+    circle(1 + ARRIVAL_ORBIT.parkingAltitudeM / ARRIVAL_ORBIT.earthRadiusM), '#78c4df');
+  const captured = orbitLine(mars.root, 'Capture orbit', ellipse(false), '#d6b494');
+  const descending = orbitLine(mars.root, 'Entry corridor', ellipse(true), '#89e3e7', true);
+  function reset() {
+    earth.root.setEnabled(false);
+    mars.root.setEnabled(false);
+    solar.setEnabled(false);
+    for (const line of [parking, captured, descending]) line.setEnabled(false);
+  }
+  function place(body: typeof earth, centre: Vector3, radius: number, spin: number) {
+    body.root.setEnabled(true);
+    body.root.position.copyFrom(centre);
+    body.root.scaling.setAll(radius);
+    body.sphere.rotation.set(-0.21, spin + (body === earth ? 0.47 : -0.7), -0.28);
+  }
+  function local(frame: ArrivalFrame) {
+    const orbit = frame.local!;
+    const isEarth = orbit.body === 'earth';
+    place(isEarth ? earth : mars, Vector3.Zero(), CHART[orbit.body], orbit.spinRad);
+    parking.setEnabled(isEarth);
+    captured.setEnabled(!isEarth);
+    descending.setEnabled(frame.phase.id === 'deorbit');
+  }
+  function transfer({ transfer: p }: ArrivalFrame, fontScale: number) {
+    solar.setEnabled(true);
+    // Keep a consistent near face as each planet icon moves. Daily rotation
+    // at 16 days/s would alias severely on a phone.
+    place(earth, new Vector3(au * p.earth.x, au * p.earth.y, 13), 11.5, 0);
+    place(mars, new Vector3(au * p.mars.x, au * p.mars.y, 10), 9, 0);
+    const travelled = Math.floor(p.progress * 240);
+    route.setEnabled(travelled > 0);
+    route.subMeshes[0].indexCount = Math.round(indices * travelled / 240);
+    for (const text of [earthLabel, marsLabel, targetLabel]) text.scaling.setAll(fontScale);
+    earthLabel.position.set(earth.root.position.x, earth.root.position.y - 14 - 7 * fontScale, -21);
+    marsLabel.position.set(mars.root.position.x, mars.root.position.y + 11 + 7 * fontScale, -21);
+    targetLabel.position.set(intercept + 6, -17 - 7 * fontScale, -21);
+  }
+  return { reset, earth, mars, place, local, transfer };
+}

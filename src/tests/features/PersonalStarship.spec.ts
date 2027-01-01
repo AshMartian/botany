@@ -523,6 +523,55 @@ it('restores loading controls after a rejected first landing so another site can
   }
 });
 
+it.each(['before preparation', 'during preparation'])('keeps terrain preparation live when arrival is skipped %s', async (when) => {
+  const r = await runtimeShip();
+  try {
+    const lifecycle = new AbortController(), skip = new AbortController();
+    const region = preparedRegion({ x: 4000, z: 4000 });
+    let complete!: (value: typeof region) => void;
+    let terrainSignal: AbortSignal | undefined;
+    const preparation = vi.spyOn(window.terrainManager!, 'prepareFlightRegion').mockImplementationOnce((_point, signal) => {
+      terrainSignal = signal;
+      return new Promise(resolve => { complete = resolve; });
+    });
+    if (when === 'before preparation') skip.abort();
+    const arriving = r.handle.arriveAt({ x: 4000, z: 4000 }, lifecycle.signal, skip.signal);
+    if (when === 'during preparation') skip.abort();
+    expect(preparation).toHaveBeenCalledOnce();
+    expect(terrainSignal?.aborted).toBe(false);
+    complete(region);
+    expect(await arriving).toBe(true);
+    expect(region.commit).toHaveBeenCalledOnce();
+    expect(r.state.anchor?.x).toBeCloseTo(4000, 1);
+    expect(r.state.busy).toBe(false);
+    expect(useAppStore().isWorldLoading).toBe(false);
+    expect(window.game!.teleportToVirtualPosition).not.toHaveBeenCalled();
+  } finally {
+    r.dispose();
+  }
+});
+
+it('cancels initial terrain preparation with the lifecycle signal without committing a site', async () => {
+  const r = await runtimeShip();
+  try {
+    const lifecycle = new AbortController();
+    const anchor = r.state.anchor && { ...r.state.anchor };
+    const region = preparedRegion({ x: 4000, z: 4000 });
+    let complete!: (value: typeof region) => void;
+    vi.spyOn(window.terrainManager!, 'prepareFlightRegion').mockImplementationOnce(() => new Promise(resolve => { complete = resolve; }));
+    const arriving = r.handle.arriveAt({ x: 4000, z: 4000 }, lifecycle.signal);
+    lifecycle.abort();
+    complete(region);
+    expect(await arriving).toBe(false);
+    expect(region.commit).not.toHaveBeenCalled();
+    expect(region.dispose).toHaveBeenCalledOnce();
+    expect(r.state.anchor).toEqual(anchor);
+    expect(useAppStore().isWorldLoading).toBe(false);
+  } finally {
+    r.dispose();
+  }
+});
+
 function expectedStairRecovery(
   anchor: { x: number; y: number; z: number },
   pose: { pitch: number; yaw: number; roll: number }

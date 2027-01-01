@@ -19,22 +19,12 @@
         Camera: {{ ship.cameraMode }}<kbd v-if="!app.isMobile">C</kbd>
       </button>
       <button @click="skipArrivalSequence">
-        {{
-          ship.cameraAvailable ||
-          ship.arrivalSeen ||
-          ship.title === 'Preparing descent' ||
-          ship.title.includes('arrival') ||
-          ship.title.includes('Touchdown') ||
-          ship.title.includes('entry') ||
-          ship.title.includes('Landing')
-            ? 'Skip to landing'
-            : 'Choose landing site'
-        }}
+        {{ arrivalSegment === 'launch' ? 'Choose landing site' : 'Skip to landing' }}
         <kbd v-if="!app.isMobile">Esc</kbd>
       </button>
     </header>
-    <div class="caption" aria-live="polite">
-      <h1>{{ ship.title }}</h1>
+    <div class="caption">
+      <h1 aria-live="polite">{{ ship.title }}</h1>
       <p>{{ ship.detail }}</p>
     </div>
   </section>
@@ -43,7 +33,7 @@
 import { computed, ref } from 'vue';
 import { useStarshipStore } from '@/stores/starshipStore';
 import { useAppStore } from '@/stores/appStore';
-import { skipArrivalSequence } from '@/services/ArrivalSequence';
+import { arrivalSegment, skipArrivalSequence } from '@/services/ArrivalSequence';
 import { getPersonalStarship } from '@/services/PersonalStarship';
 import { useDialogFocus } from './useDialogFocus';
 const ship = useStarshipStore();
@@ -91,7 +81,8 @@ button {
   border-radius: 5px;
   background: #102331dd;
   color: #e3f0f7;
-  font: 14px inherit;
+  font-family: inherit;
+  font-size: 14px;
   cursor: pointer;
 }
 button:focus-visible {
@@ -108,22 +99,28 @@ kbd {
   left: max(24px, env(safe-area-inset-left));
   bottom: max(36px, env(safe-area-inset-bottom));
   right: 24px;
-  max-width: 650px;
+  max-width: 760px;
+  text-shadow: 0 1px 6px #03080d;
   pointer-events: none;
 }
 h1 {
-  font-size: clamp(22px, 4vw, 42px);
+  font-size: clamp(20px, 3vw, 36px);
   line-height: 1.15;
-  letter-spacing: 0.05em;
+  letter-spacing: 0.025em;
   font-weight: 500;
   margin: 0 0 10px;
 }
 p {
   font-size: clamp(14px, 2vw, 17px);
-  color: #c6d9df;
+  color: #d6e7eb;
+  font-family: system-ui, sans-serif;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: normal;
+  text-transform: none;
   line-height: 1.4;
   margin: 0;
-  max-width: 48ch;
+  max-width: 62ch;
 }
 @media (max-width: 540px) {
   header > span {
@@ -140,6 +137,18 @@ p {
   }
   kbd {
     display: none;
+  }
+}
+@media (max-height: 500px) {
+  header {
+    padding-block: max(6px, env(safe-area-inset-top));
+  }
+  .caption {
+    bottom: max(10px, env(safe-area-inset-bottom));
+  }
+  h1 {
+    margin-bottom: 2px;
+    font-size: 20px;
   }
 }
 </style>

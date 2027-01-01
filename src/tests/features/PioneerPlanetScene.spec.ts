@@ -1,5 +1,13 @@
-import { expect, it } from 'vitest';
-import { Color4, FreeCamera, MeshBuilder, NullEngine, Scene, Vector3 } from '@babylonjs/core';
+import { expect, it, vi } from 'vitest';
+import {
+  Color4,
+  FreeCamera,
+  MeshBuilder,
+  NullEngine,
+  Scene,
+  Vector3,
+  TransformNode,
+} from '@babylonjs/core';
 import { createPioneerPlanetScene } from '@/services/PioneerPlanetScene';
 import { COMPRESSED_MARS, PIONEER_VEHICLE } from '@/models/starship/PlanetFlightConfig';
 
@@ -50,6 +58,169 @@ it('presents a curved reference surface in space, preserves radial camera framin
     adapter.dispose();
     scene.dispose();
     engine.dispose();
+  }
+});
+
+function surfaceHeightTick(
+  adapter: ReturnType<typeof createPioneerPlanetScene>,
+  camera: FreeCamera,
+  height: number
+) {
+  adapter.update(
+    {
+      position: { x: 0, y: 20 + height, z: 0 },
+      velocity: { x: 0, y: 0, z: 0 },
+      fuel: 0.3,
+      throttle: 0,
+      pitch: 0,
+      yaw: 0,
+      roll: 0,
+    },
+    { planet: COMPRESSED_MARS, vehicle: PIONEER_VEHICLE, anchor: { x: 0, y: 20, z: 0 } },
+    camera,
+    { x: 0, z: 4608 }
+  );
+}
+
+it('fades anchored building instances and resources with terrain, preserving hidden state and exact descent visibility', () => {
+  const engine = new NullEngine(),
+    scene = new Scene(engine);
+  const root = new TransformNode('colony-root', scene);
+  root.metadata = { type: 'placedBuilding', buildingId: 'habitat' };
+  const building = MeshBuilder.CreateBox('habitat-shell', {}, scene);
+  building.parent = root;
+  building.visibility = 0.8;
+  const source = MeshBuilder.CreateBox('hidden-building-source', {}, scene);
+  source.metadata = { type: 'placedBuilding' };
+  source.isVisible = false;
+  source.visibility = 0.6;
+  const instance = source.createInstance('habitat-instance');
+  instance.parent = root;
+  const resource = MeshBuilder.CreateBox('native-water', {}, scene);
+  resource.metadata = { isResource: true };
+  resource.visibility = 0;
+  resource.setEnabled(false);
+  const camera = new FreeCamera('fade-camera', Vector3.Zero(), scene),
+    adapter = createPioneerPlanetScene(scene);
+  const pose = building.position.clone();
+  try {
+    surfaceHeightTick(adapter, camera, 140);
+    expect(building.visibility).toBeCloseTo(0.4);
+    expect(instance.visibility).toBeCloseTo(0.3);
+    expect(source.isVisible).toBe(false);
+    expect(resource.visibility).toBe(0);
+    expect(resource.isEnabled()).toBe(false);
+    expect(building.position.equals(pose)).toBe(true);
+    surfaceHeightTick(adapter, camera, 0);
+    expect(building.visibility).toBe(0.8);
+    expect(instance.visibility).toBe(0.6);
+    expect(resource.visibility).toBe(0);
+    expect(resource.isEnabled()).toBe(false);
+    surfaceHeightTick(adapter, camera, 220);
+    expect(building.visibility).toBe(0);
+    adapter.restore();
+    expect(building.visibility).toBe(0.8);
+    expect(instance.visibility).toBe(0.6);
+  } finally {
+    adapter.dispose();
+    scene.dispose();
+    engine.dispose();
+  }
+});
+
+it('discovers late metadata and parenting through the cached queue and restores it on disposal', () => {
+  const clock = vi.spyOn(performance, 'now').mockReturnValue(0);
+  const engine = new NullEngine(),
+    scene = new Scene(engine),
+    camera = new FreeCamera('late-camera', Vector3.Zero(), scene);
+  const adapter = createPioneerPlanetScene(scene);
+  try {
+    surfaceHeightTick(adapter, camera, 220);
+    const late = MeshBuilder.CreateBox('loading-part', {}, scene);
+    late.visibility = 0.35;
+    clock.mockReturnValue(100);
+    surfaceHeightTick(adapter, camera, 220);
+    expect(late.visibility).toBe(0.35);
+    const root = new TransformNode('late-colony', scene);
+    root.metadata = { buildingId: 'late' };
+    late.parent = root;
+    clock.mockReturnValue(200);
+    surfaceHeightTick(adapter, camera, 220);
+    expect(late.visibility).toBe(0);
+    late.dispose();
+    const resource = MeshBuilder.CreateBox('late-resource', {}, scene);
+    resource.metadata = { nativeChunkId: '1_2' };
+    resource.visibility = 0.7;
+    clock.mockReturnValue(300);
+    surfaceHeightTick(adapter, camera, 220);
+    expect(resource.visibility).toBe(0);
+    adapter.dispose();
+    expect(resource.visibility).toBe(0.7);
+  } finally {
+    scene.dispose();
+    engine.dispose();
+    clock.mockRestore();
+  }
+});
+
+it('excludes ship hierarchies, landing targets and staged terrain from the fine-world fade', () => {
+  const engine = new NullEngine(),
+    scene = new Scene(engine);
+  const ship = new TransformNode('pioneer-shuttle', scene);
+  const hull = MeshBuilder.CreateBox('hull-child', {}, scene);
+  hull.parent = ship;
+  hull.metadata = { buildingId: 'ship' };
+  hull.visibility = 0.8;
+  const marker = MeshBuilder.CreateBox('green-landing-marker', {}, scene);
+  marker.metadata = { landingTarget: true };
+  marker.visibility = 0.65;
+  const stage = MeshBuilder.CreateBox('flight_staged_3_4', {}, scene);
+  stage.metadata = { isTerrainChunk: true };
+  stage.visibility = 0.45;
+  stage.setEnabled(false);
+  const camera = new FreeCamera('excluded-camera', Vector3.Zero(), scene),
+    adapter = createPioneerPlanetScene(scene);
+  try {
+    surfaceHeightTick(adapter, camera, 220);
+    expect(hull.visibility).toBe(0.8);
+    expect(marker.visibility).toBe(0.65);
+    expect(stage.visibility).toBe(0.45);
+    expect(stage.isEnabled()).toBe(false);
+    expect(scene.getMeshByName('Pioneer curved Mars')!.isEnabled()).toBe(true);
+    adapter.dispose();
+    expect(hull.visibility).toBe(0.8);
+    expect(marker.visibility).toBe(0.65);
+    expect(stage.visibility).toBe(0.45);
+  } finally {
+    scene.dispose();
+    engine.dispose();
+  }
+});
+
+it('bounds late-spawn discovery to 64 cached candidates per refresh', () => {
+  const clock = vi.spyOn(performance, 'now').mockReturnValue(0);
+  const engine = new NullEngine(),
+    scene = new Scene(engine),
+    camera = new FreeCamera('bounded-camera', Vector3.Zero(), scene);
+  const adapter = createPioneerPlanetScene(scene);
+  const resources = Array.from({ length: 70 }, (_, index) => {
+    const mesh = MeshBuilder.CreateBox(`batch-resource-${index}`, {}, scene);
+    mesh.metadata = { isResource: true };
+    return mesh;
+  });
+  try {
+    surfaceHeightTick(adapter, camera, 220);
+    expect(resources.filter((mesh) => mesh.visibility === 0)).toHaveLength(64);
+    clock.mockReturnValue(100);
+    surfaceHeightTick(adapter, camera, 220);
+    expect(resources.every((mesh) => mesh.visibility === 0)).toBe(true);
+    adapter.restore();
+    expect(resources.every((mesh) => mesh.visibility === 1)).toBe(true);
+  } finally {
+    adapter.dispose();
+    scene.dispose();
+    engine.dispose();
+    clock.mockRestore();
   }
 });
 

@@ -1,11 +1,15 @@
 import type { Engine, Scene } from '@babylonjs/core';
+import { ref } from 'vue';
+import { usePerformanceStore } from '@/stores/performanceStore';
 import type { MapPoint } from '@/models/navigation/AtlasCoordinates';
 import { useAppStore } from '@/stores/appStore';
 import { useStarshipStore } from '@/stores/starshipStore';
 import { playArrivalCinematic } from './ArrivalCinematic';
 import { getPersonalStarship, type startPersonalStarship } from './PersonalStarship';
 
-let controller: AbortController | null = null;
+// Skip is a playback preference. Only ending the session can cancel terrain preparation.
+let controller: { lifetime: AbortController; playback: AbortController } | null = null;
+export const arrivalSegment = ref<'launch' | 'entry' | null>(null);
 let resetArrival: (() => void) | null = null;
 let chooseLanding: ((point: MapPoint | null) => void) | null = null;
 export function confirmArrivalLanding(point: MapPoint): void {
@@ -14,14 +18,16 @@ export function confirmArrivalLanding(point: MapPoint): void {
   chooseLanding = null;
 }
 export function skipArrivalSequence(): void {
-  controller?.abort();
+  controller?.playback.abort();
   getPersonalStarship()?.skip();
 }
 export function stopArrivalSequence(): void {
   resetArrival?.();
   resetArrival = null;
-  controller?.abort();
+  controller?.lifetime.abort();
+  controller?.playback.abort();
   controller = null;
+  arrivalSegment.value = null;
   chooseLanding?.(null);
   chooseLanding = null;
 }
@@ -35,11 +41,14 @@ export async function startArrivalSequence(
   const state = useStarshipStore();
   if (!fresh || state.arrivalSeen) return;
   const app = useAppStore();
-  const abort = new AbortController();
-  controller = abort;
-  const current = () => controller === abort && ship.current() && !scene.isDisposed;
+  const lifetime = new AbortController();
+  const playback = new AbortController();
+  controller = { lifetime, playback };
+  arrivalSegment.value = 'launch';
+  const current = () => controller?.lifetime === lifetime && ship.current() && !scene.isDisposed;
   resetArrival = () => {
     if (!current()) return;
+    arrivalSegment.value = null;
     app.cinematicActive = false;
     state.selectingLanding = false;
     app.setMapOpen(false);
@@ -63,19 +72,23 @@ export async function startArrivalSequence(
   };
   window.addEventListener('keydown', key, true);
   const movie = async (segment: 'launch' | 'entry') => {
-    if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches || abort.signal.aborted)
-      return;
+    if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) playback.abort();
+    if (playback.signal.aborted) return;
     scene.metadata = { ...scene.metadata, arrivalCinematic: true };
     try {
       await playArrivalCinematic(scene.getEngine() as Engine, {
         segment,
-        signal: abort.signal,
+        signal: playback.signal,
+        quality: usePerformanceStore().quality,
         onPhase(title, detail) {
           if (!current()) return;
           state.title = title;
           state.detail = detail;
         },
       });
+    } catch (error) {
+      // Graphics failures must not strand a new game before its mandatory survey.
+      if (current()) console.warn('Pioneer film unavailable', error);
     } finally {
       if (current()) scene.metadata.arrivalCinematic = false;
     }
@@ -93,6 +106,7 @@ export async function startArrivalSequence(
       app.setMapOpen(true);
       const point = await selection;
       if (!point || !current()) break;
+      arrivalSegment.value = 'entry';
       state.selectingLanding = false;
       app.setMapOpen(false);
       if (!entryShown) {
@@ -100,7 +114,7 @@ export async function startArrivalSequence(
         entryShown = true;
       }
       if (!current()) break;
-      if (await ship.arriveAt(point, abort.signal)) {
+      if (await ship.arriveAt(point, lifetime.signal, playback.signal)) {
         if (!current()) break;
         if (!(await state.markArrivalSeen(current)) && current())
           throw Error('Arrival receipt could not be confirmed.');

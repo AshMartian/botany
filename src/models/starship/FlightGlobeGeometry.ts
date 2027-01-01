@@ -71,8 +71,10 @@ export function flightGlobeBuffers(
         b = a + 1,
         c = a + columns + 1,
         d = c + 1;
-      if (available[a] && available[c] && available[b]) indices.push(a, c, b);
-      if (available[b] && available[c] && available[d]) indices.push(b, c, d);
+      // Babylon's left-handed front-face winding must face out of the planet.
+      // The opposite order exposes the unlit far interior through the near side.
+      if (available[a] && available[c] && available[b]) indices.push(a, b, c);
+      if (available[b] && available[c] && available[d]) indices.push(b, d, c);
     }
   return { positions, uvs, indices };
 }

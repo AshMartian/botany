@@ -1,4 +1,5 @@
 import { expect, it } from 'vitest';
+import { VertexData } from '@babylonjs/core/Meshes/mesh.vertexData';
 import {
   flightGlobeBuffers,
   flightGlobeRequests,
@@ -39,6 +40,31 @@ it('displaces by native metres at the physical radius with no visual relief mult
     const buffers = flightGlobeBuffers(source, base, 8, 4);
     for (let i = 0; i < buffers.positions.length; i += 3)
       expect(Math.hypot(...buffers.positions.subarray(i, i + 3))).toBeCloseTo(base + 120, 2);
+  }
+});
+
+it('faces the camera outside Mars with outward Babylon normals on the globe and detail patches', () => {
+  const overview = tile();
+  overview.heights.fill(120);
+  const detail = {
+    ...overview,
+    bounds: { x: 4000, z: 4500, width: 128, height: 128 },
+  };
+  for (const source of [null, overview, detail]) {
+    const buffers = flightGlobeBuffers(source, 30000, 32, 16);
+    const normals = new Float32Array(buffers.positions.length);
+    VertexData.ComputeNormals(buffers.positions, buffers.indices, normals);
+    let checked = 0;
+    for (let i = 0; i < normals.length; i += 3) {
+      const n = Math.hypot(...normals.subarray(i, i + 3));
+      if (n < 0.5) continue; // Coincident polar vertices have degenerate faces.
+      const p = buffers.positions;
+      const radius = Math.hypot(p[i], p[i + 1], p[i + 2]);
+      const outward = (normals[i] * p[i] + normals[i + 1] * p[i + 1] + normals[i + 2] * p[i + 2]) / radius;
+      expect(outward).toBeGreaterThan(0.98);
+      checked++;
+    }
+    expect(checked).toBeGreaterThan(400);
   }
 });
 
