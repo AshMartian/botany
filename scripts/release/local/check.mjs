@@ -38,8 +38,22 @@ try {
   await Promise.race([landing.waitFor({ timeout: 60000 }), hud.waitFor({ timeout: 60000 })]);
   if (await landing.isVisible()) {
     const land = landing.getByRole('button', { name: 'Land here', exact: true });
-    const risk = landing.locator('.atlas-sidebar section').first().getByRole('checkbox');
-    if (await risk.isVisible()) await risk.check();
+    const risk = landing.locator('.arrival-commit').getByRole('checkbox');
+    // The elevation can arrive while consent is being selected. Its risk
+    // classification may replace the checkbox and deliberately clear consent.
+    // Retry only while landing is disabled; never bypass the confirmation.
+    const deadline = Date.now() + 30000;
+    while (!(await land.isEnabled()) && Date.now() < deadline) {
+      if (await risk.isVisible()) {
+        try {
+          await risk.check({ timeout: 1500 });
+        } catch {
+          // Re-evaluate after a risk change or a temporarily replaced control.
+        }
+      }
+      if (!(await land.isEnabled())) await page.waitForTimeout(100);
+    }
+    assert.ok(await land.isEnabled(), 'Landing must become available after risk confirmation');
     await land.tap();
   }
   await hud.waitFor({ timeout: 60000 });

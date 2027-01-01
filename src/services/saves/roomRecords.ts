@@ -8,6 +8,7 @@ const sharedJSON = [COLONY_KEY, 'terraform-guidance-v1', 'terraform-playtest-v1'
 const privateJSON = [
   'playerGlobalPosition',
   'terraform-personal-starship-v1',
+  'terraform-pioneer-wrecks-v1',
   'terraform-navigation-v1',
   'terraform-objectives-v1',
   'terraform-objectives-v1-active',
@@ -110,7 +111,8 @@ function route(player: string, store: string, key: SaveKey) {
     case 'terrain-chunks':
       return { db: 'game-terrain', store, key };
     case 'terrain-metadata':
-      if (key === 'last-shovel') return { db: 'game-terrain', store, key: personal };
+      if (key === 'last-shovel' || key === 'last-pioneer-crash')
+        return { db: 'game-terrain', store, key: personal };
   }
   throw Error('Unknown or foreign colony record.');
 }
@@ -134,7 +136,14 @@ function validate(
         if (parsed.player !== player) throw Error('Foreign shovel claim.');
       } else if (key === polarRevision || key === 'inventory-revision:' + player)
         validators.identity(parsed);
-      else if (key === COLONY_KEY && legacy) return JSON.stringify(validators.legacyColony(parsed));
+      else if (key === 'terraform-pioneer-wrecks-v1') {
+        validators.pioneerWrecks(parsed);
+        if (
+          parsed.wrecks.some((wreck: { owner?: string }) => wreck.owner && wreck.owner !== player)
+        )
+          throw Error('Foreign Pioneer wreck.');
+      } else if (key === COLONY_KEY && legacy)
+        return JSON.stringify(validators.legacyColony(parsed));
       else {
         const validator = validatorFor(key);
         if (!validator) throw Error('Unknown colony validator.');
@@ -155,6 +164,8 @@ function validate(
       break;
     case 'terrain-metadata':
       validators.identity(value);
+      if (key === 'last-pioneer-crash' && !/^[\w-]{1,120}$/.test(value))
+        throw Error('Invalid Pioneer crash receipt.');
       break;
     case 'terrain-chunks':
       if (
