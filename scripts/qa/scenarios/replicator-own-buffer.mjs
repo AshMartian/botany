@@ -12,7 +12,7 @@ export default {
   ],
   prepared: {
     lines: [{ kind: 'wire', from: 'wind', to: 'replicator' }],
-    stock: { replicator: { iron: 12 } },
+    stock: { replicator: { iron: 14 } },
   },
   async run(qa) {
     const ui = await factoryUi(qa),
@@ -39,16 +39,32 @@ export default {
     );
     await qa.activate(qa.page.getByRole('button', { name: 'How to make Wire', exact: true }));
     await ui.capture('nested-wire-guide-uses-buffer');
+    const guide=qa.page.getByTestId('resource-recipe-guide');
+    const guideAction=guide.getByTestId('ingredient-craft-craft_wire');
+    const body=qa.page.locator('.catalog-popover-body');
+    const bodyBounds=await body.boundingBox(), actionBounds=await guideAction.boundingBox();
+    if(actionBounds.y+actionBounds.height>bodyBounds.y+bodyBounds.height) {
+      const x=bodyBounds.x+bodyBounds.width/2, y=bodyBounds.y+bodyBounds.height-60;
+      if(qa.touch) await qa.drag(x,y,0,-Math.min(220,bodyBounds.height-100));
+      else { await qa.page.mouse.move(x,y); await qa.page.mouse.wheel(0,320); }
+      qa.log('ingredient-guide-scroll',{device:qa.touch?'touch':'pointer'});
+    }
+    await qa.activate(guideAction);
+    await qa.waitFor(s=>s.production.units[id].stock.iron===12 &&count(s,'wire')===count(before,'wire')+3);
+    qa.check('nested-guide-crafts-from-buffer-once',true,(await qa.state()).production.units[id]);
+    await ui.capture('nested-guide-paid-success');
+    await qa.activate(guide.getByRole('button',{name:'Back to Craft Photovoltaic Cell',exact:true}));
     await qa.activate(
       qa.page.getByRole('button', { name: 'Close Craft Photovoltaic Cell', exact: true })
     );
     await qa.activate(ui.panel.getByRole('button', { name: 'Craft Wire details', exact: true }));
+    const directBefore=await qa.state();
     const craft = ui.panel.getByTestId('craft-button-craft_wire');
     const targetBefore = await craft.boundingBox();
     await qa.activate(craft);
     const made = await qa.waitFor(
       (s) =>
-        count(s, 'wire') === count(before, 'wire') + 3 && s.production.units[id].stock.iron === 10
+        count(s, 'wire') === count(directBefore, 'wire') + 3 && s.production.units[id].stock.iron === 10
     );
     qa.check(
       'manual-craft-debits-buffer-once',
@@ -124,7 +140,7 @@ export default {
     await ui.capture('manual-empty-buffer-blocker');
     await ui.task('replicator', 'orders');
     qa.note(
-      'Declared buildings, initial wire and 12 buffer Iron are prepared fixture setup. Manual craft, transfer, queue and repeat use normal controls and natural time. No fresh-save strategy claim.'
+      'Declared buildings, initial wire and 14 buffer Iron are prepared fixture setup. The nested guide and main Craft action each spend2 Iron; all remaining10 are returned through normal pack-stack controls for five automatic batches. No late grants or fresh-save strategy claim.'
     );
   },
   async afterReload(qa, before, after) {
