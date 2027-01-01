@@ -35,7 +35,10 @@ jobs:
         run: |
           WIKI_URL="https://x-access-token:${GITHUB_TOKEN}@github.com/${{ github.repository }}.wiki.git"
           rm -rf wiki-repo
-          git clone "$WIKI_URL" wiki-repo
+          if ! git clone "$WIKI_URL" wiki-repo; then
+            echo "::error::GitHub Wiki git repository is not initialized yet. Create the first page once at https://github.com/${{ github.repository }}/wiki/_new and re-run this workflow."
+            exit 1
+          fi
           find wiki-repo -mindepth 1 -maxdepth 1 ! -name '.git' -exec rm -rf {} +
           cp -r wiki-build/* wiki-repo/
           cd wiki-repo
