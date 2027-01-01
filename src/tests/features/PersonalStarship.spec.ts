@@ -28,6 +28,9 @@ import {
   planetVectorToGlobe,
   planetVectorToAddress,
 } from '@/models/starship/PlanetFlight';
+import * as nativeFlight from '@/models/starship/FlightNativeFrame';
+import { FLIGHT_CONTACT } from '@/models/starship/FlightContactStep';
+import { landingFeetOnPad, LANDING_PAD_SUPPORT } from '@/models/starship/LandingPads';
 import { LANDING_CONTACT_LIMITS } from '@/models/starship/LandingContacts';
 import { usePlayerStore } from '@/stores/playerStore';
 import { useMaterialStore } from '@/stores/materialStore';
@@ -476,8 +479,72 @@ it('keeps the walking player and pack in place through a remote impact and resum
   }
 });
 
+// Retain actual pre-response state on failure. A wreck receipt clears the
+// flight and initializes replacement fuel before the final assertions run.
+function observeTouchdown(r: Awaited<ReturnType<typeof runtimeShip>>) {
+  const solve = nativeFlight.applyNativeFlightContact;
+  const trace: unknown[] = [];
+  let nextSample = 0;
+  let firstTouch: unknown, impact: unknown;
+  vi.spyOn(nativeFlight, 'applyNativeFlightContact').mockImplementation(
+    (f, e, frame, contacts, options) => {
+      const result = solve(f, e, frame, contacts, options);
+      const t = r.state.flightElapsedSeconds;
+      if (r.state.landed) return result;
+      if (t >= nextSample) {
+        nextSample = t + 0.5;
+        trace.push({
+          t,
+          phase: r.state.landingPhase || r.state.maneuverPhase,
+          p: frame.point,
+          v: frame.toNative(f.velocity),
+          pitch: f.pitch,
+          yaw: f.yaw,
+          roll: f.roll,
+          throttle: f.throttle,
+          fuel: f.fuel,
+        });
+        if (trace.length > 16) trace.shift();
+      }
+      if (result.touching && (!firstTouch || result.impact || !result.response?.stable)) {
+        const event = {
+          t,
+          phase: r.state.landingPhase,
+          mode: r.state.mode,
+          source: { ...f },
+          environment: e,
+          geographicAnchor: r.state.flightGeographicAnchor,
+          point: frame.point,
+          address: frame.address,
+          velocity: frame.toNative(f.velocity),
+          target: r.state.commandedLandingTarget,
+          contacts,
+          impact: result.impact,
+          response: result.response,
+          spin: result.spin,
+          settled: result.settled,
+        };
+        firstTouch ??= event;
+        if (result.impact || !result.response?.stable) impact = event;
+      }
+      return result;
+    }
+  );
+  return () =>
+    JSON.stringify({
+      outcome: r.state.landingOutcome,
+      speed: r.state.contactSpeed,
+      error: r.state.error,
+      replacement: r.state.replacementPending,
+      impact,
+      firstTouch,
+      trace,
+    });
+}
+
 it('flies local autopilot to its actual support marker and settles without endless hover', async () => {
   const r = await runtimeShip();
+  const diagnostic = observeTouchdown(r);
   try {
     vi.spyOn(r.engine, 'getDeltaTime').mockReturnValue(1000 / 60);
     r.handle.pilot();
@@ -510,6 +577,8 @@ it('flies local autopilot to its actual support marker and settles without endle
         altitude: r.state.altitude,
       })
     ).toBe(true);
+    expect(r.state.landingOutcome, diagnostic()).toBe('controlled');
+    expect(r.state.replacementPending).toBeFalsy();
     expect(Math.hypot(r.state.anchor!.x - target.x, r.state.anchor!.z - target.z)).toBeLessThan(2);
     expect(r.state.fuel).toBeGreaterThan(0);
     expect(r.state.fuel).toBeLessThan(0.3);
@@ -2738,6 +2807,7 @@ it('does not certify an apparently flat site while the wreck index is unavailabl
 it('retains pad deck support and landed pose through route cleanup and reboarding after reload', async () => {
   const { useBuildingStore } = await import('@/stores/buildingStore');
   let r = await runtimeShip(undefined, undefined, 'profile');
+  const diagnostic = observeTouchdown(r);
   const id = r.player.selfPlayerId!;
   try {
     const pad = {
@@ -2768,6 +2838,8 @@ it('retains pad deck support and landed pose through route cleanup and reboardin
     );
     expect(lifted).toBe(true);
     expect(r.state.landed, JSON.stringify({ f: r.state.flight, error: r.state.error })).toBe(true);
+    expect(r.state.landingOutcome, diagnostic()).toBe('controlled');
+    expect(r.state.replacementPending).toBeFalsy();
     const deck = 20.3;
     for (let i = 0; i < 30; i++) r.scene.onBeforeRenderObservable.notifyObservers(r.scene);
     expect(
@@ -3013,7 +3085,13 @@ it('keeps Uncrewed 01 airborne over the tangent intersection and saves a support
     expect(r.state.landed, r.state.error).toBe(true);
     expect(r.state.landingPose?.outcome).toBe('controlled');
     expect(r.state.landingPose?.padId).toBe(pad.id);
-    expect(r.state.anchor!.y).toBeCloseTo(275.5843228912354, 2);
+    const landed = localPosition(r.state.anchor!, origin);
+    const heading = dorsalHeading(flightAttitudeQuaternion(r.state.landingPose!));
+    expect(landingFeetOnPad(landed, pad.position, heading)).toBe(true);
+    const supportY =
+      pad.position.y + LANDING_PAD_SUPPORT.deckHeight + LANDING_CONTACT_LIMITS.hullClearance;
+    expect(landed.y).toBeGreaterThanOrEqual(supportY);
+    expect(landed.y).toBeLessThanOrEqual(supportY + FLIGHT_CONTACT.contactTolerance);
     expect(r.state.fuel).toBeLessThan(fuel);
     expect(actor.position.equals(before)).toBe(true);
     expect(WorldManager.getSpatialOrigin()).toEqual(origin);
