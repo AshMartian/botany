@@ -59,6 +59,12 @@ const sources: Record<string, ResourceSource[]> = {
     { title: 'Grow a culture', station: 'mycelium_bed_01', text: gatheringAdvice('Dome Spore') },
   ],
   food: [{ title: 'Soy harvest', station: 'hydroponics_01', text: gatheringAdvice('Food') }],
+  spoiled_food: [
+    { title: 'Spoilage', station: 'hydroponics_01', text: gatheringAdvice('Spoiled Food') },
+  ],
+  enriched_soil: [
+    { title: 'Enrich soil', station: 'soil_reclaimer_01', text: gatheringAdvice('Enriched Soil') },
+  ],
   nutrients: [
     { title: 'Digestion', station: 'digester_01', text: gatheringAdvice('Nutrients') },
   ],

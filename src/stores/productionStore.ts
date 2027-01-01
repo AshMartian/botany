@@ -95,6 +95,7 @@ import { atClimateTarget } from '@/models/scene/Climate';
 import { organicRoom } from '@/models/machines/OrganicInlet';
 import { bufferMismatch, servesMeals } from '@/models/machines/PlanetIndustry';
 import * as flowers from './flowerActions';
+import { agePack, ageReserve, transferFood } from './foodStock';
 import * as soy from './soyActions';
 import type { Dials, Pioneer } from '@/models/biology/FlowerGenes';
 import { manageGarden, type GardenAction } from '@/models/biology/Garden';
@@ -1498,7 +1499,7 @@ export const useProductionStore = defineStore('production', {
       });
     },
     packSoyFood(id: string) {
-      return this.transact((draft) => soy.packSoyFood(draft, id));
+      return this.transfer(id, 'food', 1, 'withdraw');
     },
     collectSoy(id: string) {
       return this.transact((draft) => soy.collectSoy(draft, id));
@@ -1629,6 +1630,7 @@ export const useProductionStore = defineStore('production', {
             )
             .reduce((n, item) => n + item.quantity, 0);
           if (available < quantity) throw new Error('Not enough items in your inventory.');
+          if (itemId === 'food') transferFood(draft, unit, quantity, true);
           let remaining = quantity;
           for (const item of draft.items) {
             if (item.id !== itemId || (sourceStackId && item.stackId !== sourceStackId)) continue;
@@ -1669,6 +1671,7 @@ export const useProductionStore = defineStore('production', {
           );
           if (plan.added !== quantity)
             throw new Error('Inventory full. Stock remains in the machine.');
+          if (itemId === 'food') transferFood(draft, cargo || unit, quantity, false);
           draft.items = plan.items;
           if (cargo) {
             cargo.quantity -= quantity;
@@ -1723,6 +1726,8 @@ export const useProductionStore = defineStore('production', {
         runDuringActiveHours(draft.colony.data, scheduledOff, () => {
           const colony = draft.colony;
           const state = draft.production;
+          agePack(draft, useInventoryStore().maxInventorySize);
+          if (irrigation === 'colony') ageReserve(draft, sites);
           ground = navigation?.(state);
           const driving = pilotedExcavator.value;
           if (ground && driving) ground = { ...ground, drivingId: driving };

@@ -150,7 +150,8 @@ export function routeWater(
   // Unspecified for layout previews with a fully planted tray.
   cropDemand?: (id: string) => number,
   // A connected tray with room for a whole ration can grow independently of pantry demand.
-  exportRoom?: (id: string) => boolean
+  exportRoom?: (id: string) => boolean,
+  harvestBlocked?: (id: string) => boolean
 ) {
   // Paid runs take precedence over automatic hoses. Pausing returns to auto.
   const gasHubs = new Set(lines.filter((l) => gasPipe(l)).flatMap((l) => [l.from, l.to]));
@@ -189,6 +190,7 @@ export function routeWater(
       c.status = 'No pump in range';
       if (s.blueprintId === SEEDER && (s.irrigatedLitres ?? 0) >= MATURE_LITRES)
         c.status = 'Primed · flow stopped';
+      else if (s.blueprintId === FARM && harvestBlocked?.(s.id)) c.status = 'Buffer full';
       else if (s.blueprintId === FARM && cropDemand && !cropDemand(s.id)) c.status = 'Sow soy';
       else if (s.blueprintId === FARM && !farmLitres && !exportRoom?.(s.id))
         c.status = 'Pantry full';
