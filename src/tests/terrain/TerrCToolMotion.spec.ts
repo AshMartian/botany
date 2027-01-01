@@ -8,6 +8,7 @@ import {
   StandardMaterial,
   TransformNode,
   Vector3,
+  VertexBuffer,
 } from '@babylonjs/core';
 import { buildBackhoe, poseBackhoeContact } from '@/models/building/BackhoeRig';
 import { TerrCToolMotion, TERR_C_TRAVEL_CONTACT } from '@/services/TerrCToolMotion';
@@ -37,6 +38,50 @@ it.each([false, true])('folds around the mast without a near-axis swivel, loaded
     expect(tool.active).toBe('drill');
   } finally { s.dispose(); e.dispose(); }
 });
+// These are the fixed mast's material bounds in the chassis frame, from
+// IndustrialModels.excavator. Test actual bucket vertices, not contact radius:
+// the former inboard arc put a tooth inside this box at fold fraction 0.42.
+it.each([
+  { label: 'hopper empty', loaded: false, heading: undefined },
+  { label: 'hopper loaded', loaded: true, heading: undefined },
+  ...[-170, -90, 0, 90, 170].map(heading => ({
+    label: 'raised heading ' + heading, loaded: false, heading,
+  })),
+])('keeps bucket steel outside the fixed mast during outboard fold: $label', ({ loaded, heading }) => {
+  const e = new NullEngine(), s = new Scene(e), root = new TransformNode('C', s),
+    material = new StandardMaterial('steel', s);
+  try {
+    const rig = buildBackhoe(root, 'C', material, material), drive = new TransformNode('drive', s);
+    const angle = ((heading ?? 0) * Math.PI) / 180;
+    const start = heading === undefined
+      ? new Vector3(BACKHOE_HOPPER.x, BACKHOE_HOPPER.y, BACKHOE_HOPPER.z)
+      : new Vector3(rig.root.position.x + Math.sin(angle) * 4, 2.8,
+          rig.root.position.z + Math.cos(angle) * 4);
+    poseBackhoeContact(rig, start, 1);
+    const tool = new TerrCToolMotion(rig, drive, 'bucket', 0);
+    if (loaded) tool.acceptReceipt('accepted-cut', .7);
+    let sampled = 0;
+    for (let frame = 1; frame <= 190; frame++) {
+      tool.update('drill', false, true, 1, frame / 60, 1 / 60);
+      if (tool.motion?.stage !== 'return') continue;
+      sampled++;
+      const inverse = root.computeWorldMatrix(true).clone().invert();
+      for (const mesh of rig.bucket.getChildMeshes()) {
+        const positions = mesh.getVerticesData(VertexBuffer.PositionKind)!;
+        const matrix = mesh.computeWorldMatrix(true).multiply(inverse);
+        for (let i = 0; i < positions.length; i += 3) {
+          const point = Vector3.TransformCoordinates(Vector3.FromArray(positions, i), matrix);
+          const inside = point.x > -.19 + 1e-4 && point.x < .19 - 1e-4 &&
+            point.y > 1.07 + 1e-4 && point.y < 2.66 - 1e-4 &&
+            point.z > .425 + 1e-4 && point.z < .875 - 1e-4;
+          expect(inside, `${mesh.name} frame ${frame}: ${point.asArray()}`).toBe(false);
+        }
+      }
+    }
+    expect(sampled).toBeGreaterThan(60);
+  } finally { s.dispose(); e.dispose(); }
+});
+
 it('finishes an accepted load, stows, then exchanges hardware; pause cannot advance the exchange', () => {
   const e = new NullEngine(),
     s = new Scene(e),

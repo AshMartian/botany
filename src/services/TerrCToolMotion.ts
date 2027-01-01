@@ -10,9 +10,11 @@ function sideFold(pivot: Vector3, from: Vector3, to: Vector3, fraction: number) 
   if (fraction >= 1) return to.clone();
   const t = fraction * fraction * (3 - 2 * fraction);
   const a = Math.atan2(from.x - pivot.x, from.z - pivot.z);
-  const b = Math.atan2(to.x - pivot.x, to.z - pivot.z);
-  // Keep this rear-to-front fold on its chosen side of the mast, including
-  // the nearly antipodal hopper/travel headings.
+  let b = Math.atan2(to.x - pivot.x, to.z - pivot.z);
+  // The turntable sits left of the fixed front mast. Rear/right work must
+  // fold via the rear and outboard left side, not sweep across that mast.
+  // atan2's raw rear-to-front difference selects the inboard arc here.
+  if (a >= Math.PI / 2 && b < 0) b += 2 * Math.PI;
   const yaw = a + (b - a) * t;
   const r0 = Math.hypot(from.x - pivot.x, from.z - pivot.z);
   const r1 = Math.hypot(to.x - pivot.x, to.z - pivot.z);
