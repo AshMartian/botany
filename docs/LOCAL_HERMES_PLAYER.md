@@ -131,6 +131,8 @@ npm ci
 node scripts/local-agent/manage.mjs prepare
 # Extend the pack after a coverage report; restart the player to load its manifest.
 node scripts/local-agent/manage.mjs pack
+# Extend around another target without deleting the existing pack (setup only):
+node scripts/local-agent/manage.mjs pack 4256 3744 2
 node scripts/local-agent/manage.mjs profile
 node scripts/local-agent/install.mjs
 node scripts/local-agent/manage.mjs doctor
@@ -205,3 +207,55 @@ recovery, production and collection, reload, and a repeated resource-limited
 campaign. A model that gets stuck should produce a reproducible finding, not a
 fabricated successful colony. Distinguish missing controls, model mistakes,
 intentional constraints, resource exhaustion and confirmed game defects.
+
+## Waypoints, flight, view and identity
+
+The operator changes the target with `manage.mjs steer 'OBJECTIVE'`, or pauses and
+resumes with `steer pause` / `steer resume`. Every observation and bounded turn
+reads the latest goal. `manage.mjs goal` shows it, and `goal OBJECTIVE` is an alias
+for steering. The model cannot rewrite the operator goal through its game tools. This changes the agent's objective, not the world's clock.
+
+```sh
+node scripts/local-agent/manage.mjs waypoint 4256 3744
+node scripts/local-agent/manage.mjs fly-to 4256 3744 15
+node scripts/local-agent/manage.mjs ship autopilot-off
+node scripts/local-agent/manage.mjs view ship-orbit
+node scripts/local-agent/manage.mjs view overview
+node scripts/local-agent/manage.mjs view oblique
+node scripts/local-agent/manage.mjs view player
+node scripts/local-agent/manage.mjs name 'OPERATOR CHOSEN CALLSIGN'
+```
+
+The corresponding MCP tools are `colony_waypoint`, `colony_fly_to`, `colony_ship`,
+`colony_view` and `colony_name`. Flight uses the normal Pioneer reserve, boarding,
+engine/autopilot, landing and paid refuelling. Native flight runs between model
+turns. A bounded tool call may return **in-flight**; only observed landing at the
+target establishes arrival. `--acknowledge-risk` explicitly accepts a visible
+landing/flood warning; the default preserves the game's warning gate. Flight
+requires the destination and neighbouring Mars tiles in the offline pack.
+Waypoints and ship saves are private to this multiplayer player.
+
+Views use ordinary player camera inputs. Ship cameras are Chase, Orbit and
+Overhead. The macro does not exit a vehicle or discard a construction preview.
+Screenshots remain a separate optional command.
+
+A callsign edit changes the existing player's authenticated profile, not its
+resume token or inventory owner. Nearby explorers receive the updated name and
+see it over the avatar and in the shared-colony list. Names persist across
+rejoining and server restart. Ask the local model to choose its own name through
+`colony_name` when shared inference is available; a test label or an operator edit
+is not a model choice.
+
+### UI decisions and acceptance scope
+
+Previously, precise waypoints required globe pointing and repeated corrections.
+The existing coordinate readout now opens two coordinate fields; edit, finish,
+then use the existing Set waypoint action. This keeps navigation precise without
+adding a second Apply step or any flight charge while browsing.
+
+Previously, callsigns were entered only when joining and could not be changed on
+resume. An inline field in the existing shared-colony panel lets teammates
+identify the current player. Edit → Enter or blur persists once; Escape restores
+the confirmed name. No additional Save dialog is needed. The world remains
+visible when returning to play. Tests use declared temporary names; the real
+agent's naming choice remains pending until the approved model host responds.

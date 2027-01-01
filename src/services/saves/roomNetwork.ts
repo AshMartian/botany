@@ -73,6 +73,7 @@ export class RoomNetwork {
         code: data.code,
         playerId: data.playerId,
         name: data.name,
+        playerName: typeof data.playerName === 'string' ? data.playerName : undefined,
         token: data.token,
         connection,
         spawn: Object.freeze({ x: data.spawn.x, z: data.spawn.z }),

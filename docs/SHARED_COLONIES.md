@@ -144,3 +144,21 @@ farms, water reserves, renewable generation and Powerpacks. Arrival is beside th
 central plaza. It demonstrates a prepared endgame appearance and saved cooperative
 world, **not** earned progression, a self-sustaining strategy or a performance
 benchmark. Follow [the playtesting standard](AGENT_PLAYTESTING.md) for those claims.
+
+
+## Explorer callsigns
+
+In the mission menu, edit **Your callsign** and finish with Enter or by leaving the
+field. Escape restores the confirmed name. A failed update retains the draft for
+retry. This renames the current explorer; it preserves the same resume identity,
+pack and structure ownership. Nearby players see the name over the avatar and in
+the shared-colony list. Rejoining keeps the confirmed name even if an old invite
+URL still contains an earlier callsign.
+
+The join response keeps `name` for the colony name and adds `playerName` for the
+explorer. Profile changes use the authenticated current connection and are
+persisted independently from world simulation. The health endpoint advertises
+`playerNames: 1` when the serving backend supports the profile command. After a
+verified local-main release that changes the bundled backend, run the canonical
+`scripts/release/local/install.sh` and verify this capability; publishing the web
+bundle alone does not replace the already-running backend bundle.

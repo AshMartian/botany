@@ -1,6 +1,23 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { localURL, validateAction, buildAllowed, progressKey, walkKey } from './contract.mjs';
+import {
+  localURL,
+  mapDistance,
+  validateAction,
+  buildAllowed,
+  progressKey,
+  walkKey,
+  playerName,
+  cachedTarget,
+  cachedAutopilot,
+  allowedWhilePaused,
+  guardInteraction,
+  guardPlayerButton,
+  progressTracker,
+  MAP_WIDTH,
+  MAP_HEIGHT,
+  CAP_CHART_EDGE,
+} from './contract.mjs';
 test('offline endpoints reject remote hosts, credentials and non-HTTP protocols', () => {
   for (const s of [
     'https://127.0.0.1',
@@ -68,4 +85,118 @@ test('walking follows measured camera-relative axes and rejects blocked calibrat
   assert.equal(walkKey({ x: 100, z: 1 }, at, { x: -1, z: 0 }, { x: 0, z: -1 }), 'KeyA');
   assert.equal(walkKey({ x: 0, z: -100 }, at, { x: 1, z: 0 }, { x: 0, z: 1 }), 'KeyS');
   assert.throws(() => walkKey({ x: 1, z: 1 }, at, { x: 0, z: 0 }, { x: 0, z: 1 }));
+});
+
+test('callsigns are short player text and offline flight requires prepared neighbouring tiles', () => {
+  assert.equal(playerName('  Harbor  '), 'Harbor');
+  for (const name of ['', 'x'.repeat(25), 'bad\nname', '\nHarbor', '\u0085Harbor', null])
+    assert.throws(() => playerName(name));
+  const manifest = {};
+  for (let x = 28; x <= 30; x++)
+    for (let z = 28; z <= 30; z++) manifest[`patch_${z}_${x}.raw`] = 'verified';
+  assert.deepEqual(cachedTarget(manifest, 3744, 3744, 1), { x: 3744, z: 3744 });
+  assert.throws(() => cachedTarget(manifest, NaN, 3744));
+  delete manifest['patch_30_30.raw'];
+  assert.throws(() => cachedTarget(manifest, 3744, 3744, 1), /offline terrain/);
+});
+
+test('native flight and confirmed settings count as progress while camera jitter does not', () => {
+  const s = {
+    position: { x: 1, z: 1 },
+    owned: [],
+    pack: [],
+    ui: 'same',
+    units: {},
+    ship: { mode: 'autopilot', position: { x: 1, y: 50, z: 1 } },
+    camera: { name: 'ship', position: { x: 1, y: 55, z: 1 } },
+  };
+  assert.notEqual(
+    progressKey(s),
+    progressKey({ ...s, ship: { ...s.ship, position: { x: 10, y: 50, z: 1 } } })
+  );
+  assert.equal(
+    progressKey(s),
+    progressKey({ ...s, camera: { name: 'ship', position: { x: 1.001, y: 55.001, z: 1.001 } } })
+  );
+  assert.notEqual(
+    progressKey(s),
+    progressKey({ ...s, navigation: { waypoint: { x: 10, z: 20 } } })
+  );
+  assert.notEqual(progressKey(s), progressKey({ ...s, identity: { name: 'New callsign' } }));
+});
+
+test('terrain coverage follows quality, rejects invalid and polar points and wraps longitude', () => {
+  const manifest = {};
+  for (let x = -3; x <= 3; x++)
+    for (let z = -3; z <= 3; z++)
+      if (x * x + z * z <= 9)
+        manifest[`patch_${29 + z}_${(144 + x) % 144}.raw`] = 'verified';
+  assert.equal(mapDistance({ x: MAP_WIDTH - 1, z: 3744 }, { x: 1, z: 3744 }), 2);
+  const check = (radius) => cachedTarget(manifest, 0, 3744, radius);
+  assert.deepEqual(check(), { x: 0, z: 3744 });
+  delete manifest['patch_29_141.raw'];
+  assert.throws(() => check(), /offline terrain/);
+  assert.doesNotThrow(() => check(2));
+  delete manifest['patch_29_142.raw'];
+  assert.throws(() => check(2), /offline terrain/);
+  assert.doesNotThrow(() => check(1));
+  for (const radius of [0, 1.5, 4, NaN]) assert.throws(() => check(radius), /radius/);
+  for (const [x, z] of [[-1, 3744], [MAP_WIDTH, 3744], [0, -1], [0, MAP_HEIGHT]])
+    assert.throws(() => cachedTarget(manifest, x, z), /Mars map/);
+  for (const z of [0, CAP_CHART_EDGE, MAP_HEIGHT - CAP_CHART_EDGE])
+    assert.throws(() => cachedTarget(manifest, 0, z), /Polar/);
+});
+
+test('autopilot validates the native waypoint and short continuous flight path', () => {
+  const manifest = {};
+  const state = {
+    terrainRadius: 1,
+    ship: { piloting: true, position: { x: 3744, z: 3744 } },
+  };
+  assert.throws(() => cachedAutopilot(manifest, state), /waypoint/);
+  state.navigation = { waypoint: { x: 4000, z: 4000 } };
+  for (let x = 28; x <= 32; x++)
+    for (let z = 28; z <= 32; z++) manifest[`patch_${z}_${x}.raw`] = 'verified';
+  assert.doesNotThrow(() => cachedAutopilot(manifest, state));
+  delete manifest['patch_31_29.raw'];
+  assert.throws(() => cachedAutopilot(manifest, state), /offline terrain/);
+  assert.throws(() => cachedAutopilot(manifest, { ...state, terrainChart: 'north' }), /Polar/);
+});
+
+test('only explicit operators can inspect, checkpoint or adjust player preferences while paused', () => {
+  for (const command of ['view', 'name', 'waypoint']) {
+    assert.equal(allowedWhilePaused({ command, operator: true }), true);
+    assert.equal(allowedWhilePaused({ command }), false);
+  }
+  for (const action of ['inspect', 'checkpoint']) {
+    assert.equal(allowedWhilePaused({ command: 'act', action, operator: true }), true);
+    assert.equal(allowedWhilePaused({ command: 'act', action, operator: 'true' }), false);
+  }
+  for (const command of ['walk_to', 'fly_to', 'ship', 'act'])
+    assert.equal(allowedWhilePaused({ command, action: 'key', operator: true }), false);
+});
+
+test('raw inputs cannot bypass flight gates, leave the game, or treat G as regolith', () => {
+  assert.throws(() => guardPlayerButton('Fly shuttle to destination'), /fly_to/);
+  for (const label of ['Return to main menu', 'Return to menu', 'Leave colony'])
+    assert.throws(() => guardPlayerButton(label), /Leaving/);
+  const zone = { x: 0, z: 0, radius: 64 };
+  const state = { position: zone, sites: [] };
+  assert.throws(() => guardInteraction('KeyG', state, zone), /polar ice/);
+  assert.doesNotThrow(() => guardInteraction('KeyG', { ...state, polarHarvest: true }, zone));
+  assert.doesNotThrow(() => guardInteraction('KeyF', state, zone));
+  const pilot = { ship: { piloting: true } };
+  for (const key of ['KeyG', 'KeyF'])
+    assert.throws(() => guardInteraction(key, pilot, zone), /exit the ship/);
+  for (const key of ['KeyQ', 'KeyE'])
+    assert.doesNotThrow(() => guardInteraction(key, pilot, zone));
+});
+
+test('the third no-op is detected from startup and an operator resets the baseline', () => {
+  const s = { position: { x: 1, z: 1 }, ui: 'idle' };
+  const track = progressTracker(s);
+  assert.deepEqual([track(s), track(s), track(s)], [1, 2, 3]);
+  assert.equal(track(s, true), 0);
+  assert.equal(track(s), 1);
+  assert.equal(track({ ...s, ui: 'changed' }), 0);
 });

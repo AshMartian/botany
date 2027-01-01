@@ -5,14 +5,41 @@ import { homedir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { createHash } from 'node:crypto';
 import { request } from 'node:http';
-import { DatabaseSync } from 'node:sqlite';
 import { localURL } from './contract.mjs';
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const data =
   process.env.TERRAFORM_AGENT_DATA || path.join(homedir(), '.local/share/terraform-colony-agent');
 let [command, ...args] = process.argv.slice(2);
+if (!command || ['help', '--help', '-h'].includes(command)) {
+  console.log(`Local colony agent controls (existing shared llama-swap only)
+  prepare | pack [X Z [radiusTiles]] | profile [python] | doctor
+  state | goal | report | checkpoint
+  walk-to X Z [seconds] | press KEY | inspect BUILDING_ID
+  waypoint X Z | fly-to X Z [seconds] [--acknowledge-risk]
+  ship summon|watch|board|exit|land|refuel|autopilot-on|autopilot-off
+  view player|atlas|overview|oblique|ship-chase|ship-orbit|ship-overhead
+  name CALLSIGN
+  steer OBJECTIVE | steer pause | steer resume
+  call JSON
+Runtime data: ${data}
+No model hosting or weight provisioning is installed.`);
+  process.exit(0);
+}
+if (command === 'goal' && args.length) command = 'steer';
+
 const commands = {
   state: () => ({ command: 'observe' }),
+  waypoint: () => ({ command: 'waypoint', x: Number(args[0]), z: Number(args[1]), operator: true }),
+  'fly-to': () => ({
+    command: 'fly_to',
+    x: Number(args[0]),
+    z: Number(args[1]),
+    seconds: Number(args[2] || 15),
+    acknowledgeRisk: args.includes('--acknowledge-risk'),
+  }),
+  ship: () => ({ command: 'ship', action: args[0] }),
+  view: () => ({ command: 'view', mode: args[0], operator: true }),
+  name: () => ({ command: 'name', name: args.join(' '), chosenBy: 'operator', operator: true }),
   'walk-to': () => ({
     command: 'walk_to',
     x: Number(args[0]),
@@ -36,7 +63,7 @@ if (command === 'prepare' || command === 'pack') {
     } catch (e) {
       if (e.code !== 'ENOENT') throw e;
     }
-  const config = {
+  let config = {
     game: 'http://127.0.0.1:14175/',
     code: 'EWDSSUWB',
     zone: { x: 4256, z: 3744, radius: 64 },
@@ -45,13 +72,48 @@ if (command === 'prepare' || command === 'pack') {
     modelHost: 'existing-llama-swap',
     harness: 'hermes',
   };
+  if (command === 'pack')
+    config = JSON.parse(await fs.readFile(path.join(data, 'config.json'), 'utf8'));
   localURL(config.game);
   localURL(config.modelURL);
   const terrain = path.join(data, 'terrain');
   await fs.mkdir(terrain, { recursive: true });
-  const manifest = {};
-  for (let z = 22; z <= 37; z++)
-    for (let x = 22; x <= 40; x++) {
+  let manifest = {};
+  try {
+    manifest = JSON.parse(await fs.readFile(path.join(terrain, 'manifest.json'), 'utf8'));
+  } catch (error) {
+    if (error.code !== 'ENOENT') throw error;
+  }
+  let minX = 22,
+    maxX = 40,
+    minZ = 22,
+    maxZ = 37;
+  if (command === 'pack' && args.length) {
+    const x = Number(args[0]),
+      z = Number(args[1]),
+      radius = Number(args[2] || 2);
+    if (
+      args.length < 2 ||
+      args.length > 3 ||
+      ![x, z].every(Number.isFinite) ||
+      x < 0 ||
+      z < 0 ||
+      x > 40000 ||
+      z > 20000 ||
+      !Number.isInteger(radius) ||
+      radius < 1 ||
+      radius > 8
+    )
+      throw Error(
+        'Use pack X Z [radiusTiles], with finite map coordinates and a radius of 1–8 tiles.'
+      );
+    minX = Math.max(0, Math.floor(x / 128) - radius);
+    maxX = Math.floor(x / 128) + radius;
+    minZ = Math.max(0, Math.floor(z / 128) - radius);
+    maxZ = Math.floor(z / 128) + radius;
+  }
+  for (let z = minZ; z <= maxZ; z++)
+    for (let x = minX; x <= maxX; x++) {
       const name = `patch_${z}_${x}.raw`,
         target = path.join(terrain, name);
       let bytes;
@@ -122,6 +184,8 @@ if (command === 'prepare' || command === 'pack') {
     );
     process.exitCode = 2;
   }
+} else if (command === 'goal') {
+  console.log(await fs.readFile(path.join(data, 'goal.json'), 'utf8'));
 } else if (command === 'steer') {
   const goal = JSON.parse(await fs.readFile(path.join(data, 'goal.json'), 'utf8'));
   if (!args.length) throw Error('Give an objective, pause, or resume.');
@@ -153,6 +217,7 @@ if (command === 'prepare' || command === 'pack') {
   });
   console.log(JSON.stringify(result, null, 2));
 } else if (command === 'report') {
+  const { DatabaseSync } = await import('node:sqlite');
   const db = new DatabaseSync(path.join(data, 'research.sqlite'), { readOnly: true });
   const counts = db.prepare('SELECT kind,count(*) AS count FROM events GROUP BY kind').all();
   const issues = db
@@ -237,7 +302,4 @@ if (command === 'prepare' || command === 'pack') {
   console.log(
     JSON.stringify({ profile, model: config.model, game: config.game, tools: ['mcp-terraform'] })
   );
-} else
-  throw Error(
-    'Use prepare, pack, doctor, profile [python], state, walk-to x z [seconds], press KEY, inspect ID, checkpoint, call [JSON], steer <objective|pause|resume>, or report.'
-  );
+} else throw Error('Unknown command. Run manage.mjs --help for controls and examples.');
