@@ -122,8 +122,10 @@ it('reuses a stationary hover quote but checks fresh ground again before a paid 
   vi.spyOn(performance,'now').mockReturnValue(100);
   const manager=TerrainModificationManager.getInstance(), quote=vi.spyOn(manager,'quoteShovel');
   const target=hit();
+  const listeners=mesh.onDisposeObservable.observers.length;
   for(let i=0;i<1000;i++) collector.getActions(target);
   expect(quote).toHaveBeenCalledTimes(1);
+  expect(mesh.onDisposeObservable.observers.length-listeners).toBe(1);
   mesh.metadata.terrainNormalRevision=1;
   collector.getActions(target);
   expect(quote).toHaveBeenCalledTimes(2);

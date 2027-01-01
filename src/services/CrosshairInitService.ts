@@ -3,7 +3,6 @@ import { WorksiteInteractionHandler } from './interactionHandlers/WorksiteIntera
 import { VolumetricExcavationHandler } from './interactionHandlers/VolumetricExcavationHandler';
 import { VolumeShovelHandler } from './interactionHandlers/VolumeShovelHandler';
 import crosshairService from '@/services/CrosshairService';
-import regolithCollector from '@/services/RegolithCollector';
 import {
   MachineInteractionHandler,
   MachineQuickActionHandler,
@@ -22,7 +21,6 @@ export default class CrosshairInitService {
     crosshairService.registerInteractionHandler(new VolumetricExcavationHandler());
     crosshairService.registerInteractionHandler(new VolumeShovelHandler());
     crosshairService.registerInteractionHandler(new WorksiteInteractionHandler());
-    crosshairService.registerInteractionHandler(regolithCollector);
     crosshairService.registerInteractionHandler(polarIceCollector);
     crosshairService.registerInteractionHandler(machineInteractionHandler);
     crosshairService.registerInteractionHandler(machineQuickAction);

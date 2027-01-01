@@ -1,6 +1,13 @@
-import { measureFilledChange } from './VolumeKernel';
-import { isExcavation, isSavedVolumePatch, MAX_EXCAVATION_FILLS, MAX_EXCAVATION_PATCHES,
-  REGOLITH_VOLUME, type ExcavationState, type SavedVolumePatch } from './ExcavationState';
+import { measureFilledChange, prepareVolumeFillMaterial } from './VolumeKernel';
+import {
+  isExcavation,
+  isSavedVolumePatch,
+  MAX_EXCAVATION_FILLS,
+  MAX_EXCAVATION_PATCHES,
+  REGOLITH_VOLUME,
+  type ExcavationState,
+  type SavedVolumePatch,
+} from './ExcavationState';
 import type { VolumeFill, VolumeVoid } from './VolumeTypes';
 
 export interface BackfillRequest {
@@ -25,46 +32,68 @@ export interface FillTarget {
 export function prepareExcavationFill(state: ExcavationState, targets: readonly FillTarget[]) {
   if (!isExcavation(state) || !targets.length || targets.length > 128)
     throw new Error('Invalid backfill operation.');
-  const patches = {...state.patches};
+  const patches = { ...state.patches };
   const seen = new Set<string>();
   let alreadyCommitted = false;
-  for (const {patch,fill} of targets) {
-    if (!isSavedVolumePatch(patch) || seen.has(patch.key)) throw new Error('Invalid backfill sector.');
+  for (const { patch, fill, voids } of targets) {
+    if (!isSavedVolumePatch(patch) || seen.has(patch.key))
+      throw new Error('Invalid backfill sector.');
     seen.add(patch.key);
     const source = state.patches[patch.key] ?? patch;
-    if (source.origin.x !== patch.origin.x || source.origin.z !== patch.origin.z ||
-        source.width !== patch.width || source.depth !== patch.depth ||
-        source.resolution !== patch.resolution || source.nx !== patch.nx || source.nz !== patch.nz)
+    if (
+      source.origin.x !== patch.origin.x ||
+      source.origin.z !== patch.origin.z ||
+      source.width !== patch.width ||
+      source.depth !== patch.depth ||
+      source.resolution !== patch.resolution ||
+      source.nx !== patch.nx ||
+      source.nz !== patch.nz
+    )
       throw new Error('Backfill terrain changed · aim again.');
-    if (source.fills?.some(f => f.id === fill.id)) { alreadyCommitted = true; continue; }
+    if (source.fills?.some((f) => f.id === fill.id)) {
+      alreadyCommitted = true;
+      continue;
+    }
     if (fill.afterCut !== source.cuts.length || (source.fills?.length ?? 0) >= MAX_EXCAVATION_FILLS)
       throw new Error('Backfill history capacity reached.');
-    const next = {...source, fills:[...(source.fills ?? []), structuredClone(fill)]};
+    const material=prepareVolumeFillMaterial(source,fill,voids);
+    const next = { ...source, fills: [...(source.fills ?? []), {...structuredClone(fill),material}] };
     if (!isSavedVolumePatch(next)) throw new Error('Invalid backfill shape.');
     patches[patch.key] = next;
   }
-  if (alreadyCommitted) return {state,addedVolume:0};
-  if (Object.keys(patches).length > MAX_EXCAVATION_PATCHES) throw new Error('Backfill save capacity reached.');
-  const addedVolume = measureFilledChange(targets.filter(t => t.billable).map(t => ({
-    before: state.patches[t.patch.key] ?? t.patch,
-    after: patches[t.patch.key],
-    beforeVoids: t.voids,
-    afterVoids: t.voids.map(v => ({...v,patch:patches[v.patch.key] ?? v.patch})),
-  })));
-  const next = addedVolume > 1e-6 ? {...state,patches} : state;
+  if (alreadyCommitted) return { state, addedVolume: 0 };
+  if (Object.keys(patches).length > MAX_EXCAVATION_PATCHES)
+    throw new Error('Backfill save capacity reached.');
+  const addedVolume = measureFilledChange(
+    targets
+      .filter((t) => t.billable)
+      .map((t) => ({
+        before: state.patches[t.patch.key] ?? t.patch,
+        after: patches[t.patch.key],
+        beforeVoids: t.voids,
+        afterVoids: t.voids.map((v) => ({ ...v, patch: patches[v.patch.key] ?? v.patch })),
+      }))
+  );
+  const next = addedVolume > 1e-6 ? { ...state, patches } : state;
   if (!isExcavation(next)) throw new Error('Backfill save capacity reached.');
-  return {state:next, addedVolume};
+  return { state: next, addedVolume };
 }
 
 /** One regolith represents the same four cubic metres as excavation. Unused
  * paid volume stays in the existing fractional balance, never rounded away. */
 export function backfillPayment(remainder: number, volume: number) {
-  if (!Number.isFinite(remainder) || remainder < 0 || remainder >= REGOLITH_VOLUME ||
-      !Number.isFinite(volume) || volume < 0) throw new Error('Invalid backfill amount.');
-  if (volume <= 1e-6) return {regolith:0,remainder};
-  const missing = Math.max(0, volume-remainder);
-  const regolith = Math.ceil(Math.max(0, missing-1e-8)/REGOLITH_VOLUME);
-  const next = remainder + regolith*REGOLITH_VOLUME-volume;
+  if (
+    !Number.isFinite(remainder) ||
+    remainder < 0 ||
+    remainder >= REGOLITH_VOLUME ||
+    !Number.isFinite(volume) ||
+    volume < 0
+  )
+    throw new Error('Invalid backfill amount.');
+  if (volume <= 1e-6) return { regolith: 0, remainder };
+  const missing = Math.max(0, volume - remainder);
+  const regolith = Math.ceil(Math.max(0, missing - 1e-8) / REGOLITH_VOLUME);
+  const next = remainder + regolith * REGOLITH_VOLUME - volume;
   if (next < -1e-7 || next >= REGOLITH_VOLUME) throw new Error('Invalid backfill balance.');
-  return {regolith,remainder:Math.max(0,next)};
+  return { regolith, remainder: Math.max(0, next) };
 }

@@ -205,7 +205,8 @@ export class ExcavationService {
     brush: VolumeBrush,
     state: ExcavationState,
     oreOrRemote?: OreDeposit | boolean,
-    remote = false
+    remote = false,
+    contactWork = false
   ): SavedVolumePatch[] {
     const ore = typeof oreOrRemote === 'object' ? oreOrRemote : undefined;
     remote ||= oreOrRemote === true;
@@ -310,7 +311,8 @@ export class ExcavationService {
         }
       }
     }
-    for (const patch of patches) {
+    for (let index=0;index<patches.length;index++) {
+      const patch=patches[index];
       if (!patch.registration) {
         const foreign = geologyVoids(state, patch, activeOreFrame(), this.surface)[0]?.patch as
           | SavedVolumePatch
@@ -327,7 +329,10 @@ export class ExcavationService {
         }
       }
       // A graded transit bore checks depth and cover cell by cell.
-      if (!brush.axis && p.y - r < Math.max(...patch.heights) - MAX_DEPTH)
+      if (contactWork) {
+        const floor=Math.min(patch.origin.y,p.y-r-Math.abs(brush.axis?.y ?? 0)-2);
+        if (floor<patch.origin.y) patches[index]={...patch,origin:{...patch.origin,y:floor}};
+      } else if (!brush.axis && p.y - r < Math.max(...patch.heights) - MAX_DEPTH)
         throw new Error('24 m excavation depth reached. Open another workface.');
     }
     return patches;
@@ -467,7 +472,8 @@ export class ExcavationService {
     axis?: VolumeBrush['axis'],
     preferredOreOrRemote?: string | boolean,
     remote = false,
-    column?: Pick<VolumeBrush, 'quarryColumn' | 'floorSlope'>
+    column?: Pick<VolumeBrush, 'quarryColumn' | 'floorSlope'>,
+    contact?:string
   ) {
     const state = production.excavation ?? newExcavation();
     const reach = radius + (axis ? Math.hypot(axis.x, axis.y, axis.z) : 0);
@@ -509,6 +515,18 @@ export class ExcavationService {
       brush.protectedColumns!.push({ x: p.x, z: p.z, top: p.y + 3, bottom: p.y - 0.6, radius: 2 });
     }
     if (!isVolumeBrush(brush)) throw new Error('Invalid excavation brush.');
+    let contactWork=false;
+    if (contact !== undefined) {
+      const mesh=this.meshes.get(contact)?.mesh;
+      if (!manual || remote || preferredOreOrRemote === true || radius>1.65+1e-8 || reach>1.85 ||
+          !mesh || mesh.isDisposed() || !mesh.isVisible || !mesh.isEnabled())
+        throw new Error('Aim at a loaded cavity surface.');
+      mesh.computeWorldMatrix();
+      const box=mesh.getBoundingInfo().boundingBox,p=orePointToEngine(center),a=box.minimumWorld,b=box.maximumWorld;
+      if (Math.hypot(Math.max(a.x-p.x,p.x-b.x,0),Math.max(a.y-p.y,p.y-b.y,0),Math.max(a.z-p.z,p.z-b.z,0))>radius+0.4)
+        throw new Error('Move closer to the cavity surface.');
+      contactWork=true;
+    }
     const { bodies, regions, beforeOre } = this.oreRegions(
       production,
       center,
@@ -519,7 +537,8 @@ export class ExcavationService {
       brush,
       state,
       typeof preferredOreOrRemote === 'string' ? bodies.get(preferredOreOrRemote) : regions[0],
-      remote || preferredOreOrRemote === true
+      remote || preferredOreOrRemote === true,
+      contactWork
     );
     const group = excavationNeighborhood(state, patches);
     const localState = neighborhoodState(state, patches);
@@ -580,7 +599,7 @@ export class ExcavationService {
       const center={x:p.origin.x+Math.cos(view.angle)*dx-Math.sin(view.angle)*dz,
         y:p.origin.y+request.center.y-view.origin.y,
         z:p.origin.z+Math.sin(view.angle)*dx+Math.cos(view.angle)*dz};
-      targets.set(p.key,{patch:p,billable:false,voids:[],fill:{
+      targets.set(p.key,{patch:p,billable:false,voids:geologyVoids(state,p,p.frame ?? 'raster'),fill:{
         id:request.id,afterCut:p.cuts.length,afterFall:p.settlements?.length ?? 0,brush:{...brush,center},verticalScale:request.verticalScale,
         ceilingY:request.ceilingY === undefined ? undefined : p.origin.y+request.ceilingY-view.origin.y,
         heightOffsets:view.targetHeights?.map((h,i) => h-p.heights[i]),
@@ -622,6 +641,7 @@ export class ExcavationService {
       axis?: VolumeBrush['axis'];
       remote?: boolean;
       column?: Pick<VolumeBrush, 'quarryColumn' | 'floorSlope'>;
+      contact?:string;
     }
   ) {
     if (!this.workerEnabled) return;
@@ -634,7 +654,8 @@ export class ExcavationService {
       options?.axis,
       undefined,
       options?.remote ?? false,
-      options?.column
+      options?.column,
+      options?.contact
     );
     await this.jobs.prepare(job);
   }
@@ -648,7 +669,8 @@ export class ExcavationService {
     axis?: VolumeBrush['axis'],
     preferredOreOrRemote?: string | boolean,
     remote = false,
-    column?: Pick<VolumeBrush, 'quarryColumn' | 'floorSlope'>
+    column?: Pick<VolumeBrush, 'quarryColumn' | 'floorSlope'>,
+    contact?:string
   ) {
     const { job, bodies, beforeOre, sourceState } = performanceService.measure(
       'excavation.request',
@@ -662,7 +684,8 @@ export class ExcavationService {
           axis,
           preferredOreOrRemote,
           remote,
-          column
+          column,
+          contact
         )
     );
     const { regions } = job;

@@ -37,6 +37,9 @@ correction counts on desktop and touch are still unverified.
   building foundations on a refilled cave is not part of this change.
 * Positive fill events retain their order relative to cuts and falls. They do
   not delete negative history, refill ore or rewind production counters.
+  New durable fills store the bounded accepted soil geometry, including a tiny
+  bearing overlap. Cold replay and registered copies reuse that stamp; they do
+  not recalculate support against a later layer or accidentally apply it twice.
 * One regolith represents four cubic metres. The exact solid difference is
   charged once; unused paid volume remains in the existing fractional balance.
   Re-digging fill yields regolith rather than restored mineral.

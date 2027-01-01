@@ -16,34 +16,62 @@ let auger: LinesMesh | undefined;
 const clear = new Color3(0.36, 1, 0.94);
 const blockedColor = new Color3(1, 0.35, 0.18);
 const vertices = Array.from({ length: 49 }, () => Vector3.Zero());
-let lastRing: {x: number; y: number; z: number; mode: ShovelMode; mesh: number; revision: number; at: number} | undefined;
+let lastRing:
+  | {
+      x: number;
+      y: number;
+      z: number;
+      mode: ShovelMode;
+      mesh: number;
+      revision: number;
+      at: number;
+    }
+  | undefined;
 export function hideBrush() {
   if (ring) ring.isVisible = false;
   if (auger) auger.isVisible = false;
 }
 /** Reuse the already resolved action hit. One immutable 72-segment wire mesh;
  * aiming changes only its transform, never the terrain or collision buffers. */
-export function showAuger(hit: PickingInfo, radius: number, blocked: boolean,
-  shape?: {center: Vector3; verticalScale: number}) {
-  const center = shape?.center ?? hit.pickedPoint, scene = hit.pickedMesh?.getScene();
+export function showAuger(
+  hit: PickingInfo,
+  radius: number,
+  blocked: boolean,
+  shape?: { center: Vector3; verticalScale: number }
+) {
+  const center = shape?.center ?? hit.pickedPoint,
+    scene = hit.pickedMesh?.getScene();
   if (ring) ring.isVisible = false;
-  if (!scene || !center || !Number.isFinite(radius) || radius <= 0 ||
-      ![center.x, center.y, center.z].every(Number.isFinite)) {
+  if (
+    !scene ||
+    !center ||
+    !Number.isFinite(radius) ||
+    radius <= 0 ||
+    ![center.x, center.y, center.z].every(Number.isFinite)
+  ) {
     if (auger) auger.isVisible = false;
     return;
   }
   if (auger?.isDisposed() || auger?.getScene() !== scene) auger = undefined;
   if (!auger) {
-    const lines = [0, 1, 2].map((plane) => Array.from({length: 25}, (_, i) => {
-      const a = i * Math.PI / 12, c = Math.cos(a), s = Math.sin(a);
-      return plane === 0 ? new Vector3(c, s, 0) : plane === 1 ? new Vector3(c, 0, s) : new Vector3(0, c, s);
-    }));
-    auger = CreateLineSystem('Auger cut envelope', {lines}, scene);
+    const lines = [0, 1, 2].map((plane) =>
+      Array.from({ length: 25 }, (_, i) => {
+        const a = (i * Math.PI) / 12,
+          c = Math.cos(a),
+          s = Math.sin(a);
+        return plane === 0
+          ? new Vector3(c, s, 0)
+          : plane === 1
+            ? new Vector3(c, 0, s)
+            : new Vector3(0, c, s);
+      })
+    );
+    auger = CreateLineSystem('Auger cut envelope', { lines }, scene);
     auger.isPickable = false;
     auger.checkCollisions = false;
     auger.alwaysSelectAsActiveMesh = true;
     auger.alpha = 0.55;
-    auger.metadata = {toolPreview: true, augerPreview: true};
+    auger.metadata = { toolPreview: true, augerPreview: true };
     if (auger.material) {
       auger.material.disableDepthWrite = true;
       // The envelope includes the intended underground removal, not just its
@@ -52,7 +80,7 @@ export function showAuger(hit: PickingInfo, radius: number, blocked: boolean,
     }
   }
   auger.position.copyFrom(center);
-  auger.scaling.set(radius,radius*(shape?.verticalScale ?? 1),radius);
+  auger.scaling.set(radius, radius * (shape?.verticalScale ?? 1), radius);
   auger.color = blocked ? blockedColor : clear;
   auger.isVisible = true;
 }
@@ -67,20 +95,39 @@ export function showBrush(hit: PickingInfo, mode: ShovelMode, blocked: boolean) 
     lastRing = undefined;
   }
   const radius = brushRadius(mode);
-  const at = performance.now(), revision = hit.pickedMesh!.metadata?.terrainNormalRevision ?? 0;
-  if (!ring || !lastRing || mode !== lastRing.mode || hit.pickedMesh!.uniqueId !== lastRing.mesh ||
-      revision !== lastRing.revision || at-lastRing.at >= 100 ||
-      Math.hypot(center.x-lastRing.x, center.y-lastRing.y, center.z-lastRing.z) > 0.08) {
+  const at = performance.now(),
+    revision = hit.pickedMesh!.metadata?.terrainNormalRevision ?? 0;
+  if (
+    !ring ||
+    !lastRing ||
+    mode !== lastRing.mode ||
+    hit.pickedMesh!.uniqueId !== lastRing.mesh ||
+    revision !== lastRing.revision ||
+    at - lastRing.at >= 100 ||
+    Math.hypot(center.x - lastRing.x, center.y - lastRing.y, center.z - lastRing.z) > 0.08
+  ) {
     vertices.forEach((v, i) => {
       const a = (i * Math.PI) / 24,
         x = center.x + radius * Math.cos(a),
         z = center.z + radius * Math.sin(a);
       v.set(x, (terrain.sampleHeightAtEngine(x, z)?.y ?? center.y) + 0.035, z);
     });
-    ring = CreateLines('Shovel footprint', { points: vertices, updatable: true, instance: ring }, scene);
+    ring = CreateLines(
+      'Shovel footprint',
+      { points: vertices, updatable: true, instance: ring },
+      scene
+    );
     ring.position.setAll(0);
-    lastRing = {x:center.x,y:center.y,z:center.z,mode,mesh:hit.pickedMesh!.uniqueId,revision,at};
-  } else ring.position.set(center.x-lastRing.x, center.y-lastRing.y, center.z-lastRing.z);
+    lastRing = {
+      x: center.x,
+      y: center.y,
+      z: center.z,
+      mode,
+      mesh: hit.pickedMesh!.uniqueId,
+      revision,
+      at,
+    };
+  } else ring.position.set(center.x - lastRing.x, center.y - lastRing.y, center.z - lastRing.z);
   ring.isPickable = false;
   ring.isVisible = true;
   ring.alwaysSelectAsActiveMesh = true;

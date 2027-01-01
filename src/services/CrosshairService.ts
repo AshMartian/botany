@@ -466,6 +466,8 @@ class CrosshairService {
       tool: inventory.loadout.hand?.stackId,
       mode: inventory.shovelMode,
       toolAction:
+        (!inventory.loadout.hand && action.icon === 'collect' &&
+          !!(this.currentHit?.pickedMesh?.metadata?.isTerrainChunk || this.currentHit?.pickedMesh?.metadata?.volumetricTerrain)) ||
         (['shovel', 'pickaxe'].includes(inventory.loadout.hand?.id ?? '') &&
           ['terrain', 'collect'].includes(action.icon ?? '')) ||
         (inventory.loadout.hand?.id === 'auger' && action.icon === 'auger'),

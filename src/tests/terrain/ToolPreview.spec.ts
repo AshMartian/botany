@@ -3,10 +3,15 @@ import { Mesh, NullEngine, PickingInfo, Scene, Vector3 } from '@babylonjs/core';
 import { hideBrush, showAuger, showBrush } from '@/services/ToolPreview';
 
 let engine: NullEngine;
-afterEach(() => {engine?.dispose();vi.restoreAllMocks();vi.unstubAllGlobals();});
+afterEach(() => {
+  engine?.dispose();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
 it('reuses one fixed wire envelope without raycasts or geometry uploads while aiming', () => {
   engine = new NullEngine();
-  const scene = new Scene(engine), ground = new Mesh('ground', scene);
+  const scene = new Scene(engine),
+    ground = new Mesh('ground', scene);
   const hit = new PickingInfo();
   hit.pickedMesh = ground;
   hit.pickedPoint = new Vector3(2, 3, 4);
@@ -37,32 +42,36 @@ it('reuses one fixed wire envelope without raycasts or geometry uploads while ai
 
 it('samples the stationary shovel footprint once and refreshes after an actual terrain revision', () => {
   engine = new NullEngine();
-  const scene = new Scene(engine), ground = new Mesh('ground', scene);
-  ground.metadata={terrainNormalRevision:1};
-  const hit = new PickingInfo();hit.pickedMesh=ground;hit.pickedPoint=Vector3.Zero();
-  const sample=vi.fn(() => ({y:0}));
-  vi.stubGlobal('terrainManager',{sampleHeightAtEngine:sample});
-  vi.spyOn(performance,'now').mockReturnValue(100);
-  showBrush(hit,'Dig',false);
-  const ring=scene.getMeshByName('Shovel footprint')!;
-  for (let n=0;n<1000;n++) showBrush(hit,'Dig',false);
+  const scene = new Scene(engine),
+    ground = new Mesh('ground', scene);
+  ground.metadata = { terrainNormalRevision: 1 };
+  const hit = new PickingInfo();
+  hit.pickedMesh = ground;
+  hit.pickedPoint = Vector3.Zero();
+  const sample = vi.fn(() => ({ y: 0 }));
+  vi.stubGlobal('terrainManager', { sampleHeightAtEngine: sample });
+  vi.spyOn(performance, 'now').mockReturnValue(100);
+  showBrush(hit, 'Dig', false);
+  const ring = scene.getMeshByName('Shovel footprint')!;
+  for (let n = 0; n < 1000; n++) showBrush(hit, 'Dig', false);
   expect(sample).toHaveBeenCalledTimes(49);
   expect(scene.meshes).toHaveLength(2);
   ground.metadata.terrainNormalRevision++;
-  showBrush(hit,'Dig',false);
+  showBrush(hit, 'Dig', false);
   expect(sample).toHaveBeenCalledTimes(98);
-  hit.pickedPoint.x=0.03;
-  showBrush(hit,'Dig',true);
+  hit.pickedPoint.x = 0.03;
+  showBrush(hit, 'Dig', true);
   expect(sample).toHaveBeenCalledTimes(98);
   expect(ring.position.x).toBe(0.03);
-  hit.pickedPoint.x=0.25;
-  showBrush(hit,'Dig',false);
+  hit.pickedPoint.x = 0.25;
+  showBrush(hit, 'Dig', false);
   expect(sample).toHaveBeenCalledTimes(147);
 });
 
 it('retires its scene-owned mesh and rejects nonfinite targets', () => {
   engine = new NullEngine();
-  const scene = new Scene(engine), ground = new Mesh('ground', scene);
+  const scene = new Scene(engine),
+    ground = new Mesh('ground', scene);
   const hit = new PickingInfo();
   hit.pickedMesh = ground;
   hit.pickedPoint = new Vector3(NaN, 0, 0);
@@ -73,7 +82,8 @@ it('retires its scene-owned mesh and rejects nonfinite targets', () => {
   const old = scene.getMeshByName('Auger cut envelope')!;
   scene.dispose();
   expect(old.isDisposed()).toBe(true);
-  const next = new Scene(engine), other = new Mesh('ground', next);
+  const next = new Scene(engine),
+    other = new Mesh('ground', next);
   hit.pickedMesh = other;
   showAuger(hit, 2.5, false);
   expect(next.meshes).toHaveLength(2);

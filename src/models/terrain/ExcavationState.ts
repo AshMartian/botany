@@ -176,6 +176,15 @@ export function isSavedVolumePatch(value: unknown): value is SavedVolumePatch {
           !isVolumeBrush(fill.brush) || !finite(fill.verticalScale, 0.001, 1) ||
           (fill.ceilingY !== undefined && !finite(fill.ceilingY))) return false;
       if (fill.yaw !== undefined && !finite(fill.yaw,-2*Math.PI,2*Math.PI)) return false;
+      if (fill.material === undefined) return false;
+      if (fill.material !== undefined) {
+        const m=fill.material;
+        if (!record(m) || !record(m.origin) || ![m.origin.x,m.origin.y,m.origin.z].every(v=>finite(v)) ||
+            !Array.isArray(m.positions) || !Array.isArray(m.indices) || m.positions.length>12288 || m.indices.length>24576 ||
+            m.positions.length%3 || m.indices.length%3 || !m.positions.every(v=>finite(v,-4096,4096)) ||
+            !m.indices.every(i=>integer(i,0,(m.positions as unknown[]).length/3-1)) ||
+            (m.positions.length===0 ? m.indices.length!==0 : m.positions.length<12 || m.indices.length<12)) return false;
+      }
       if (fill.heightOffsets !== undefined && (!Array.isArray(fill.heightOffsets) ||
           fill.heightOffsets.length !== value.heights.length ||
           !fill.heightOffsets.every((h: unknown) => finite(h, -4096, 4096)))) return false;
