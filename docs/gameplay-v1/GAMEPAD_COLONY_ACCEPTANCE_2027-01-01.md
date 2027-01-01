@@ -12,7 +12,7 @@ or indefinite sustainability on finite ice.
 
 ```sh
 # Ashbox: owned private managed storage (mode 700; outside RAM/home).
-TERRAFORM_QA_ROOT=/mnt/TeeBee/agent-sandboxes/gpad-qa npm run qa:gamepad-colony -- --label=gamepad-colony-full-03
+TERRAFORM_QA_ROOT=/mnt/TeeBee/agent-sandboxes/gpad-qa npm run qa:gamepad-colony -- --label=gamepad-colony-full-06
 # Separate constrained catalog regression; not a sustained-colony result:
 npm run qa:gamepad-colony -- --label=gamepad-colony-phone-01 --profile=touch --controller=playstation --until=catalog
 ```
@@ -152,15 +152,28 @@ include an overview, oblique view, ground view and action mappings.
   normal focus return. B/Escape retains hierarchical Back behavior. Independent
   review added an active-layer guard: a covering Craft/catalog dialog dismisses
   first; its inert world Done cannot activate underneath it.
-- Final combined verification is pending for the additional saved-A opener,
+- `gamepad-bindings-09`: all six hardware/system-Chromium browser cases passed
+  on `82a7e01c`, including real paid connection editing at 1280 and 390 px.
+  RT selected Zoom once, A dismissed covering Craft while retaining the world
+  editor, and held A then invoked Done once without Escape, Jump, physical
+  input or page errors. Independent UI/source review passed.
+- `gamepad-colony-full-04`: the host memory guard stopped early construction
+  for 5.05% some/full pressure (exit 124). Its scope is inactive, owner is gone,
+  and the pinned profile/scratch backup and resource-blocked.json are retained.
+  This is blocked, not a gameplay failure. The original report remains running
+  because the guard terminated its owner. Same-source full05 is queued through
+  the same guard after confirmed helper closure.
+- Final combined campaign verification is pending for the additional saved-A opener,
   alternate RT selection/hold and menu-to-field carry suppression repairs.
   The dedicated connection regression pays for a wire through controller UI;
   endpoint placement and first-person aiming are declared setup assistance.
   Native Enter/Space activation retains its selection/hold role in world menus.
 
-Targeted checks currently pass: type checking, 76 UI/input tests in eleven files,
-and 27 runner/storage/cache checks. The final combined source needs its release
-checks and successful full replay before this is an acceptance pass.
+The verified controls milestone passes type checking, 83 UI/input tests in eleven
+files, 27 runner/storage/cache checks and six browser cases. The clean full03
+campaign is a pass on its frozen source; full04 does not replace it. Final-source
+campaign acceptance awaits the uninterrupted full05 replay. A controls release
+can be verified independently of that pending longer campaign.
 
 Independent rendered review found the right-side Build glyphs readable without
 label clipping or added focus stops. The compact controller keyboard footer is
@@ -198,3 +211,28 @@ exact retained save and its prior report. They verify saved production/tool or
 hauling prerequisites and skip previously exercised phases without new grants.
 Use their prior reports for earlier coverage. They do not replace the clean full
 replay, which always constructs and operates the full base from its funded start.
+
+
+## Independent UI review of the controls milestone
+
+Read-only reviewer `/root/gamepad_ui_review` returned Pass on `82a7e01c` for
+shared hints, Build/catalog, binding settings, tool help, controller keyboard
+and connection editing. Desktop 1280, phone 390 and constrained 320 × 640
+keyboard evidence were reviewed. The funded campaign remains a separate claim.
+
+| Inventory | Observed evidence and retained layout |
+| --- | --- |
+| Text | Build cost/action readable; settings introduction 10 words and help 12 words, two lines each; neutral tool range/capability copy retained. |
+| Button size | Build 44 px, glyph 25 px; settings selectors 95 × 44 px; tool title 154 × 44 px phone / 218 × 44 px desktop; keyboard footer 48 × 51 px. |
+| Stacks | Inspected design has one paid action; settings compare three command rows; tools keep frequent modes direct; connections retain grouped endpoints and cost. |
+| Navigation | Five existing catalog categories partition 39 designs without another navigation layer; settings apply immediately; covering Craft owns dismissal before world Done. |
+| Space | Materials leave tile and Build exposed; mappings/status/Done fit at 390 px; keyboard fits 320 × 640; reticle, tool action and hotbar stay visible. |
+| Reuse/noise | Shared renderer/resolver for keycaps and both controller families; compact IconSelect slot retains full accessible names; one focused/hovered badge avoids duplicates and heading collisions. |
+
+The player's immediate decisions are inspect cost then spend, choose a binding
+or tool setting then use it, and edit the selected line then return to play.
+Inspection earns its separate input by exposing materials before payment;
+settings add no Save/Apply step. Same-action close reuses Done and its lock;
+B/Escape remains hierarchical. Continuous alternate-RT holds are unit-covered,
+not a cab-driving browser acceptance claim. No optimized navigation-total or
+exhaustive spatial/cab-editor coverage is asserted.
