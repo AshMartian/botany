@@ -2,7 +2,7 @@
 
 Status: implementation under verification. This milestone is not ready to ship until the gameplay, visual and release gates below pass. The [earlier critique](TERR_C_ANIMATION_CRITIQUE_2026-12-31.md) remains the historical failure baseline.
 
-The autonomous cut already travelled from the far edge toward the chassis. Its bucket mouth and teeth faced outward, so the heel led that pull. The repair turns the bucket anatomy inward and reverses curl while preserving the authoritative planner and resource receipts. Manual operation now borrows the same world boom, stick, bucket and hydraulics instead of rendering a second arm. Its contact path draws inward at the requested floor and lifts clear before an outward return.
+The autonomous cut already travelled from the far edge toward the chassis. Its bucket mouth and teeth faced outward, so the heel led that pull. The repair turns the bucket anatomy inward and reverses curl while preserving the authoritative planner and resource receipts. Manual operation now borrows the same world boom, stick, bucket and hydraulics instead of rendering a second arm. Its contact path draws inward at the requested floor and lifts clear before an outward return. The bearing sits 20 cm farther outboard; an outboard clearance arc and a full-shell compact endpoint avoid the fixed drill mast and housing. Whole moving triangles and hydraulic instances are tested against those housings.
 
 The contact solve evaluates real steel, including track pitch/roll, with gravity-aware support. Direction checks identify fixed tooth vertices, compare their orientation and travel, and deliberately reverse the stroke or flip the geometry. A reachable wrist or minimum-height test alone cannot approve the direction.
 
@@ -30,14 +30,15 @@ Root is the sole gameplay QA owner; implementation workers do not run competing 
 
 | Gate | State |
 | --- | --- |
-| Direction, steel contact and deliberate negative controls | Passed in R4: actual bucket/manual rig tests, including pitched/rolled tracks. Later source recheck queued. |
-| Material conservation, power, partial/full capacity, docking and reload | R4 unit checks passed; normal-input acceptance remains pending. |
-| Whole folded rig within existing mine width/headroom | Passed R5 unit check; this is not a rendered underground campaign. |
-| TypeScript and changed-file lint | Passed R6a, with 97 tests passed and two existing skips across eight files; R7 rechecks the short pending-copy change. |
-| Continuous simultaneous side/cutaway and three-quarter mechanical fixture | R6a exposed a synthetic seed error: only the basic auger deployed, and final diagnostic/rotation captures were blank. Retained as failed coverage; R7 adds valid plain-coordinate ore data, an assembly/depth gate and pixel/readback health checks. |
-| Normal-input desktop/touch shared rig, switches and material handling | R6a completed two scoops and fired-drill parking, then correctly rejected parking beside the astronaut. R7 clears the area through normal input and extends the full return/reacquisition trial. Touch and completed haul remain pending. |
-| Independent visual/UI audit | Unverified in independent rendered audit AUDIT_R6A.md: deep deployment, valid diagnostic pixels, full haul/touch/reload coverage and drill framing outstanding. Misleading pending copy corrected to Working; retest pending. |
-| Combined local-main validation and public compiled smoke | Not requested; no Ready commit. |
+| Direction, steel contact and deliberate negative controls | Passed R7c: actual bucket/manual rig checks, pitched/rolled tracks and reversed geometry/stroke controls. |
+| Fixed mast/head clearance, handling, custody and mine envelope | R7c: 134 tests passed, two existing skips across 11 files; full moving-triangle and hydraulic-instance gates cover seven fold cases. |
+| TypeScript and changed-file lint | Passed R7c. R8 rechecks camera, aim retention and immediate attachment readiness repairs. |
+| Continuous simultaneous side/cutaway and three-quarter mechanical fixture | R7c: 315 samples, 19 healthy captures and retained video show actual deep ore withdrawal/fold/dock, inward scoop, carry, bucket pour, compact travel and hopper discharge. Measured stow slew 2.103 rad/s; reversed directional controls fail as intended. |
+| Normal-input desktop custody and recovery | R7c: 52 checks passed, no page errors or hidden mutations. Two scoops, exchanges, driving, stow, interrupted unloading, power loss/reload, exact transfers and a subsequent open-Dig haul/return completed. |
+| Independent surface visual/UI audit | R7c Revise: open-Dig camera hid the unload receiver, and automatic remount reset the selected heading. Camera follow and aim retention repairs await R8 rendered re-review. Mechanical synthetic direction/withdrawal is supported separately. |
+| Constrained touch completion | R7c manual cuts and exchanges worked; redundant QA navigation after Drive returned to the inspector failed. R8 waits on the returned inspector and verifies actual attachment readiness before capture. |
+| Underground ramp/landing/receiver and next cut | R8 queued with a declared prepared corridor and eight seeded hopper units. Diagnostic observation is separate from normal command/custody checks; no funded deep-mine campaign claim. |
+| Combined local-main validation and public compiled smoke | Pending final acceptance; no Ready commit. |
 
 Verification artifacts are retained under the evidence root, including R4's outdated hidden-arm assertion and R5's new geometry-test precision/feed-reference failures. R6 corrects those test references and includes the model-disposal escape case. R6a source checkpoint was `113ebd9b`; each admitted attempt records its exact commit and binary diff. The complete matching dependency target is recorded in `dependency-link-r5.json`.
 

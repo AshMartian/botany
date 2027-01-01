@@ -30,6 +30,7 @@ async function diagnosticView(qa) {
 
 export default {
   mode: 'fixture',
+  terrain: 'flat',
   timeout: 240000,
   hypothesis:
     'A declared prepared underground corridor conserves its seeded hopper through powered stowing, landing docking, interrupted lift discharge, return and reload using normal controls.',
@@ -39,7 +40,7 @@ export default {
         'Use the separately prepared underground save and its prior-report; this scenario grants nothing during play.'
       );
     qa.note(
-      'OFFLINE PREPARED FIXTURE: copied r10 paid-lift colony; authored saved excavation corridor to first32m spiral landing (~9.28m below original surface,8.2m clearance), advanced rig to35m, seeded8 hopper regolith and commissioned an additional lift section. This is animation/custody evidence, not funded underground progression. Original save untouched. Preparation/provenance: /mnt/sammy/qa/terr-c-motion/underground-fixture/.'
+      'OFFLINE PREPARED FIXTURE: copied r10 paid-lift colony with the same declared constant RAW terrain; authored saved excavation corridor to first32m spiral landing (~9.28m below original surface,8.2m clearance), advanced rig to35m, seeded8 hopper regolith and commissioned an additional lift section. This is animation/custody evidence, not funded underground progression. Original save untouched. Preparation/provenance: /mnt/sammy/qa/terr-c-motion/underground-fixture/.'
     );
     const { page, aliases, activate, check } = qa;
     const { captureUi } = await uiAuditHelper();

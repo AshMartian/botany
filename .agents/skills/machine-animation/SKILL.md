@@ -21,6 +21,7 @@ Read the relevant row of [RESOURCE_INDEX](../../../RESOURCE_INDEX.md) and only t
 - Track fixed local tooth vertices through evaluated world matrices. Record tooth velocity along the intended cut and distance toward the pivot; compare the mouth, heel and shell with the direction of incoming soil. A bucket dragging its back through soil fails even if its target path is correct.
 - Check the actual rendered terrain and cut surface, including slopes and existing holes. Check tooth engagement, bucket underside, boom/chassis and return-path clearance. A joint origin or native heightmap alone cannot establish contact.
 - Include an intentionally reversed stroke or flipped bucket as a negative control. It must fail the directional/geometry test. Repeat at different chassis yaws and translated work positions so world/chassis sign errors cannot hide.
+- Check the full moving steel against fixed machine housings as well as terrain. Endpoint or vertex-only clearance can miss a long beam crossing a casing; use triangle/obstacle intersection or a justified surface/sweep bound, including hydraulic instances. Keep the compact endpoint clear after changing a pivot.
 - Derive reach, joint limits, contact tolerances and sampling density from this rig. Sample between phase boundaries and refine around close passes. Keep rigid links rigid; reject or replan an unreachable cut instead of disguising reach failure with a floating target.
 
 ## Give each phase one owner
@@ -30,6 +31,8 @@ Keep requested tool, active tool and transition phase distinct. Derive an automa
 Use a small explicit phase controller with entry, update and exit responsibilities. Record what permits each transition and what an interruption preserves. Do not turn every animation frame into a saved gameplay transaction.
 
 Distinguish readiness to work from acknowledgement that an attachment is compact enough for travel. Acquire a shared rig only after its previous owner finishes stowing; keep that ownership until a real compact acknowledgement. Back-navigation may release camera/input while a powered-down mechanism retains its lease. Capture newly committed receipts before destroying a UI callback, and use fresh simulation time/power when recovering from an invalid target. Test immediate exit before the first frame and a haul → return while controls remain open. Only one owner may draw carried soil at a time.
+
+Separate the camera lease from attachment ownership. Controls left open during hauling must keep the actual crawler, gate and receiver visible after the manual actor parks. Automatic remount must retain heading, attachment, reach, pitch and view choice; initialize defaults only for a deliberate initial entry or new site. Invalidate the old attachment readiness immediately when the player selects another tool, then wait for the evaluated hardware acknowledgement.
 
 | Phase              | Visible requirement                                                              | Authority and interruption check                                                                                       |
 | ------------------ | -------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
