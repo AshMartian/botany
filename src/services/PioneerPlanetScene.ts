@@ -204,7 +204,15 @@ export function createPioneerPlanetScene(scene: Scene, view = PIONEER_PLANET_VIE
       }
       anchorScratch.set((e.anchor?.x ?? 0) / k, (e.anchor?.y ?? 0) / k, (e.anchor?.z ?? 0) / k);
 
-      globe.update(s, e, geographic, sceneHeight > view.curvedSurfaceAltitude, h);
+      // The streaming radius and terrain fade are in native units. Bring the
+      // globe into the local atmosphere *before* the first chunks appear, even
+      // on profiles where 1000 physical metres falls inside that overlap.
+      const edge = view.terrainFadeStart + view.terrainFadeRange;
+      const band = view.terrainFadeRange / 2;
+      const airTop = edge + band;
+      const t = Math.min(1, Math.max(0, (airTop - sceneHeight) / band));
+      const haze = t * t * (3 - 2 * t);
+      globe.update(s, e, geographic, sceneHeight > view.curvedSurfaceAltitude, h, haze);
       const fade = Math.min(
         1,
         Math.max(0, (sceneHeight - view.terrainFadeStart) / view.terrainFadeRange)
@@ -238,15 +246,18 @@ export function createPioneerPlanetScene(scene: Scene, view = PIONEER_PLANET_VIE
         for (const mesh of fineWorld) fadeMesh(mesh, fade);
         appliedFade = fade;
       }
-      const space = Math.min(1, Math.max(0, (h - skyStart) / skyRange));
+      const space =
+        Math.min(1, Math.max(0, (h - skyStart) / skyRange)) *
+        Math.min(1, Math.max(0, (sceneHeight - airTop) / band));
       stars.setEnabled(space > 0.05);
       stars.visibility = space;
       stars.scaling.setAll((e.planet.radius * 2 + Math.max(0, h)) / k);
       const wasActive = active;
-      active = clearance > Math.min(view.fogExitAltitude, e.planet.atmosphere.top * 0.2);
+      active =
+        sceneHeight > airTop &&
+        clearance > Math.min(view.fogExitAltitude, e.planet.atmosphere.top * 0.2);
       if (active) {
         scene.fogEnabled = false;
-        const space = Math.min(1, Math.max(0, (h - skyStart) / skyRange));
         Color4.LerpToRef(prior.clear, spaceColor, space, clearColor);
         scene.clearColor.copyFrom(clearColor);
         if (sky) sky.visibility = skyVisibility * (1 - space);

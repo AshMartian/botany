@@ -115,12 +115,25 @@ import {
   PIONEER_LANDING,
 } from '@/models/starship/LandingGuidance';
 
+/** A survey result owns its launch frame. The atlas may discard it without
+ * changing the saved waypoint, world marker, HUD quote or current course. */
+export interface LandingPreview {
+  routePlan: FlightRoutePlan;
+  routeEnvironment: FlightEnvironment;
+  routeGeographicAnchor: MapPoint;
+  landingTarget: StarshipAnchor;
+  landingTargetKind: 'pad' | 'terrain';
+  landingTargetSlope: number;
+  landingTargetStatus: string;
+}
+
 export interface PersonalStarship {
   arrive(signal?: AbortSignal): Promise<void>;
   summon(): Promise<boolean>;
   arriveAt(point: MapPoint, signal?: AbortSignal, skipAnimation?: AbortSignal): Promise<boolean>;
   pilot(): boolean;
   previewLanding(point: MapPoint): Promise<boolean>;
+  previewLandingDraft(point: MapPoint, signal: AbortSignal): Promise<LandingPreview | null>;
   board(): Promise<boolean>;
   canBoard(): boolean;
   cancelBoarding(): void;
@@ -228,6 +241,7 @@ export function startPersonalStarship(scene: Scene): PersonalStarship {
   let surfaceAbort: AbortController | null = null;
   let autonomousTerrain: PreparedFlightTerrain | null = null;
   let previewGeneration = 0;
+  let previewRequest = 0;
   let contactSettledSeconds = 0;
   const contactSpin = new Vector3();
   let animation: AbortController | null = null;
@@ -667,11 +681,16 @@ export function startPersonalStarship(scene: Scene): PersonalStarship {
       region.dispose();
     }
   }
+  function landingInfo(candidate: LandingCandidate, point: StarshipAnchor) {
+    return {
+      landingTarget: { x: point.x, y: point.y, z: point.z },
+      landingTargetKind: candidate.padId ? 'pad' : 'terrain',
+      landingTargetSlope: candidate.contacts.slopeDegrees,
+      landingTargetStatus: candidate.padId ? 'Free landing pad' : 'Supported ground',
+    } as const;
+  }
   function publishLanding(candidate: LandingCandidate, point: StarshipAnchor) {
-    state.landingTarget = { x: point.x, y: point.y, z: point.z };
-    state.landingTargetKind = candidate.padId ? 'pad' : 'terrain';
-    state.landingTargetSlope = candidate.contacts.slopeDegrees;
-    state.landingTargetStatus = candidate.padId ? 'Free landing pad' : 'Supported ground';
+    Object.assign(state, landingInfo(candidate, point));
   }
   function abortAutopilot(reason: string) {
     clearManeuver();
@@ -1481,8 +1500,23 @@ export function startPersonalStarship(scene: Scene): PersonalStarship {
         : state.landingTarget;
     if (markerTarget) {
       marker.setEnabled(true);
-      marker.position.copyFrom(position(markerTarget));
-      marker.position.y += 0.45 + Math.sin(state.flightElapsedSeconds * 2) * 0.06;
+      const lift = 0.45 + Math.sin(state.flightElapsedSeconds * 2) * 0.06;
+      if ((state.piloting || state.watching) && state.flight) {
+        // Match the physical landing target in the current flight frame. Lift is
+        // in native scene units along the local radial, even after a rebase.
+        const e = environment(),
+          radial = geographicPlanetPoint(markerTarget, e),
+          up = new Vector3(radial.x, radial.y, radial.z).normalize();
+        marker.position.copyFrom(scenePoint(planetPositionToLocal(radial, e), e));
+        up.scaleAndAddToRef(lift, marker.position);
+        marker.rotationQuaternion ??= Quaternion.Identity();
+        Quaternion.FromUnitVectorsToRef(Vector3.UpReadOnly, up, marker.rotationQuaternion, 1e-12);
+      } else {
+        // The robot still sees the native terrain chart during unwatched flight.
+        marker.rotationQuaternion = null;
+        marker.position.copyFrom(position(markerTarget));
+        marker.position.y += lift;
+      }
     } else marker.setEnabled(false);
     if ((state.piloting || autonomous) && state.flight) {
       if (state.busy || landingSave || unconfirmedLanding) return;
@@ -2191,7 +2225,7 @@ export function startPersonalStarship(scene: Scene): PersonalStarship {
     if (code === 'KeyC') handle.cycleCamera();
     if (code === 'KeyX') handle.setThrottle(0);
     if (code === 'KeyZ') handle.setThrottle(1);
-    if (code === 'KeyT') void handle.setAutopilot(state.mode !== 'autopilot');
+    if (code === 'KeyT') void handle.setAutopilot(!state.autopilotRequested);
     if (code === 'KeyR') handle.setSas(!state.sas);
     if (code === 'KeyL') void handle.land();
     if (code === 'KeyM') {
@@ -2310,6 +2344,97 @@ export function startPersonalStarship(scene: Scene): PersonalStarship {
   window.addEventListener('keydown', flightKey, true);
   window.addEventListener('keyup', flightKey, true);
 
+  function cancelRouteSurvey() {
+    pendingAutopilot = undefined;
+    state.routeCommandPending = null;
+    previewGeneration++;
+    surveyAbort?.abort();
+  }
+  // Cancel only this wait. Neither the shared globe overview nor a commanded
+  // flight belongs to the map that just closed.
+  async function waitForSurvey(task: Promise<unknown>, signal: AbortSignal) {
+    let cancel!: () => void;
+    const canceled = new Promise<void>((resolve) => {
+      cancel = () => resolve();
+      if (signal.aborted) cancel();
+      else signal.addEventListener('abort', cancel, { once: true });
+    });
+    try {
+      await Promise.race([task, canceled]);
+    } finally {
+      signal.removeEventListener('abort', cancel);
+    }
+  }
+  async function buildLandingPreview(
+    point: MapPoint,
+    signal: AbortSignal
+  ): Promise<LandingPreview | null> {
+    if (signal.aborted || !current() || ![point.x, point.z].every(Number.isFinite)) return null;
+    await waitForSurvey(planetScene.prepareOverview(), signal);
+    if (signal.aborted || !current()) return null;
+    const resolved = await surveySite(point, signal);
+    if (signal.aborted || !current()) return null;
+    if (!resolved) throw Error('No supported landing area nearby. Choose another waypoint.');
+    const e = environment(),
+      source = state.flight ?? {
+        position: flightPositionFromScene(ship.root.position, e),
+        velocity: { x: 0, y: 0, z: 0 },
+        pitch: state.landingPose?.pitch ?? 0,
+        yaw: state.landingPose?.yaw ?? ship.root.rotation.y,
+        roll: state.landingPose?.roll ?? 0,
+        fuel: state.fuel,
+        throttle: 0,
+      };
+    const geo =
+      state.flightGeographicAnchor ?? clampPoint(WorldManager.toGlobal(ship.root.position));
+    const routePlan = createFlightRoute(source, e, {
+      requestedWaypoint: clampPoint(point),
+      landingTarget: geographicPlanetPoint(resolved.point, e, geo),
+    });
+    for (const sample of routePlan.prediction) {
+      const r = localPositionToPlanet(sample.position, e),
+        address = planetVectorToAddress(r, geo, e.planet),
+        ground = planetScene.coarseHeightAt(address);
+      if (ground !== null && length(r) < flightTerrainRadius(e, ground) - 1) {
+        routePlan.feasible = false;
+        routePlan.abortReason = 'surface-intersection';
+        break;
+      }
+    }
+    return {
+      ...landingInfo(resolved.candidate, resolved.point),
+      routePlan,
+      routeGeographicAnchor: { ...geo },
+      routeEnvironment: JSON.parse(JSON.stringify(e)),
+    };
+  }
+  async function surveyLanding(point: MapPoint) {
+    if (!current() || ![point.x, point.z].every(Number.isFinite)) return false;
+    const generation = ++previewGeneration;
+    surveyAbort?.abort();
+    const controller = new AbortController();
+    surveyAbort = controller;
+    state.landingTargetStatus = 'Surveying safe landing ground…';
+    try {
+      const result = await buildLandingPreview(point, controller.signal);
+      if (!result || !current() || generation !== previewGeneration) return false;
+      Object.assign(state, result);
+      return true;
+    } catch (error) {
+      if (current() && generation === previewGeneration) {
+        state.landingTarget = null;
+        state.routePlan = null;
+        state.landingTargetStatus =
+          error instanceof Error
+            ? error.message
+            : 'Landing survey failed. Choose another waypoint.';
+      }
+      return false;
+    } finally {
+      if (surveyAbort === controller) surveyAbort = null;
+    }
+  }
+
   const handle: PersonalStarship = {
     current,
     ready: Promise.resolve(),
@@ -2323,74 +2448,28 @@ export function startPersonalStarship(scene: Scene): PersonalStarship {
       await handle.setAutopilot(false);
       if (!(await settleFlight(0, undefined, !state.landed))) throw Error('Flight save failed.');
     },
-    async previewLanding(point) {
-      if (!current() || ![point.x, point.z].every(Number.isFinite)) return false;
-      const generation = ++previewGeneration;
-      surveyAbort?.abort();
-      const controller = new AbortController();
-      surveyAbort = controller;
-      state.landingTargetStatus = 'Surveying safe landing ground…';
+    async previewLandingDraft(point, signal) {
+      // Browsing owns only the caller's signal. Prioritize the commanded
+      // flight when both need remote terrain at the same time.
       try {
-        await Promise.race([
-          planetScene.prepareOverview(),
-          new Promise<void>((resolve) => {
-            if (controller.signal.aborted) resolve();
-            else controller.signal.addEventListener('abort', () => resolve(), { once: true });
-          }),
-        ]);
-        if (controller.signal.aborted || generation !== previewGeneration) return false;
-        const resolved = await surveySite(point, controller.signal);
-        if (!current() || controller.signal.aborted || generation !== previewGeneration)
-          return false;
-        if (!resolved) {
-          state.landingTarget = null;
-          state.routePlan = null;
-          state.landingTargetStatus = 'No supported landing area nearby. Choose another waypoint.';
-          return false;
-        }
-        publishLanding(resolved.candidate, resolved.point);
-        const e = environment(),
-          source = state.flight ?? {
-            position: flightPositionFromScene(ship.root.position, e),
-            velocity: { x: 0, y: 0, z: 0 },
-            pitch: state.landingPose?.pitch ?? 0,
-            yaw: state.landingPose?.yaw ?? ship.root.rotation.y,
-            roll: state.landingPose?.roll ?? 0,
-            fuel: state.fuel,
-            throttle: 0,
-          };
-        const geo =
-          state.flightGeographicAnchor ?? clampPoint(WorldManager.toGlobal(ship.root.position));
-        state.routePlan = createFlightRoute(source, e, {
-          requestedWaypoint: clampPoint(point),
-          landingTarget: geographicPlanetPoint(resolved.point, e, geo),
-        });
-        state.routeGeographicAnchor = { ...geo };
-        state.routeEnvironment = JSON.parse(JSON.stringify(e));
-        for (const sample of state.routePlan.prediction) {
-          const r = localPositionToPlanet(sample.position, e),
-            address = planetVectorToAddress(r, geo, e.planet),
-            ground = planetScene.coarseHeightAt(address);
-          if (ground !== null && length(r) < flightTerrainRadius(e, ground) - 1) {
-            state.routePlan.feasible = false;
-            state.routePlan.abortReason = 'surface-intersection';
-            break;
-          }
-        }
-        return true;
+        while (pendingAutopilot && current() && !signal.aborted)
+          await waitForSurvey(pendingAutopilot.promise, signal);
+        return await buildLandingPreview(point, signal);
       } catch (error) {
-        if (current() && !controller.signal.aborted && generation === previewGeneration) {
-          state.landingTarget = null;
-          state.routePlan = null;
-          state.landingTargetStatus =
-            error instanceof Error
-              ? error.message
-              : 'Landing survey failed. Choose another waypoint.';
-        }
-        return false;
-      } finally {
-        if (surveyAbort === controller) surveyAbort = null;
+        if (signal.aborted || !current()) return null;
+        throw error;
       }
+    },
+    async previewLanding(point) {
+      // A saved pin can refresh the world marker and HUD quote. A later pin,
+      // cancellation or new flight invalidates an earlier queued refresh.
+      const request = ++previewRequest;
+      if (pendingAutopilot) {
+        const generation = previewGeneration;
+        await pendingAutopilot.promise;
+        if (request !== previewRequest || generation !== previewGeneration) return false;
+      }
+      return surveyLanding(point);
     },
     quote(point) {
       if (unconfirmedLanding) return 0;
@@ -2676,9 +2755,7 @@ export function startPersonalStarship(scene: Scene): PersonalStarship {
     async setAutopilot(enabled = true, destination?: MapPoint) {
       if (!current()) return false;
       if (!enabled) {
-        pendingAutopilot = undefined;
-        previewGeneration++;
-        surveyAbort?.abort();
+        cancelRouteSurvey();
         abortAutopilot('');
         return true;
       }
@@ -2698,9 +2775,7 @@ export function startPersonalStarship(scene: Scene): PersonalStarship {
         )
           return pendingAutopilot.promise;
         // A newer target cancels only the survey; the current course stays live.
-        pendingAutopilot = undefined;
-        previewGeneration++;
-        surveyAbort?.abort();
+        cancelRouteSurvey();
       }
       const commanded = state.activeRoutePlan?.requestedWaypoint;
       if (
@@ -2710,10 +2785,17 @@ export function startPersonalStarship(scene: Scene): PersonalStarship {
         Math.abs(commanded.z - point.z) < 0.01
       )
         return true;
+      const destinationPoint = { ...point };
       const promise: Promise<boolean> = (async () => {
         const generation = landingGeneration;
-        const surveyed = await handle.previewLanding(point);
-        if (!current() || generation !== landingGeneration || !state.flight) return false;
+        const surveyed = await surveyLanding(destinationPoint);
+        if (
+          !current() ||
+          pendingAutopilot?.point !== destinationPoint ||
+          generation !== landingGeneration ||
+          !state.flight
+        )
+          return false;
         if (!surveyed) {
           if (state.mode === 'autopilot' && state.activeRoutePlan)
             state.error =
@@ -2745,9 +2827,13 @@ export function startPersonalStarship(scene: Scene): PersonalStarship {
         state.status = 'Following physical flight plan';
         return true;
       })().finally(() => {
-        if (pendingAutopilot?.promise === promise) pendingAutopilot = undefined;
+        if (pendingAutopilot?.promise === promise) {
+          pendingAutopilot = undefined;
+          if (current()) state.routeCommandPending = null;
+        }
       });
-      pendingAutopilot = { point: { ...point }, promise };
+      pendingAutopilot = { point: destinationPoint, promise };
+      state.routeCommandPending = { ...destinationPoint };
       return promise;
     },
     async executeManeuver(kind) {
@@ -2957,6 +3043,7 @@ export function startPersonalStarship(scene: Scene): PersonalStarship {
     },
     dispose() {
       if (disposed) return;
+      pendingAutopilot = undefined;
       surveyAbort?.abort();
       surfaceAbort?.abort();
       previewGeneration++;
@@ -2964,6 +3051,7 @@ export function startPersonalStarship(scene: Scene): PersonalStarship {
       autonomousTerrain = null;
       padReservations.release(padOwner);
       if (owners.get(state.$state) === lifetime) {
+        state.routeCommandPending = null;
         if (
           client === gameSaves() &&
           window.game === game &&

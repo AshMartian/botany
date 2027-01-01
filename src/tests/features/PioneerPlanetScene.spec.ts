@@ -5,10 +5,12 @@ import {
   MeshBuilder,
   NullEngine,
   Scene,
+  type UniformBuffer,
   Vector3,
   TransformNode,
 } from '@babylonjs/core';
 import { createPioneerPlanetScene } from '@/services/PioneerPlanetScene';
+import { flightMetresPerSceneUnit } from '@/models/starship/FlightSceneFrame';
 import { COMPRESSED_MARS, PIONEER_VEHICLE } from '@/models/starship/PlanetFlightConfig';
 
 it('presents a curved reference surface in space, preserves radial camera framing and restores the terrain view', () => {
@@ -64,11 +66,12 @@ it('presents a curved reference surface in space, preserves radial camera framin
 function surfaceHeightTick(
   adapter: ReturnType<typeof createPioneerPlanetScene>,
   camera: FreeCamera,
-  height: number
+  height: number,
+  k = 1
 ) {
   adapter.update(
     {
-      position: { x: 0, y: 20 + height, z: 0 },
+      position: { x: 0, y: (20 + height) * k, z: 0 },
       velocity: { x: 0, y: 0, z: 0 },
       fuel: 0.3,
       throttle: 0,
@@ -76,11 +79,72 @@ function surfaceHeightTick(
       yaw: 0,
       roll: 0,
     },
-    { planet: COMPRESSED_MARS, vehicle: PIONEER_VEHICLE, anchor: { x: 0, y: 20, z: 0 } },
+    {
+      planet: COMPRESSED_MARS,
+      vehicle: PIONEER_VEHICLE,
+      anchor: { x: 0, y: 20 * k, z: 0 },
+      metresPerSceneUnit: k,
+      frameRadius: COMPRESSED_MARS.radius + 20 * k,
+    },
     camera,
     { x: 0, z: 4608 }
   );
 }
+
+it.each([1, flightMetresPerSceneUnit(COMPRESSED_MARS)])(
+  'matches the native sky belt before terrain fades in and restores orbital depth at %f metres per unit',
+  (k) => {
+    const engine = new NullEngine(),
+      scene = new Scene(engine),
+      camera = new FreeCamera('join camera', Vector3.Zero(), scene),
+      terrain = MeshBuilder.CreateGround('terrain_chunk_0_0', {}, scene);
+    scene.fogEnabled = true;
+    scene.fogMode = Scene.FOGMODE_EXP;
+    scene.fogDensity = 0.007;
+    scene.fogEnd = 250;
+    const adapter = createPioneerPlanetScene(scene);
+    const globe = scene.getMeshByName('Pioneer curved Mars')!;
+    const backing = globe.material!;
+    const light = backing.pluginManager!.getPlugin('FlightRegolithLight')!;
+    const updateFloat4 = vi.fn();
+    const buffer = { updateFloat4, updateFloat3: vi.fn() } as unknown as UniformBuffer;
+    const check = (height: number, haze: number, visibility: number) => {
+      surfaceHeightTick(adapter, camera, height, k);
+      expect(terrain.visibility).toBeCloseTo(visibility, 6);
+      expect(globe.isEnabled()).toBe(height > 70);
+      expect(scene.fogDensity).toBe(0.007);
+      expect(scene.fogEnabled).toBe(haze > 0);
+      expect(backing.fogEnabled).toBe(haze > 0);
+      expect(backing.disableDepthWrite).toBe(haze > 0);
+      expect(backing.needAlphaBlendingForMesh(globe)).toBe(haze > 0);
+      expect(globe.alphaIndex).toBeLessThan(terrain.alphaIndex);
+      updateFloat4.mockClear();
+      light.bindForSubMesh(buffer, scene, engine, globe.subMeshes[0]);
+      const view = updateFloat4.mock.calls.find(([name]) => name === 'flightView')!;
+      expect(view[3]).toBe(250);
+      expect(view[4]).toBeCloseTo(haze, 6);
+    };
+    try {
+      check(1800, 0, 0);
+      check(230, 0.5, 0);
+      check(200, 1, 0);
+      check(141, 1, 59 / 120);
+      check(94, 1, 106 / 120);
+      check(80, 1, 1);
+      check(66, 1, 1);
+      check(141, 1, 59 / 120);
+      check(230, 0.5, 0);
+      check(1800, 0, 0);
+      adapter.restore();
+      expect(scene.fogEnabled).toBe(true);
+      expect(terrain.visibility).toBe(1);
+    } finally {
+      adapter.dispose();
+      scene.dispose();
+      engine.dispose();
+    }
+  }
+);
 
 it('fades anchored building instances and resources with terrain, preserving hidden state and exact descent visibility', () => {
   const engine = new NullEngine(),

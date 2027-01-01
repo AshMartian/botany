@@ -50,6 +50,7 @@ export const useStarshipStore = defineStore('personal-starship', {
     landed: true,
     watching: false,
     nearby: false,
+    routeCommandPending: null as MapPoint | null,
     commandedLandingTarget: null as StarshipAnchor | null,
     landingTarget: null as StarshipAnchor | null,
     landingTargetKind: null as 'terrain' | 'pad' | null,
@@ -67,6 +68,9 @@ export const useStarshipStore = defineStore('personal-starship', {
     contactSpeed: null as number | null,
     landingOutcome: null as 'controlled' | 'impact' | null,
   }),
+  getters: {
+    autopilotRequested: (state) => state.mode === 'autopilot' || !!state.routeCommandPending,
+  },
   actions: {
     // The revision is a one-use fence for debits and refunds. Another tab,
     // even one which parked at the same anchor, invalidates the old quote.

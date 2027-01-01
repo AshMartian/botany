@@ -15,11 +15,13 @@ import {
 import type { RocketFlightState, FlightVector } from '@/models/starship/FlightDynamics';
 import { FLIGHT_PREDICTION } from '@/models/starship/PlanetFlightConfig';
 import type { FlightMapTrajectory } from '@/models/navigation/FlightTrajectoryLayer';
-import type { FlightRoutePlan } from '@/models/starship/FlightRoutes';
+import type { LandingPreview } from '@/services/PersonalStarship';
 import { GLOBE_RADIUS } from '@/models/navigation/AtlasViewScale';
 
+type RoutePreview = Pick<LandingPreview, 'routePlan' | 'routeEnvironment' | 'routeGeographicAnchor'>;
+
 /** Planning updates on a bounded clock, independent of render/input frame frequency. */
-export function usePioneerFlightPlan(draft?: Readonly<Ref<FlightRoutePlan | null>>) {
+export function usePioneerFlightPlan(draft?: Readonly<Ref<RoutePreview | null>>) {
   const ship = useStarshipStore();
   const preview = ref<'launch' | 'circularize' | 'deorbit'>('launch');
   // A selection made while a checkpoint is pending must not relabel the
@@ -42,7 +44,11 @@ export function usePioneerFlightPlan(draft?: Readonly<Ref<FlightRoutePlan | null
   const forecast = computed(() => {
     if (ship.landingPhase) return 'landing';
     if (activeRoute.value) return 'active-route';
-    if (ship.maneuver || ship.mode === 'autopilot') return 'maneuver';
+    if (ship.maneuver) return 'maneuver';
+    // A new command owns the instrument while planning. Redirects keep
+    // showing the actual guidance above until the replacement is accepted.
+    if (ship.routeCommandPending) return 'pending-route';
+    if (ship.mode === 'autopilot') return 'maneuver';
     return waypointSelected.value ? 'waypoint' : 'maneuver';
   });
   function selectDestination() {
@@ -139,9 +145,10 @@ export function usePioneerFlightPlan(draft?: Readonly<Ref<FlightRoutePlan | null
         })
       : null;
     const active = forecast.value === 'active-route';
-    const route = active ? activeRoute.value : forecast.value === 'waypoint' ? draft?.value : null;
-    const routeEnvironment = active ? ship.activeRouteEnvironment : ship.routeEnvironment;
-    const routeAnchor = active ? ship.activeRouteGeographicAnchor : ship.routeGeographicAnchor;
+    const preview = forecast.value === 'waypoint' ? draft?.value : null;
+    const route = active ? activeRoute.value : preview?.routePlan;
+    const routeEnvironment = active ? ship.activeRouteEnvironment : preview?.routeEnvironment;
+    const routeAnchor = active ? ship.activeRouteGeographicAnchor : preview?.routeGeographicAnchor;
     const routePoints =
       route?.feasible && routeEnvironment && routeAnchor
         ? route.prediction

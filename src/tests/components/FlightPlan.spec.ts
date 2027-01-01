@@ -3,7 +3,7 @@ import '@testing-library/jest-dom';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { createPinia, setActivePinia } from 'pinia';
 import { cleanup, fireEvent, render, waitFor } from '@testing-library/vue';
-import { defineComponent, h, nextTick, shallowRef } from 'vue';
+import { computed, defineComponent, h, nextTick, shallowRef } from 'vue';
 import FlightPlan from '@/views/gui/FlightPlan.vue';
 import { useStarshipStore } from '@/stores/starshipStore';
 import { routeFixture } from './flightRouteFixture';
@@ -37,8 +37,6 @@ function fixture(fuel = 1) {
     flight: state,
     flightEnvironment: environment,
     flightGeographicAnchor: anchor,
-    routeEnvironment: environment,
-    routeGeographicAnchor: anchor,
     activeRouteEnvironment: environment,
     activeRouteGeographicAnchor: anchor,
   });
@@ -47,7 +45,11 @@ function fixture(fuel = 1) {
   const view = render(
     defineComponent({
       setup() {
-        flightPlan = usePioneerFlightPlan(draft);
+        flightPlan = usePioneerFlightPlan(computed(() => draft.value && {
+          routePlan: draft.value,
+          routeEnvironment: environment,
+          routeGeographicAnchor: anchor,
+        }));
         vi.spyOn(flightPlan, 'refresh');
         return () => h(FlightPlan, { flightPlan });
       },
@@ -186,7 +188,7 @@ it('shows the commanded route budget and elapsed ETA independently from the map 
   });
   await view.findByRole('heading', { name: 'Waypoint flight' });
   expect(view.queryByRole('combobox', { name: 'Maneuver' })).toBeNull();
-  expect(view.getByText('Flight estimate').nextElementSibling).toHaveTextContent('23.5%');
+  expect(view.getByText('Burn fuel').nextElementSibling).toHaveTextContent('23.5%');
   expect(view.getByText('Landing reserve').nextElementSibling).toHaveTextContent('12.5%');
   expect(view.getByRole('status')).toHaveTextContent('Coast · 7 m 0 s to approach');
   expect(view.queryByText('Full-thrust time')).toBeNull();
@@ -251,17 +253,24 @@ it('keeps the last deliberate selection through pending, failed and late landing
   expect(service.executeManeuver).not.toHaveBeenCalled();
 });
 
-it('uses the commanded route, maneuver or autoland even with a feasible alternate survey', () => {
-  const { flightPlan, draft } = fixture();
+it('keeps active guidance ahead of a pending redirect and a feasible alternate survey', async () => {
+  const view = fixture();
+  const { flightPlan, draft } = view;
   const ship = useStarshipStore();
   draft.value = routeFixture();
   flightPlan.selectDestination();
   Object.assign(ship, {
     mode: 'autopilot',
     activeRoutePlan: routeFixture({ prediction: draft.value.prediction.slice(0, 2) }),
+    routeCommandPending: { x: 800, z: 4608 },
   });
+  await nextTick();
   expect(flightPlan.forecast.value).toBe('active-route');
   expect(flightPlan.trajectory.value?.planned).toHaveLength(2);
+  expect(view.getByRole('heading', { name: 'Waypoint flight' })).toBeVisible();
+  expect(view.getByText('Burn fuel').nextElementSibling).toHaveTextContent('23.5%');
+  expect(view.getByRole('button', { name: 'Take manual control' })).toBeEnabled();
+  expect(view.queryByText(/Planning flight/)).toBeNull();
   ship.maneuver = 'deorbit';
   expect(flightPlan.forecast.value).toBe('maneuver');
   expect(flightPlan.trajectory.value?.planned?.length).toBeGreaterThan(3);
@@ -275,4 +284,35 @@ it('carries rounded seconds into the next minute on both flight surfaces', () =>
   expect(flightDuration(59.99)).toBe('1 m 0 s');
   expect(flightDuration(119.01)).toBe('2 m 0 s');
   expect(flightDuration(Infinity)).toBe('Unavailable');
+});
+
+it('shows only the destination and Cancel during the first route survey, then restores manual planning', async () => {
+  const view = fixture();
+  const ship = useStarshipStore();
+  const original = view.flightPlan.trajectory.value?.planned;
+  expect(original?.length).toBeGreaterThan(3);
+  ship.routeCommandPending = { x: 800, z: 4608 };
+  await nextTick();
+  expect(view.flightPlan.forecast.value).toBe('pending-route');
+  expect(view.flightPlan.trajectory.value?.planned).toBeUndefined();
+  expect(view.queryByRole('combobox')).toBeNull();
+  expect(view.queryByRole('button', { name: 'Circularize orbit' })).toBeNull();
+  expect(view.queryByText('Burn estimate')).toBeNull();
+  expect(view.queryByText('Landing reserve')).toBeNull();
+  expect(view.container.querySelector('details')).toBeNull();
+  const status = view.getByRole('status');
+  expect(status).toHaveTextContent('Planning flight… X 800.0 / Z 4608.0');
+  const cancel = view.getByRole('button', { name: 'Cancel flight' });
+  expect(status.nextElementSibling).toBe(cancel);
+  service.setAutopilot.mockImplementationOnce(() => { ship.routeCommandPending = null; });
+  await fireEvent.click(cancel);
+  expect(service.setAutopilot).toHaveBeenCalledExactlyOnceWith(false);
+  expect(service.executeManeuver).not.toHaveBeenCalled();
+  expect(view.flightPlan.forecast.value).toBe('maneuver');
+  expect(view.flightPlan.trajectory.value?.planned).toEqual(original);
+  expect(view.getByRole('combobox', { name: 'Maneuver' })).toBeEnabled();
+  expect(view.getByText('Burn estimate')).toBeVisible();
+  expect(view.getByText('Landing reserve')).toBeVisible();
+  expect(view.getByRole('button', { name: 'Circularize orbit' })).toBeEnabled();
+  expect(view.queryByText(/Planning flight/)).toBeNull();
 });

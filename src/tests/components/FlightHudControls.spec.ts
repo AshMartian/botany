@@ -8,6 +8,7 @@ import FlightHud from '@/views/gui/FlightHud.vue';
 import { useStarshipStore } from '@/stores/starshipStore';
 import { useNavigationStore } from '@/stores/navigationStore';
 import { COMPRESSED_MARS, PIONEER_VEHICLE } from '@/models/starship/PlanetFlightConfig';
+import { routeFixture } from './flightRouteFixture';
 import { useAppStore } from '@/stores/appStore';
 const service = vi.hoisted(() => ({
   setInput: vi.fn(),
@@ -98,6 +99,13 @@ it('shows spherical metres to the commanded landing target across the seam regar
   ship.flightEnvironment = { ...environment };
   await nextTick();
   expect(target).toHaveTextContent('102 m');
+  ship.activeRoutePlan = routeFixture();
+  ship.routeCommandPending = { x: 501.25, z: 4608 };
+  await nextTick();
+  expect(target).toHaveTextContent('Redirecting… X 501.3 / Z 4608.0');
+  expect(target).toHaveTextContent('Current site 102 m');
+  await fireEvent.click(view.getByRole('button', { name: 'Cancel flight' }));
+  expect(service.setAutopilot).toHaveBeenCalledExactlyOnceWith(false);
 });
 it('gives an actionable unavailable-route state instead of displaying a fictional 200% fuel requirement', () => {
   useNavigationStore().waypoint = { x: 42, z: 84 };
@@ -106,4 +114,24 @@ it('gives an actionable unavailable-route state instead of displaying a fictiona
     target = view.container.querySelector('.flight-target');
   expect(target).toHaveTextContent('Route unavailable · Open Atlas');
   expect(target).not.toHaveTextContent('200%');
+});
+
+it('lets the pilot steer and cancel a pending first route before guidance takes over', async () => {
+  const ship = useStarshipStore();
+  ship.routeCommandPending = { x: 703.5, z: 4501 };
+  useNavigationStore().waypoint = { x: 501, z: 4608 };
+  service.quote.mockReturnValue(2);
+  const view = render(FlightHud);
+  const target = view.container.querySelector('.flight-target');
+  expect(target).toHaveTextContent('Planning flight… X 703.5 / Z 4501.0');
+  expect(target).not.toHaveTextContent(/Route unavailable|200%/);
+  expect(view.queryByRole('button', { name: 'Autopilot off' })).toBeNull();
+  expect(view.getByRole('group', { name: 'Pitch and yaw joystick' })).toBeVisible();
+  expect(view.getByRole('slider', { name: 'Engine throttle' })).toBeEnabled();
+  await fireEvent.click(view.getByRole('button', { name: 'Cancel flight' }));
+  expect(service.setAutopilot).toHaveBeenCalledExactlyOnceWith(false);
+  ship.routeCommandPending = null;
+  await nextTick();
+  expect(view.getByRole('button', { name: 'Autopilot off' })).toBeEnabled();
+  expect(target).toHaveTextContent('Route unavailable · Open Atlas');
 });

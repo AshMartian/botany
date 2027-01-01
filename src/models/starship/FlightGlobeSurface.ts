@@ -15,6 +15,7 @@ import {
 } from '@babylonjs/core';
 import type { LiveMapTile, LiveMapRequest } from '@/models/navigation/LiveMapTypes';
 import type { LiveMapTileAdapter } from '@/models/navigation/LiveMapTileAdapter';
+import { marsSky } from '@/models/scene/MarsSky';
 import {
   flightFrameRadius,
   localPositionToPlanet,
@@ -40,8 +41,11 @@ const keyOf = (r: LiveMapRequest) => `${r.lod}:${r.x}:${r.z}`;
 // Work in linear light before ACES, retaining albedo and slope even when the
 // local sun is below the horizon. The daylight contribution is exactly zero.
 class FlightRegolithLight extends MaterialPluginBase {
-  constructor(material: PBRMaterial) {
-    super(material, 'FlightRegolithLight', 160, {}, true, true);
+  constructor(
+    material: PBRMaterial,
+    private readonly approach: { haze: number }
+  ) {
+    super(material, 'FlightRegolithLight', 190, {}, true, true);
     this.doNotSerialize = true;
   }
 
@@ -51,25 +55,74 @@ class FlightRegolithLight extends MaterialPluginBase {
 
   getUniforms() {
     return {
-      ubo: [{ name: 'flightAmbient', size: 3, type: 'vec3' }],
-      fragment: 'uniform vec3 flightAmbient;',
+      ubo: [
+        { name: 'flightAmbient', size: 3, type: 'vec3' },
+        { name: 'flightView', size: 4, type: 'vec4' },
+        { name: 'flightHorizon', size: 3, type: 'vec3' },
+        { name: 'flightSun', size: 3, type: 'vec3' },
+        { name: 'flightZenith', size: 4, type: 'vec4' },
+      ],
+      vertex: 'uniform vec4 flightView;',
+      fragment:
+        'uniform vec3 flightAmbient, flightHorizon, flightSun; uniform vec4 flightView, flightZenith;',
     };
   }
 
   bindForSubMesh(buffer: UniformBuffer, scene: Scene) {
     // 1 - smoothstep(-0.12, 0.14, sun.y), as on the native terrain.
-    const up = scene.metadata?.toSun?.y ?? 1;
+    const sun = scene.metadata?.toSun;
+    const up = sun?.y ?? 1;
     const t = Math.max(0, Math.min(1, (up + 0.12) / 0.26));
     const night = 1 - t * t * (3 - 2 * t);
     buffer.updateFloat3('flightAmbient', 0.1 * night, 0.22 * night, 0.47 * night);
+    const eye =
+      globalThis.camera?.meshHead?.getAbsolutePosition() ?? scene.activeCamera?.globalPosition;
+    buffer.updateFloat4('flightView', eye?.x ?? 0, eye?.z ?? 0, scene.fogEnd, this.approach.haze);
+    if (!this.approach.haze) return;
+    const horizon = scene.clearColor,
+      zenith = scene.metadata?.zenith ?? horizon;
+    buffer.updateFloat3('flightHorizon', horizon.r, horizon.g, horizon.b);
+    buffer.updateFloat3('flightSun', sun?.x ?? 0, up, sun?.z ?? 0);
+    buffer.updateFloat4(
+      'flightZenith',
+      zenith.r,
+      zenith.g,
+      zenith.b,
+      scene.metadata?.climate?.dust ?? 0
+    );
   }
 
-  getCustomCode(stage: string) {
+  getCustomCode(stage: string): Record<string, string> | null {
+    if (stage === 'vertex')
+      return {
+        CUSTOM_VERTEX_MAIN_END: `
+        #ifdef FOG
+          vFogDistance *= flightView.w;
+        #endif
+      `,
+      };
     if (stage !== 'fragment') return null;
     return {
+      CUSTOM_FRAGMENT_DEFINITIONS: marsSky,
       CUSTOM_FRAGMENT_BEFORE_FINALCOLORCOMPOSITION: `
         finalAmbient += flightAmbient * surfaceAlbedo *
           (.60 + .4 * max(0., dot(normalW, normalize(vec3(.3, .8, -.5)))));
+      `,
+      // TerrainMaterial fades the outer streamed belt to the sky in display
+      // space. Use that same belt and viewpoint on both sides of the join.
+      CUSTOM_FRAGMENT_BEFORE_FRAGCOLOR: `
+        #ifdef FOG
+          float rangeXZ = length(flightView.xy - vPositionW.xz);
+          float belt = flightView.z > 500. ? 247. : 123.;
+          float haze = flightView.w * smoothstep(.53 * belt, belt, rangeXZ);
+          if (haze > 0.) {
+            vec3 dir = normalize(vPositionW.xyz - vEyePosition.xyz);
+            vec3 sky = flightView.z > 250.
+              ? marsSky(dir, flightHorizon, flightZenith.rgb, flightSun, flightZenith.a)
+              : marsLight(dir, flightHorizon, flightZenith.rgb, flightSun, flightZenith.a);
+            finalColor.rgb = mix(finalColor.rgb, sky, haze);
+          }
+        #endif
       `,
     };
   }
@@ -81,6 +134,7 @@ export class FlightGlobeSurface {
   readonly mesh: Mesh;
   private readonly frame: TransformNode;
   private readonly material: PBRMaterial;
+  private readonly approach = { haze: 0 };
   private readonly rotation = Matrix.Identity();
   private readonly frameQuaternion = Quaternion.Identity();
   private overview: LiveMapTile | null = null;
@@ -111,6 +165,7 @@ export class FlightGlobeSurface {
     this.mesh = new Mesh('Pioneer curved Mars', scene);
     this.mesh.parent = this.frame;
     this.mesh.isPickable = false;
+    this.mesh.alphaIndex = -2;
     this.material = this.makeMaterial('Pioneer distant regolith');
     // Neutral regolith until the first overview arrives. The live tile then
     // supplies the full palette, including polar ice and edits.
@@ -211,9 +266,16 @@ export class FlightGlobeSurface {
     e: FlightEnvironment,
     geographicAnchor: { x: number; z: number },
     enabled: boolean,
-    altitude: number
+    altitude: number,
+    haze = 0
   ) {
     if (this.disposed) return;
+    const backdrop = haze > 0;
+    if (backdrop !== this.approach.haze > 0) {
+      this.setBackdrop(this.material, backdrop);
+      for (const patch of this.patches.values()) this.setBackdrop(patch.material, backdrop);
+    }
+    this.approach.haze = haze;
     this.frame.setEnabled(enabled);
     this.paused = !enabled;
     const anchor = e.anchor;
@@ -313,6 +375,7 @@ export class FlightGlobeSurface {
           const mesh = new Mesh(`Pioneer globe detail ${key}`, this.scene);
           mesh.parent = this.frame;
           mesh.isPickable = false;
+          mesh.alphaIndex = -1;
           const texture = this.makeTexture(tile),
             material = this.makeMaterial(`Pioneer globe material ${key}`);
           material.albedoTexture = texture;
@@ -338,9 +401,20 @@ export class FlightGlobeSurface {
     material.roughness = 0.95;
     material.environmentIntensity = 0.2;
     material.directIntensity = 1.15;
-    material.fogEnabled = false;
-    if (!this.scene.getEngine().isWebGPU) new FlightRegolithLight(material);
+    this.setBackdrop(material, this.approach.haze > 0);
+    if (!this.scene.getEngine().isWebGPU) new FlightRegolithLight(material, this.approach);
     return material;
+  }
+
+  private setBackdrop(material: PBRMaterial, enabled: boolean) {
+    // Keep depth testing against the ship, but don't write a competing height
+    // into the native terrain pass. Explicit alpha order draws the overview,
+    // then detail, then the fading chunks. No geometry or datum moves.
+    material.fogEnabled = enabled;
+    material.disableDepthWrite = enabled;
+    material.transparencyMode = enabled
+      ? PBRMaterial.PBRMATERIAL_ALPHABLEND
+      : PBRMaterial.PBRMATERIAL_OPAQUE;
   }
 
   private makeTexture(tile: LiveMapTile) {

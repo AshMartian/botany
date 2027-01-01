@@ -33,7 +33,14 @@
       </div>
     </div>
     <p class="flight-target">
-      <template v-if="ship.landingPhase">{{ ship.maneuverPhase || ship.status }}</template>
+      <template v-if="ship.routeCommandPending">
+        {{ ship.activeRoutePlan ? 'Redirecting…' : 'Planning flight…' }}
+        X {{ number(ship.routeCommandPending.x, 1) }} / Z {{ number(ship.routeCommandPending.z, 1) }}
+        <template v-if="activeTargetDistance !== null">
+          · Current site {{ number(activeTargetDistance, 0) }} m
+        </template>
+      </template>
+      <template v-else-if="ship.landingPhase">{{ ship.maneuverPhase || ship.status }}</template>
       <template v-else-if="ship.landed && ship.contactSpeed !== null"
         >{{ ship.landingOutcome === 'impact' ? 'Hard contact' : 'Touchdown' }} ·
         {{ number(ship.contactSpeed, 1) }} m/s</template
@@ -168,11 +175,17 @@
         <div class="flight-actions">
           <button
             type="button"
-            :aria-pressed="ship.mode === 'autopilot'"
-            title="Toggle autopilot (T)"
-            @click="service()?.setAutopilot(ship.mode !== 'autopilot')"
+            :aria-pressed="ship.routeCommandPending ? undefined : ship.mode === 'autopilot'"
+            :title="ship.routeCommandPending ? 'Cancel flight (T)' : 'Toggle autopilot (T)'"
+            @click="service()?.setAutopilot(!ship.autopilotRequested)"
           >
-            Autopilot {{ ship.mode === 'autopilot' ? 'on' : 'off' }}
+            {{
+              ship.routeCommandPending
+                ? 'Cancel flight'
+                : ship.mode === 'autopilot'
+                  ? 'Autopilot on'
+                  : 'Autopilot off'
+            }}
           </button>
           <button
             type="button"

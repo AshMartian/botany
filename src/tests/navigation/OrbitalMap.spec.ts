@@ -1,6 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createPinia, setActivePinia } from 'pinia';
 import { fireEvent, render, screen, waitFor } from '@testing-library/vue';
+import type { LandingPreview } from '@/services/PersonalStarship';
+import { COMPRESSED_MARS, PIONEER_VEHICLE } from '@/models/starship/PlanetFlightConfig';
 import { routeFixture } from '../components/flightRouteFixture';
 import { failRecord } from '../persistence/gameStorage';
 import { gameSaves } from '@/services/GameSaves';
@@ -32,7 +34,7 @@ const shuttle = vi.hoisted(() => ({
   quote: vi.fn(() => 0.025),
   setAutopilot: vi.fn(),
   watch: vi.fn(),
-  previewLanding: vi.fn<(point: MapPoint) => Promise<boolean>>(),
+  previewLandingDraft: vi.fn<(point: MapPoint, signal: AbortSignal) => Promise<LandingPreview | null>>(),
 }));
 vi.mock('@/services/PersonalStarship', () => ({ getPersonalStarship: () => shuttle }));
 vi.mock('@/models/navigation/PlanetRenderer', () => ({
@@ -71,6 +73,18 @@ vi.mock('@/views/gui/SurfaceSurvey.vue', () => ({
   default: { template: '<div>Surface survey stub</div>' },
 }));
 
+function draftFixture(requestedWaypoint: MapPoint): LandingPreview {
+  return {
+    routePlan: routeFixture({ requestedWaypoint, fuelRequired: 0.05 }),
+    routeEnvironment: { planet: COMPRESSED_MARS, vehicle: PIONEER_VEHICLE },
+    routeGeographicAnchor: { x: 0, z: 4608 },
+    landingTarget: { ...requestedWaypoint, y: 0 },
+    landingTargetKind: 'terrain',
+    landingTargetSlope: 0,
+    landingTargetStatus: 'Supported ground',
+  };
+}
+
 describe('atlas destination and travel flow', () => {
   beforeEach(() => {
     localStorage.clear();
@@ -83,13 +97,7 @@ describe('atlas destination and travel flow', () => {
     shuttle.watch.mockReset();
     shuttle.quote.mockReset().mockReturnValue(0.025);
     shuttle.setAutopilot.mockReset();
-    shuttle.previewLanding.mockReset().mockImplementation(async (requestedWaypoint) => {
-      const ship = useStarshipStore();
-      ship.landingTarget = { ...requestedWaypoint, y: 0 };
-      ship.landingTargetKind = 'terrain';
-      ship.routePlan = routeFixture({ requestedWaypoint, fuelRequired: 0.05 });
-      return true;
-    });
+    shuttle.previewLandingDraft.mockReset().mockImplementation(async (point) => draftFixture(point));
     shuttle.travel.mockReset().mockResolvedValue(false);
     shuttle.summon.mockReset().mockResolvedValue(true);
   });
@@ -242,19 +250,19 @@ describe('atlas destination and travel flow', () => {
     'shows the %s blocker without pricing an incomplete flight or a sentinel summon',
     async (abortReason) => {
       shuttle.quote.mockReturnValue(2);
-      shuttle.previewLanding.mockImplementationOnce(async (requestedWaypoint) => {
-        useStarshipStore().routePlan = routeFixture({
+      shuttle.previewLandingDraft.mockImplementationOnce(async (requestedWaypoint) => ({
+        ...draftFixture(requestedWaypoint),
+        routePlan: routeFixture({
           requestedWaypoint,
           feasible: false,
           abortReason,
           travelSeconds: abortReason === 'plane-change' ? 0 : 119,
           fuelRequired: 0,
-        });
-        return true;
-      });
+        }),
+      }));
       const view = render(OrbitalMap);
       await view.findByText(/orbital plane|No complete safe flight|Insufficient fuel/);
-      expect(view.queryByText('Flight estimate')).toBeNull();
+      expect(view.queryByText('Time to approach')).toBeNull();
       expect(view.queryByText('Burn fuel')).toBeNull();
       expect(view.queryByText(/Planned burns/)).toBeNull();
       expect(view.queryByText(/200\.0%/)).toBeNull();
@@ -276,7 +284,7 @@ describe('atlas destination and travel flow', () => {
     const view = render(OrbitalMap);
     const point = { x: 801, z: 4608 };
     renderer.select?.(point);
-    await view.findByText('Redirect estimate');
+    await view.findByText('Time to approach');
     const redirect = view.getByRole('button', { name: 'Set & redirect' }) as HTMLButtonElement;
     expect(redirect.disabled).toBe(true);
     expect(view.queryByRole('button', { name: 'Fly shuttle to destination' })).toBeNull();
@@ -317,13 +325,8 @@ describe('atlas destination and travel flow', () => {
       commandedLandingTarget: target,
     });
     const view = render(OrbitalMap);
-    await view.findByText('Flight estimate');
-    shuttle.previewLanding.mockImplementationOnce(async () => {
-      ship.landingTarget = null;
-      ship.routePlan = null;
-      ship.landingTargetStatus = 'No supported landing area nearby.';
-      return false;
-    });
+    await view.findByText('Time to approach');
+    shuttle.previewLandingDraft.mockRejectedValueOnce(Error('No supported landing area nearby.'));
     renderer.select?.({ x: 1000, z: 4700 });
     await view.findByText('No supported landing area nearby.');
     expect(renderer.setSites.mock.lastCall?.[4]).toEqual(target);
@@ -365,6 +368,108 @@ describe('atlas destination and travel flow', () => {
       expect(slider.valueAsNumber).toBe(512);
       expect(renderer.setWaterLevel).toHaveBeenLastCalledWith(512, false);
       expect(save).toHaveBeenCalledTimes(2);
+    } finally {
+      failure.mockRestore();
+    }
+  });
+
+  it('keeps a pending redirect and prior course visible after the new pin is saved', async () => {
+    const point = { x: 801, z: 4608 };
+    useNavigationStore().waypoint = point;
+    const ship = useStarshipStore();
+    Object.assign(ship, {
+      mode: 'autopilot',
+      piloting: true,
+      activeRoutePlan: routeFixture(),
+      commandedLandingTarget: { x: 501, y: 0, z: 4608 },
+      routeCommandPending: point,
+    });
+    const view = render(OrbitalMap);
+    expect(view.getByText(/Redirecting…/).textContent).toContain('X 801.0');
+    expect(view.getByTestId('ship-target').textContent).toContain('Active target · X 501.0');
+    expect(view.queryByRole('button', { name: /Fly shuttle|Set & redirect/ })).toBeNull();
+    expect((view.getByRole('button', { name: /Waypoint saved/ }) as HTMLButtonElement).disabled).toBe(true);
+    renderer.select?.({ x: 905, z: 4608 });
+    await waitFor(() => expect(shuttle.previewLandingDraft).toHaveBeenCalledTimes(2));
+    expect(view.getByText(/Redirecting…/).textContent).toContain('X 801.0');
+    expect(view.queryByRole('button', { name: /Fly shuttle|Set & redirect|Set waypoint/ })).toBeNull();
+    ship.routeCommandPending = null;
+    expect(await view.findByRole('button', { name: 'Set & redirect' })).toBeTruthy();
+  });
+
+  it('returns Fly to a reselected destination without showing it beside a maneuver', async () => {
+    const point = { x: 801, z: 4608 };
+    useNavigationStore().waypoint = point;
+    const draft = draftFixture(point);
+    Object.assign(useStarshipStore(), {
+      piloting: true,
+      routeCommandPending: point,
+      fuel: 1,
+      flight: {
+        position: { x: 0, y: 7500, z: 0 },
+        velocity: { x: 200, y: 0, z: 0 },
+        pitch: 0, yaw: 0, roll: 0, throttle: 0, fuel: 1,
+      },
+      flightEnvironment: draft.routeEnvironment,
+      flightGeographicAnchor: draft.routeGeographicAnchor,
+    });
+    const view = render(OrbitalMap);
+    const fly = () => view.queryByRole('button', { name: 'Fly shuttle to destination' });
+    expect(fly()).toBeNull();
+    expect(view.getAllByText(/Planning flight…/)).toHaveLength(1);
+    expect(view.queryByRole('combobox', { name: 'Maneuver' })).toBeNull();
+    expect(view.container.querySelector('.atlas-footer .amber')).toBeNull();
+    useStarshipStore().routeCommandPending = null;
+    await view.findByRole('combobox', { name: 'Maneuver' });
+    renderer.select?.(point);
+    await view.findByText('Time to approach');
+    expect(fly()).toBeTruthy();
+    expect(view.container.querySelector('.atlas-footer')?.textContent).toContain('Waypoint preview');
+    await fireEvent.click(view.getByRole('combobox', { name: 'Maneuver' }));
+    await fireEvent.click(view.getByRole('option', { name: 'Deorbit into atmosphere' }));
+    expect(view.getByRole('button', { name: 'Begin deorbit' })).toBeTruthy();
+    expect(view.container.querySelector('.atlas-footer')?.textContent).toContain('Selected maneuver');
+    expect(fly()).toBeNull();
+    expect(view.queryByText('Time to approach')).toBeNull();
+    expect(view.queryByText(/Planned burns/)).toBeNull();
+    renderer.select?.(point);
+    await view.findByText('Time to approach');
+    expect(fly()).toBeTruthy();
+    expect(view.queryByRole('button', { name: 'Begin deorbit' })).toBeNull();
+  });
+
+  it('aborts only the map draft on close and ignores a late reply after a failed pin write', async () => {
+    const saved = { x: 700, z: 4500 };
+    const other = { x: 800, z: 4500 };
+    const navigation = useNavigationStore();
+    await navigation.setWaypoint(saved);
+    const ship = useStarshipStore();
+    Object.assign(ship, draftFixture(saved));
+    const route = ship.routePlan;
+    const target = ship.landingTarget;
+    const fuel = ship.fuel;
+    const view = render(OrbitalMap);
+    await view.findByText('Time to approach');
+    let finish!: (value: LandingPreview) => void;
+    shuttle.previewLandingDraft.mockImplementationOnce(() =>
+      new Promise<LandingPreview>((resolve) => { finish = resolve; })
+    );
+    renderer.select?.(other);
+    const signal = shuttle.previewLandingDraft.mock.lastCall![1];
+    const failure = failRecord('terraform-navigation-v1');
+    try {
+      await fireEvent.click(view.getByRole('button', { name: 'Set waypoint' }));
+      await view.findByText('Waypoint not saved. Try again.');
+      expect(navigation.waypoint).toEqual(saved);
+      await fireEvent.keyDown(document, { key: 'Escape', code: 'Escape' });
+      view.unmount();
+      expect(signal.aborted).toBe(true);
+      finish(draftFixture(other));
+      await Promise.resolve();
+      expect(ship.routePlan).toBe(route);
+      expect(ship.landingTarget).toBe(target);
+      expect(ship.fuel).toBe(fuel);
+      expect(shuttle.setAutopilot).not.toHaveBeenCalled();
     } finally {
       failure.mockRestore();
     }

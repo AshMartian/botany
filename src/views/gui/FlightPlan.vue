@@ -1,5 +1,11 @@
 <template>
-  <section v-if="ship.piloting && telemetry && plan" class="flight-plan" aria-label="Flight plan">
+  <section v-if="ship.piloting && pendingRoute" class="flight-plan" aria-label="Flight plan">
+    <p role="status">
+      Planning flight… X {{ pendingRoute.x.toFixed(1) }} / Z {{ pendingRoute.z.toFixed(1) }}
+    </p>
+    <button class="plan-action" @click="service()?.setAutopilot(false)">Cancel flight</button>
+  </section>
+  <section v-else-if="ship.piloting && telemetry && plan" class="flight-plan" aria-label="Flight plan">
     <h2 v-if="ship.landingPhase">Autoland</h2>
     <h2 v-else-if="route">Waypoint flight</h2>
     <IconSelect
@@ -8,7 +14,7 @@
       :model-value="waypointPreview ? '' : selected"
       placeholder="Choose a maneuver"
       :options="options"
-      :disabled="ship.mode === 'autopilot' || engaging"
+      :disabled="ship.mode === 'autopilot' || engaging || !!ship.routeCommandPending"
       @update:model-value="choose"
     />
     <dl v-if="!waypointPreview" class="flight-values">
@@ -22,7 +28,7 @@
       </div>
       <div>
         <dt>
-          {{ ship.landingPhase ? 'Fuel remaining' : route ? 'Flight estimate' : 'Burn estimate' }}
+          {{ ship.landingPhase ? 'Fuel remaining' : route ? 'Burn fuel' : 'Burn estimate' }}
         </dt>
         <dd>
           {{
@@ -177,6 +183,9 @@ const plan = computed(() => props.flightPlan.plan.value);
 const prediction = computed(() => props.flightPlan.prediction.value);
 const ship = useStarshipStore();
 const route = computed(() => props.flightPlan.activeRoute.value);
+const pendingRoute = computed(() =>
+  props.flightPlan.forecast.value === 'pending-route' ? ship.routeCommandPending : null
+);
 const waypointPreview = computed(() => props.flightPlan.forecast.value === 'waypoint');
 const remainingSeconds = computed(() =>
   Math.max(0, (route.value?.travelSeconds ?? 0) - ship.routeElapsedSeconds)
@@ -202,7 +211,7 @@ function altitude(value: number | null) {
   return Math.abs(value) >= 1000 ? `${(value / 1000).toFixed(2)} km` : `${value.toFixed(0)} m`;
 }
 async function engage() {
-  if (engaging.value || waypointPreview.value) return;
+  if (engaging.value || waypointPreview.value || ship.routeCommandPending) return;
   engaging.value = true;
   try {
     props.flightPlan.refresh();

@@ -105,7 +105,7 @@ it('adapts the bare globe, overview and detail to night without turning on the s
     }
     const light = material.pluginManager!.getPlugin('FlightRegolithLight')!;
     const updateFloat3 = vi.fn();
-    const buffer = { updateFloat3 } as unknown as UniformBuffer;
+    const buffer = { updateFloat3, updateFloat4: vi.fn() } as unknown as UniformBuffer;
     for (const up of [-0.26, 0.01, 0.5]) {
       toSun.y = up;
       light.bindForSubMesh(buffer, scene, engine, mesh.subMeshes[0]);
@@ -181,7 +181,7 @@ it('retains coarse coverage while replacing detail within nine GPU patches and t
     for (let i = 0; i < 24; i++) {
       now += 600;
       state.position.x = i < 12 ? 0 : 18000;
-      surface.update(state, environment, { x: 4000, z: 4608 }, true, 5000);
+      surface.update(state, environment, { x: 4000, z: 4608 }, true, 5000, i < 12 ? 0 : 1);
       expect(surface.diagnostics().pending).toBeLessThanOrEqual(2);
       await Promise.resolve();
       await Promise.resolve();
@@ -190,6 +190,23 @@ it('retains coarse coverage while replacing detail within nine GPU patches and t
       expect(surface.mesh.isEnabled()).toBe(true);
     }
     expect(surface.diagnostics().patches).toBe(9);
+    // Asynchronous replacements during approach must also land behind native
+    // chunks, without clipping them or masking the overview with stale depth.
+    const details = scene.meshes.filter((m) => m.name.startsWith('Pioneer globe detail'));
+    expect(details).toHaveLength(9);
+    for (const patch of details) {
+      expect(patch.alphaIndex).toBeGreaterThan(surface.mesh.alphaIndex);
+      expect(patch.alphaIndex).toBeLessThan(0);
+      expect(patch.material!.needAlphaBlendingForMesh(patch)).toBe(true);
+      expect(patch.material!.disableDepthWrite).toBe(true);
+      expect(patch.material!.fogEnabled).toBe(true);
+    }
+    surface.update(state, environment, { x: 4000, z: 4608 }, true, 5000);
+    for (const patch of details) {
+      expect(patch.material!.needAlphaBlendingForMesh(patch)).toBe(false);
+      expect(patch.material!.disableDepthWrite).toBe(false);
+      expect(patch.material!.fogEnabled).toBe(false);
+    }
     expect(source.revision).toBe(1);
     expect(request).toHaveBeenCalled();
   } finally {

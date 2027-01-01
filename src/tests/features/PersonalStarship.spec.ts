@@ -899,26 +899,43 @@ it('clears only the missing-waypoint blocker as soon as an atlas waypoint is cho
   }
 });
 
+// Hold the real terrain await inside the controller. Deferring a wrapper
+// around previewLanding would skip the generation and cancellation race.
+function holdLandingTerrain(point: { x: number; z: number }) {
+  const manager = window.terrainManager!;
+  vi.spyOn(manager, 'sampleHeightAtEngine').mockReturnValue(null);
+  const region = preparedRegion(point);
+  let finish!: (region: ReturnType<typeof preparedRegion>) => void;
+  const deferred = new Promise<typeof region>((resolve) => { finish = resolve; });
+  const prepare = vi.spyOn(manager, 'prepareFlightRegion').mockReturnValueOnce(deferred);
+  return { prepare, region, release: () => finish(region) };
+}
+
 it('shares a saved waypoint redirect with Fly and retains the prior course after a rejected survey', async () => {
   const r = await runtimeShip();
   const navigation = useNavigationStore();
   try {
     r.handle.pilot();
     expect(await r.handle.setAutopilot(true, { x: 3804, z: 3744 })).toBe(true);
-    const original = r.handle.previewLanding;
-    let release!: () => void;
-    const gate = new Promise<void>((resolve) => (release = resolve));
-    const survey = vi.spyOn(r.handle, 'previewLanding').mockImplementation(async (point) => {
-      await gate;
-      return original(point);
-    });
     const destination = { x: 3805, z: 3744 };
+    const { prepare: survey, release } = holdLandingTerrain(destination);
     await navigation.setWaypoint(destination);
     const explicit = r.handle.setAutopilot(true, destination);
+    await vi.waitFor(() => expect(survey).toHaveBeenCalledOnce());
+    expect(r.state.routeCommandPending).toEqual(destination);
+    expect(r.state.busy).toBe(false);
+    expect(r.state.activeRoutePlan?.requestedWaypoint).toEqual({ x: 3804, z: 3744 });
+    const third = { x: 3810, z: 3744 };
+    const browse = r.handle.previewLandingDraft(third, new AbortController().signal);
+    await Promise.resolve();
+    expect(survey.mock.calls[0][1]?.aborted).toBe(false);
     expect(survey).toHaveBeenCalledOnce();
     release();
     expect(await explicit).toBe(true);
+    expect((await browse)?.routePlan.requestedWaypoint).toEqual(third);
+    expect(r.state.routeCommandPending).toBeNull();
     expect(r.state.activeRoutePlan?.requestedWaypoint).toEqual(destination);
+    expect(r.state.routePlan?.requestedWaypoint).toEqual(destination);
     const commanded = r.state.activeRoutePlan;
     const fuel = r.state.fuel;
     survey.mockClear();
@@ -928,11 +945,115 @@ it('shares a saved waypoint redirect with Fly and retains the prior course after
     expect(await navigation.setWaypoint({ x: 3806, z: 3744 })).toBe(false);
     expect(survey).not.toHaveBeenCalled();
     expect(r.state.activeRoutePlan).toBe(commanded);
-    survey.mockResolvedValue(false);
+    survey.mockRejectedValueOnce(Error('terrain unavailable'));
     expect(await r.handle.setAutopilot(true, { x: 3807, z: 3744 })).toBe(false);
+    expect(r.state.routeCommandPending).toBeNull();
     expect(r.state.activeRoutePlan).toBe(commanded);
     expect(r.state.error).toContain('Previous course retained');
     expect(r.state.fuel).toBe(fuel);
+  } finally {
+    r.dispose();
+  }
+});
+
+it('opening and closing the atlas during Fly cannot cancel the flight survey', async () => {
+  const r = await runtimeShip();
+  const destination = { x: 3804, z: 3744 };
+  try {
+    r.handle.pilot();
+    const { prepare, release } = holdLandingTerrain(destination);
+    const flight = r.handle.setAutopilot(true, destination);
+    await vi.waitFor(() => expect(prepare).toHaveBeenCalledOnce());
+    const map = new AbortController();
+    const draft = r.handle.previewLandingDraft(destination, map.signal);
+    map.abort();
+    // Closing the map resolves its own wait before terrain preparation ends.
+    expect(await draft).toBeNull();
+    expect(prepare.mock.calls[0][1]?.aborted).toBe(false);
+    expect(r.state.routeCommandPending).toEqual(destination);
+    release();
+    expect(await flight).toBe(true);
+    expect(prepare).toHaveBeenCalledOnce();
+    expect(r.state.activeRoutePlan?.requestedWaypoint).toEqual(destination);
+    expect(r.state.routeCommandPending).toBeNull();
+  } finally {
+    r.dispose();
+  }
+});
+
+it.each(['manual', 'new target'] as const)(
+  'rejects a late command survey after %s without canceling a newer course',
+  async (action) => {
+    const r = await runtimeShip();
+    try {
+      r.handle.pilot();
+      expect(await r.handle.setAutopilot(true, { x: 3804, z: 3744 })).toBe(true);
+      const destination = { x: 3805, z: 3744 };
+      const next = { x: 3806, z: 3744 };
+      const { prepare, region, release } = holdLandingTerrain(destination);
+      const first = r.handle.setAutopilot(true, destination);
+      await vi.waitFor(() => expect(prepare).toHaveBeenCalledOnce());
+      const replacement = r.handle.setAutopilot(action !== 'manual', next);
+      expect(prepare.mock.calls[0][1]?.aborted).toBe(true);
+      expect(r.state.routeCommandPending).toEqual(action === 'manual' ? null : next);
+      expect(await first).toBe(false);
+      expect(await replacement).toBe(true);
+      release();
+      await vi.waitFor(() => expect(region.dispose).toHaveBeenCalledOnce());
+      expect(r.state.mode).toBe(action === 'manual' ? 'manual' : 'autopilot');
+      expect(r.state.activeRoutePlan?.requestedWaypoint).toEqual(
+        action === 'manual' ? undefined : next
+      );
+      expect(r.state.error).toBe('');
+      expect(r.state.routeCommandPending).toBeNull();
+    } finally {
+      r.dispose();
+    }
+  }
+);
+
+it('keeps the saved pin, HUD quote and world target through draft success, failure and late cancellation', async () => {
+  const r = await runtimeShip();
+  try {
+    r.handle.pilot();
+    const navigation = useNavigationStore();
+    const saved = { x: 3804, z: 3744 };
+    const other = { x: 3810, z: 3744 };
+    await navigation.setWaypoint(saved);
+    await vi.waitFor(() => expect(r.state.routePlan?.requestedWaypoint).toEqual(saved));
+    const quote = r.handle.quote(saved);
+    expect(quote).toBeLessThan(1);
+    const route = r.state.routePlan;
+    const target = r.state.landingTarget;
+    const fuel = r.state.fuel;
+    const intact = () => {
+      expect(navigation.waypoint).toEqual(saved);
+      expect(r.state.routePlan).toBe(route);
+      expect(r.state.landingTarget).toBe(target);
+      expect(r.handle.quote(saved)).toBe(quote);
+      expect(r.state.fuel).toBe(fuel);
+      expect(r.state.mode).toBe('manual');
+    };
+    const map = new AbortController();
+    const draft = await r.handle.previewLandingDraft(other, map.signal);
+    expect(draft?.routePlan.requestedWaypoint).toEqual(other);
+    intact();
+    failRecord('terraform-navigation-v1');
+    expect(await navigation.setWaypoint(other)).toBe(false);
+    intact();
+    const { prepare, region, release } = holdLandingTerrain(other);
+    const late = r.handle.previewLandingDraft(other, map.signal);
+    await vi.waitFor(() => expect(prepare).toHaveBeenCalledOnce());
+    map.abort();
+    release();
+    await expect(late).resolves.toBeNull();
+    await vi.waitFor(() => expect(region.dispose).toHaveBeenCalledOnce());
+    intact();
+    prepare.mockRejectedValueOnce(Error('terrain unavailable'));
+    await expect(
+      r.handle.previewLandingDraft(other, new AbortController().signal)
+    ).rejects.toThrow('terrain unavailable');
+    intact();
   } finally {
     r.dispose();
   }
@@ -948,6 +1069,43 @@ it('keeps an unattended summon when the walking robot saves a waypoint', async (
     expect(redirect).not.toHaveBeenCalled();
     expect(r.state.activeRoutePlan).toBe(commanded);
     expect(r.state.piloting).toBe(false);
+  } finally {
+    r.dispose();
+  }
+});
+
+it('cancels the pending first route with T while leaving steering and R available', async () => {
+  const r = await runtimeShip();
+  const destination = { x: 3804, z: 3744 };
+  try {
+    r.handle.pilot();
+    await useNavigationStore().setWaypoint(destination);
+    await vi.waitFor(() => expect(r.state.routePlan?.requestedWaypoint).toEqual(destination));
+    const { prepare, release, region } = holdLandingTerrain(destination);
+    const first = r.handle.setAutopilot(true);
+    await vi.waitFor(() => expect(prepare).toHaveBeenCalledOnce());
+    const press = (code: string, repeat = false) => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { code, repeat }));
+      window.dispatchEvent(new KeyboardEvent('keyup', { code }));
+    };
+    expect(r.state.mode).toBe('manual');
+    const sas = r.state.sas;
+    press('KeyR');
+    expect(r.state.sas).toBe(!sas);
+    press('KeyT', true);
+    useAppStore().setMapOpen(true);
+    press('KeyT');
+    expect(r.state.routeCommandPending).toEqual(destination);
+    useAppStore().setMapOpen(false);
+    press('KeyT');
+    expect(prepare.mock.calls[0][1]?.aborted).toBe(true);
+    expect(r.state.routeCommandPending).toBeNull();
+    release();
+    expect(await first).toBe(false);
+    await vi.waitFor(() => expect(region.dispose).toHaveBeenCalledOnce());
+    expect(r.state.mode).toBe('manual');
+    expect(r.state.activeRoutePlan).toBeNull();
+    expect(prepare).toHaveBeenCalledOnce();
   } finally {
     r.dispose();
   }
