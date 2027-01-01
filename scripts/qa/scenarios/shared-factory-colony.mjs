@@ -1,19 +1,24 @@
 import { factoryUi } from './shared-factory-ui.mjs';
 
-export default function scenario() {
+export default function scenario(options = {}) {
+  const spread=options.variant==='spread';
+  const inlet=spread?[8,20,32,44,56,68]:[6,12,18,24,30,36];
+  const outlet=inlet.slice(1);
+  const halfWidth=spread?14:7, outside=spread?30:16;
+  const collectorZ=spread?84:38;
   const names = Array.from({ length: 8 }, (_, i) => 'factory' + i);
   const recipes = names.map((_, i) =>
     i % 3 === 0 ? 'craft_rotor_blade' : i % 2 ? 'craft_silicon_wafer' : 'craft_wire'
   );
   const layout = [
     { name: 'supply', blueprint: 'storage_depot_01', x: 0, z: 0 },
-    { name: 'products', blueprint: 'storage_depot_01', x: 0, z: 100 },
-    { name: 'isolated', blueprint: 'replicator_01', x: -14, z: 0 },
+    { name: 'products', blueprint: 'storage_depot_01', x: 0, z: spread?100:44 },
+    { name: 'isolated', blueprint: 'replicator_01', x: -halfWidth, z: 0 },
     ...names.map((name, i) => ({
       name,
       blueprint: 'replicator_01',
-      x: i % 2 ? 14 : -14,
-      z: 20 + Math.floor(i / 2) * 12,
+      x: i % 2 ? halfWidth : -halfWidth,
+      z: outlet[Math.floor(i/2)],
     })),
     ...[-12, 20].flatMap((x, i) =>
       [-24, -44].map((z, j) => ({ name: `wind${i}${j}`, blueprint: 'wind_turbine_01', x, z }))
@@ -22,17 +27,17 @@ export default function scenario() {
       name: 'pylon' + i,
       blueprint: 'power_pylon_01',
       x: 4,
-      z: -32 + i * 20,
+      z: (spread?[-32,-12,8,28,48,68,88]:[-32,-12,8,20,32,44,56])[i],
     })),
   ];
   const nodes = [
-    ...[8, 20, 32, 44, 56, 68].map((z, i) => ({ name: 'in' + i, x: 0, z })),
-    ...[-30, 30].flatMap((x, side) =>
-      [20, 32, 44, 56, 68].map((z, i) => ({ name: `out${side}${i}`, x, z }))
+    ...inlet.map((z, i) => ({ name: 'in' + i, x: 0, z })),
+    ...[-outside, outside].flatMap((x, side) =>
+      outlet.map((z, i) => ({ name: `out${side}${i}`, x, z }))
     ),
-    { name: 'corner0', x: -15, z: 84 },
-    { name: 'corner1', x: 15, z: 84 },
-    { name: 'collector', x: 0, z: 84 },
+    { name: 'corner0', x: -outside/2, z: collectorZ },
+    { name: 'corner1', x: outside/2, z: collectorZ },
+    { name: 'collector', x: 0, z: collectorZ },
   ];
   const belt = (from, to) => ({ kind: 'belt', from, to, auto: true });
   const wire = (from, to) => ({ kind: 'wire', from, to });
@@ -56,7 +61,7 @@ export default function scenario() {
   ];
   return {
     mode: 'fixture',
-    timeout: 720000,
+    timeout: spread?2400000:1200000,
     hypothesis:
       'Eight factories share real input and product trunks, retain useful service through queue changes and pauses, explain full storage, and resume when a player frees space. A nearby unconnected machine never automates from storage or player inventory.',
     location: { latitude: 16.875, longitude: -106.875 },
@@ -165,7 +170,7 @@ export default function scenario() {
           names
             .filter((n) => !['factory1', 'factory2'].includes(n))
             .every((n) => !s.production.units[ids[n]]?.batches),
-        240000
+        spread?1200000:480000
       );
       qa.check(
         'other-factories-complete-while-one-paused',
@@ -185,7 +190,7 @@ export default function scenario() {
       await qa.activate(ui.panel.getByRole('tab', { name: 'Connections', exact: true }));
       await ui.capture('replacement-finished-inlet');
       await ui.pause('factory1', false);
-      await qa.waitFor((s) => !s.production.units[ids.factory1]?.batches, 120000);
+      await qa.waitFor((s) => !s.production.units[ids.factory1]?.batches, spread?300000:180000);
       state = await qa.waitFor(
         (s) => s.production.units[ids.factory2]?.status === 'Output buffer full',
         300000
@@ -201,7 +206,7 @@ export default function scenario() {
       await qa.activate(ui.panel.getByRole('tab', { name: 'Connections', exact: true }));
       await ui.capture('full-storage-connections');
       await ui.move('products', 'enriched_soil', 'take');
-      await qa.waitFor((s) => !s.production.units[ids.factory2]?.batches, 240000);
+      await qa.waitFor((s) => !s.production.units[ids.factory2]?.batches, spread?1200000:480000);
       await qa.waitFor((s) => stock(s, 'products', 'wire') > 0, 120000);
       state = await qa.state();
       qa.check(

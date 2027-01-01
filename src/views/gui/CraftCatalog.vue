@@ -72,7 +72,8 @@ const revealedKit = ref(''),
   budgetOnly = ref(false),
   category = ref('all');
 const saving = ref(''),
-  message = ref('');
+  message = ref(''),
+  feedbackHost = ref<HTMLElement>();
 const recipes = computed(() =>
   orderRecipes(
     buildings.availableRecipes.filter(
@@ -129,6 +130,7 @@ const {
 const info = computed(() => recipes.value.find((r) => r.id === infoId.value));
 function choose(r: ICraftingRecipe, event: Event) {
   if (ingredientPending.value || saving.value) return;
+  message.value = '';
   selection.value = r.id;
   inspect(r.id, event, true);
 }
@@ -168,7 +170,13 @@ async function craft(r: ICraftingRecipe) {
   }
 }
 watch([() => props.enabled, ingredientPending, saving], () => {
-  if (!props.enabled && !ingredientPending.value && !saving.value) closeInfo();
+  if (!props.enabled && !ingredientPending.value && !saving.value) {
+    message.value = '';
+    closeInfo();
+  }
+});
+watch([() => props.owner, () => props.stationId, selection, ingredient], () => {
+  if (!saving.value) message.value = '';
 });
 async function reveal(id: string) {
   query.value = '';
@@ -299,9 +307,16 @@ defineExpose({ reveal, blocked });
       </CatalogTile></CatalogGrid
     >
     <p v-if="!visible.length">No recipes match. Clear search or filters to see more.</p>
-    <p v-if="message || saving" role="status" aria-live="polite" data-testid="craft-feedback-toast">
+    <Teleport :to="feedbackHost || 'body'" :disabled="!feedbackHost"><p
+      v-if="message || saving"
+      class="craft-feedback"
+      :class="{ 'in-details': !!feedbackHost }"
+      role="status"
+      aria-live="polite"
+      data-testid="craft-feedback-toast"
+    >
       {{ saving ? 'Saving craft…' : message }}
-    </p>
+    </p></Teleport>
     <CatalogPopover
       :open="infoOpen"
       :suspended="!enabled"
@@ -359,7 +374,7 @@ defineExpose({ reveal, blocked });
         </p>
         <p v-if="!check(info).ok" role="note">{{ check(info).reason }}</p>
         <p v-if="!enabled">Crafting is unavailable in this context.</p></template
-      ></CatalogPopover
+      ><template #footer><div v-if="!ingredient" ref="feedbackHost" /></template></CatalogPopover
     >
   </section>
 </template>
@@ -387,6 +402,21 @@ defineExpose({ reveal, blocked });
   min-width: 0;
   font: 13px/1.4 system-ui;
   color: #dfedf5;
+}
+.craft-feedback {
+  position: sticky;
+  bottom: 0;
+  z-index: 2;
+  margin: 0;
+  padding: 8px;
+  border: 1px solid #35596b;
+  border-radius: 6px;
+  background: #102835;
+}
+.craft-feedback.in-details {
+  position: static;
+  border-width: 1px 0 0;
+  border-radius: 0;
 }
 .search-row {
   display: flex;

@@ -204,8 +204,9 @@ export class ProcessorAutomation extends AutomationCapability {
   acceptsCommittedInput(_site: ProductionSite, unit: ProductionUnit | undefined, item: string) {
     // New work can need another ingredient than the parcel already on its
     // final branch. Land that committed item so the new recipe can be fed.
-    // Empty and paused queues retain their existing physical wait behavior.
-    return this.accepts(item) && this.orders(unit).length > 0;
+    // Idle processors and paused queues retain their physical wait behavior.
+    return this.accepts(item) && unit?.queueSlot !== -1 &&
+      (this.orders(unit).length > 0 || !!unit?.goal?.remaining);
   }
   exportable(_site: ProductionSite, unit: ProductionUnit | undefined, item: string) {
     if (!unit) return 0;

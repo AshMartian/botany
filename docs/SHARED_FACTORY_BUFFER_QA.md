@@ -15,7 +15,8 @@ global crafting retain their existing material access rules.
 A processor whose active queue changes can accept a compatible ingredient that
 was already loaded for its previous recipe. That finite delivery uses its
 reserved physical buffer slot and frees the final shared route for the new
-recipe. New pickups still use only current demand. Empty or paused queues keep
+recipe. New pickups still use only current demand. Processors without active
+work and paused queues keep
 their physical cargo wait, and full buffers, offline ports and standing-target
 limits still apply. This delivery policy is a class capability hook, separate
 from the new-pickup demand calculation.
@@ -28,7 +29,7 @@ launcher from a matching-dependency worktree for each bounded run:
 
 ```sh
 node /mnt/sammy/code/Terraform-Together/scripts/qa/host-resources.mjs run \
-  --kind=browser --wait-ms=3600000 --timeout-ms=900000 -- \
+  --kind=browser --wait-ms=3600000 --timeout-ms=1800000 -- \
   node scripts/playtest-colony.mjs \
   --scenario=scripts/qa/scenarios/shared-factory-colony.mjs \
   --label=shared-factory-unique-label --port=4192
@@ -38,6 +39,12 @@ The solo scenario is `scripts/qa/scenarios/replicator-own-buffer.mjs`. Add
 `--profile=touch` for a 390 × 844 touch profile. Choose a new evidence label for
 each attempt and keep failures. Do not run a second owner or bypass admission
 when waiting. Evidence defaults to `playtest-results/colony/<label>`.
+
+The shared-factory default uses a compact arrangement with 6 m between rows and
+7 m inlet branches. `--variant=spread` retains the wider 12 m rows, 14 m branches
+and 100 m depot separation for a longer trial; allow at least a 45-minute host
+budget for that variant. A declaration that validates has not by itself passed
+a live gameplay trial.
 
 Both are prepared feature fixtures. Their complete starting buildings, graph,
 finite stored stock and pack grants are declared before input begins. They do
@@ -74,6 +81,18 @@ action, then craft: two activations on first use. With those details open,
 repeat crafting costs one activation per batch. Inspect → Operate → Craft is
 navigation, not a new material-source setting. Live action counters and rendered
 evidence provide measured counts; these path descriptions are expectations.
+
+## Shared-route capacity
+
+The current route planner reserves every remaining span until a loaded item
+passes it. Routes sharing a final depot span consequently dispatch one trip at
+a time. Fair source turns prevent a finite peer from being permanently excluded,
+but a long trip can take tens of game seconds per item. A full producer gets no
+extra source priority. `Route busy` is different from no demand or empty stock.
+Recovery budgets must include travel and the other producers' turns; a short
+timeout alone cannot establish starvation. The wider fixture is intentionally
+available to measure this limit. Pipelining would be a separate transport change
+requiring cycle/deadlock, priority and conservation verification.
 
 ## Verification record
 

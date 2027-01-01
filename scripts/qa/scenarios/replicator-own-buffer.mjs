@@ -43,7 +43,9 @@ export default {
       qa.page.getByRole('button', { name: 'Close Craft Photovoltaic Cell', exact: true })
     );
     await qa.activate(ui.panel.getByRole('button', { name: 'Craft Wire details', exact: true }));
-    await qa.activate(ui.panel.getByTestId('craft-button-craft_wire'));
+    const craft = ui.panel.getByTestId('craft-button-craft_wire');
+    const targetBefore = await craft.boundingBox();
+    await qa.activate(craft);
     const made = await qa.waitFor(
       (s) =>
         count(s, 'wire') === count(before, 'wire') + 3 && s.production.units[id].stock.iron === 10
@@ -52,6 +54,26 @@ export default {
       'manual-craft-debits-buffer-once',
       made.production.units[id].stock.iron === 10,
       made.production.units[id]
+    );
+    const targetAfter = await craft.boundingBox();
+    qa.check(
+      'feedback-keeps-repeat-target-stable',
+      Math.abs(targetAfter.x - targetBefore.x) < 1 && Math.abs(targetAfter.y - targetBefore.y) < 1,
+      { before: targetBefore, after: targetAfter }
+    );
+    const feedback = qa.page.getByTestId('craft-feedback-toast');
+    const feedbackBounds = await feedback.boundingBox(),
+      viewport = qa.page.viewportSize();
+    qa.check(
+      'craft-confirmation-visible-without-scrolling',
+      !!feedbackBounds &&
+        feedbackBounds.y >= 0 &&
+        feedbackBounds.y + feedbackBounds.height <= viewport.height &&
+        (await feedback.evaluate((e) => {
+          const r = e.getBoundingClientRect();
+          return e.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
+        })),
+      feedbackBounds
     );
     await ui.capture('manual-buffer-success');
     await ui.move('replicator', 'iron', 'take');
@@ -72,7 +94,13 @@ export default {
       state.production.units[id]
     );
     await ui.capture('automation-waits-with-pack-iron');
-    await ui.move('replicator', 'iron', 'store');
+    for (let stack = 0; stack < 12 && count(await qa.state(), 'iron') > 0; stack++)
+      await ui.move('replicator', 'iron', 'store');
+    qa.check(
+      'all-pack-stacks-returned-through-controls',
+      count(await qa.state(), 'iron') === 0,
+      (await qa.state()).inventory
+    );
     state = await qa.waitFor((s) => (s.production.completed.craft_wire ?? 0) >= 1, 90000);
     qa.check(
       'same-queued-job-resumes-from-buffer',
@@ -91,6 +119,10 @@ export default {
         !count(state, 'iron'),
       state.production.units[id]
     );
+    await ui.task('replicator', 'craft');
+    await qa.activate(ui.panel.getByRole('button', { name: 'Craft Wire details', exact: true }));
+    await ui.capture('manual-empty-buffer-blocker');
+    await ui.task('replicator', 'orders');
     qa.note(
       'Declared buildings, initial wire and 12 buffer Iron are prepared fixture setup. Manual craft, transfer, queue and repeat use normal controls and natural time. No fresh-save strategy claim.'
     );
@@ -104,5 +136,8 @@ export default {
         after.production.units[id].repeatRecipe === 'craft_wire',
       after.production.units[id]
     );
+    const ui = await factoryUi(qa);
+    await ui.task('replicator', 'orders');
+    await ui.capture('repeat-reopened-after-reload');
   },
 };
