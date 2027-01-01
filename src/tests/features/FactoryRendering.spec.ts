@@ -1,3 +1,4 @@
+import { openFactoryRoof } from '@/services/DroneHighlight';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import {
   AbstractMesh,
@@ -8,7 +9,7 @@ import {
   Scene,
   Vector3,
 } from '@babylonjs/core';
-import { arrangeFactory, createPlacedArcology } from '@/models/building/Arcology';
+import { arrangeFactory, createPlacedArcology, isFactoryShell } from '@/models/building/Arcology';
 import { emptyBays, type BayKind } from '@/models/machines/FactoryBays';
 import { FactoryFloor } from '@/models/building/FactoryFloor';
 import { dispatchFactoryEnergy } from '@/models/machines/FactoryEnergy';
@@ -198,4 +199,45 @@ it('opens only the selected factory at long range and shares one visual inlet ac
   expect(inlet[0].isVisible).toBe(false);
   expect(scene.getMeshByName('drone-cutaway')).toBeNull();
   expect(scene.getMeshByName('drone-glow')).toBeNull();
+});
+
+it('keeps a live cutaway open across paid shell replacements and restores the latest shell', async () => {
+  const id = 'e2e_industrial_factory_01_growing';
+  const root = createPlacedArcology(scene, 'placed_' + id, 'industrial_factory', true);
+  root.metadata = { ...root.metadata, buildingId: id };
+  for (const m of root.getChildMeshes()) m.metadata = { ...m.metadata, buildingId: id };
+  const close = openFactoryRoof(scene, id);
+  const bays = emptyBays(2);
+  bays[8] = { kind: 'press', progress: 0, batches: 0 };
+  arrangeFactory(root, bays, 2);
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  const shells = root.getChildMeshes(true).filter(isFactoryShell);
+  const machines = root.getChildMeshes().filter((m) => m.metadata?.factoryBay === 8);
+  expect(machines.length).toBeGreaterThan(0);
+  expect(machines.every((m) => m.isVisible)).toBe(true);
+  expect(shells.length).toBeGreaterThan(0);
+  expect(shells.every((m) => !m.isVisible)).toBe(true);
+  expect(scene.meshes.some((m) => m.name === 'drone-cutaway' && !m.isDisposed())).toBe(true);
+  close();
+  expect(shells.every((m) => m.isVisible)).toBe(true);
+  expect(scene.meshes.some((m) => m.name === 'drone-cutaway')).toBe(false);
+});
+
+it('restores equipment when walking into the outer wing of the largest supported floor', () => {
+  const root = createPlacedArcology(scene, 'placed_wide', 'industrial_factory', true);
+  const unit = unitFor(newProduction(), 'wide');
+  unit.expanded = 8;
+  unit.bays = emptyBays(8);
+  unit.bays[63] = { kind: 'press', batches: 0, progress: 0 };
+  new FactoryFloor(root).sync(unit);
+  const parts = root.getChildMeshes().filter((m) => m.metadata?.factoryBay === 63);
+  expect(parts.length).toBeGreaterThan(0);
+  camera.position.set(60, 2, 0);
+  camera.setTarget(Vector3.Zero());
+  scene.render();
+  expect(parts.every((m) => !m.isVisible)).toBe(true);
+  camera.position.set(21.36, 2, 0);
+  camera.setTarget(new Vector3(21.36, 2, -3.4));
+  scene.render();
+  expect(parts.every((m) => m.isVisible && m.checkCollisions)).toBe(true);
 });

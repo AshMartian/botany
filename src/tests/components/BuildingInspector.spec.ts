@@ -396,3 +396,35 @@ it('warns before taking beds offline and starts a new housing schedule with 24-h
   expect(save).toHaveBeenCalledWith('home', { startHour: 0, endHour: 0 });
   save.mockRestore();
 });
+
+it('shows delivery state instead of asking for another food belt', async () => {
+  const market = { ...site, blueprintId: 'grocery_01' };
+  const source = { ...site, id: 'depot', blueprintId: 'storage_depot_01' };
+  useBuildingStore().placedBuildings = [market, source];
+  const production = useProductionStore();
+  const view = render(BuildingInspector, { props: { site: market } });
+  expect(view.getByText('Load food or connect a belt')).toBeVisible();
+  production.data.lines = [
+    {
+      id: 'line',
+      kind: 'belt',
+      from: source.id,
+      to: market.id,
+      bends: [],
+      item: 'food',
+      reserve: 0,
+      fast: false,
+      sections: 1,
+      progress: 0,
+      paused: false,
+    },
+  ];
+  await nextTick();
+  expect(view.getByText('Waiting for food')).toBeVisible();
+  production.data.lines[0].paused = true;
+  await nextTick();
+  expect(view.getByText('Food belt paused')).toBeVisible();
+  Object.assign(production.data.lines[0], { paused: false, auto: true, item: '' });
+  await nextTick();
+  expect(view.getByText('Waiting for food')).toBeVisible();
+});

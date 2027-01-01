@@ -536,7 +536,7 @@ function reserved(
   plans: RoutePlan[],
   utilities: SiteLine[],
   roads: Obstacle[],
-  expanded?: (id: string) => boolean
+  expanded?: (id: string) => boolean | number
 ) {
   const barriers = obstacles(sites, utilities, ground, expanded);
   barriers.push(...roads);
@@ -563,7 +563,7 @@ export function planRoute(
   plans: RoutePlan[] = [],
   utilities: SiteLine[] = [],
   roads: Obstacle[] = [],
-  expanded?: (id: string) => boolean
+  expanded?: (id: string) => boolean | number
 ): Preview {
   const rest = plans.filter((p) => p && !connects(p, plan.from, plan.to));
   return manual(reserved(sites, ground, rest, utilities, roads, expanded), plan);
@@ -605,7 +605,7 @@ export function districtRoutes(
   plans: RoutePlan[] = [],
   utilities: SiteLine[] = [],
   roads: Obstacle[] = [],
-  expanded?: (id: string) => boolean
+  expanded?: (id: string) => boolean | number
 ) {
   const nodes = sites.filter(district).sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
   const network = reserved(sites, ground, plans, utilities, roads, expanded);

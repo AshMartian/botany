@@ -7,12 +7,16 @@ export function gatheringAdvice(name: string): string {
       return 'Feed a Mycelium Bed to 35% quality, then collect a spore at 42 research points or harvest a mature living dome.';
     case 'biomass':
       return 'Collect Biomass after a soy harvest at a Hydroponic Garden.';
+    case 'spoiled food':
+      return 'Food spoils after three warm sols. Route it to a Bio Digester.';
+    case 'enriched soil':
+      return 'Combine regolith and nutrients in a Soil Reclaimer.';
     case 'food':
       return 'Harvest surplus soy at a Hydroponic Garden.';
     case 'nutrients':
-      return 'Supply a Bio Digester with Water and either Biomass or Food.';
+      return 'Supply a Bio Digester with water and spoiled food or biomass.';
     case 'soil':
-      return 'Reclaim Regolith with Nutrients, Biomass or habitat waste, or dig fertile ground.';
+      return 'Reclaim regolith with biomass or habitat waste, or dig fertile ground.';
     case 'iron':
       return 'Collect loose surface Iron. A Pickaxe also mines fixed iron deposits; surveyed Iron Ore is the later refining route.';
     case 'aluminium':

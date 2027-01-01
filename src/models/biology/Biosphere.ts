@@ -510,7 +510,7 @@ export function advanceBiology(
       continue;
     }
     if (type === COMPOSTER) {
-      if (!stock.regolith) unit.status = stock.soil ? 'Soil ready' : 'Load regolith';
+      if (!stock.regolith) unit.status = stock.enriched_soil ? 'Enriched soil ready' : stock.soil ? 'Soil ready' : 'Load regolith';
       else if (!stock.nutrients && !stock.biomass && nutrientInlets?.has(id))
         unit.status = AWAIT_NUTRIENTS;
       else if (!stock.nutrients && !stock.biomass && b.waste < 1)
@@ -525,7 +525,8 @@ export function advanceBiology(
           else if (stock.biomass) stock.biomass--;
           else b.waste--;
           stock.regolith--;
-          stock.soil = (stock.soil ?? 0) + (enriched ? 2 : 1);
+          const output = enriched ? 'enriched_soil' : 'soil';
+          stock[output] = (stock[output] ?? 0) + (enriched ? 2 : 1);
           unit.status = 'Soil ready';
           unit.progress = 0;
         }

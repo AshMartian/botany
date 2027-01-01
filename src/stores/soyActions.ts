@@ -1,5 +1,14 @@
-import { loadGardenOutlet } from '@/models/machines/GardenOutlet';
-import { advanceSoy, foodReserve, newSoyTray, soySlots, type SoyTray } from '@/models/biology/Soy';
+import { moveFood } from '@/models/machines/Freshness';
+import { gardenRoom, loadGardenOutlet } from '@/models/machines/GardenOutlet';
+import {
+  advanceSoy,
+  ENRICHED_POTS,
+  SOY_SECONDS,
+  foodReserve,
+  newSoyTray,
+  soySlots,
+  type SoyTray,
+} from '@/models/biology/Soy';
 import { FARM, pantryCapacity, type Circuit } from '@/models/machines/Irrigation';
 import { consumeItems } from '@/models/machines/MaterialAccess';
 import {
@@ -18,7 +27,7 @@ export function garden(production: ProductionState, id: string): SoyTray {
   return ((production.soy ??= {})[id] ??= newSoyTray());
 }
 
-function collect(draft: ProductionDraft, item: 'soy_seed' | 'biomass' | 'food', quantity: number) {
+function collect(draft: ProductionDraft, item: 'soy_seed' | 'biomass', quantity: number) {
   if (!quantity) return 0;
   const plan = planInventoryAddition(
     draft.items,
@@ -35,7 +44,16 @@ export function sowSoy(draft: ProductionDraft, id: string) {
   if (draft.colony.data.disabled[id]) throw Error('Resume garden first.');
   const slots = soySlots(draft.production, id);
   const saved = Math.min(slots, tray.savedSeeds);
-  draft.items = consumeItems(draft.items, { soil: tray.soil ? 0 : 1, soy_seed: slots - saved });
+  const stock = draft.production.units[id]?.stock;
+  const delivered = !tray.soil && !!stock?.enriched_soil;
+  const enriched =
+    !tray.soil && (delivered || !draft.items.some((i) => i.id === 'soil' && i.quantity));
+  draft.items = consumeItems(draft.items, {
+    [enriched ? 'enriched_soil' : 'soil']: tray.soil || delivered ? 0 : 1,
+    soy_seed: slots - saved,
+  });
+  if (delivered) stock.enriched_soil--;
+  if (enriched) tray.enrichedPots = ENRICHED_POTS;
   tray.savedSeeds -= saved;
   tray.soil = true;
   tray.planted = slots;
@@ -45,27 +63,15 @@ export function sowSoy(draft: ProductionDraft, id: string) {
 export function collectSoy(draft: ProductionDraft, id: string) {
   const tray = garden(draft.production, id);
   const stock = draft.production.units[id]?.stock;
-  if (!tray.biomass && !tray.savedSeeds && !stock?.food && !stock?.biomass)
-    throw Error('Nothing to collect.');
+  if (!tray.biomass && !tray.savedSeeds && !stock?.biomass) throw Error('Nothing to collect.');
   const seeds = collect(draft, 'soy_seed', tray.savedSeeds);
-  const food = collect(draft, 'food', stock?.food ?? 0);
   const biomass = collect(draft, 'biomass', tray.biomass + (stock?.biomass ?? 0));
-  if (!seeds && !biomass && !food) throw Error('Backpack full.');
+  if (!seeds && !biomass) throw Error('Backpack full.');
   tray.savedSeeds -= seeds;
   const fromStock = Math.min(stock?.biomass ?? 0, biomass);
   if (fromStock) stock.biomass -= fromStock;
-  if (food) stock.food -= food;
   tray.biomass -= biomass - fromStock;
   return 'Collected.';
-}
-
-export function packSoyFood(draft: ProductionDraft, id: string) {
-  garden(draft.production, id);
-  const { food, settlers } = draft.colony.data;
-  if (food < foodReserve(settlers) + 1) throw Error('Keep a pantry reserve.');
-  if (!collect(draft, 'food', 1)) throw Error('Backpack full.');
-  draft.colony.stage({ food: food - 1 });
-  return 'Food packed.';
 }
 
 /** Specialty plants take priority. Return the displaced soy seed in the same
@@ -99,14 +105,37 @@ export function growSoy(
       draft.production.recovery?.['building:' + id]?.phase === 'reserved'
     )
       continue;
-    const flow = irrigation.get(id)?.litresPerMinute;
-    if (flow && tray.planted) {
-      advanceSoy(tray, flow);
+    // A stopped tray still feeds the emergency reserve. Move whole portions
+    // oldest first, keeping their age and never crediting a second harvest.
+    const unit = draft.production.units[id];
+    const topUp = Math.min(unit?.stock.food ?? 0, Math.floor(reserve - protectedFood));
+    if (topUp > 0) {
+      moveFood(unit, (draft.production.pantryFood ??= {}), topUp);
+      unit.stock.food -= topUp;
+      draft.colony.stage({ food: colony.food + topUp });
+      protectedFood += topUp;
+    }
+    const paid = colony.gardenReceipts['soy:' + id] ?? 0;
+    const flow = irrigation.get(id)?.litresPerMinute ?? 0;
+    if (tray.planted && (flow || tray.progress === SOY_SECONDS)) {
+      const stock = unit?.stock;
+      if (!tray.enrichedPots && stock?.enriched_soil) {
+        stock.enriched_soil--;
+        tray.enrichedPots = ENRICHED_POTS;
+      }
+      // Reserve room for the whole crop, including any unpaid fraction or legacy backlog.
+      const waiting = tray.produce - (tray.packed ?? 0) - paid;
+      const room =
+        gardenRoom(draft.production, id) + Math.max(0, reserve - protectedFood) - waiting;
+      const rest = tray.enrichedPots ? tray.planted - tray.enrichedPots : 0;
+      advanceSoy(tray, flow, room);
+      // If a mixed harvest straddles doses, keep every fertilized pot on the next dose.
+      if (rest > 0 && !tray.enrichedPots && stock?.enriched_soil) {
+        stock.enriched_soil--;
+        tray.enrichedPots = ENRICHED_POTS - rest;
+      }
       if (!tray.planted) tray.savedSeeds -= collect(draft, 'soy_seed', tray.savedSeeds);
     }
-    // The pantry and the outlet can never claim the same portion of a harvest.
-    // Older overflow stays claimable if an outlet is added while irrigation is idle.
-    const paid = colony.gardenReceipts['soy:' + id] ?? 0;
     const pending = tray.produce - (tray.packed ?? 0) - paid;
     if (pending > 0 || tray.biomass) {
       const keep = Math.min(Math.max(0, pending), Math.max(0, reserve - protectedFood));

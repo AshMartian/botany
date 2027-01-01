@@ -21,7 +21,7 @@ export interface ConveyorContext {
   origin?: Point2;
   /** Local engine metres. Missing samples fail a live survey closed. */
   ground?: (x: number, z: number) => number | undefined;
-  expanded?: (id: string) => boolean;
+  expanded?: (id: string) => boolean | number;
 }
 
 const buffers = [
@@ -522,7 +522,7 @@ export function conveyorLayouts(
     if (a && b) decks.set(l.id, { path: conveyorPath(l, a, b, ctx) });
   }
   if (lines.some(explicitConveyor)) {
-    for (const s of sites) addStructure(boxes, localSite(s, ctx.origin));
+    for (const s of sites) addStructure(boxes, localSite(s, ctx.origin), ctx.expanded?.(s.id));
     // Filter distant decks and buildings once per span, before testing feet.
     const bounds = Array.from(decks.values(), ({ path }) => {
       let left = Infinity,

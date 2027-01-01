@@ -9,7 +9,10 @@ import {
 
 import {
   defaultPose,
-  EXPANDED_COUNT,
+  factoryBayCount,
+  moduleCount,
+  MAX_FLOOR_MODULES,
+  type FactoryExpansion,
   placementError,
   type MachinePose,
 } from '@/models/building/FactoryLayout';
@@ -142,8 +145,8 @@ export function recipeFitsBay(
   );
 }
 
-export function emptyBays(expanded = false): (FactoryBay | null)[] {
-  return Array(expanded ? EXPANDED_COUNT : BAY_COUNT).fill(null);
+export function emptyBays(expanded: FactoryExpansion = false): (FactoryBay | null)[] {
+  return Array(factoryBayCount(expanded)).fill(null);
 }
 
 type Slots = readonly (FactoryBay | null)[];
@@ -258,13 +261,16 @@ function validCargo(bays: Slots, belt: FactoryBelt): boolean {
 export function validBays(
   value: unknown,
   cycle: number,
-  expanded = false,
+  expanded: FactoryExpansion = false,
   belts: readonly FactoryBelt[] = []
 ): boolean {
   if (
-    typeof expanded !== 'boolean' ||
+    (typeof expanded !== 'boolean' && typeof expanded !== 'number') ||
+    !Number.isInteger(moduleCount(expanded)) ||
+    moduleCount(expanded) < 0 ||
+    moduleCount(expanded) > MAX_FLOOR_MODULES ||
     !Array.isArray(value) ||
-    value.length !== (expanded ? EXPANDED_COUNT : BAY_COUNT) ||
+    value.length !== factoryBayCount(expanded) ||
     !Array.isArray(belts)
   )
     return false;
@@ -314,7 +320,8 @@ export function validBays(
       (belt.split !== undefined && !validSplit(belt.split)) ||
       (belt.merge !== undefined && !validSplit(belt.merge)) ||
       [belt.splitCredit, belt.mergeCredit].some(
-        (x) => x !== undefined && (!Number.isFinite(x) || Math.abs(x) > EXPANDED_COUNT + 1)
+        (x) =>
+          x !== undefined && (!Number.isFinite(x) || Math.abs(x) > factoryBayCount(expanded) + 1)
       ) ||
       (belt.delivered !== undefined &&
         (!Number.isSafeInteger(belt.delivered) || belt.delivered < 0)) ||

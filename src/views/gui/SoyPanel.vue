@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
-import { useColonyStore } from '@/stores/colonyStore';
-import { foodReserve, SOY_POTS, SOY_SECONDS, newSoyTray, soySlots } from '@/models/biology/Soy';
+import { foodStage } from '@/models/machines/Freshness';
+import { SOY_BUFFER, SOY_POTS, SOY_SECONDS, newSoyTray, soySlots } from '@/models/biology/Soy';
 import { soyCups, soyStage } from '@/models/biology/SoyView';
 import { ringSlots } from '@/models/biology/HomePlanters';
+import { useColonyStore } from '@/stores/colonyStore';
 import { useInventoryStore } from '@/stores/inventoryStore';
 import { useProductionStore } from '@/stores/productionStore';
 import { lightingReading } from '@/stores/growLights';
@@ -14,6 +15,7 @@ import PlanterPanel from './PlanterPanel.vue';
 import ResourceItemIcon from './ResourceItemIcon.vue';
 
 const props = defineProps<{ id: string }>();
+const colony = useColonyStore();
 const production = useProductionStore(),
   machines = useMachineStore(),
   pack = useInventoryStore();
@@ -37,7 +39,19 @@ const seconds = computed(() =>
 );
 const count = (key: string) => pack.items.reduce((n, i) => n + (i.id === key ? i.quantity : 0), 0);
 const seeds = computed(() => count('soy_seed') + tray.value.savedSeeds);
-const needSoil = computed(() => !tray.value.soil && !count('soil'));
+const unit = computed(() => production.data.units[props.id]);
+const output = computed(() => unit.value?.stock);
+const food = computed(() => output.value?.food ?? 0);
+const spoiled = computed(() => output.value?.spoiled_food ?? 0);
+const reserved = computed(() => {
+  if (tray.value.packed) return 0;
+  const paid = colony.data.gardenReceipts['soy:' + props.id] ?? 0;
+  return Number(paid.toFixed(1));
+});
+const queued = computed(() => !!output.value?.enriched_soil);
+const enriched = computed(() => queued.value || (!count('soil') && count('enriched_soil') > 0));
+const needSoil = computed(() => !tray.value.soil && !count('soil') && !enriched.value);
+const ripe = computed(() => tray.value.progress === SOY_SECONDS);
 const short = computed(() => needSoil.value || seeds.value < slots.value);
 const pending = ref(false),
   error = ref('');
@@ -47,21 +61,10 @@ const locked = computed(
     !production.ready ||
     production.data.recovery?.['building:' + props.id]?.phase === 'reserved'
 );
-const harvest = computed(() =>
-  [
-    '+' + Number((tray.value.lastSeeds / SOY_POTS).toFixed(2)) + ' food',
-    '+' + tray.value.lastBiomass + ' biomass',
-    tray.value.lastSeeds + (tray.value.lastReplanted ? ' replanted' : ' seeds saved'),
-  ].join(' · ')
-);
-const colony = useColonyStore();
-const surplus = computed(() => Math.max(0, Math.floor(colony.data.food) - foodReserve(colony.data.settlers)));
-const output = computed(() => production.data.units[props.id]?.stock);
 const biomass = computed(() => tray.value.biomass + (output.value?.biomass ?? 0));
 const collect = computed(() =>
   [
     biomass.value && biomass.value + ' biomass',
-    output.value?.food && output.value.food + ' food',
     tray.value.savedSeeds && tray.value.savedSeeds + ' seeds',
   ]
     .filter(Boolean)
@@ -89,11 +92,19 @@ async function toggle(e: Event) {
     <header>
       <strong>{{ tray.planted ? tray.planted + ' soy plants' : slots + ' empty pots' }}</strong>
       <span>{{
-        !tray.planted ? SOY_SECONDS + ' s / crop' : !rate ? Math.floor(100 * tray.progress / SOY_SECONDS) + '%' : seconds + ' s left'
+        !tray.planted
+          ? SOY_SECONDS + ' s / crop'
+          : ripe
+            ? 'Ripe · Buffer full'
+            : !rate
+              ? Math.floor((100 * tray.progress) / SOY_SECONDS) + '%'
+              : seconds + ' s left'
       }}</span>
     </header>
     <div class="controls">
-      <span data-testid="garden-light">{{ lights.label }} · {{ lights.power }} {{ lights.limited ? 'supplied' : 'total' }}</span>
+      <span data-testid="garden-light"
+        >{{ lights.label }} · {{ lights.power }} {{ lights.limited ? 'supplied' : 'total' }}</span
+      >
       <span>{{ +(tray.planted ? rate : demand).toFixed(2) }} L/min</span>
     </div>
     <div class="tray" aria-hidden="true">
@@ -138,8 +149,17 @@ async function toggle(e: Event) {
     <template v-else>
       <div class="cost">
         <span :class="{ issue: needSoil }"
-          ><ResourceItemIcon item="soil" decorative />{{
-            tray.soil ? 'Soil loaded' : needSoil ? 'Need 1 soil' : '1 soil'
+          ><ResourceItemIcon
+            :item="enriched && !tray.soil ? 'enriched_soil' : 'soil'"
+            decorative
+          />{{
+            tray.soil
+              ? 'Soil loaded'
+              : needSoil
+                ? 'Need 1 soil'
+                : enriched
+                  ? '1 enriched soil'
+                  : '1 soil'
           }}</span
         >
         <span :class="{ issue: seeds < slots }"
@@ -171,29 +191,61 @@ async function toggle(e: Event) {
       </button>
     </template>
     <div class="controls">
-      <label
-        ><input type="checkbox" :checked="tray.auto" :disabled="locked" @change="toggle" />Auto-sow
-        saved seeds</label
+      <label>
+        <input
+          type="checkbox"
+          aria-label="Auto-sow saved seeds"
+          :checked="tray.auto"
+          :disabled="locked"
+          @change="toggle"
+        />
+        Auto-sow
+      </label>
+      <span v-if="tray.enrichedPots || (tray.soil && queued)">Enriched · +25%</span>
+      <button
+        v-else-if="tray.soil && count('enriched_soil')"
+        type="button"
+        :disabled="locked"
+        @click="act((site) => production.transfer(site, 'enriched_soil', 1, 'deposit'))"
       >
+        <ResourceItemIcon item="enriched_soil" decorative />Enrich · +25%
+      </button>
     </div>
     <div role="status" class="receipt">
       <span v-if="error" class="issue">{{ error }}</span>
-      <span v-else-if="tray.harvests">{{ harvest }}</span>
+      <span v-else-if="tray.harvests || food || spoiled">
+        Food {{ food }}/{{ SOY_BUFFER
+        }}<template v-if="food"> · {{ foodStage(unit) || 'Fresh' }}</template
+        ><template v-else-if="reserved"> · {{ reserved }} to pantry</template
+        ><span v-if="spoiled" class="issue"> · {{ spoiled }} spoiled</span>
+      </span>
       <span v-else
-        >{{
-          demand === 1
-            ? '1 food + 1 biomass'
-            : Number(demand.toFixed(2)) + ' food · partial biomass'
-        }}
-        / crop · O₂ to air</span
+        >{{ Number(demand.toFixed(2)) }} food ·
+        {{ demand === 1 ? '1 biomass' : 'partial biomass' }} · O₂</span
       >
     </div>
-    <div v-if="collect || surplus || tray.harvests" class="controls">
-      <button v-if="collect" type="button" :disabled="locked" @click="act(production.collectSoy)">
-      <WorldBuildIcon name="collect" />Collect {{ collect }}
-    </button>
-      <button :disabled="locked || !surplus" @click="act(production.packSoyFood)">
-        <ResourceItemIcon item="food" decorative />Pack 1 food · {{surplus}} spare
+    <div v-if="collect || food || spoiled" class="controls actions">
+      <button
+        v-if="spoiled"
+        type="button"
+        :disabled="locked"
+        @click="act((site) => production.transfer(site, 'spoiled_food', 1, 'withdraw'))"
+      >
+        <ResourceItemIcon item="spoiled_food" decorative />Take spoiled
+      </button>
+      <button v-if="food" type="button" :disabled="locked" @click="act(production.packSoyFood)">
+        <ResourceItemIcon item="food" decorative />Take 1 food
+      </button>
+      <button
+        v-if="collect"
+        type="button"
+        :aria-label="'Collect ' + collect"
+        :disabled="locked"
+        @click="act(production.collectSoy)"
+      >
+        <ResourceItemIcon v-if="biomass" item="biomass" decorative />
+        <ResourceItemIcon v-else item="soy_seed" decorative />
+        Collect {{ collect }}
       </button>
     </div>
   </section>
@@ -280,6 +332,14 @@ progress {
   justify-self: start;
   min-height: 44px;
   font-weight: 600;
+}
+.soy .actions {
+  gap: 4px;
+  justify-content: flex-start;
+}
+.soy .actions button {
+  padding: 5px 9px;
+  font-size: 14px;
 }
 .soy .sow {
   color: #0b3029;

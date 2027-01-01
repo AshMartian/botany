@@ -1,3 +1,4 @@
+import { servesMeals } from './PlanetIndustry';
 import { beltSourceAvailable } from './BeltSource';
 import type { GoalRoute } from './GoalRoutes';
 import { goalBeltAllows, goalIncoming, goalInputs, goalReserve, storageGoal } from './GoalFreight';
@@ -29,6 +30,9 @@ export function beltLimits(
   const d = state.buildFreight?.find((request) => buildBelt(request, line));
   const { from, to, item } = line;
   const source = state.units[from];
+  // Never release a resident's meal through a filtered line or a junction.
+  if (servesMeals(sourceSite?.blueprintId) && item !== 'spoiled_food')
+    return { keep: line.reserve, supplied: true };
   if (line.kind === 'belt' && !goalBeltAllows(state, line, item))
     return { keep: line.reserve, supplied: true };
   const local =

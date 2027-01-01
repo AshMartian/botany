@@ -1,3 +1,4 @@
+import { factoryFootprint } from './FactoryLayout';
 import { DOME } from '../biology/Biosphere';
 import { domeOverlapIssue } from '../biology/DomeSpacing';
 import { ROVER_DRIVE } from '../machines/GroundNavigation';
@@ -45,21 +46,25 @@ export function previewBoundary(
 
 export function siteBoundary(site: Site, state: ProductionState, origin: Point2) {
   const motion = site.blueprintId === 'hauler_01' && state.units[site.id]?.motion;
-  const radius = motion
-    ? ROVER_DRIVE.radius
-    : site.floorPlan
-      ? planRadius(site.floorPlan)
-      : site.foundationFootprint
-        ? foundationRadius(site.foundationFootprint)
-        : (BuildRegistry.getById(site.blueprintId)?.footprintRadius ?? DEFAULT_FOOTPRINT_RADIUS) *
-          (structureUpgrade(site)?.width ?? 1);
+  const factoryShape =
+    site.factoryLayout === 1 ? factoryFootprint(state.units[site.id]?.expanded) : undefined;
+  const radius = factoryShape
+    ? Math.hypot(factoryShape.width, factoryShape.depth) / 2
+    : motion
+      ? ROVER_DRIVE.radius
+      : site.floorPlan
+        ? planRadius(site.floorPlan)
+        : site.foundationFootprint
+          ? foundationRadius(site.foundationFootprint)
+          : (BuildRegistry.getById(site.blueprintId)?.footprintRadius ?? DEFAULT_FOOTPRINT_RADIUS) *
+            (structureUpgrade(site)?.width ?? 1);
   return {
     id: site.id,
     blueprintId: site.blueprintId,
     position: motion ? localPosition(motion.position, origin) : site.position,
     radius,
     mobile: !!motion,
-    shape: site.foundationFootprint,
+    shape: factoryShape ?? site.foundationFootprint,
     yaw: rotationYaw(site.rotation),
     foundationId: site.foundationId,
   };

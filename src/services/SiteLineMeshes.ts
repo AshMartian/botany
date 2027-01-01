@@ -99,7 +99,7 @@ export function siteLineMeshes(scene: Scene) {
       }
       return meshes;
     }
-    const expanded = (id: string) => !!data.units[id]?.expanded;
+    const expanded = (id: string) => data.units[id]?.expanded ?? false;
     function keyFor(id: string, kind: string, path: Vector3[]) {
       return JSON.stringify([
         id,

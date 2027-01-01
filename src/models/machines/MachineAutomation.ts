@@ -139,23 +139,28 @@ class RestrictedSinkAutomation extends FixedAutomation {
   canConnect(source: boolean) { return !source; }
 }
 class GardenAutomation extends FixedAutomation {
-  constructor() { super(['food', 'biomass']); }
-  canConnect(source: boolean) { return source; }
-  manualAccepts() { return false; }
+  constructor() { super(['food', 'spoiled_food', 'biomass'], { enriched_soil: 1 }); }
+  manualAccepts(item: string) { return this.accepts(item); }
+  manualAllows(site: ProductionSite, unit: ProductionUnit | undefined, item: string, incoming = 0) {
+    return this.requested(site, unit, item) > incoming;
+  }
 }
 class FoodStorageAutomation extends FixedAutomation {
-  constructor() { super(['food'], { food: 48 }); }
+  constructor(frozen: boolean) {
+    super(frozen ? ['food', 'spoiled_food'] : ['spoiled_food'], { food: frozen ? 48 : 8 });
+  }
   manualAccepts(item: string) { return this.accepts(item); }
 }
 // A batch takes one base ingredient plus one of two alternatives.
 // Request at most one of each so a mixed inlet cannot crowd out the base.
 class OrganicAutomation extends FixedAutomation {
-  constructor(output: string[], base: string, private preferred: string, private fallback: string) {
+  constructor(output: string[], base: string, private preferred: string, private fallback: string, private explicit?: string) {
     super(output, { [base]: 1, [preferred]: 1, [fallback]: 1 });
   }
-  manualAccepts(item: string) { return this.accepts(item); }
+  // Fresh rations require a filtered belt or a deliberate manual load.
+  manualAccepts(item: string) { return item === this.explicit || this.accepts(item); }
   manualAllows(site: ProductionSite, unit: ProductionUnit | undefined, item: string, incoming = 0) {
-    return this.accepts(item) &&
+    return this.manualAccepts(item) &&
       organicRoom(site.blueprintId, unit?.stock, item, bufferCapacity(site.blueprintId)) > incoming;
   }
   requested(site: ProductionSite, unit: ProductionUnit | undefined, item: string) {
@@ -192,11 +197,11 @@ export function autoRequested(site: ProductionSite, unit: ProductionUnit | undef
 AutomationRegistry.register(METHANE_GENERATOR.host, new GeneratorAutomation());
 AutomationRegistry.register('storage_depot_01', storage);
 AutomationRegistry.register('hydroponics_01', new GardenAutomation());
-AutomationRegistry.register('freezer_01', new FoodStorageAutomation());
+AutomationRegistry.register('freezer_01', new FoodStorageAutomation(true));
 for (const id of ['restaurant_01', 'grocery_01'])
-  AutomationRegistry.register(id, new RestrictedSinkAutomation([], { food: 8 }));
-AutomationRegistry.register('digester_01', new OrganicAutomation(['methane', 'nutrients'], 'water', 'biomass', 'food'));
-AutomationRegistry.register('soil_reclaimer_01', new OrganicAutomation(['soil'], 'regolith', 'nutrients', 'biomass'));
+  AutomationRegistry.register(id, new FoodStorageAutomation(false));
+AutomationRegistry.register('digester_01', new OrganicAutomation(['methane', 'nutrients'], 'water', 'spoiled_food', 'biomass', 'food'));
+AutomationRegistry.register('soil_reclaimer_01', new OrganicAutomation(['soil', 'enriched_soil'], 'regolith', 'nutrients', 'biomass'));
 for (const id of ['replicator_01', 'industrial_factory_01']) AutomationRegistry.register(id, new ProcessorAutomation(id));
 AutomationRegistry.register('refinery_01', new RefineryAutomation());
 for (const [id, outputs, inputs] of [
