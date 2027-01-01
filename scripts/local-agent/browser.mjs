@@ -27,6 +27,7 @@ import {
   cachedAutopilot,
   cachedWalk,
   interactionSnapshot,
+  identitySnapshot,
 } from './contract.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
@@ -187,6 +188,9 @@ const instrument = () => {
 };
 await context.addInitScript(instrument);
 await page.evaluate(instrument);
+const identityScript = 'window.__localIdentitySnapshot = ' + identitySnapshot.toString() + ';';
+await context.addInitScript({ content: identityScript });
+await page.evaluate(identityScript);
 let serial = 0;
 async function state() {
   const snapshot = await page.evaluate(() => {
@@ -235,7 +239,7 @@ async function state() {
         detail: a.detail, resourceItemId: a.resourceItemId, resourceIntent: a.resourceIntent, resourceDelta: a.resourceDelta,
         cooldownReadyAt: a.cooldown?.readyAt, cooldownDurationMs: a.cooldown?.durationMs, pending: a.cooldown?.pending,
       })),
-      identity: { id: inv.currentPlayerId, ...g.multiplayer },
+      identity: window.__localIdentitySnapshot(inv.currentPlayerId, g.multiplayer),
       navigation: nav
         ? {
             waypoint: nav.waypoint && { ...nav.waypoint },

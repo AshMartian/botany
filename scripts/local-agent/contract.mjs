@@ -382,3 +382,24 @@ export function gatherAction(s, item, zone) {
 export function packCount(pack, item) {
   return (pack ?? []).reduce((n, row) => n + (row.id === item && Number.isFinite(row.quantity) ? row.quantity : 0), 0);
 }
+
+// Self-contained so the same bounded observation runs inside the browser before
+// serialization. New multiplayer fields never implicitly enter model context.
+export function identitySnapshot(playerId, multiplayer = {}) {
+  const text = (value, limit) => typeof value === 'string' ? value.slice(0, limit) : null;
+  const rows = Array.isArray(multiplayer?.peers) ? multiplayer.peers : [];
+  return {
+    id: text(playerId, 128),
+    code: text(multiplayer?.code, 32),
+    name: text(multiplayer?.name, 24),
+    connection: text(multiplayer?.connection, 32),
+    peerCount: rows.length,
+    peers: rows.slice(0, 8).flatMap(peer => {
+      if (!peer || typeof peer.id !== 'string') return [];
+      const pose = {};
+      for (const key of ['x', 'y', 'z', 'yaw'])
+        if (Number.isFinite(peer.pose?.[key])) pose[key] = peer.pose[key];
+      return [{ id: text(peer.id, 128), name: text(peer.name, 24), pose }];
+    }),
+  };
+}

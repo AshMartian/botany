@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { runInNewContext } from 'node:vm';
 import { createControls } from './controls.mjs';
 import {
   localURL,
@@ -26,7 +27,24 @@ import {
   gatherInput,
   gatherAction,
   packCount,
+  identitySnapshot,
 } from './contract.mjs';
+test('browser identity observations exclude social history, credentials and unknown future fields', () => {
+  const input = { id: 'imposter', code: 'EWDSSUWB', name: 'Explorer', connection: 'connected',
+    token: 'private-token', social: { messages: Array(200).fill({ text: 'HISTORY'.repeat(400) }) },
+    peers: Array.from({ length: 32 }, (_, i) => ({ id: 'crew_' + i, name: 'Peer',
+      pose: { x: i, y: 1, z: 2, yaw: 0, secret: 'private-token' }, social: 'HISTORY' })) };
+  const result = runInNewContext('(' + identitySnapshot.toString() + ')("crew_self", input)', { input });
+  assert.equal(result.id, 'crew_self');
+  assert.equal(result.peerCount, 32);
+  assert.equal(result.peers.length, 8);
+  assert.equal(result.peers[1].pose.x, 1);
+  assert.equal(result.social, undefined);
+  assert.equal(result.token, undefined);
+  assert.equal(JSON.stringify(result).includes('HISTORY'), false);
+  assert.equal(JSON.stringify(result).includes('private-token'), false);
+  assert.ok(JSON.stringify(result).length < 2000);
+});
 test('offline endpoints reject remote hosts, credentials and non-HTTP protocols', () => {
   for (const s of [
     'https://127.0.0.1',
