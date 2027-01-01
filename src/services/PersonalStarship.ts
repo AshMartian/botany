@@ -2788,7 +2788,8 @@ export function startPersonalStarship(scene: Scene): PersonalStarship {
         Math.abs(commanded.z - point.z) < 0.01
       )
         return true;
-      const destinationPoint = { ...point };
+      // Summon supplies a Babylon Vector3 whose coordinates are prototype getters.
+      const destinationPoint = { x: point.x, z: point.z };
       const promise: Promise<boolean> = (async () => {
         const generation = landingGeneration;
         const surveyed = await surveyLanding(destinationPoint);

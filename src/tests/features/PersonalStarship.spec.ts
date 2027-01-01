@@ -962,7 +962,9 @@ it('opening and closing the atlas during Fly cannot cancel the flight survey', a
   try {
     r.handle.pilot();
     const { prepare, release } = holdLandingTerrain(destination);
-    const flight = r.handle.setAutopilot(true, destination);
+    const source = new Vector3(destination.x, 20, destination.z);
+    const flight = r.handle.setAutopilot(true, source);
+    source.x += 100; // The command owns a snapshot even if the source moves.
     await vi.waitFor(() => expect(prepare).toHaveBeenCalledOnce());
     const map = new AbortController();
     const draft = r.handle.previewLandingDraft(destination, map.signal);

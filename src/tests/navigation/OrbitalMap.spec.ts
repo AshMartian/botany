@@ -455,10 +455,11 @@ describe('atlas destination and travel flow', () => {
       new Promise<LandingPreview>((resolve) => { finish = resolve; })
     );
     renderer.select?.(other);
+    const setWaypoint = await view.findByRole('button', { name: 'Set waypoint' });
     const signal = shuttle.previewLandingDraft.mock.lastCall![1];
     const failure = failRecord('terraform-navigation-v1');
     try {
-      await fireEvent.click(view.getByRole('button', { name: 'Set waypoint' }));
+      await fireEvent.click(setWaypoint);
       await view.findByText('Waypoint not saved. Try again.');
       expect(navigation.waypoint).toEqual(saved);
       await fireEvent.keyDown(document, { key: 'Escape', code: 'Escape' });
