@@ -49,12 +49,21 @@ export default function scenario() {
       await controls.waitFor();
       await activate(controls.getByRole('tab', { name: 'Dig', exact: true }));
       const fire = page.getByTestId('arm-fire');
-      const ready = (tool) => page.waitForFunction(tool => {
-        const button = document.querySelector('[data-testid="arm-fire"]');
-        const state = window.scene.getTransformNodeByName('terr-c-boom')?.metadata;
-        return !!button && !button.disabled && state?.manualTool === tool &&
-          state?.manualToolStage === 'ready';
-      }, tool, { timeout: 45000 });
+      const ready = (tool) =>
+        page.waitForFunction(
+          (tool) => {
+            const button = document.querySelector('[data-testid="arm-fire"]');
+            const state = window.scene.getTransformNodeByName('terr-c-boom')?.metadata;
+            return (
+              !!button &&
+              !button.disabled &&
+              state?.manualTool === tool &&
+              state?.manualToolStage === 'ready'
+            );
+          },
+          tool,
+          { timeout: 45000 }
+        );
       await fire.waitFor();
       await ready('bucket');
       const observe = () =>
@@ -107,7 +116,7 @@ export default function scenario() {
       await captureUi(page, info, 'manual-drill-ready.png');
       const beforeDrill = (await qa.state()).production.excavation.removedVolume;
       await activate(fire);
-      await qa.waitFor(state => state.production.excavation.removedVolume > beforeDrill, 45000);
+      await qa.waitFor((state) => state.production.excavation.removedVolume > beforeDrill, 45000);
       await ready('drill');
       await captureUi(page, info, 'manual-drill-fired.png');
       const parkingSamples = [];
@@ -292,7 +301,10 @@ export default function scenario() {
       await qa.activate(controls.getByRole('tab', { name: 'Dig', exact: true }));
       const fire = qa.page.getByTestId('arm-fire');
       await qa.page.waitForFunction(
-        () => { const button = document.querySelector('[data-testid="arm-fire"]'); return !!button && !button.disabled; },
+        () => {
+          const button = document.querySelector('[data-testid="arm-fire"]');
+          return !!button && !button.disabled;
+        },
         null,
         { timeout: 45000 }
       );
@@ -300,7 +312,9 @@ export default function scenario() {
         box = await slider.boundingBox();
       await slider.click({ position: { x: box.width * 0.836, y: box.height / 2 } });
       const chosenHeading = await slider.inputValue();
-      const chosenInputs = await controls.locator('input').evaluateAll(inputs => inputs.map(i => ({type:i.type,value:i.value})));
+      const chosenInputs = await controls
+        .locator('input')
+        .evaluateAll((inputs) => inputs.map((i) => ({ type: i.type, value: i.value })));
       await qa.activate(fire);
       await qa.waitFor(
         (s) =>
@@ -308,24 +322,39 @@ export default function scenario() {
         45000
       );
       await qa.checkpoint('new-manual-load-hauls-with-dig-open');
-      await qa.waitFor(s => s.production.units[id].terrC?.unloading?.elapsed >= .8, 60000);
-      await qa.page.waitForFunction(id =>
-        !!window.scene.getTransformNodeByName('placed_' + id + '_root')?.metadata?.terrCHopper?.pouring,
-        id, { timeout: 15000 });
+      await qa.waitFor((s) => s.production.units[id].terrC?.unloading?.elapsed >= 0.8, 60000);
+      await qa.page.waitForFunction(
+        (id) =>
+          !!window.scene.getTransformNodeByName('placed_' + id + '_root')?.metadata?.terrCHopper
+            ?.pouring,
+        id,
+        { timeout: 15000 }
+      );
       const { captureUi: captureClose } = await uiAuditHelper();
-      await captureClose(qa.page, { project: { metadata: { uiAudit: true } },
-        outputPath: n => path.join(qa.out, n) }, 'close-normal-hopper-unload.png');
+      await captureClose(
+        qa.page,
+        { project: { metadata: { uiAudit: true } }, outputPath: (n) => path.join(qa.out, n) },
+        'close-normal-hopper-unload.png'
+      );
       await qa.waitFor((s) => s.production.units[id].terrC?.phase === 'working', 90000);
       await qa.page.waitForFunction(
-        () => { const button = document.querySelector('[data-testid="arm-fire"]'); return !!button && !button.disabled; },
+        () => {
+          const button = document.querySelector('[data-testid="arm-fire"]');
+          return !!button && !button.disabled;
+        },
         null,
         { timeout: 45000 }
       );
       const returned = (await qa.state()).production.units[id];
-      const returnedInputs = await controls.locator('input').evaluateAll(inputs => inputs.map(i => ({type:i.type,value:i.value})));
-      qa.check('open-dig-preserves-selected-sector-and-settings',
-        await slider.inputValue() === chosenHeading && JSON.stringify(chosenInputs) === JSON.stringify(returnedInputs),
-        {chosenHeading,chosenInputs,returnedInputs});
+      const returnedInputs = await controls
+        .locator('input')
+        .evaluateAll((inputs) => inputs.map((i) => ({ type: i.type, value: i.value })));
+      qa.check(
+        'open-dig-preserves-selected-sector-and-settings',
+        (await slider.inputValue()) === chosenHeading &&
+          JSON.stringify(chosenInputs) === JSON.stringify(returnedInputs),
+        { chosenHeading, chosenInputs, returnedInputs }
+      );
       qa.check(
         'open-dig-recovers-after-complete-haul',
         (await fire.isEnabled()) && size(returned) === size(u) + 1 && !returned.terrC.cargo,

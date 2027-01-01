@@ -4,26 +4,41 @@ import { uiAuditHelper } from '../ui-audit-helper.mjs';
 // Diagnostic observation only: no player/body/terrain/save/clock changes.
 // Preserve the real roof and walls; look along the prepared graded corridor.
 async function diagnosticView(qa) {
-  const view = await qa.page.evaluate(id => {
+  const view = await qa.page.evaluate((id) => {
     const scene = window.scene;
     const body = scene.getTransformNodeByName('placed_' + id + '_crawler');
     const camera = scene.activeCamera;
     const point = body.computeWorldMatrix(true).getTranslation();
-    const target = point.clone(); target.y += 2.8;
-    const eye = point.clone(); eye.x += .3; eye.y += 5.7; eye.z -= 10;
+    const target = point.clone();
+    target.y += 2.8;
+    const eye = point.clone();
+    eye.x += 0.3;
+    eye.y += 5.7;
+    eye.z -= 10;
     if (typeof camera.setPosition === 'function') {
-      camera.setTarget(target); camera.setPosition(eye);
-    } else { camera.position.copyFrom(eye); camera.setTarget(target); }
+      camera.setTarget(target);
+      camera.setPosition(eye);
+    } else {
+      camera.position.copyFrom(eye);
+      camera.setTarget(target);
+    }
     let outlines = 0;
     for (const mesh of scene.meshes) {
       if (mesh.renderOutline || mesh.renderOverlay) outlines++;
-      mesh.renderOutline = false; mesh.renderOverlay = false;
+      mesh.renderOutline = false;
+      mesh.renderOverlay = false;
     }
     for (const layer of scene.effectLayers ?? [])
       if (layer.getClassName() === 'HighlightLayer') layer.isEnabled = false;
-    return { kind: 'declared diagnostic live-colony camera; not normal player camera acceptance',
-      eye: camera.position.asArray(), target: target.asArray(), body: point.asArray(), outlines,
-      terrainHidden: false, preserve: 'terrain,collision,navigation,picking,clock,save,inventory,player' };
+    return {
+      kind: 'declared diagnostic live-colony camera; not normal player camera acceptance',
+      eye: camera.position.asArray(),
+      target: target.asArray(),
+      body: point.asArray(),
+      outlines,
+      terrainHidden: false,
+      preserve: 'terrain,collision,navigation,picking,clock,save,inventory,player',
+    };
   }, qa.aliases.mine);
   qa.log('diagnostic-underground-view', view);
 }
@@ -66,7 +81,11 @@ export default {
         );
         return {
           unit: JSON.parse(JSON.stringify(u)),
-          pose: window.scene.getTransformNodeByName('placed_' + id + '_crawler')?.computeWorldMatrix(true).getTranslation().asArray(),
+          pose: window.scene
+            .getTransformNodeByName('placed_' + id + '_crawler')
+            ?.computeWorldMatrix(true)
+            .getTranslation()
+            .asArray(),
           homePose: root?.computeWorldMatrix(true).getTranslation().asArray(),
           hopper: root?.metadata?.terrCHopper,
           total,
@@ -84,7 +103,8 @@ export default {
       'declared-underground-start',
       initial.unit.terrC?.position.y < initial.unit.quarryPlan.surfaceY - 8 &&
         initial.unit.terrC.hopper.regolith === 8 &&
-        initial.pose?.[1] < initial.homePose?.[1] - 8 && initial.volumetricMeshes > 0,
+        initial.pose?.[1] < initial.homePose?.[1] - 8 &&
+        initial.volumetricMeshes > 0,
       initial
     );
     await diagnosticView(qa);
@@ -118,9 +138,13 @@ export default {
       docked
     );
     check('no-early-hopper-award', docked.total === initial.total, docked);
-    await page.waitForFunction(id =>
-      !!window.scene.getTransformNodeByName('placed_' + id + '_root')?.metadata?.terrCHopper?.pouring,
-      aliases.mine, { timeout: 15000 });
+    await page.waitForFunction(
+      (id) =>
+        !!window.scene.getTransformNodeByName('placed_' + id + '_root')?.metadata?.terrCHopper
+          ?.pouring,
+      aliases.mine,
+      { timeout: 15000 }
+    );
     await page.screenshot({ path: path.join(qa.out, 'landing-active-discharge.png') });
     await activate(inspector.getByRole('button', { name: 'Pause building', exact: true }));
     const paused = await read();
@@ -166,7 +190,11 @@ export default {
         );
         return {
           unit: JSON.parse(JSON.stringify(u)),
-          pose: window.scene.getTransformNodeByName('placed_' + id + '_crawler')?.computeWorldMatrix(true).getTranslation().asArray(),
+          pose: window.scene
+            .getTransformNodeByName('placed_' + id + '_crawler')
+            ?.computeWorldMatrix(true)
+            .getTranslation()
+            .asArray(),
           homePose: root?.computeWorldMatrix(true).getTranslation().asArray(),
           hopper: root?.metadata?.terrCHopper,
           total,
@@ -232,14 +260,19 @@ export default {
     const beforeCut = (await qa.state()).production.excavation.removedVolume;
     await activate(inspector.getByRole('tab', { name: 'Manage', exact: true }));
     await activate(page.getByTestId('mine-running'));
-    await qa.waitFor(s => s.production.excavation.removedVolume > beforeCut, 90000);
+    await qa.waitFor((s) => s.production.excavation.removedVolume > beforeCut, 90000);
     const newCut = await read();
-    check('deploys-and-accepts-new-underground-cut',
-      (await qa.state()).production.excavation.removedVolume > beforeCut, newCut);
+    check(
+      'deploys-and-accepts-new-underground-cut',
+      (await qa.state()).production.excavation.removedVolume > beforeCut,
+      newCut
+    );
     qa.log('newly-earned-material-separate-from-seeded-eight', {
-      seededUnits: 8, beforeCutRemovedVolume: beforeCut,
+      seededUnits: 8,
+      beforeCutRemovedVolume: beforeCut,
       afterCutRemovedVolume: (await qa.state()).production.excavation.removedVolume,
-      custodyAfterCut: newCut });
+      custodyAfterCut: newCut,
+    });
     await captureUi(page, info, 'underground-new-cut.png');
     await activate(inspector.getByRole('button', { name: 'Pause building', exact: true }));
     await qa.checkpoint('underground-cycle-complete');

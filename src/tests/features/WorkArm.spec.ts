@@ -101,7 +101,13 @@ function fixture(centralStage = 'travel') {
   const lost = vi.fn();
   const mount = () => mountWorkArm(scene, 'C', { x: 0, y: 0, z: 0 }, read, lost);
   const handle = mount();
-  const render = () => scene.onBeforeRenderObservable.notifyObservers(scene);
+  const render = () => {
+    scene.onBeforeRenderObservable.notifyObservers(scene);
+    // A real Scene.render evaluates the camera after before-render observers.
+    // getTarget() is a cached output of that evaluation, not setTarget's input.
+    const camera = scene.activeCamera;
+    if (camera && !camera.isDisposed()) camera.getViewMatrix(true);
+  };
   const tick = (elapsed = 1, advanceClock = true) => {
     seconds = elapsed;
     if (advanceClock) driver.clock += elapsed;

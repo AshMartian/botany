@@ -81,11 +81,12 @@ function enter(initializeAim = true) {
     return;
   }
   error.value = '';
-  if (initializeAim) aim.value = {
-    ...aim.value,
-    heading: compassHeading(rotationYaw(workingSite.value!.rotation)),
-    tool: vein.value ? 'vein' : unit.value?.excavationPlan?.mode === 'tunnel' ? 'bore' : 'bucket',
-  };
+  if (initializeAim)
+    aim.value = {
+      ...aim.value,
+      heading: compassHeading(rotationYaw(workingSite.value!.rotation)),
+      tool: vein.value ? 'vein' : unit.value?.excavationPlan?.mode === 'tunnel' ? 'bore' : 'bucket',
+    };
   try {
     let lastTarget = target.value;
     dispose = mountWorkArm(
@@ -271,7 +272,13 @@ function key(e: KeyboardEvent) {
 }
 </script>
 <template>
-  <button v-if="!embedded" class="arm-launch" data-testid="arm-enter" type="button" @click="enter()">
+  <button
+    v-if="!embedded"
+    class="arm-launch"
+    data-testid="arm-enter"
+    type="button"
+    @click="enter()"
+  >
     <WorldBuildIcon name="build" />Operate {{ vein ? 'ore drill' : 'bucket & drill' }}
   </button>
   <span v-if="error && !embedded" role="status">{{ error }}</span>

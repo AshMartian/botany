@@ -45,22 +45,22 @@ vi.mock('@/services/WorkArm', async () => {
   const { shallowReactive } = await import('vue');
   shared.ready = shallowReactive(shared.ready);
   return {
-  workArmReady: shared.ready,
-  mountWorkArm: vi.fn(() => {
-    const handle = Object.assign(vi.fn(), {
-      compact: false,
-      requestPark: vi.fn(),
-      isParked: vi.fn(),
-      detach: vi.fn(),
-    });
-    handle.isParked.mockImplementation(() => handle.compact);
-    handle.detach.mockImplementation(() => {
-      // Actor lifetime is owned by the service, independently of the Vue view.
-    });
-    shared.handles.push(handle);
-    shared.ready.C = true;
-    return handle;
-  }),
+    workArmReady: shared.ready,
+    mountWorkArm: vi.fn(() => {
+      const handle = Object.assign(vi.fn(), {
+        compact: false,
+        requestPark: vi.fn(),
+        isParked: vi.fn(),
+        detach: vi.fn(),
+      });
+      handle.isParked.mockImplementation(() => handle.compact);
+      handle.detach.mockImplementation(() => {
+        // Actor lifetime is owned by the service, independently of the Vue view.
+      });
+      shared.handles.push(handle);
+      shared.ready.C = true;
+      return handle;
+    }),
   };
 });
 
