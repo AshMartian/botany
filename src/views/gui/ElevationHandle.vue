@@ -34,12 +34,12 @@ const drag = ref<{
 }>();
 const panels = ref<ControlRect[]>([]);
 let observer: ResizeObserver | undefined;
-let mapLayoutObserver: MutationObserver | undefined;
+let layoutObserver: MutationObserver | undefined;
 const observed = new Set<Element>();
 function measurePanels() {
   const controls = [
     ...document.querySelectorAll(
-      '.world-toolbar header,.navigation,.command-panel,.gameplay-action-dock,.pin.handle.chosen,#top_bar,.guidance-hud,.hotbar-container,.touch-actions,#controller_box_move,[data-testid=field-survey] .readout,.deck-map'
+      '.world-toolbar header,.navigation,.command-panel,.gameplay-action-dock,.pin.handle,#top_bar,.guidance-hud,.hotbar-container,.touch-actions,#controller_box_move,[data-testid=field-survey] .readout,.deck-map'
     ),
   ];
   panels.value = controls
@@ -55,15 +55,16 @@ function measurePanels() {
     if (!observed.has(el)) {
       observed.add(el);
       observer?.observe(el);
+      if (el.matches('.pin.handle'))
+        layoutObserver?.observe(el, { attributes: true, attributeFilter: ['style', 'class'] });
     }
 }
 onMounted(() => {
   observer = new ResizeObserver(measurePanels);
+  layoutObserver = new MutationObserver(measurePanels);
+  if (props.overlay)
+    layoutObserver.observe(document.body, { attributes: true, attributeFilter: ['style'] });
   measurePanels();
-  if (props.overlay) {
-    mapLayoutObserver = new MutationObserver(measurePanels);
-    mapLayoutObserver.observe(document.body, { attributes: true, attributeFilter: ['style'] });
-  }
   window.addEventListener('resize', measurePanels);
 });
 watch(
@@ -136,7 +137,7 @@ window.addEventListener('blur', cancel);
 onBeforeUnmount(() => {
   cancel();
   observer?.disconnect();
-  mapLayoutObserver?.disconnect();
+  layoutObserver?.disconnect();
   window.removeEventListener('resize', measurePanels);
   gizmo.dispose();
   window.removeEventListener('keydown', key, true);

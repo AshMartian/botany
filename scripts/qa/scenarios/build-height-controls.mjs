@@ -525,14 +525,25 @@ async function suitTrial(qa) {
       })
     );
   });
-  const arrowPositions = await page.locator('.height-hit').evaluateAll((els) => els.map((el) => {
-    const r = el.getBoundingClientRect();
-    return {name: el.getAttribute('aria-label'),x:r.x,y:r.y,width:r.width,height:r.height};
-  }));
-  qa.check('suit-320-raise-stays-above-lower',
+  const arrowPositions = await page.locator('.height-hit').evaluateAll((els) =>
+    els.map((el) => {
+      const r = el.getBoundingClientRect();
+      return {
+        name: el.getAttribute('aria-label'),
+        x: r.x,
+        y: r.y,
+        width: r.width,
+        height: r.height,
+      };
+    })
+  );
+  qa.check(
+    'suit-320-raise-stays-above-lower',
     arrowPositions.find((p) => p.name === 'Raise building').y <
-    arrowPositions.find((p) => p.name === 'Lower building').y &&
-    arrowPositions.every((p) => p.width >= 44 && p.height >= 44), arrowPositions);
+      arrowPositions.find((p) => p.name === 'Lower building').y &&
+      arrowPositions.every((p) => p.width >= 44 && p.height >= 44),
+    arrowPositions
+  );
   const arrowBefore = await heights(qa);
   await activate(page.getByTestId('height-handle-up'));
   await settle(qa);

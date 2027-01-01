@@ -1,13 +1,16 @@
-import { fireEvent, render } from '@testing-library/vue';
+import { fireEvent, render, waitFor } from '@testing-library/vue';
 import { expect, it, vi } from 'vitest';
 import ElevationHandle from '@/views/gui/ElevationHandle.vue';
+const updates = vi.hoisted(() => vi.fn());
 vi.mock('@/services/ElevationGizmo', () => ({
   createElevationGizmo: (_scene: unknown, project: (p: unknown[]) => void) => ({
-    update: () =>
+    update: (...args: unknown[]) => {
+      updates(...args);
       project([
         { direction: 1, x: 100, y: 100 },
         { direction: -1, x: 100, y: 180 },
-      ]),
+      ]);
+    },
     dispose: vi.fn(),
   }),
 }));
@@ -59,4 +62,25 @@ it('uses one tenth per tap, continuous vertical drag, and cancels without commit
   await fireEvent.click(ui.getByRole('button', { name: 'Lower pipe bend' }), { detail: 0 });
   expect(ui.emitted().change.at(-1)).toEqual([1.9, false]);
   expect(ui.emitted().save).toBeUndefined();
+  ui.unmount();
+});
+
+it('keeps unselected route bends available as their projected positions move', async () => {
+  const pin = document.createElement('button');
+  pin.className = 'pin handle';
+  let left = 140;
+  pin.getBoundingClientRect = () => new DOMRect(left, 80, 44, 44);
+  document.body.append(pin);
+  const ui = render(ElevationHandle, {
+    props: { anchor: { position: { x: 0, y: 0, z: 0 } }, value: 2, label: 'pipe bend' },
+  });
+  try {
+    await waitFor(() => expect(updates.mock.calls.at(-1)?.[4]).toContainEqual({left:140,right:184,top:80,bottom:124}));
+    left = 220;
+    pin.style.left = '220px';
+    await waitFor(() => expect(updates.mock.calls.at(-1)?.[4]).toContainEqual({left:220,right:264,top:80,bottom:124}));
+  } finally {
+    ui.unmount();
+    pin.remove();
+  }
 });
