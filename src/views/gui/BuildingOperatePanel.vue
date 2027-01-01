@@ -4,6 +4,7 @@ import { FARM } from '@/models/machines/Irrigation';
 import { COMPOSTER } from '@/models/biology/Biosphere';
 import { recipeInputs } from '@/models/machines/Production';
 import { CraftingRegistry } from '@/models/building/CraftingRecipe';
+import FloodlightControls from './FloodlightControls.vue';
 import StorageTargets from './StorageTargets.vue';
 import ProcessorOrders from './ProcessorOrders.vue';
 import WorldBuildIcon from './WorldBuildIcon.vue';
@@ -119,6 +120,7 @@ const queue = computed(() =>
         :home="site.id"
         :powered="m.isCrewPowered"
       />
+      <FloodlightControls v-if="site.blueprintId === FLOODLIGHT.id" :site="site" />
       <GridBattery
         v-if="site.blueprintId === GRID_BATTERY.host || site.blueprintId === POWERPACK.host"
         :key="site.id"

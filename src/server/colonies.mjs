@@ -1,8 +1,10 @@
+import { presenceDistance } from '../services/shared/SpatialPresence.mjs';
 import { DatabaseSync } from 'node:sqlite';
 import { randomBytes, createHash } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
 import path from 'node:path';
 import { homedir } from 'node:os';
+import { colonySocial } from './colony-social.mjs';
 
 const REGION = 'home';
 const allowed = new Map([
@@ -74,11 +76,13 @@ export function createColonies({ filename, now = Date.now, maxPeers = 32 } = {})
     CREATE TABLE IF NOT EXISTS records(room TEXT, database_name TEXT, store_name TEXT, record_key TEXT, value TEXT, PRIMARY KEY(room,database_name,store_name,record_key));
     CREATE TABLE IF NOT EXISTS changes(room TEXT, revision INTEGER, patches TEXT, PRIMARY KEY(room,revision));
     CREATE TABLE IF NOT EXISTS worker_rooms(room TEXT PRIMARY KEY);
+    CREATE TABLE IF NOT EXISTS activity_rooms(room TEXT PRIMARY KEY);
     CREATE TABLE IF NOT EXISTS worker_receipts(room TEXT, request_id TEXT, player TEXT, revision INTEGER, payload TEXT, PRIMARY KEY(room,request_id));
     CREATE INDEX IF NOT EXISTS worker_receipts_by_room ON worker_receipts(room);
     CREATE TABLE IF NOT EXISTS receipts(room TEXT, request_id TEXT, player TEXT, revision INTEGER, PRIMARY KEY(room,request_id));`);
   const sql = (query) => db.prepare(query);
   const rooms = new Map();
+  const social = colonySocial(db, now, emit);
   const metrics = {
     commits: 0,
     changedRecords: 0,
@@ -127,27 +131,35 @@ export function createColonies({ filename, now = Date.now, maxPeers = 32 } = {})
     if (!/^[A-Z2-9]{8}$/.test(code ?? '')) throw fail('Colony not found.', 404);
     const row = roomRow.get(code);
     if (!row) throw fail('Colony not found.', 404);
-    if (!rooms.has(code))
+    if (!rooms.has(code)) {
+      // Durable rows stay in SQLite. Bound empty process-local room caches;
+      // cleanup is event-driven and never evicts connected clients or writers.
+      if (rooms.size >= 128)
+        for (const [key, cached] of rooms) {
+          expire(cached);
+          if (!cached.peers.size && !cached.writer && !cached.waiters.length) rooms.delete(key);
+          if (rooms.size < 128) break;
+        }
       rooms.set(code, {
         code,
         upgraded: !!sql('SELECT 1 FROM worker_rooms WHERE room=?').get(code),
+        activityScoped: !!sql('SELECT 1 FROM activity_rooms WHERE room=?').get(code),
         peers: new Map(),
-        buckets: new Map(),
         writer: null,
         simulator: null,
         waiters: [],
       });
+    }
     return rooms.get(code);
   }
-  const cell = (p) => `${Math.floor(p.x / 128)},${Math.floor(p.z / 128)}`;
   function removePeer(r, peer) {
     if (r.peers.get(peer.id) !== peer) return;
     r.peers.delete(peer.id);
-    r.buckets.get(peer.cell)?.delete(peer.id);
     if (r.simulator?.id === peer.id) r.simulator = null;
     if (r.writer?.id === peer.id) releaseWriter(r);
     for (const other of r.peers.values()) emit(other, { type: 'depart', id: peer.id });
     peer.stream?.end();
+    social.broadcastRoster(r);
   }
   function expire(r) {
     for (const peer of r.peers.values()) if (now() - peer.seen > 15_000) removePeer(r, peer);
@@ -158,30 +170,19 @@ export function createColonies({ filename, now = Date.now, maxPeers = 32 } = {})
     if (!peer.stream || peer.stream.destroyed) return;
     // Disconnect a stalled subscriber. It can recover from the durable change log.
     if (peer.stream.writableLength > 2 * 1024 * 1024) return peer.stream.destroy();
-    peer.stream.write('data: ' + JSON.stringify(message) + '\n\n');
+    peer.stream.write('data: ' + JSON.stringify({ ...message, serverTime: now() }) + '\n\n');
   }
   function publicPeer(p) {
-    return { id: p.id, name: p.name, pose: p.pose };
+    if (p.emote && p.emote.at + p.emote.duration < now()) p.emote = null;
+    return { id: p.id, name: p.name, pose: p.pose, emote: p.emote };
   }
   function nearby(r, peer) {
     if (!peer.pose) return [];
-    const cx = Math.floor(peer.pose.x / 128),
-      cz = Math.floor(peer.pose.z / 128),
-      result = [];
-    for (let x = cx - 2; x <= cx + 2; x++)
-      for (let z = cz - 2; z <= cz + 2; z++)
-        for (const id of r.buckets.get(`${x},${z}`) ?? []) {
-          const p = r.peers.get(id);
-          if (
-            p &&
-            p !== peer &&
-            p.pose &&
-            Math.hypot(p.pose.x - peer.pose.x, p.pose.z - peer.pose.z) <= 192
-          )
-            result.push(p);
-        }
-    return result;
+    return [...r.peers.values()].filter(
+      (p) => p !== peer && p.pose && presenceDistance(p.pose, peer.pose) <= 192
+    );
   }
+
   function changes(r, after = 0, player) {
     const row = roomRow.get(r.code);
     if (!Number.isInteger(after) || after < 0 || after > row.revision)
@@ -204,7 +205,7 @@ export function createColonies({ filename, now = Date.now, maxPeers = 32 } = {})
       patches: rows.flatMap((p) => JSON.parse(p.patches)).filter(filter),
     };
   }
-  function join(code, { token, name = 'Explorer', connection, workerSaves } = {}) {
+  function join(code, { token, name = 'Explorer', connection, workerSaves, localActivity } = {}) {
     const r = room(code);
     expire(r);
     if (!/^[\w-]{12,80}$/.test(connection ?? '')) throw fail('A client connection is required.');
@@ -229,18 +230,26 @@ export function createColonies({ filename, now = Date.now, maxPeers = 32 } = {})
       for (const waiter of [...r.waiters]) waiter.cancel();
       for (const old of r.peers.values()) removePeer(r, old);
     }
+    if (localActivity === 1 && !r.activityScoped) {
+      sql('INSERT OR IGNORE INTO activity_rooms VALUES(?)').run(code);
+      r.activityScoped = true;
+      r.simulator = null;
+      if (r.writer?.simulation) releaseWriter(r);
+    }
     if (prior) removePeer(r, prior);
     const peer = {
       id: player.id,
       name: player.name,
       connection,
+      localActivity,
       token: digest(token),
       seen: now(),
       pose: null,
-      cell: null,
       stream: null,
     };
+    peer.appearance = social.load(r, peer);
     r.peers.set(peer.id, peer);
+    social.broadcastRoster(r);
     const slot = parseInt(peer.id.slice(-4), 16) % 32;
     return {
       code,
@@ -250,6 +259,8 @@ export function createColonies({ filename, now = Date.now, maxPeers = 32 } = {})
       token,
       connection,
       region: REGION,
+      localActivity: 1,
+      social: 1,
       home: { x: 3744, z: 3744 },
       spawn: { x: 3744 + ((slot % 6) - 2.5) * 2.2, z: 3744 + (Math.floor(slot / 6) - 2.5) * 2.2 },
       ...(r.upgraded ? { workerSaves: 2 } : changes(r, 0)),
@@ -296,44 +307,61 @@ export function createColonies({ filename, now = Date.now, maxPeers = 32 } = {})
     if (name !== p.name) {
       sql('UPDATE players SET name=? WHERE room=? AND token=?').run(name, r.code, p.token);
       p.name = name;
+      social.broadcastRoster(r);
       for (const other of nearby(r, p)) emit(other, { type: 'pose', peer: publicPeer(p) });
     }
     return { id: p.id, name: p.name };
   }
   function pulse(r, p, input) {
     if (input.pose) {
-      const { x, y, z, yaw = 0 } = input.pose;
+      const { x, y, z, yaw = 0, chart = 'raster' } = input.pose;
       if (
         ![x, y, z, yaw].every(Number.isFinite) ||
+        !['raster', 'north', 'south'].includes(chart) ||
         Math.abs(x) > 40_000 ||
         Math.abs(z) > 20_000 ||
         Math.abs(y) > 100_000
       )
         throw fail('Invalid player position.');
-      const next = { x, y, z, yaw };
-      r.buckets.get(p.cell)?.delete(p.id);
+      const next = { x, y, z, yaw, chart };
+      if (p.emote && p.pose && Math.hypot(x - p.pose.x, y - p.pose.y, z - p.pose.z) > 0.08) {
+        p.emote = null;
+        for (const other of [p, ...nearby(r, p)])
+          emit(other, { type: 'emote', player: p.id, emote: null });
+      }
+      const previous = nearby(r, p);
       const moved =
         !p.pose ||
         Math.hypot(x - p.pose.x, y - p.pose.y, z - p.pose.z) > 0.015 ||
         Math.abs(yaw - p.pose.yaw) > 0.015;
       p.pose = next;
-      p.cell = cell(next);
-      if (!r.buckets.has(p.cell)) r.buckets.set(p.cell, new Set());
-      r.buckets.get(p.cell).add(p.id);
       if (moved) {
+        const current = nearby(r, p);
+        for (const other of previous)
+          if (!current.includes(other)) {
+            emit(other, { type: 'depart', id: p.id });
+            emit(p, { type: 'depart', id: other.id });
+          }
+        for (const other of current)
+          if (!previous.includes(other)) emit(p, { type: 'pose', peer: publicPeer(other) });
         metrics.poseMessages++;
         for (const other of nearby(r, p)) emit(other, { type: 'pose', peer: publicPeer(p) });
       }
     }
-    if (input.ready && input.visible) {
+    p.active = !!(input.ready && input.visible);
+    if (input.ready && input.visible && (!r.activityScoped || p.localActivity === 1)) {
       if (!r.simulator) r.simulator = { id: p.id, until: now() + 4000 };
       else if (r.simulator.id === p.id) r.simulator.until = now() + 4000;
     } else if (r.simulator?.id === p.id) r.simulator = null;
     if (r.writer?.id === p.id) r.writer.until = Math.min(now() + 15_000, r.writer.hardUntil);
     return {
+      serverTime: now(),
       simulator: r.simulator?.id ?? null,
       peers: nearby(r, p).map(publicPeer),
       revision: roomRow.get(r.code).revision,
+      activity: [...r.peers.values()]
+        .filter((q) => q.active && q.pose)
+        .map((q) => ({ id: q.id, ...q.pose })),
     };
   }
   function releaseWriter(r) {
@@ -510,11 +538,26 @@ export function createColonies({ filename, now = Date.now, maxPeers = 32 } = {})
     };
     try {
       if (req.method === 'GET' && url.pathname === '/api/colonies/health') {
-        send(200, { ok: true, protocol: 1, workerSaves: 2, playerNames: 1, maxPeers, metrics });
+        for (const r of rooms.values()) expire(r);
+        send(200, {
+          ok: true,
+          protocol: 1,
+          workerSaves: 2,
+          playerNames: 1,
+          social: 1,
+          localActivity: 1,
+          maxPeers,
+          activity: {
+            rooms: rooms.size,
+            peers: [...rooms.values()].reduce((n, r) => n + r.peers.size, 0),
+            simulators: [...rooms.values()].filter((r) => r.simulator).length,
+          },
+          metrics,
+        });
         return true;
       }
       const match =
-        /^\/api\/colonies(?:\/([A-Z2-9]{8})\/(join|state|pulse|profile|begin|commit|release|events|leave))?$/.exec(
+        /^\/api\/colonies(?:\/([A-Z2-9]{8})\/(join|state|pulse|profile|social|appearance|chat|emote|begin|commit|release|events|leave))?$/.exec(
           url.pathname
         );
       if (!match) throw fail('Colony endpoint not found.', 404);
@@ -550,6 +593,14 @@ export function createColonies({ filename, now = Date.now, maxPeers = 32 } = {})
       if (action === 'state' && req.method === 'GET')
         send(200, changes(r, Number(url.searchParams.get('after') ?? 0), p));
       else if (action === 'pulse' && req.method === 'POST') send(200, pulse(r, p, input));
+      else if (action === 'social' && req.method === 'GET')
+        send(200, { players: social.roster(r), messages: social.history(r, p) });
+      else if (action === 'appearance' && req.method === 'POST')
+        send(200, social.appearance(r, p, input));
+      else if (action === 'chat' && req.method === 'POST')
+        send(200, social.chat(r, p, input, nearby));
+      else if (action === 'emote' && req.method === 'POST')
+        send(200, social.emote(r, p, input, nearby));
       else if (action === 'profile' && req.method === 'POST') send(200, rename(r, p, input));
       else if (action === 'begin' && req.method === 'POST')
         send(200, await begin(r, p, input, res));

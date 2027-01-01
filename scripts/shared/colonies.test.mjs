@@ -278,15 +278,35 @@ test('nearby peers receive live poses and committed changes over the event strea
     const reader = response.body.getReader(),
       decoder = new TextDecoder();
     assert.match(decoder.decode((await reader.read()).value), /changed/);
+    let buffered = '';
+    const readEvent = async (accept) => {
+      for (;;) {
+        const end = buffered.indexOf('\n\n');
+        if (end < 0) {
+          const chunk = await reader.read();
+          if (chunk.done) throw Error('Stream closed');
+          buffered += decoder.decode(chunk.value);
+          continue;
+        }
+        const frame = buffered.slice(0, end);
+        buffered = buffered.slice(end + 2);
+        const line = frame.split('\n').find((s) => s.startsWith('data: '));
+        if (!line) continue;
+        const event = JSON.parse(line.slice(6));
+        if (accept(event)) return JSON.stringify(event);
+      }
+    };
     await call(route + '/pulse', { pose: { x: 3744, y: 270, z: 3744, yaw: 0 } }, a);
     await call(route + '/pulse', { pose: { x: 3745, y: 270, z: 3744, yaw: 0 } }, b);
     await call(route + '/pulse', { pose: { x: 3746, y: 270, z: 3744, yaw: 0 } }, a);
-    assert.match(decoder.decode((await reader.read()).value), /"type":"pose"/);
+    assert.match(await readEvent((e) => e.type === 'pose'), /"type":"pose"/);
     const messages = colonies.metrics.poseMessages;
     await call(route + '/pulse', { pose: { x: 3746, y: 270, z: 3744, yaw: 0 } }, a);
     assert.equal(colonies.metrics.poseMessages, messages);
     await call(route + '/profile', { name: 'QA stream callsign' }, a);
-    const renamed = decoder.decode((await reader.read()).value);
+    const renamed = await readEvent(
+      (e) => e.type === 'pose' && e.peer.name === 'QA stream callsign'
+    );
     assert.match(renamed, /"type":"pose"/);
     assert.match(renamed, /"name":"QA stream callsign"/);
     await call(route + '/profile', { name: 'QA stream callsign' }, a);
@@ -301,7 +321,7 @@ test('nearby peers receive live poses and committed changes over the event strea
       },
       a
     );
-    const change = decoder.decode((await reader.read()).value);
+    const change = await readEvent((e) => e.type === 'changed');
     assert.match(change, /"type":"changed"/);
     assert.doesNotMatch(change, /"type":"pose"/);
   } finally {

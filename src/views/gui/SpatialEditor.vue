@@ -140,11 +140,18 @@ const frame = computed(() => {
     ];
   });
   const dense = markers.length > (compact ? 5 : 7);
+  // A full port list already provides every action. Don't repeat it in a
+  // narrow strip below the panel where the projected buttons would overlap.
+  const tightPorts =
+    stack && sideInspector && !props.inspector && compact &&
+    bottom - top < Math.ceil(markers.length / 2) * (height + 6);
   const shown =
     props.labels === 'none' || bottom - top < height
       ? []
-      : markers.filter(
-          (m) => !dense || props.labels === 'all' || m.id === props.modelValue || m.id === lit.value
+      : markers.filter((m) =>
+          tightPorts
+            ? m.id === props.modelValue
+            : !dense || props.labels === 'all' || m.id === props.modelValue || m.id === lit.value
         );
   let footprint;
   if (props.clearRadius) {
@@ -217,6 +224,8 @@ function select(p: SpatialPoint, e: MouseEvent) {
 }
 </script>
 <template>
+  <!-- The terrain cancels touchend for camera gestures. Let taps on scene
+       controls generate their normal click without reaching that listener. -->
   <Teleport :to="surface">
     <div
       class="plan"
@@ -224,6 +233,7 @@ function select(p: SpatialPoint, e: MouseEvent) {
       :style="{ width: frame.width + 'px' }"
       @pointermove="move"
       @pointerup="release"
+      @touchend.stop
       @pointercancel="drag = undefined"
     >
       <svg aria-hidden="true">
