@@ -460,6 +460,43 @@ describe('atlas destination and travel flow', () => {
     expect(shuttle.watch).toHaveBeenCalledExactlyOnceWith(false);
   });
 
+  it('removes the landing retry panel and obsolete alert after a successful retry', async () => {
+    const ship = useStarshipStore();
+    Object.assign(ship, {
+      landed: true,
+      landingCheckpointPending: true,
+      autonomousFlight: true,
+      watching: true,
+      error: 'Landing checkpoint could not be saved. Free up storage, then select Retry landing save.',
+    });
+    useAppStore().isWorldLoading = false;
+    useAppStore().setMapOpen(false);
+    const panel = render(ShipPanel);
+    expect(panel.getByRole('button', { name: 'Return to robot' })).toBeTruthy();
+    shuttle.summon.mockImplementationOnce(async () => {
+      Object.assign(ship, {
+        landingCheckpointPending: false,
+        autonomousFlight: false,
+        watching: false,
+        error: '',
+      });
+      return true;
+    });
+    await fireEvent.click(panel.getByRole('button', { name: 'Retry landing save' }));
+    await waitFor(() =>
+      expect(panel.queryByRole('region', { name: 'Pioneer shuttle' })).toBeNull()
+    );
+    expect(shuttle.summon).toHaveBeenCalledOnce();
+    panel.unmount();
+
+    useAppStore().setMapOpen(true);
+    const atlas = render(OrbitalMap);
+    expect(atlas.getByRole('button', { name: 'Summon ship to me' })).toBeTruthy();
+    expect(atlas.queryByRole('button', { name: 'Retry landing save' })).toBeNull();
+    expect(atlas.queryByRole('alert')).toBeNull();
+    expect(shuttle.summon).toHaveBeenCalledOnce();
+  });
+
   it('previews water continuously, saves once, cancels without a write and rolls back failure', async () => {
     const navigation = useNavigationStore();
     const save = vi.spyOn(navigation, 'setWaterLevel');

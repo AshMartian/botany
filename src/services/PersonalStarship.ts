@@ -1068,6 +1068,11 @@ export function startPersonalStarship(scene: Scene): PersonalStarship {
     return beginDescent(candidate);
   }
   const coastWarning = 'Thrust unavailable. Coast to touchdown, then retry Full.';
+  const landingSaveWarning = 'Landing checkpoint could not be saved. Free storage and retry Exit.';
+  const uncrewedSaveWarning =
+    'Landing checkpoint could not be saved. Free up storage, then select Retry landing save.';
+  const landingRecoveryWarning =
+    'Touchdown recovery needs loaded, clear ground beside the stairs. Wait for terrain, then retry Exit.';
   function reserveThrust() {
     if (
       reserving ||
@@ -1167,8 +1172,7 @@ export function startPersonalStarship(scene: Scene): PersonalStarship {
       const recovery =
         landingPoint && !airborne && !autonomous ? recoveryBesideStairs(landingPoint) : null;
       if (landingPoint && !airborne && !autonomous && !recovery) {
-        state.error =
-          'Touchdown recovery needs loaded, clear ground beside the stairs. Wait for terrain, then retry Exit.';
+        state.error = landingRecoveryWarning;
         return false;
       }
       const normalized = recovery
@@ -1193,10 +1197,10 @@ export function startPersonalStarship(scene: Scene): PersonalStarship {
           if (at) ship.anchor = { ...clampPoint(at), y: at.y };
         },
         current,
-        () =>
-          at
-            ? 'Landing checkpoint could not be saved. Free storage and retry Exit.'
-            : 'Ship state could not be saved. Free storage and try again.',
+        () => {
+          if (!at) return 'Ship state could not be saved. Free storage and try again.';
+          return autonomous ? uncrewedSaveWarning : landingSaveWarning;
+        },
         normalized
       );
       if (!current()) return false;
@@ -1207,7 +1211,22 @@ export function startPersonalStarship(scene: Scene): PersonalStarship {
       }
       if (normalized) players.globalPosition = normalized;
       credit = 0;
-      unconfirmedLanding = undefined;
+      // Exit and a game checkpoint can retry the joint write without passing
+      // through touchdown(). Only its confirmed ground commit ends recovery.
+      if (!airborne) {
+        unconfirmedLanding = undefined;
+        state.landingCheckpointPending = false;
+        if (landingPoint) {
+          if (
+            state.error === coastWarning ||
+            state.error === landingRecoveryWarning ||
+            state.error === (autonomous ? uncrewedSaveWarning : landingSaveWarning)
+          )
+            state.error = '';
+          state.status = state.fuel <= 0 ? 'Emergency touchdown' : 'Controlled touchdown';
+          state.altitude = 0;
+        }
+      }
       thrustFailed = false;
       return true;
     } finally {
@@ -1430,12 +1449,6 @@ export function startPersonalStarship(scene: Scene): PersonalStarship {
     landingSave = settleFlight(0, at)
       .then((ok) => {
         if (current()) {
-          if (ok) {
-            state.landingCheckpointPending = false;
-            if (state.error === coastWarning) state.error = '';
-            state.status = state.fuel <= 0 ? 'Emergency touchdown' : 'Controlled touchdown';
-            state.altitude = 0;
-          }
           state.landed = true;
           if (ok && autonomous) endAutonomousFlight();
         }
@@ -1955,7 +1968,7 @@ export function startPersonalStarship(scene: Scene): PersonalStarship {
   ): Promise<boolean> {
     if (!current() || state.busy) return false;
     state.busy = true;
-    state.error = '';
+    if (!state.disembarking) state.error = '';
     const wasCinematic = state.cinematic;
     const wasActive = app.cinematicActive;
     if (takeCamera) {
@@ -2808,7 +2821,7 @@ export function startPersonalStarship(scene: Scene): PersonalStarship {
       if (!current()) return false;
       if (!enabled) {
         cancelRouteSurvey();
-        abortAutopilot('');
+        abortAutopilot(unconfirmedLanding ? state.error : '');
         return true;
       }
       if ((!state.piloting && !autonomous) || !state.flight) {

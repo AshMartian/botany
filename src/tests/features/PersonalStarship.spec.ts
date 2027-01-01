@@ -2057,31 +2057,72 @@ it('atomically persists a stairs-side avatar recovery at empty-fuel touchdown be
   }
 });
 
-it('rolls back both the touchdown anchor and avatar recovery if their joint checkpoint cannot be saved', async () => {
-  const r = await runtimeShip(undefined, undefined, 'profile');
-  try {
-    const original = { ...r.state.anchor! };
-    await r.player.setPlayerGlobalPosition({ x: 3744 / 18432, z: 3744 / 9216 }, true);
-    await r.state.burn(0.3);
-    r.handle.pilot();
-    stageEmptyFuelApproach(r);
-    const fail = failRecord('playerGlobalPosition');
-    await advanceUntil(r, () => r.state.error.includes('Landing checkpoint'), 1200);
-    expect(r.state.error).toContain('Landing checkpoint');
-    const saved = await gameSaves().database(inventorySchema).readJSON(STARSHIP_STORAGE_KEY),
-      player = await gameSaves().database(inventorySchema).readJSON('playerGlobalPosition');
-    expect(saved.anchor).toEqual(original);
-    expect(saved.fuel).toBe(0);
-    expect(player.position).toEqual({ x: 3744 / 18432, z: 3744 / 9216 });
-    fail.mockRestore();
-    expect(await finishExit(r)).toBe(true);
-    const retried = await gameSaves().database(inventorySchema).readJSON('playerGlobalPosition');
-    expect(retried.position.z * 9216).toBeGreaterThan(original.z + 180);
-    expect(r.state.fuel).toBe(0);
-  } finally {
-    r.dispose();
+it.each(['direct Exit', 'checkpoint then Exit', 'unloaded stairs then checkpoint and Exit'])(
+  'rolls back both the touchdown anchor and avatar recovery and retries through %s',
+  async (retry) => {
+    const r = await runtimeShip(undefined, undefined, 'profile');
+    try {
+      const original = { ...r.state.anchor! };
+      await r.player.setPlayerGlobalPosition({ x: 3744 / 18432, z: 3744 / 9216 }, true);
+      await r.state.burn(0.3);
+      r.handle.pilot();
+      stageEmptyFuelApproach(r);
+      const fail = failRecord('playerGlobalPosition');
+      await advanceUntil(
+        r,
+        () => r.state.landed && r.state.error.includes('Landing checkpoint'),
+        1200
+      );
+      expect(r.state.error).toContain('Landing checkpoint');
+      expect(r.state.error).toContain('retry Exit');
+      expect(r.state.landingCheckpointPending).toBe(true);
+      const db = gameSaves().database(inventorySchema);
+      const saved = await db.readJSON(STARSHIP_STORAGE_KEY);
+      const player = await db.readJSON('playerGlobalPosition');
+      expect(saved.anchor).toEqual(original);
+      expect(saved.fuel).toBe(0);
+      expect(player.position).toEqual({ x: 3744 / 18432, z: 3744 / 9216 });
+      fail.mockRestore();
+
+      if (retry.startsWith('unloaded')) {
+        const ground = vi
+          .spyOn(window.terrainManager!, 'sampleHeightAtEngine')
+          .mockReturnValue(null);
+        expect(await r.handle.exit()).toBe(false);
+        expect(r.state.error).toContain('Touchdown recovery needs');
+        expect(r.state.landingCheckpointPending).toBe(true);
+        expect(await db.readJSON(STARSHIP_STORAGE_KEY)).toEqual(saved);
+        expect(await db.readJSON('playerGlobalPosition')).toEqual(player);
+        ground.mockRestore();
+      }
+      if (retry !== 'direct Exit') {
+        await r.handle.checkpoint();
+        expect(r.state.piloting).toBe(true);
+        expect(r.state.landingCheckpointPending).toBe(false);
+        expect(r.state.error).toBe('');
+      }
+      expect(await finishExit(r)).toBe(true);
+      expect(r.state.piloting).toBe(false);
+      expect(r.state.landingCheckpointPending).toBe(false);
+      expect(r.state.error).toBe('');
+      const committed = await db.readJSON(STARSHIP_STORAGE_KEY);
+      const retried = await db.readJSON('playerGlobalPosition');
+      expect(committed.anchor).toEqual(r.state.anchor);
+      expect(committed.anchor.z).toBeGreaterThan(original.z + 180);
+      expect(committed.airborne).toBe(false);
+      expect(committed.flightSnapshot).toBeNull();
+      expect(committed.landingPose.outcome).toBe('controlled');
+      const expected = expectedStairRecovery(committed.anchor, committed.landingPose);
+      expect(retried.position.x * 18432).toBeCloseTo(expected.x, 6);
+      expect(retried.position.z * 9216).toBeCloseTo(expected.z, 6);
+      expect(retried.position.z * 9216).toBeGreaterThan(original.z + 180);
+      expect(committed.fuel).toBe(0);
+      expect(r.state.fuel).toBe(0);
+    } finally {
+      r.dispose();
+    }
   }
-});
+);
 
 it('recovers the same touchdown and avatar checkpoint after a lost joint commit acknowledgement', async () => {
   let r = await runtimeShip(undefined, undefined, 'profile');
@@ -2907,62 +2948,83 @@ it('retains pad deck support and landed pose through route cleanup and reboardin
   }
 });
 
-it('retries an autonomous touchdown save through Summon without relaunching or moving the walking player', async () => {
-  const r = await runtimeShip(undefined, undefined, 'profile');
-  try {
-    vi.spyOn(r.engine, 'getDeltaTime').mockReturnValue(100);
-    const actor = r.scene.getMeshByName('playerFoot_' + r.player.selfPlayerId)!,
-      beforePlayer = actor.position.clone();
-    const original = { ...r.state.anchor! };
-    let failedLanding = false;
-    const put = IDBObjectStore.prototype.put;
-    vi.spyOn(IDBObjectStore.prototype, 'put').mockImplementation(function (
-      this: IDBObjectStore,
-      value,
-      key
-    ) {
-      if (!failedLanding && this.name === 'game-json' && key === STARSHIP_STORAGE_KEY) {
-        const saved = (typeof value === 'string' ? JSON.parse(value) : value) as DurableShip;
-        if (
-          !saved.airborne &&
-          saved.anchor &&
-          Math.hypot(saved.anchor.x - original.x, saved.anchor.z - original.z) > 1
-        ) {
-          failedLanding = true;
-          throw new DOMException('Full', 'QuotaExceededError');
+it.each([false, true])(
+  'retries an autonomous touchdown save through Summon without relaunching (newer alert %s)',
+  async (newerAlert) => {
+    const r = await runtimeShip(undefined, undefined, 'profile');
+    try {
+      vi.spyOn(r.engine, 'getDeltaTime').mockReturnValue(100);
+      const actor = r.scene.getMeshByName('playerFoot_' + r.player.selfPlayerId)!,
+        beforePlayer = actor.position.clone();
+      const original = { ...r.state.anchor! };
+      let failedLanding = false;
+      const put = IDBObjectStore.prototype.put;
+      vi.spyOn(IDBObjectStore.prototype, 'put').mockImplementation(function (
+        this: IDBObjectStore,
+        value,
+        key
+      ) {
+        if (!failedLanding && this.name === 'game-json' && key === STARSHIP_STORAGE_KEY) {
+          const saved = (typeof value === 'string' ? JSON.parse(value) : value) as DurableShip;
+          if (
+            !saved.airborne &&
+            saved.anchor &&
+            Math.hypot(saved.anchor.x - original.x, saved.anchor.z - original.z) > 1
+          ) {
+            failedLanding = true;
+            throw new DOMException('Full', 'QuotaExceededError');
+          }
         }
-      }
-      return put.call(this, value, key);
-    });
-    expect(await r.handle.summon(), r.state.error).toBe(true);
-    await advanceUntil(
-      r,
-      () => failedLanding && r.state.error.includes('Landing checkpoint') && !r.state.busy,
-      4000
-    );
-    expect(failedLanding).toBe(true);
-    expect(r.state.error).toContain('Landing checkpoint');
-    expect(r.state.landingCheckpointPending).toBe(true);
-    expect(r.state.flight).not.toBeNull();
-    expect(r.state.anchor).toEqual(original);
-    expect(actor.position.equals(beforePlayer)).toBe(true);
-    const root = r.scene.getTransformNodeByName('test-starship')!,
-      touchdown = root.position.clone(),
-      fuel = r.state.fuel;
-    expect(await r.handle.summon(), r.state.error).toBe(true);
-    expect(r.state.flight).toBeNull();
-    expect(r.state.landingCheckpointPending).toBe(false);
-    expect(Vector3.Distance(root.position, touchdown)).toBeLessThan(0.01);
-    expect(actor.position.equals(beforePlayer)).toBe(true);
-    expect(r.state.fuel).toBeCloseTo(fuel, 10);
-    expect(
-      Math.hypot(r.state.anchor!.x - original.x, r.state.anchor!.z - original.z)
-    ).toBeGreaterThan(1);
-    expect(window.game!.teleportToVirtualPosition).not.toHaveBeenCalled();
-  } finally {
-    r.dispose();
+        return put.call(this, value, key);
+      });
+      expect(await r.handle.summon(), r.state.error).toBe(true);
+      r.handle.watch(true);
+      await advanceUntil(
+        r,
+        () => failedLanding && r.state.error.includes('Landing checkpoint') && !r.state.busy,
+        4000
+      );
+      expect(failedLanding).toBe(true);
+      expect(r.state.error).toContain('Retry landing save');
+      expect(r.state.error).not.toContain('Exit');
+      expect(r.state.watching).toBe(true);
+      expect(r.state.autonomousFlight).toBe(true);
+      expect(r.state.landingCheckpointPending).toBe(true);
+      expect(r.state.flight).not.toBeNull();
+      expect(r.state.anchor).toEqual(original);
+      const db = gameSaves().database(inventorySchema);
+      expect((await db.readJSON(STARSHIP_STORAGE_KEY)).anchor).toEqual(original);
+      expect(actor.position.equals(beforePlayer)).toBe(true);
+      const root = r.scene.getTransformNodeByName('test-starship')!,
+        touchdown = root.position.clone(),
+        fuel = r.state.fuel;
+      const launch = vi.spyOn(r.handle, 'setAutopilot');
+      const alert = newerAlert ? 'Waypoint could not be saved.' : '';
+      if (newerAlert) r.state.error = alert;
+      expect(await r.handle.summon(), r.state.error).toBe(true);
+      expect(launch).not.toHaveBeenCalled();
+      expect(r.state.error).toBe(alert);
+      expect(r.state.watching).toBe(false);
+      expect(r.state.autonomousFlight).toBe(false);
+      expect(r.state.flight).toBeNull();
+      expect(r.state.landingCheckpointPending).toBe(false);
+      expect(Vector3.Distance(root.position, touchdown)).toBeLessThan(0.01);
+      expect(actor.position.equals(beforePlayer)).toBe(true);
+      expect(r.state.fuel).toBeCloseTo(fuel, 10);
+      const saved = await db.readJSON(STARSHIP_STORAGE_KEY);
+      expect(saved.anchor).toEqual(r.state.anchor);
+      expect(saved.airborne).toBe(false);
+      expect(saved.flightSnapshot).toBeNull();
+      expect(saved.fuel).toBeCloseTo(fuel, 10);
+      expect(
+        Math.hypot(r.state.anchor!.x - original.x, r.state.anchor!.z - original.z)
+      ).toBeGreaterThan(1);
+      expect(window.game!.teleportToVirtualPosition).not.toHaveBeenCalled();
+    } finally {
+      r.dispose();
+    }
   }
-});
+);
 
 it('hands Journey 03 to native polar descent once and spends the protected reserve on touchdown', async () => {
   const r = await runtimeShip(undefined, undefined, 'profile');

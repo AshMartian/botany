@@ -15,6 +15,7 @@ const service = {
   canBoard: vi.fn(() => true),
   board: vi.fn(async () => true),
   refuel: vi.fn(async () => true),
+  summon: vi.fn(async () => true),
 };
 beforeEach(async () => {
   vi.useFakeTimers();
@@ -34,6 +35,7 @@ beforeEach(async () => {
   service.canBoard.mockReset().mockReturnValue(true);
   service.board.mockReset().mockResolvedValue(true);
   service.refuel.mockReset().mockResolvedValue(true);
+  service.summon.mockReset().mockResolvedValue(true);
   vi.mocked(getPersonalStarship).mockReturnValue(service as unknown as PersonalStarship);
   Object.assign(useStarshipStore(), { fuel: 0.3, landed: true, nearby: true, status: 'Parked' });
   await crosshair.init();
@@ -75,6 +77,39 @@ it('lets a nearer wall occlude the ship and removes stale vehicle actions', () =
   expect(useMachineGlanceStore().worldTarget).toBeUndefined();
   expect(usePlayerStore().interactions).toHaveLength(0);
   expect(crosshair.interact('F')).toBe(false);
+  expect(service.board).not.toHaveBeenCalled();
+});
+
+it('returns E to refuelling after the landing-save retry without launching another summon', async () => {
+  const ship = useStarshipStore();
+  ship.landingCheckpointPending = true;
+  scene.render();
+  expect(usePlayerStore().interactions.map((a) => [a.key, a.text])).toEqual([
+    ['E', 'Retry landing save'],
+  ]);
+  ship.busy = true;
+  scene.render();
+  expect(crosshair.interact('E')).toBe(false);
+  expect(service.summon).not.toHaveBeenCalled();
+  ship.busy = false;
+  scene.render();
+  expect(crosshair.interact('E')).toBe(true);
+  await Promise.resolve();
+  await Promise.resolve();
+  expect(service.summon).toHaveBeenCalledOnce();
+
+  ship.landingCheckpointPending = false;
+  vi.advanceTimersByTime(600);
+  scene.render();
+  expect(usePlayerStore().interactions.map((a) => [a.key, a.text])).toEqual([
+    ['F', 'Board shuttle'],
+    ['E', 'Refuel +10%'],
+  ]);
+  expect(crosshair.interact('E')).toBe(true);
+  await Promise.resolve();
+  await Promise.resolve();
+  expect(service.refuel).toHaveBeenCalledOnce();
+  expect(service.summon).toHaveBeenCalledOnce();
   expect(service.board).not.toHaveBeenCalled();
 });
 

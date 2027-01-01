@@ -79,6 +79,14 @@ The corrected Chase heading and saved chart regressions passed. The historical b
 
 Draft `aebca625` ran only the three landing cases. The corrected uncrewed pad-support test passed. Both older local trials exposed actual impacts on valid, ready support. In the legacy-scale trial, repeated zero-throttle intervals preceded contact at 3.051 m/s total speed; the leg solver was stable but the service correctly rejected the speed. In the profile-scale pad trial, contact occurred at 3.530 m/s total and 3.449 m/s inward speed, correctly entering the impact path. Fuel was available in both cases. Astra is correcting the terminal control interaction; physical speed and support limits remain unchanged. This was a diagnostic failure, with no browser run or completed journey claim. Owned helpers and ticket were confirmed clear before further edits.
 
+## Guarded run 19
+
+Draft `62028c06` passed type checking and all 545 tests in 54 files, including all 105 ship-service cases. Both prior impact fixtures now complete controlled landings with the unchanged speed and support limits. An independent Astra source review found the upright thrust projection consistent with the actual Y-X-Y attitude, while noting that counter-roll tracks heading at finite rates rather than instantaneously.
+
+Browser setup was **blocked before launch**: the managed artifact helper rejected the shared evidence root because it was not private. No gameplay, recording or UI acceptance is claimed from this run. The QA owner is preparing a separate owned private disk directory; the shared directory is unchanged. All owned helpers, admission ticket and port were cleared before further edits.
+
+Independent Astra UI review also found a release blocker in failed-landing-save recovery: successful direct Exit or checkpoint retries could leave the retry action pending, and an autonomous retry could retain the obsolete save alert. A service correction and real persistence regressions are required, alongside common-action and map-panel checks. The normal full journey and final independent visual approval remain pending.
+
 ## Known coordinate limit
 
 [The explicit scene/physics metric](PIONEER_FLIGHT_TERRAIN_METRIC.md) preserves existing colonies and old flight snapshots. The legacy raster chart still differs from a spherical tangent metric away from the equator. Exact high-latitude globe-to-fine alignment remains unresolved and must not be described as fully seamless. Native height values also have no verified real-Mars metre datum.
