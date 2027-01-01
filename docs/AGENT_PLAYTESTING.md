@@ -43,10 +43,10 @@ Choose a different site with `--latitude=70 --longitude=30`. Latitude is north-p
 
 ## Choose the evidence claim first
 
-| Mode | Setup | What it can establish |
-| --- | --- | --- |
+| Mode      | Setup                                                       | What it can establish                                                                                       |
+| --------- | ----------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
 | `fixture` | Declared location, complete structures and inventory grants | Rendering, layout, controls, simulation behavior, failure recovery and persistence for that prepared colony |
-| `fresh` | Ordinary new game, no seeded location, structures or goods | Whether a player can fund and execute a strategy from a fresh save |
+| `fresh`   | Ordinary new game, no seeded location, structures or goods  | Whether a player can fund and execute a strategy from a fresh save                                          |
 
 Fresh scenarios must use the atlas UI to travel. Its transfer is currently a prototype player action, and should be recorded as such. For long funded campaigns and exact-save continuations, retain `scripts/playtest-progression.mjs`, `scripts/qa/fresh-automation.mjs` and `scripts/qa/late-game.mjs`; do not replace their economy and conservation evidence with a fixture.
 
@@ -77,9 +77,7 @@ export default {
   mode: 'fixture',
   hypothesis: 'The remote depot can be inspected and its stock recovered.',
   location: { latitude: 16.875, longitude: -106.875 },
-  layout: [
-    { name: 'depot', blueprint: 'storage_depot_01', x: 12, z: 18, yaw: 90 },
-  ],
+  layout: [{ name: 'depot', blueprint: 'storage_depot_01', x: 12, z: 18, yaw: 90 }],
   inventory: { iron: 4 },
   async run(qa) {
     await qa.view('overview');
@@ -88,27 +86,31 @@ export default {
     // Use qa.page locators for the feature's ordinary controls.
     // Check the resulting stock/route/payment, not just button visibility.
     const s = await qa.state();
-    qa.check('depot-loaded', s.sites.some(site => site.id === qa.aliases.depot), s.sites);
+    qa.check(
+      'depot-loaded',
+      s.sites.some((site) => site.id === qa.aliases.depot),
+      s.sites
+    );
   },
 };
 ```
 
 That minimal example checks inspection setup only. Replace its outcome check with the feature's actual gameplay result before claiming acceptance. A fresh strategy scenario omits `location`, `layout` and `inventory`, and uses `mode: 'fresh'`.
 
-| API | Use |
-| --- | --- |
-| `qa.page` | Playwright page: role/label/test-id locators, pointer and keyboard input. Trace records the actions. Use `chooseOption` from `scripts/qa/ui-select.mjs` for icon selectors. |
-| `qa.world()` / `qa.walk()` | Enter the live construction drone with N / return with Done and focus the player canvas. Simulation continues in both views. |
-| `qa.view('overview' / 'orbit' / 'ground')` | Use real camera controls to frame the colony, orbit to an oblique view, or return to the player. Repeat, pan or zoom for larger layouts. |
-| `qa.inspect('depot')` | Enter Manage, focus and click a fixture alias or building ID through its actual 3D pin, then pan the model beside the inspector; returns the world UI. Focus reveals labels hidden in crowded colonies. Use inspector tabs for operation, inventory, connections and management. |
-| `qa.tool('Wire')` | Reveal the Site tools menu and choose a tool through its menu item. |
-| `qa.place(blueprint, {name, x, z, turns})` | Select a catalog design, project a local arrival offset, pick ground, rotate in UI steps and pay through Place. Rejects covered/off-screen points and unfunded/invalid previews. Pan/zoom first. No grants are added. Returns the building ID and records its alias. |
-| `qa.holdKey('KeyW', 700)` | Timed physical movement/input; always releases the key. Individual holds are limited to 10 seconds. |
-| `qa.state()` | Observation only: sites, geographical player position, camera, inventory, colony and production data. Distinguish packed, buffered, incoming and produced quantities. |
-| `qa.waitFor(predicate, timeoutMs)` | Poll live state with real time passing. Default 30 seconds; timeout fails and preserves evidence. Scenario play budget defaults to five minutes; set `timeout` in milliseconds for a longer campaign. An overall deadline also bounds setup and reload. |
-| `qa.check(name, passed, observed)` | Record an explicit outcome and supporting measurements; failed checks stop the trial. A scenario without any checks fails. |
-| `qa.checkpoint(name)` | Screenshot, full state and IndexedDB/local-storage export, recorded under a unique numbered stem. Use simple names with letters, numbers and hyphens. |
-| `qa.log(action, detail)` / `qa.note(text)` | Record intent, costs, observations and limits. Do not call an untested feature a pass. |
+| API                                        | Use                                                                                                                                                                                                                                                                              |
+| ------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `qa.page`                                  | Playwright page: role/label/test-id locators, pointer and keyboard input. Trace records the actions. Use `chooseOption` from `scripts/qa/ui-select.mjs` for icon selectors.                                                                                                      |
+| `qa.world()` / `qa.walk()`                 | Enter the live construction drone with N / return with Done and focus the player canvas. Simulation continues in both views.                                                                                                                                                     |
+| `qa.view('overview' / 'orbit' / 'ground')` | Use real camera controls to frame the colony, orbit to an oblique view, or return to the player. Repeat, pan or zoom for larger layouts.                                                                                                                                         |
+| `qa.inspect('depot')`                      | Enter Manage, focus and click a fixture alias or building ID through its actual 3D pin, then pan the model beside the inspector; returns the world UI. Focus reveals labels hidden in crowded colonies. Use inspector tabs for operation, inventory, connections and management. |
+| `qa.tool('Wire')`                          | Reveal the Site tools menu and choose a tool through its menu item.                                                                                                                                                                                                              |
+| `qa.place(blueprint, {name, x, z, turns})` | Select a catalog design, project a local arrival offset, pick ground, rotate in UI steps and pay through Place. Rejects covered/off-screen points and unfunded/invalid previews. Pan/zoom first. No grants are added. Returns the building ID and records its alias.             |
+| `qa.holdKey('KeyW', 700)`                  | Timed physical movement/input; always releases the key. Individual holds are limited to 10 seconds.                                                                                                                                                                              |
+| `qa.state()`                               | Observation only: sites, geographical player position, camera, inventory, colony and production data. Distinguish packed, buffered, incoming and produced quantities.                                                                                                            |
+| `qa.waitFor(predicate, timeoutMs)`         | Poll live state with real time passing. Default 30 seconds; timeout fails and preserves evidence. Scenario play budget defaults to five minutes; set `timeout` in milliseconds for a longer campaign. An overall deadline also bounds setup and reload.                          |
+| `qa.check(name, passed, observed)`         | Record an explicit outcome and supporting measurements; failed checks stop the trial. A scenario without any checks fails.                                                                                                                                                       |
+| `qa.checkpoint(name)`                      | Screenshot, full state and IndexedDB/local-storage export, recorded under a unique numbered stem. Use simple names with letters, numbers and hyphens.                                                                                                                            |
+| `qa.log(action, detail)` / `qa.note(text)` | Record intent, costs, observations and limits. Do not call an untested feature a pass.                                                                                                                                                                                           |
 
 Add `async afterReload(qa, before, after)` alongside `run` for feature-specific persistence assertions and repeated UI operations after the runner reloads. Observation guards are reinstalled for that phase. The worked examples check stock, paid power lines and payment receipts this way.
 
@@ -126,9 +128,11 @@ For strategy comparisons hold revision, site, starting resources, duration and o
 
 ## Evidence and handoff
 
-Each unique `playtest-results/colony/<label>/` includes `report.json`, `provenance.json`, the copied scenario, numbered PNG/state/save checkpoints, `telemetry.json` after successful play, a Playwright `trace.zip`, and browser video. Provenance hashes actual source/QA files and records dirty state; a commit ID alone does not describe an uncommitted candidate. Reports include setup assistance, checks, errors, timing, aliases and pair distances. Distances are centre-to-centre on the active local chart, not building-edge or path distances. Review the full scene before relying on them after a long travel/rebase.
+Each managed run is stored on disk under `TERRAFORM_QA_ROOT/runs/<task>/<run-id>/`; Ashbox defaults to `/mnt/TeeBee/agent-sandboxes/terraform-qa`. It includes `run.json`, `report.json`, `provenance.json`, `replay-input.json`, the copied scenario, numbered PNG/state/save checkpoints, `telemetry.json` after successful play, a Playwright `trace.zip`, and browser video. Provenance hashes actual source/QA files and records dirty state; a commit ID alone does not describe an uncommitted candidate. The replay input records the invocation with credential-like arguments redacted, the package-lock hash, runtime, setup and durable scenario path. Reports include setup assistance, checks, errors, timing, aliases and pair distances. Distances are centre-to-centre on the active local chart, not building-edge or path distances. Review the full scene before relying on them after a long travel/rebase.
 
-Open the trace with `npx playwright show-trace <run>/trace.zip`. Saves include IndexedDB and their original loopback origin; preserve the file and origin when using a continuation workflow. An export is a checkpoint, not proof that a resumed session has been tested. Outputs are ignored by Git: retain them locally and link relevant files in the QA handoff. Never commit videos, screenshots, browser caches or exported player saves.
+Use `node scripts/qa/run-storage.mjs status` to inspect managed runs and `node scripts/qa/run-storage.mjs gc` to see abandoned scratch candidates. GC is a dry run; `gc --apply` only removes scratch with a dead matching owner and no live references. It never removes evidence, profiles, saves or checkpoints. The old `--evidence-root` option is for a direct disk-backed path with no symlink components; normal runs should use managed storage.
+
+Open the trace with `npx playwright show-trace <run>/trace.zip`. Saves include IndexedDB and their original loopback origin; preserve the file and origin when using a continuation workflow. An export is a checkpoint, not proof that a resumed session has been tested. Outputs are ignored by Git: retain them locally and link relevant files in the QA handoff. For durable NAS archival, use `/mnt/nas/data/agents/terraform-together/playtests/README.md`; copy completed runs without deletion, verify the destination before updating the index, and leave active run scratch on the local SSD. Never commit videos, screenshots, browser caches or exported player saves.
 
 One QA agent owns this whole run. This workflow does not delegate automatically. Required independent UI reviews under the game UI audit skill still apply when shipping player-facing changes.
 
@@ -165,7 +169,6 @@ Its persistent player joins the existing shared world and must earn its own
 materials. Label it a shared-world campaign: shared XP, power, food and atmosphere
 prevent treating this as an isolated fresh-save strategy test. The same evidence
 and normal-input requirements above still apply.
-
 
 Exact waypoint, native Pioneer flight, camera presets, callsign and operator-goal
 controls are documented with the local player. Record actual fuel, landing
