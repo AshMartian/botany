@@ -37,8 +37,10 @@ export function localURL(value) {
   return url;
 }
 export function mapDistance(a, b) {
-  const dx = Math.abs(a.x - b.x);
-  return Math.hypot(Math.min(dx, MAP_WIDTH - dx), a.z - b.z);
+  return Math.hypot(mapDelta(a.x, b.x), a.z - b.z);
+}
+export function mapDelta(from, to) {
+  return ((((to - from + MAP_WIDTH / 2) % MAP_WIDTH) + MAP_WIDTH) % MAP_WIDTH) - MAP_WIDTH / 2;
 }
 export function within(point, zone) {
   return (
@@ -48,7 +50,7 @@ export function within(point, zone) {
   );
 }
 export function walkKey(target, position, right, forward) {
-  const dx = target.x - position.x,
+  const dx = mapDelta(position.x, target.x),
     dz = target.z - position.z;
   const determinant = right.x * forward.z - right.z * forward.x;
   if (Math.abs(determinant) < 0.01) throw Error('Movement calibration is obstructed.');
@@ -142,10 +144,7 @@ export function buildAllowed(s, zone) {
     throw Error('Nearby shared storage is excluded from this player’s campaign budget.');
   if (
     s.sites.some(
-      (b) =>
-        !b.owned &&
-        b.blueprint === 'storage_depot_01' &&
-        mapDistance(b, s.position) < 320
+      (b) => !b.owned && b.blueprint === 'storage_depot_01' && mapDistance(b, s.position) < 320
     )
   )
     throw Error('Move beyond existing depots to keep the starting construction budget separate.');
@@ -233,6 +232,29 @@ export function cachedFlight(manifest, state, destination) {
   return target;
 }
 
+export function cachedWalk(manifest, state, destination) {
+  if (state.terrainChart && state.terrainChart !== 'raster')
+    throw Error('Polar walking requires reprojected terrain.');
+  const from = cachedTarget(manifest, state.position?.x, state.position?.z, state.terrainRadius);
+  const target = cachedTarget(manifest, destination.x, destination.z, state.terrainRadius);
+  if (mapDistance(from, target) > 512)
+    throw Error('Choose a walking waypoint within 512 m, or use native Pioneer flight.');
+  const end = from.x + mapDelta(from.x, target.x);
+  const left = Math.floor(Math.min(from.x, end) / TILE),
+    right = Math.floor(Math.max(from.x, end) / TILE),
+    top = Math.floor(Math.min(from.z, target.z) / TILE),
+    bottom = Math.floor(Math.max(from.z, target.z) / TILE);
+  for (let i = left; i <= right; i++)
+    for (let j = top; j <= bottom; j++)
+      cachedTarget(
+        manifest,
+        ((((i % COLUMNS) + COLUMNS) % COLUMNS) + 0.5) * TILE,
+        (j + 0.5) * TILE,
+        state.terrainRadius
+      );
+  return target;
+}
+
 export function cachedAutopilot(manifest, state) {
   if (!state.navigation?.waypoint) throw Error('Set a waypoint before engaging autopilot.');
   return cachedFlight(manifest, state, state.navigation.waypoint);
@@ -242,6 +264,7 @@ export function allowedWhilePaused(body) {
   return (
     body.operator === true &&
     (['view', 'name', 'waypoint'].includes(body.command) ||
+      (body.command === 'quest' && ['open', 'close', 'track'].includes(body.action)) ||
       (body.command === 'act' && ['inspect', 'checkpoint'].includes(body.action)))
   );
 }

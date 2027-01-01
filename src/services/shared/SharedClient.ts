@@ -64,7 +64,8 @@ export async function renameExplorer(value: string): Promise<string> {
   if (!credential) throw Error('Join a colony before changing your callsign.');
   if (name === sharedStatus.name) return name;
   if (pendingCallsign.value) throw Error('Callsign update in progress. Try again.');
-  const current = credential, epoch = callsignEpoch.value;
+  const current = credential,
+    epoch = callsignEpoch.value;
   pendingCallsign.value = true;
   try {
     const result = await request('profile', { name }).catch((error) => {

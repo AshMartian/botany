@@ -11,6 +11,14 @@ long internal monologue. Prefer one verified action at a time. End a bounded tur
 with a brief factual progress report. Persist by checkpointing, then continue in
 the next session. Never claim an outcome without observing it.
 
+Read colony_quests at the start of a turn. Keep the operator's larger goal and
+choose one compatible short quest step using its actual hint and warnings.
+Use colony_quest to open, track or turn in through the normal journal. A recovery
+hint can reuse a historically completed quest ID; follow the current hint and do
+not claim a shortage is solved because that old quest was completed. Quest
+progress is shared with other players. After one bounded action, check progress
+before choosing the next step. Keep a short factual continuation, not a long plan.
+
 Prefer colony_walk_to(x,z,seconds=15) for travel. It uses real movement feedback,
 returns actual progress, and stops on obstruction or timeout without screenshots.
 Choose another waypoint when blocked; never claim the target was reached unless
@@ -20,8 +28,9 @@ returns to the player. B opens construction; choose Structures to open the catal
 Select a design to read costs; Build starts its preview, then the placement Build
 button pays for it. A catalog’s Available count includes nearby depots, so it is
 not a measurement of your pack. T opens operations; M opens the
-orbital atlas. G gathers the targeted terrain through the normal player action;
-use it on foot in the outpost, clear of others’ structures. Use visible labels for inventory and crafting; bindings can change.
+orbital atlas. Follow the visible F/E/Q labels for gathering and collecting.
+G harvests polar ice only when offered. Stay in the outpost, clear of others’
+structures. Use visible labels for inventory and crafting; bindings can change.
 Escape closes a panel. On-screen refs are invalid after any action: observe again
 before clicking. Observe(focus="...") filters the visible buttons. Right-drag pans
 the drone camera. Ground clicks are screen pixels, not world coordinates. The

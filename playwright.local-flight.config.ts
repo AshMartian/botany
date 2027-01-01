@@ -4,7 +4,7 @@ import shared from './playwright.shared-colony.config';
 export default defineConfig({
   ...shared,
   timeout: 540_000,
-  use: { ...shared.use, navigationTimeout: 300_000, trace: 'off', video: 'off' },
+  use: { ...shared.use, navigationTimeout: 300_000, trace: 'on', video: 'on' },
   testMatch: 'local-flight.spec.mjs',
   projects: [
     { name: 'desktop', metadata: { uiAudit: true, localFlight: true } },

@@ -1,7 +1,14 @@
 // Bounded macros over the ordinary player UI; no store writes or simulation hooks.
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { cachedTarget, cachedFlight, cachedAutopilot, mapDistance, playerName } from './contract.mjs';
+import {
+  cachedTarget,
+  cachedFlight,
+  cachedAutopilot,
+  mapDistance,
+  playerName,
+} from './contract.mjs';
+import { readQuestSnapshot } from './quests.mjs';
 export function createControls({ page, state, config, data, manifest }) {
   const button = (name) => page.getByRole('button', { name, exact: typeof name === 'string' });
   const sleep = (ms) => page.waitForTimeout(ms);
@@ -30,7 +37,18 @@ export function createControls({ page, state, config, data, manifest }) {
     await button('Close atlas').waitFor();
   }
   async function waypoint(body, keepOpen = false) {
-    const target = cachedTarget(manifest, body.x, body.z, (await state()).terrainRadius);
+    const initial = await state();
+    const target = cachedTarget(manifest, body.x, body.z, initial.terrainRadius);
+    if (
+      !initial.navigation?.pending &&
+      !initial.navigation?.error &&
+      initial.navigation?.waypoint &&
+      mapDistance(initial.navigation.waypoint, target) < 1e-7
+    ) {
+      if (keepOpen) await atlas();
+      else await closeAtlas();
+      return { waypoint: initial.navigation.waypoint, saved: true, unchanged: true };
+    }
     await atlas();
     const summary = page.getByLabel('Edit destination coordinates');
     if (!(await summary.evaluate((e) => e.parentElement.open))) await summary.click();
@@ -70,11 +88,7 @@ export function createControls({ page, state, config, data, manifest }) {
       const distanceRemaining = p ? mapDistance(p, target) : null;
       const active = ship?.busy || (ship?.piloting && ship.mode === 'autopilot');
       const arrived =
-        !feedback &&
-        !active &&
-        !!ship?.landed &&
-        distanceRemaining !== null &&
-        distanceRemaining < 46;
+        !active && !!ship?.landed && distanceRemaining !== null && distanceRemaining < 46;
       return {
         status: arrived ? 'arrived' : !feedback && active ? 'in-flight' : 'blocked',
         arrived,
@@ -87,7 +101,7 @@ export function createControls({ page, state, config, data, manifest }) {
     const repeat =
       lastFlight && Math.hypot(lastFlight.x - target.x, lastFlight.z - target.z) < 1e-7;
     const observed = report(before, before?.error);
-    if (repeat && report(before).arrived) return observed;
+    if (observed.arrived) return observed;
     if (before?.busy || (before?.piloting && before.mode === 'autopilot')) {
       if (!repeat)
         return report(
@@ -177,6 +191,7 @@ export function createControls({ page, state, config, data, manifest }) {
           .filter({ hasText: body.action === 'board' ? 'Board shuttle' : 'Refuel +' });
         if (!(await prompt.isVisible()))
           throw Error('Keep the Pioneer target prompt visible before interacting.');
+        await page.locator('#canvas').focus();
         await page.keyboard.press('Key' + key);
       }
     } else {
@@ -219,13 +234,14 @@ export function createControls({ page, state, config, data, manifest }) {
     const s = await state();
     if (mode.startsWith('ship-')) {
       const wanted = mode.slice(5).replace(/^./, (v) => v.toUpperCase());
-      for (let i = 0; i < 3; i++) {
+      for (let i = 0; i <= 3; i++) {
         const current = await state();
         if (
           current.ship?.cameraMode === wanted &&
           (current.ship.piloting || current.ship.watching || (await button(/^Camera:/).isVisible()))
         )
           return { view: mode, camera: current.camera, ship: current.ship };
+        if (i === 3) break;
         const cycle = button(/^(Camera, View:|Camera:)/);
         if (!(await cycle.isVisible()))
           throw Error('Board the ship or choose Watch ship before selecting a flight camera.');
@@ -310,7 +326,8 @@ export function createControls({ page, state, config, data, manifest }) {
       .getByLabel('Your callsign', { exact: true });
     if (!(await input.isVisible())) await open.click();
     await input.waitFor();
-    if (await input.getAttribute('aria-busy') === 'true') throw Error('Callsign update in progress; wait before renaming.');
+    if ((await input.getAttribute('aria-busy')) === 'true')
+      throw Error('Callsign update in progress; wait before renaming.');
     if ((await state()).identity?.name !== name) {
       await input.fill(name);
       const response = page.waitForResponse(
@@ -330,7 +347,8 @@ export function createControls({ page, state, config, data, manifest }) {
     if ((await input.inputValue()) !== name) await input.press('Escape');
     config.callsign = name;
     if (body.chosenBy === 'agent') {
-      if (config.agentChosenName !== name || !config.agentNamedAt) config.agentNamedAt = new Date().toISOString();
+      if (config.agentChosenName !== name || !config.agentNamedAt)
+        config.agentNamedAt = new Date().toISOString();
       config.agentChosenName = name;
     } else if (config.agentChosenName !== name) {
       delete config.agentNamedAt;
@@ -339,12 +357,87 @@ export function createControls({ page, state, config, data, manifest }) {
     await fs.writeFile(path.join(data, 'config.json.next'), JSON.stringify(config, null, 2));
     await fs.rename(path.join(data, 'config.json.next'), path.join(data, 'config.json'));
     await button(/^Resume mission/).click();
-    await page.getByTestId('shared-colony-info').waitFor({state:'hidden'});
+    await page.getByTestId('shared-colony-info').waitFor({ state: 'hidden' });
     return {
       name,
       identity: (await state()).identity,
       chosenBy: body.chosenBy === 'agent' ? 'agent' : 'operator',
     };
   }
-  return (body) => ({ waypoint, fly_to: fly, ship, view, name })[body.command](body);
+  async function quest(body) {
+    if (!['open', 'close', 'track', 'turn-in'].includes(body.action))
+      throw Error('Use quest open, close, track or turn-in.');
+    const journal = page.getByTestId('quest-journal');
+    const initialQuests = await page.evaluate(readQuestSnapshot);
+    if (
+      body.action === 'track' &&
+      initialQuests.trackedId === body.id &&
+      initialQuests.current?.id === body.id &&
+      initialQuests.current?.trackable
+    )
+      return { action: body.action, id: body.id, unchanged: true, quests: initialQuests };
+    if (body.action === 'close') {
+      if (await journal.isVisible()) await button('Close quest journal').click();
+      return { action: body.action, quests: await page.evaluate(readQuestSnapshot) };
+    }
+    if (['track', 'turn-in'].includes(body.action) && (typeof body.id !== 'string' || !body.id))
+      throw Error('A quest ID from the current quest observation is required.');
+    if (!(await journal.isVisible())) {
+      if ((await state()).placing) throw Error('Finish or cancel the placement preview first.');
+      await closeAtlas();
+      const open = button(/^Open quest (journal|list)$/);
+      if (!(await open.isVisible())) throw Error('Close the current dialog before opening quests.');
+      await open.click();
+    }
+    await journal.waitFor();
+    if ((await page.evaluate(readQuestSnapshot)).journal?.page !== 'quests')
+      await journal.getByRole('button', { name: 'Quests', exact: true }).click();
+    if (body.id) {
+      const browse = journal.getByRole('button', { name: '← Browse all quests', exact: true });
+      if (await browse.isVisible()) await browse.click();
+      const search = journal.getByRole('searchbox', { name: 'Search quests' });
+      if ((await search.isVisible()) && (await search.inputValue())) await search.fill('');
+      const all = journal.getByRole('button', { name: 'All quests', exact: true });
+      if ((await all.getAttribute('aria-pressed')) !== 'true') await all.click();
+      const row = journal.getByTestId('quest-row-' + body.id);
+      if (!(await row.isVisible()))
+        throw Error('Unknown or unavailable quest ID. Observe quests again.');
+      await row.click();
+    }
+    let unchanged = false;
+    if (body.action === 'track') {
+      const track = journal.getByTestId('quest-track');
+      if (!(await track.isVisible())) throw Error('Only an incomplete quest can be tracked.');
+      unchanged = (await track.getAttribute('aria-pressed')) === 'true';
+      if (!unchanged) await track.click();
+      await page.waitForFunction(
+        (id) => window.__colonyStores().get('guidance').trackedQuestId === id,
+        body.id,
+        { timeout: 15000 }
+      );
+    } else if (body.action === 'turn-in') {
+      const submit = journal.getByTestId('quest-submit');
+      if (!(await submit.isVisible()) || !(await submit.isEnabled()))
+        throw Error('Quest turn-in is unavailable: it must be complete and not already claimed.');
+      await submit.click();
+      await page.waitForFunction(() => !window.__colonyStores().get('guidance').submitting, null, {
+        timeout: 15000,
+      });
+      const claimed = await page.evaluate((id) => {
+        const stores = window.__colonyStores();
+        return (
+          stores.get('guidance').submittedIds.includes(id) ||
+          !!stores.get('colony').data.questAwards[id]
+        );
+      }, body.id);
+      if (!claimed) throw Error('The normal quest turn-in was not confirmed.');
+    }
+    return {
+      action: body.action,
+      id: body.id,
+      unchanged,
+      quests: await page.evaluate(readQuestSnapshot),
+    };
+  }
+  return (body) => ({ waypoint, fly_to: fly, ship, view, name, quest })[body.command](body);
 }

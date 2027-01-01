@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   localURL,
   mapDistance,
+  mapDelta,
   validateAction,
   buildAllowed,
   progressKey,
@@ -10,6 +11,7 @@ import {
   playerName,
   cachedTarget,
   cachedAutopilot,
+  cachedWalk,
   allowedWhilePaused,
   guardInteraction,
   guardPlayerButton,
@@ -85,6 +87,12 @@ test('walking follows measured camera-relative axes and rejects blocked calibrat
   assert.equal(walkKey({ x: 100, z: 1 }, at, { x: -1, z: 0 }, { x: 0, z: -1 }), 'KeyA');
   assert.equal(walkKey({ x: 0, z: -100 }, at, { x: 1, z: 0 }, { x: 0, z: 1 }), 'KeyS');
   assert.throws(() => walkKey({ x: 1, z: 1 }, at, { x: 0, z: 0 }, { x: 0, z: 1 }));
+  assert.equal(
+    walkKey({ x: 2, z: 0 }, { x: MAP_WIDTH - 2, z: 0 }, { x: 1, z: 0 }, { x: 0, z: 1 }),
+    'KeyD'
+  );
+  assert.equal(mapDelta(MAP_WIDTH - 2, 2), 4);
+  assert.equal(mapDistance({ x: MAP_WIDTH * 2 - 2, z: 1 }, { x: 2, z: 1 }), 4);
 });
 
 test('callsigns are short player text and offline flight requires prepared neighbouring tiles', () => {
@@ -129,8 +137,7 @@ test('terrain coverage follows quality, rejects invalid and polar points and wra
   const manifest = {};
   for (let x = -3; x <= 3; x++)
     for (let z = -3; z <= 3; z++)
-      if (x * x + z * z <= 9)
-        manifest[`patch_${29 + z}_${(144 + x) % 144}.raw`] = 'verified';
+      if (x * x + z * z <= 9) manifest[`patch_${29 + z}_${(144 + x) % 144}.raw`] = 'verified';
   assert.equal(mapDistance({ x: MAP_WIDTH - 1, z: 3744 }, { x: 1, z: 3744 }), 2);
   const check = (radius) => cachedTarget(manifest, 0, 3744, radius);
   assert.deepEqual(check(), { x: 0, z: 3744 });
@@ -141,7 +148,12 @@ test('terrain coverage follows quality, rejects invalid and polar points and wra
   assert.throws(() => check(2), /offline terrain/);
   assert.doesNotThrow(() => check(1));
   for (const radius of [0, 1.5, 4, NaN]) assert.throws(() => check(radius), /radius/);
-  for (const [x, z] of [[-1, 3744], [MAP_WIDTH, 3744], [0, -1], [0, MAP_HEIGHT]])
+  for (const [x, z] of [
+    [-1, 3744],
+    [MAP_WIDTH, 3744],
+    [0, -1],
+    [0, MAP_HEIGHT],
+  ])
     assert.throws(() => cachedTarget(manifest, x, z), /Mars map/);
   for (const z of [0, CAP_CHART_EDGE, MAP_HEIGHT - CAP_CHART_EDGE])
     assert.throws(() => cachedTarget(manifest, 0, z), /Polar/);
@@ -163,6 +175,32 @@ test('autopilot validates the native waypoint and short continuous flight path',
   assert.throws(() => cachedAutopilot(manifest, { ...state, terrainChart: 'north' }), /Polar/);
 });
 
+test('walking can leave the original corridor only over bounded prepared terrain', () => {
+  const manifest = {};
+  for (let x = 68; x <= 75; x++)
+    for (let z = 28; z <= 32; z++) manifest[`patch_${z}_${x}.raw`] = 'verified';
+  const state = { position: { x: 9000, z: 3744 }, terrainRadius: 1, terrainChart: 'raster' };
+  assert.deepEqual(cachedWalk(manifest, state, { x: 9400, z: 3744 }), { x: 9400, z: 3744 });
+  delete manifest['patch_29_71.raw'];
+  assert.throws(() => cachedWalk(manifest, state, { x: 9400, z: 3744 }), /offline terrain/);
+  manifest['patch_29_71.raw'] = 'verified';
+  assert.throws(() => cachedWalk(manifest, state, { x: 9520, z: 3744 }), /512 m/);
+  assert.throws(
+    () => cachedWalk(manifest, { ...state, terrainChart: 'north' }, state.position),
+    /Polar/
+  );
+});
+
+test('short cached walking checks the wrapped route rather than the whole map', () => {
+  const manifest = {};
+  for (const x of [142, 143, 0, 1])
+    for (let z = 28; z <= 30; z++) manifest[`patch_${z}_${x}.raw`] = 'verified';
+  const state = { position: { x: MAP_WIDTH - 8, z: 3744 }, terrainRadius: 1 };
+  assert.deepEqual(cachedWalk(manifest, state, { x: 8, z: 3744 }), { x: 8, z: 3744 });
+  delete manifest['patch_30_1.raw'];
+  assert.throws(() => cachedWalk(manifest, state, { x: 8, z: 3744 }), /offline terrain/);
+});
+
 test('only explicit operators can inspect, checkpoint or adjust player preferences while paused', () => {
   for (const command of ['view', 'name', 'waypoint']) {
     assert.equal(allowedWhilePaused({ command, operator: true }), true);
@@ -172,6 +210,11 @@ test('only explicit operators can inspect, checkpoint or adjust player preferenc
     assert.equal(allowedWhilePaused({ command: 'act', action, operator: true }), true);
     assert.equal(allowedWhilePaused({ command: 'act', action, operator: 'true' }), false);
   }
+  for (const action of ['open', 'close', 'track']) {
+    assert.equal(allowedWhilePaused({ command: 'quest', action, operator: true }), true);
+    assert.equal(allowedWhilePaused({ command: 'quest', action }), false);
+  }
+  assert.equal(allowedWhilePaused({ command: 'quest', action: 'turn-in', operator: true }), false);
   for (const command of ['walk_to', 'fly_to', 'ship', 'act'])
     assert.equal(allowedWhilePaused({ command, action: 'key', operator: true }), false);
 });
@@ -188,8 +231,7 @@ test('raw inputs cannot bypass flight gates, leave the game, or treat G as regol
   const pilot = { ship: { piloting: true } };
   for (const key of ['KeyG', 'KeyF'])
     assert.throws(() => guardInteraction(key, pilot, zone), /exit the ship/);
-  for (const key of ['KeyQ', 'KeyE'])
-    assert.doesNotThrow(() => guardInteraction(key, pilot, zone));
+  for (const key of ['KeyQ', 'KeyE']) assert.doesNotThrow(() => guardInteraction(key, pilot, zone));
 });
 
 test('the third no-op is detected from startup and an operator resets the baseline', () => {

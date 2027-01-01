@@ -5,7 +5,7 @@ import { homedir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { createHash } from 'node:crypto';
 import { request } from 'node:http';
-import { localURL } from './contract.mjs';
+import { localURL, MAP_WIDTH, MAP_HEIGHT, MAX_TERRAIN_RADIUS } from './contract.mjs';
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const data =
   process.env.TERRAFORM_AGENT_DATA || path.join(homedir(), '.local/share/terraform-colony-agent');
@@ -13,7 +13,7 @@ let [command, ...args] = process.argv.slice(2);
 if (!command || ['help', '--help', '-h'].includes(command)) {
   console.log(`Local colony agent controls (existing shared llama-swap only)
   prepare | pack [X Z [radiusTiles]] | profile [python] | doctor
-  state | goal | report | checkpoint
+  state | quests | quest open|close|track|turn-in [ID] | goal | report | checkpoint
   walk-to X Z [seconds] | press KEY | inspect BUILDING_ID
   waypoint X Z | fly-to X Z [seconds] [--acknowledge-risk]
   ship summon|watch|board|exit|land|refuel|autopilot-on|autopilot-off
@@ -29,12 +29,14 @@ if (command === 'goal' && args.length) command = 'steer';
 
 const commands = {
   state: () => ({ command: 'observe' }),
+  quests: () => ({ command: 'quests' }),
+  quest: () => ({ command: 'quest', action: args[0], id: args[1] }),
   waypoint: () => ({ command: 'waypoint', x: Number(args[0]), z: Number(args[1]), operator: true }),
   'fly-to': () => ({
     command: 'fly_to',
     x: Number(args[0]),
     z: Number(args[1]),
-    seconds: Number(args[2] || 15),
+    seconds: Number(args.filter((arg) => arg !== '--acknowledge-risk')[2] ?? 15),
     acknowledgeRisk: args.includes('--acknowledge-risk'),
   }),
   ship: () => ({ command: 'ship', action: args[0] }),
@@ -91,15 +93,15 @@ if (command === 'prepare' || command === 'pack') {
   if (command === 'pack' && args.length) {
     const x = Number(args[0]),
       z = Number(args[1]),
-      radius = Number(args[2] || 2);
+      radius = Number(args[2] ?? MAX_TERRAIN_RADIUS);
     if (
       args.length < 2 ||
       args.length > 3 ||
       ![x, z].every(Number.isFinite) ||
       x < 0 ||
       z < 0 ||
-      x > 40000 ||
-      z > 20000 ||
+      x >= MAP_WIDTH ||
+      z >= MAP_HEIGHT ||
       !Number.isInteger(radius) ||
       radius < 1 ||
       radius > 8
@@ -107,14 +109,15 @@ if (command === 'prepare' || command === 'pack') {
       throw Error(
         'Use pack X Z [radiusTiles], with finite map coordinates and a radius of 1–8 tiles.'
       );
-    minX = Math.max(0, Math.floor(x / 128) - radius);
+    minX = Math.floor(x / 128) - radius;
     maxX = Math.floor(x / 128) + radius;
     minZ = Math.max(0, Math.floor(z / 128) - radius);
-    maxZ = Math.floor(z / 128) + radius;
+    maxZ = Math.min(MAP_HEIGHT / 128 - 1, Math.floor(z / 128) + radius);
   }
   for (let z = minZ; z <= maxZ; z++)
     for (let x = minX; x <= maxX; x++) {
-      const name = `patch_${z}_${x}.raw`,
+      const column = (x + MAP_WIDTH / 128) % (MAP_WIDTH / 128);
+      const name = `patch_${z}_${column}.raw`,
         target = path.join(terrain, name);
       let bytes;
       try {
@@ -198,6 +201,10 @@ if (command === 'prepare' || command === 'pack') {
   console.log(JSON.stringify(goal));
 } else if (command === 'call') {
   const body = JSON.parse(args.join(' ') || '{"command":"observe"}');
+  // CLI calls belong to the operator unless a harness opts into agent rules.
+  const agentCaller = process.env.TERRAFORM_AGENT_CALLER === 'agent';
+  body.operator = !agentCaller;
+  if (body.command === 'name') body.chosenBy = agentCaller ? 'agent' : 'operator';
   const result = await new Promise((resolve, reject) => {
     const req = request(
       {
@@ -209,10 +216,20 @@ if (command === 'prepare' || command === 'pack') {
       (res) => {
         let text = '';
         res.on('data', (b) => (text += b));
-        res.on('end', () => resolve(JSON.parse(text)));
+        res.on('end', () => {
+          try {
+            const result = JSON.parse(text);
+            if (res.statusCode >= 400 || result.error)
+              reject(Error(result.error || 'Controller HTTP ' + res.statusCode));
+            else resolve(result);
+          } catch (error) {
+            reject(error);
+          }
+        });
       }
     );
     req.on('error', reject);
+    req.setTimeout(180000, () => req.destroy(Error('Controller request timed out.')));
     req.end(JSON.stringify(body));
   });
   console.log(JSON.stringify(result, null, 2));
@@ -230,10 +247,22 @@ if (command === 'prepare' || command === 'pack') {
 } else if (command === 'profile') {
   // A clean Hermes home, never a clone of messaging gateways or cloud credentials.
   const config = JSON.parse(await fs.readFile(path.join(data, 'config.json'), 'utf8'));
+  localURL(config.game);
+  localURL(config.modelURL);
+  if (config.modelHost !== 'existing-llama-swap')
+    throw Error('The player profile requires the existing shared llama-swap host.');
   const profile = path.join(data, 'hermes');
   await fs.mkdir(profile, { recursive: true, mode: 0o700 });
   await fs.writeFile(path.join(profile, '.no-bundled-skills'), 'Dedicated game tools only.\n');
   const python = args[0] || '/home/ash/.hermes/hermes-agent/venv/bin/python';
+  const playbook = await fs.readFile(path.join(root, 'scripts/local-agent/PLAYER.md'), 'utf8');
+  const skill = path.join(profile, 'skills/terraform-player');
+  await fs.mkdir(skill, { recursive: true, mode: 0o700 });
+  await fs.writeFile(
+    path.join(skill, 'SKILL.md'),
+    '---\nname: terraform-player\ndescription: Navigate and play the shared Terraform colony through bounded game MCP tools.\n---\n\n' +
+      playbook
+  );
   const yaml = {
     model: {
       default: config.model,
@@ -244,7 +273,7 @@ if (command === 'prepare' || command === 'pack') {
     toolsets: { cli: ['mcp-terraform'] },
     platform_toolsets: { cli: ['mcp-terraform'] },
     agent: {
-      system_prompt: await fs.readFile(path.join(root, 'scripts/local-agent/PLAYER.md'), 'utf8'),
+      system_prompt: playbook,
       max_turns: 6,
       run_budget_seconds: 180,
       reasoning_effort: 'none',
@@ -300,6 +329,13 @@ if (command === 'prepare' || command === 'pack') {
     path.join(profile, 'SOUL.md')
   );
   console.log(
-    JSON.stringify({ profile, model: config.model, game: config.game, tools: ['mcp-terraform'] })
+    JSON.stringify({
+      profile,
+      model: config.model,
+      game: config.game,
+      tools: ['mcp-terraform'],
+      skill: path.join(skill, 'SKILL.md'),
+      playbookHash: createHash('sha256').update(playbook).digest('hex'),
+    })
   );
 } else throw Error('Unknown command. Run manage.mjs --help for controls and examples.');

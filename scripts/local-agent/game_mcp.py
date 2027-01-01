@@ -44,8 +44,20 @@ def colony_observe(focus: str = '') -> dict:
 def colony_act(action: Literal['key', 'hold', 'click', 'fill', 'ground', 'hold_mouse', 'drag', 'scroll', 'inspect', 'wait', 'checkpoint', 'reload'],
                key: str = '', ms: int = 1000, ref: str = '', x: float = 0, y: float = 0,
                dx: float = 0, dy: float = 0, id: str = '', seconds: float = 1, text: str = '') -> dict:
-    """Use normal player input. hold: WASD/Space or E/F/Q for 50-3000ms. hold_mouse: normal left-button work at screen x/y, max3000ms, only in the outpost. fill: current input ref plus short text. Digit0-Digit9 select hotbar slots. key: N manage, B build, T operations, M atlas, I inventory, G gather targeted ground on foot, Escape. Flight keys C camera, R assist, L land, Z full throttle, X cut; native fuel rules apply. click: latest observe ref. ground: screen pixel inside outpost. drag: right mouse camera pan (max500px). inspect: nearby building ID, read-only for others. scroll: ref and dy max600px. wait: max15s. checkpoint: save plus screenshot; reload: normal saved rejoin. Observe again after acting. No grants, teleports, simulated ticks or save edits."""
+    """Use normal player input. hold: WASD/Space or E/F/Q for 50-3000ms. hold_mouse: normal left-button work at screen x/y, max3000ms, only in the outpost. fill: current input ref plus short text. Digit0-Digit9 select hotbar slots. key: N manage, B build, T operations, M atlas, I inventory, Escape. Follow visible F/E/Q interaction labels for gathering; G harvests polar ice only when offered. Flight keys C camera, R assist, L land, Z full throttle, X cut; native fuel rules apply. click: latest observe ref. ground: screen pixel inside outpost. drag: right mouse camera pan (max500px). inspect: nearby building ID, read-only for others. scroll: ref and dy max600px. wait: max15s. checkpoint: save plus screenshot; reload: normal saved rejoin. Observe again after acting. No grants, teleports, simulated ticks or save edits."""
     return call({'command': 'act', **locals()})
+
+
+@mcp.tool()
+def colony_quests() -> dict:
+    """Read current, next and selected quest, real progress, hints, tracking, turn-in state and warnings. Includes the operator goal. Shared-world completion can include other players. No quest state changes."""
+    return call({'command': 'quests'})
+
+
+@mcp.tool()
+def colony_quest(action: Literal['open', 'close', 'track', 'turn-in'], id: str = '') -> dict:
+    """Use the normal quest journal. Track an observed incomplete quest ID or turn in a completed unclaimed quest through its visible control. Read colony_quests afterward; recovery hints can differ from historical completion. Follow the operator goal. No direct progress writes or reward grants."""
+    return call({'command': 'quest', 'action': action, 'id': id})
 
 
 @mcp.tool()

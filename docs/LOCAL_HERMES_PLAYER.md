@@ -24,6 +24,8 @@ teleport, replace the clock or inject simulation ticks.
 | Tool                                           | Contract                                                                                                                                                           |
 | ---------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `colony_observe(focus?)`                       | Read state and current clickable references; optional label filter.                                                                                                |
+| `colony_quests()` | Read current/next/selected quests, hints, progress, tracking and turn-in state with the latest operator goal. Shared completion can include other players. |
+| `colony_quest(action,id?)` | Open/close the normal journal, track an incomplete observed quest ID or turn in a completed unclaimed quest. No direct progress writes. |
 | `colony_walk_to(x,z,seconds=15)`               | Calibrate actual movement and steer with WASD toward a waypoint, for at most 20 seconds. Return actual progress, arrival, obstruction or timeout. No image needed. |
 | `colony_act(...)`                              | Press a game key, hold movement up to 3 seconds, click a current UI ref, fill a short field, click ground, pan, scroll, inspect, wait, checkpoint or reload.       |
 | `colony_screenshot()`                          | Optional live image for a vision-capable reviewer; the LFM text player uses structured observations.                                                               |
@@ -46,6 +48,8 @@ The same controls have a CLI, from the canonical checkout:
 
 ```sh
 node scripts/local-agent/manage.mjs state
+node scripts/local-agent/manage.mjs quests
+node scripts/local-agent/manage.mjs quest track QUEST_ID
 node scripts/local-agent/manage.mjs walk-to 4256 3744 15
 node scripts/local-agent/manage.mjs press KeyB
 node scripts/local-agent/manage.mjs inspect BUILDING_ID
@@ -127,7 +131,7 @@ turns. MCP sampling is disabled. The profile selects only the game server and
 disables general terminal, file, browser and delegation toolsets.
 
 ```sh
-npm ci
+node scripts/qa/host-resources.mjs run --kind=install -- npm ci
 node scripts/local-agent/manage.mjs prepare
 # Extend the pack after a coverage report; restart the player to load its manifest.
 node scripts/local-agent/manage.mjs pack
@@ -259,3 +263,39 @@ identify the current player. Edit → Enter or blur persists once; Escape restor
 the confirmed name. No additional Save dialog is needed. The world remains
 visible when returning to play. Tests use declared temporary names; the real
 agent's naming choice remains pending until the approved model host responds.
+
+## Short goals and persistent curriculum
+
+`profile` injects the canonical PLAYER.md playbook and writes a standard
+`hermes/skills/terraform-player/SKILL.md` plus its hash. The restricted profile
+receives these instructions explicitly; it does not require general file or
+skill-editing tools. Every short turn observes the latest operator goal and
+real quest state. Journal actions use normal UI and preserve the game's
+tracking, turn-in and persistence rules. Recovery hints can differ from an
+older completed quest with the same ID.
+
+The CLI defaults to operator attribution. A local harness using the CLI sets
+`TERRAFORM_AGENT_CALLER=agent`; MCP always uses agent actions. Operator view,
+inspection, waypoint and checkpoint controls remain available while paused;
+agent movement and quest turn-in require a resumed campaign. Operator activity
+does not count as model progress. CLI controller failures return a nonzero exit.
+
+World walking supports cached nonpolar routes up to 512 map units per request,
+with actual movement limited to 20 seconds. Use successive observed waypoints for
+longer walks or the native Pioneer flight helper. `pack X Z` prepares radius 3 by
+default, wraps longitude tiles at the map seam and preserves existing hashes.
+Coordinates are in `[0,18432)` by `[0,9216)`; polar projection remains unsupported
+by this rectangular offline pack.
+
+Persistent player/research services are capped at two CPU cores and 3 GiB memory
+apiece. The player cannot move into a separate desktop scope. Unattended research
+still has a bounded turn/time budget and uses the common inference host. QA uses
+the shared host admission lane and a private disk scratch directory; no model
+weights are downloaded or copied by these scripts.
+
+[Harness research and comparison protocol](LOCAL_AGENT_HARNESS_EVALUATION.md)
+keeps Hermes provisional, identifies Pi as the first lightweight comparison,
+and separates controller correctness from unmeasured local model competence.
+
+[Navigation acceptance and retained failures](LOCAL_AGENT_NAVIGATION_ACCEPTANCE_2027-01-01.md)
+records the controller checks, private evidence paths and campaign limits.

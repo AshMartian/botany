@@ -1,8 +1,16 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
-import { callsignUpdating, callsignContext, callsignDraft, callsignError, renameExplorer, sharedStatus } from '@/services/shared/SharedClient';
+import {
+  callsignUpdating,
+  callsignContext,
+  callsignDraft,
+  callsignError,
+  renameExplorer,
+  sharedStatus,
+} from '@/services/shared/SharedClient';
 const copyState = ref('Copy code');
-const draft = callsignDraft, nameError = callsignError;
+const draft = callsignDraft,
+  nameError = callsignError;
 const callsign = computed(() => draft.value ?? sharedStatus.name);
 
 function discardName() {
