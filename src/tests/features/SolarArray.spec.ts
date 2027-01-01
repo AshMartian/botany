@@ -1,5 +1,6 @@
+import { signalMount } from '@/services/SignalMount';
 import { afterEach, expect, it } from 'vitest';
-import { NullEngine, Quaternion, Scene, Vector3 } from '@babylonjs/core';
+import { InstancedMesh, Mesh, NullEngine, Quaternion, Scene, Vector3 } from '@babylonjs/core';
 import { createPinia, setActivePinia } from 'pinia';
 import { solarOperation } from '@/models/machines/SolarArray';
 import { sampleMars, SOL_SECONDS } from '@/models/MarsClimate';
@@ -77,6 +78,13 @@ it('aligns independently rotated, instanced arrays with the same real sun and su
     expect(Vector3.Distance(normal, new Vector3(0.6, 0.8, 0))).toBeLessThan(1e-6);
   }
   expect(a.getChildMeshes().some((m) => m.getClassName() === 'InstancedMesh')).toBe(true);
+  const geometries = new Set(
+    a
+      .getChildMeshes()
+      .map((m) => (m instanceof InstancedMesh ? m.sourceMesh.geometry : (m as Mesh).geometry))
+  );
+  expect(geometries.size).toBeLessThanOrEqual(16);
+  expect(a.getChildMeshes().filter((m) => m instanceof InstancedMesh).length).toBeGreaterThan(45);
   a.dispose();
   animator.update(b, point, 'raster', day, true, 1, 0.1);
   animator.dispose();
@@ -84,6 +92,9 @@ it('aligns independently rotated, instanced arrays with the same real sun and su
 it('stows within swept bounds, limits motion, freezes after consuming elapsed simulation time and reconstructs on reload', () => {
   setup();
   const root = createProceduralBuilding('solar_array', 'placed_test', scene);
+  const blade = root.getChildMeshes().find(m=>m.name.endsWith('_petal_inner_0'))!;
+  expect(blade.getVerticesData('normal')![1]).toBeCloseTo(1);
+  expect(blade.material!.backFaceCulling).toBe(true);
   const animator = solarAnimator();
   const head = scene.getTransformNodeByName('placed_test_solar_head')!;
   animator.update(root, point, 'raster', day, true, 0, 0.016);
@@ -109,6 +120,7 @@ it('stows within swept bounds, limits motion, freezes after consuming elapsed si
       }
     }
   expect(head.metadata.solarOpening).toBe(0);
+  expect(signalMount(root, 'solar_array_01')?.seat.asArray()).toEqual([.43, .155, 0]);
   const q = head.rotationQuaternion!.clone();
   for (let f = 0; f < 100; f++) animator.update(root, point, 'raster', storm, true, 12, 0.1);
   expect(head.rotationQuaternion!.equalsWithEpsilon(q)).toBe(true);

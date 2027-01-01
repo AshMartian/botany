@@ -31,13 +31,21 @@ function blade(
     bus = [0.2, 0.42, 0.55];
   const width = (z: number) =>
     0.018 + 0.258 * Math.pow(Math.max(0, Math.sin((Math.PI * z) / length)), 0.72);
-  function quad(points: number[][], color: number[]) {
+  function quad(points: number[][], color: number[], facing: number[] = [0, 1, 0]) {
     const first = positions.length / 3;
     points.forEach((p) => {
       positions.push(...p);
       colors.push(...color, 1);
     });
-    indices.push(first, first + 1, first + 2, first, first + 2, first + 3);
+    // Babylon's left-handed normal convention uses (p0-p1) × (p2-p1).
+    const u = points[0].map((v, i) => v - points[1][i]);
+    const v = points[2].map((n, i) => n - points[1][i]);
+    const dot =
+      (u[1] * v[2] - u[2] * v[1]) * facing[0] +
+      (u[2] * v[0] - u[0] * v[2]) * facing[1] +
+      (u[0] * v[1] - u[1] * v[0]) * facing[2];
+    if (dot < 0) indices.push(first, first + 2, first + 1, first, first + 3, first + 2);
+    else indices.push(first, first + 1, first + 2, first, first + 2, first + 3);
   }
   const rows = 12,
     columns = [-1, -0.94, -0.5, -0.48, 0, 0.02, 0.5, 0.52, 0.94, 1];
@@ -71,7 +79,8 @@ function blade(
         [width(b), -0.028, b - start],
         [-width(b), -0.028, b - start],
       ],
-      shell
+      shell,
+      [0, -1, 0]
     );
     for (const s of [-1, 1])
       quad(
@@ -81,7 +90,8 @@ function blade(
           [s * width(b), 0.028, b - start],
           [s * width(a), 0.028, a - start],
         ],
-        shell
+        shell,
+        [s, 0, 0]
       );
   }
   for (const z of [start, end])
@@ -92,7 +102,8 @@ function blade(
         [width(z), 0.028, z - start],
         [width(z), -0.028, z - start],
       ],
-      shell
+      shell,
+      [0, 0, z === start ? -1 : 1]
     );
   const data = new VertexData();
   data.positions = positions;
@@ -105,7 +116,7 @@ function blade(
   data.applyToMesh(mesh);
   mesh.material = material;
   mesh.parent = parent;
-  material.backFaceCulling = false;
+  material.backFaceCulling = true;
   return mesh;
 }
 

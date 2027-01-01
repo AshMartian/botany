@@ -5,6 +5,8 @@ import { Ray, Vector3, type TransformNode } from '@babylonjs/core';
 export function signalMount(root: TransformNode, blueprint: string) {
   // A second status beacon on the luminaire would obscure its beam and glow even when off.
   if (blueprint === 'floodlight_01') return;
+  // Keep the service beacon on the fixed pedestal, clear of every petal pose.
+  if (blueprint === 'solar_array_01') return { seat: new Vector3(.43, .155, 0), rise: .48 };
   // The mirror face must stay clear. Mount on the right service cabinet.
   if (blueprint === 'solar_mirror_01') return { seat: new Vector3(1.99, 1.08, 0.7), rise: 0.48 };
   // Organic walls move as buds inflate. Anchor the lamp on the ground beside the entrance.

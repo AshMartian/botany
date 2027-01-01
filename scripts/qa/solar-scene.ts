@@ -8,6 +8,7 @@ import {
   HemisphericLight,
   MeshBuilder,
   PBRMaterial,
+  Plane,
   Scene,
   Vector3,
 } from '@babylonjs/core';
@@ -40,7 +41,19 @@ const day = { east: 0.6, north: 0, up: 0.8, dust: 0, localHour: 10, secondsToSun
 function pose(weather = day, enabled = true, seconds = 0) {
   for (let f = 0; f < Math.max(1, Math.ceil(seconds * 60)); f++) {
     clock += seconds ? 1 / 60 : 0;
-    animator.update(root, { x: 1000, z: 1000 }, 'raster', weather, enabled, clock, 1 / 60);
+    animator.update(
+      root,
+      { x: 1000, z: 1000 },
+      'raster',
+      {
+        ...weather,
+        secondsToSunset: weather.secondsToSunset - f / 60,
+        localHour: weather.localHour + f / 3600,
+      },
+      enabled,
+      clock,
+      1 / 60
+    );
   }
   scene.render();
   const head = scene.getTransformNodeByName('probe_solar_head')!;
@@ -62,6 +75,9 @@ function pose(weather = day, enabled = true, seconds = 0) {
   camera,
   root,
   clock: () => clock,
+  cutaway(enabled: boolean) {
+    scene.clipPlane = enabled ? new Plane(1, 0, 0, 0) : undefined;
+  },
   async many(count = 25) {
     root.setEnabled(false);
     const flowers = [];
