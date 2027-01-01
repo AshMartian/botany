@@ -7,6 +7,7 @@ import type { FlightVector, RocketFlightState } from '@/models/starship/FlightDy
 import {
   applyNativeFlightContact,
   flightNativeWeight,
+  flightScenePose,
   nativeFlightFrame,
   nativeScenePosition,
   nativeToFlightPosition,
@@ -162,4 +163,75 @@ describe('native terrain and physical flight frames', () => {
     expect(frame.patchDistance).toBeGreaterThan(9000);
     expect(flightNativeWeight(frame, 0)).toBe(0);
   });
+});
+
+it.each([0, Math.PI / 2])(
+  'keeps Chase on one side through horizontal pitch at %f radians of bank',
+  (roll) => {
+    const origin = { x: 4608, z: 4608, chart: 'raster' as const };
+    const position = { x: 0, y: 4000, z: 0 };
+    const frame = nativeFlightFrame(position, profile, origin, origin);
+    let last: number | undefined;
+    for (let step = -15; step <= 15; step++) {
+      const state = {
+        position,
+        velocity: { x: 0, y: 0, z: 0 },
+        pitch: Math.PI / 2 + step / 100,
+        yaw: 0,
+        roll,
+        fuel: 0.3,
+        throttle: 0,
+      };
+      const heading: number = flightScenePose(state, profile, frame, 0, last).heading;
+      expect(Number.isFinite(heading)).toBe(true);
+      if (last !== undefined) expect(Math.cos(heading - last)).toBeGreaterThan(0.999);
+      last = heading;
+    }
+  }
+);
+
+it('tracks the recorded Journey 03 bank through the polar terrain blend without a Chase reversal', () => {
+  const geo = { x: 1720.6017301528555, z: 454.2750968800364, chart: 'north' as const };
+  // Body-axis yaw, subpoint and clearance from the two samples straddling
+  // horizontal flight at 338.184 and 338.366 seconds.
+  const samples = [
+    {
+      x: 1889.1832188373992,
+      z: 380.21788516772335,
+      y: 3550.8529347985605 / k,
+      ground: 222.8851120281603,
+      pitch: 1.677319659757383,
+      yaw: 1.7162938726983135,
+      roll: -0.003185008002165542,
+      expected: 2.08684,
+    },
+    {
+      x: 1893.3046930438882,
+      z: 378.71867625033576,
+      y: 3545.626773302014 / k,
+      ground: 222.88700546364018,
+      pitch: 1.5132496597466532,
+      yaw: 1.7990676069830216,
+      roll: -0.002984341381617243,
+      expected: 2.17163,
+    },
+  ];
+  const headings = samples.map((sample) => {
+    const position = nativeToFlightPosition(localPosition(sample, geo), profile, geo, geo);
+    const frame = nativeFlightFrame(position, profile, geo, geo);
+    const weight = flightNativeWeight(frame, sample.ground);
+    expect(weight).toBeGreaterThan(0.63);
+    expect(weight).toBeLessThan(0.64);
+    const state = {
+      ...sample,
+      position,
+      velocity: { x: 0, y: 0, z: 0 },
+      throttle: 0,
+      fuel: 0.24418059081107824,
+    };
+    const pose = flightScenePose(state, profile, frame, weight);
+    expect(pose.heading).toBeCloseTo(sample.expected, 4);
+    return pose.heading;
+  });
+  expect(Math.abs(headings[1] - headings[0])).toBeLessThan(0.09);
 });

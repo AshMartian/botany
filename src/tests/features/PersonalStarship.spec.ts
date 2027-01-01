@@ -10,12 +10,13 @@ import { useAppStore } from '@/stores/appStore';
 import 'fake-indexeddb/auto';
 import { NullEngine, Scene, MeshBuilder, TransformNode, Vector3, Color3 } from '@babylonjs/core';
 import WorldManager from '@/models/terrain/WorldManager';
-import { chartAt } from '@/models/terrain/PlanetTopology';
+import { chartAt, frameHeadingDelta } from '@/models/terrain/PlanetTopology';
 import { localPosition } from '@/models/machines/Spatial';
 import { WRECKS_STORAGE_KEY } from '@/models/starship/WreckInventory';
 import { PIONEER_WRECK_LOAD_ERROR } from '@/models/starship/WreckEvents';
 import {
   dorsalHeading,
+  nativeFlightFrame,
   nativeScenePosition,
   nativeToFlightPosition,
 } from '@/models/starship/FlightNativeFrame';
@@ -3102,12 +3103,104 @@ it('keeps private polar Watch on the globe and saves the touchdown pose in the s
     expect(body.position.x).toBeCloseTo(nativeScenePosition(r.state.flight!.position, e, geo).x, 6);
     await advanceUntil(r, () => r.state.landed, 180);
     expect(r.state.landingPose?.outcome).toBe('controlled');
+    expect(r.state.landingPose!.chart).toBe('north');
     const saved = flightAttitudeQuaternion(r.state.landingPose!);
     expect(dorsalHeading(saved)).toBeCloseTo(Math.PI / 2, 2);
     expect(terrain.region.commit).not.toHaveBeenCalled();
     expect(terrain.region.dispose).toHaveBeenCalledOnce();
     expect(actor.position.equals(before)).toBe(true);
     expect(WorldManager.getSpatialOrigin()).toEqual(origin);
+    expect(window.game!.teleportToVirtualPosition).not.toHaveBeenCalled();
+  } finally {
+    r.dispose();
+  }
+});
+
+it('retains the actual support chart through a raster hop into the north cap, reload and Summon', async () => {
+  let r = await runtimeShip(undefined, undefined, 'profile');
+  const id = r.player.selfPlayerId!;
+  const launch = new Vector3(4608, 0, 1290);
+  try {
+    WorldManager.initialize(launch);
+    // Prepared balance for both legs of this orientation regression.
+    await r.state.write((ship) => {
+      ship.anchor = { x: launch.x, y: 20.16, z: launch.z };
+      ship.fuel = 1;
+    });
+    r.scene.onBeforeRenderObservable.notifyObservers(r.scene);
+    expect(r.handle.pilot(), r.state.error).toBe(true);
+    vi.spyOn(r.engine, 'getDeltaTime').mockReturnValue(50);
+    const target = { x: 4608, z: 1278 };
+    expect(await r.handle.setAutopilot(true, target), r.state.error).toBe(true);
+    let lifted = false;
+    await advanceUntil(
+      r,
+      () => {
+        lifted ||= !r.state.landed;
+        return lifted && r.state.landed;
+      },
+      2000
+    );
+    expect(lifted).toBe(true);
+    expect(r.state.landed, r.state.error).toBe(true);
+    const anchor = { ...r.state.anchor! },
+      pose = { ...r.state.landingPose! };
+    expect(pose.outcome).toBe('controlled');
+    expect(Math.abs(anchor.z - target.z)).toBeLessThan(1);
+    expect(chartAt(anchor)).toBe('north');
+    expect(WorldManager.terrainChart).toBe('raster');
+    expect(pose.chart).toBe('raster');
+    const saved = flightAttitudeQuaternion(pose);
+    const expected = flightAttitudeQuaternion({
+      ...pose,
+      yaw: pose.yaw + frameHeadingDelta('raster', 'north', anchor),
+    });
+
+    // A fresh spawn selects the cap chart. The parked and piloted hulls must
+    // still point the same way relative to the physical landing site.
+    r.dispose();
+    await reload();
+    r = await runtimeShip(id, undefined, 'profile');
+    WorldManager.initialize(new Vector3(anchor.x, 0, anchor.z));
+    r.scene.onBeforeRenderObservable.notifyObservers(r.scene);
+    expect(r.state.landingPose).toEqual(pose);
+    const body = r.scene.getTransformNodeByName('test-starship')!;
+    const parked = body.rotationQuaternion!.clone();
+    expect(r.handle.pilot(), r.state.error).toBe(true);
+    const flown = flightAttitudeQuaternion(r.state.flight!);
+    for (const axis of [Vector3.Up(), Vector3.Forward()]) {
+      expect(
+        Vector3.Distance(
+          axis.applyRotationQuaternion(parked),
+          axis.applyRotationQuaternion(expected)
+        )
+      ).toBeLessThan(1e-6);
+      expect(
+        Vector3.Distance(axis.applyRotationQuaternion(flown), axis.applyRotationQuaternion(saved))
+      ).toBeLessThan(1e-6);
+    }
+
+    r.dispose();
+    await reload();
+    r = await runtimeShip(id, undefined, 'profile');
+    WorldManager.initialize(launch);
+    r.scene.onBeforeRenderObservable.notifyObservers(r.scene);
+    expect(await r.handle.summon(), r.state.error).toBe(true);
+    const f = r.state.flight!;
+    const frame = nativeFlightFrame(
+      f.position,
+      r.state.flightEnvironment!,
+      r.state.flightGeographicAnchor!
+    );
+    for (const axis of [Vector3.Up(), Vector3.Forward()]) {
+      const local = frame.toNative(axis.applyRotationQuaternion(flightAttitudeQuaternion(f)));
+      expect(
+        Vector3.Distance(
+          new Vector3(local.x, local.y, local.z),
+          axis.applyRotationQuaternion(saved)
+        )
+      ).toBeLessThan(1e-6);
+    }
     expect(window.game!.teleportToVirtualPosition).not.toHaveBeenCalled();
   } finally {
     r.dispose();

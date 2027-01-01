@@ -1,3 +1,4 @@
+import type { TerrainChart } from '../terrain/PlanetTopology';
 import type { RocketFlightState } from './FlightDynamics';
 import type { FlightEnvironment } from './PlanetFlight';
 
@@ -42,6 +43,8 @@ export interface DurableShip {
     yaw: number;
     roll: number;
     outcome: 'controlled' | 'impact';
+    /** Actual support chart, which can differ from chartAt(anchor) near the caps. */
+    chart?: TerrainChart;
     padId?: string;
   } | null;
   refuelPending: RefuelPending | null;
@@ -98,12 +101,14 @@ export function validateShip(value: unknown): DurableShip {
   if (
     ship.landingPose != null &&
     (Object.keys(ship.landingPose).some(
-      (key) => !['pitch', 'yaw', 'roll', 'outcome', 'padId'].includes(key)
+      (key) => !['pitch', 'yaw', 'roll', 'outcome', 'chart', 'padId'].includes(key)
     ) ||
       ![ship.landingPose.pitch, ship.landingPose.yaw, ship.landingPose.roll].every(
         Number.isFinite
       ) ||
       !['controlled', 'impact'].includes(ship.landingPose.outcome) ||
+      (ship.landingPose.chart !== undefined &&
+        !['raster', 'north', 'south'].includes(ship.landingPose.chart)) ||
       (ship.landingPose.padId !== undefined &&
         (typeof ship.landingPose.padId !== 'string' || ship.landingPose.padId.length > 240)))
   )

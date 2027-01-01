@@ -77,3 +77,18 @@ it('preserves v2 crew, pose, crash receipts and exact balances through legacy im
   expect(() => validateShip({ ...crash, airborne: true })).toThrow('Invalid pending crash');
   expect(() => validateShip({ ...crash, replacementPending: false })).toThrow('Invalid pending crash');
 });
+
+it('round-trips the landing chart and rejects unknown charts without changing old poses', () => {
+  const pose = { pitch: 0, yaw: 0.4, roll: 0.02, outcome: 'controlled' };
+  const saved = { ...newShip(), anchor: { x: 4608, y: 20, z: 1278 }, landingPose: pose };
+  expect(validateShip(saved).landingPose).toEqual(pose);
+  for (const chart of ['raster', 'north', 'south']) {
+    const record = { ...saved, landingPose: { ...pose, chart } };
+    expect(legacyShip(record).landingPose).toEqual(record.landingPose);
+  }
+  for (const chart of ['north-east', null, 1]) {
+    expect(() => validateShip({ ...saved, landingPose: { ...pose, chart } })).toThrow(
+      'Invalid landed attitude'
+    );
+  }
+});

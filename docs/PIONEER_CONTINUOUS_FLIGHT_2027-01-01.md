@@ -61,6 +61,14 @@ Touch trial 13 cleared the superseded route error and produced no noncancelable-
 
 Run 15 is terminal and all owned helpers, port and admission ticket were cleared before implementation resumed. Independent approval remains **Revise**. Physical mobile testing remains unavailable.
 
+Draft `9b8571d4` added the native bridge, radial contact handling, reserve handoff,
+sky opacity and replacement-launch feedback. Before guarded run 16 was admitted,
+independent Astra review found a Chase heading singularity through horizontal flight
+and an ambiguous saved heading at chart-hysteresis boundaries. The queued run was
+withdrawn without admission, gameplay or compiler execution; its ticket, helpers and
+port were confirmed clear. This is not a gameplay or resource-admission failure.
+The corrected candidate must return to the FIFO tail and pass fresh verification.
+
 ## Known coordinate limit
 
 [The explicit scene/physics metric](PIONEER_FLIGHT_TERRAIN_METRIC.md) preserves existing colonies and old flight snapshots. The legacy raster chart still differs from a spherical tangent metric away from the equator. Exact high-latitude globe-to-fine alignment remains unresolved and must not be described as fully seamless. Native height values also have no verified real-Mars metre datum.

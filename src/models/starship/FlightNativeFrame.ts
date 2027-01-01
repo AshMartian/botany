@@ -199,11 +199,24 @@ export function flightNativeWeight(frame: NativeFrame, ground: number) {
   return (1 - fade) * patchWeight(frame.patchDistance);
 }
 
+/** Chase follows the wing line. Unlike the dorsal axis it does not reverse
+ * as the nose passes through horizontal. Near a knife-edge bank the line
+ * projects to a point, so keep the last side until it is well defined again. */
+function chaseHeading(rotation: Quaternion, previous?: number) {
+  const right = Vector3.Right().applyRotationQuaternion(rotation);
+  if (Math.hypot(right.x, right.z) < 0.05) return previous ?? dorsalHeading(rotation);
+  const angle = Math.atan2(-right.z, right.x);
+  if (previous === undefined || Math.cos(angle - previous) >= 0) return angle;
+  // Pick the nearer end of the same line after crossing a vertical wing.
+  return Math.atan2(right.z, -right.x);
+}
+
 export function flightScenePose(
   state: RocketFlightState,
   e: FlightEnvironment,
   frame: NativeFrame,
-  weight: number
+  weight: number,
+  previousHeading?: number
 ) {
   const far = flightAttitudeQuaternion(state);
   const rotation =
@@ -214,7 +227,7 @@ export function flightScenePose(
           flightAttitudeQuaternion(reframeFlightAttitude(state, frame.toNative)),
           weight
         );
-  const heading = dorsalHeading(rotation);
+  const heading = chaseHeading(rotation, previousHeading);
   return {
     position: Vector3.Lerp(
       vector(flightPositionToScene(state.position, e)),

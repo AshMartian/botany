@@ -280,6 +280,7 @@ export function startPersonalStarship(scene: Scene): PersonalStarship {
   let watchPriorActive = false;
   let directedManager: ReturnType<typeof createPioneerFlightCamera> | null = null;
   let cinematicHeading = 0;
+  let chaseHeading: number | undefined;
   const managedShots = new Map<FreeCamera, ReturnType<typeof createPioneerFlightCamera>>();
   let input = { pitch: 0, yaw: 0, roll: 0 };
   let credit = 0;
@@ -422,6 +423,17 @@ export function startPersonalStarship(scene: Scene): PersonalStarship {
     const global = WorldManager.toGlobal(target);
     return state.saveAnchor({ x: global.x, y: global.y, z: global.z }, current, pose);
   }
+  // Saved attitudes belong to their touchdown chart. During a short flight,
+  // terrain hysteresis can retain raster even inside the nominal polar cap.
+  // Legacy poses without that metadata retain their visible-chart convention.
+  function parkedAttitude() {
+    const pose = state.landingPose;
+    if (!pose?.chart || !state.anchor) return pose;
+    return {
+      ...pose,
+      yaw: pose.yaw + frameHeadingDelta(pose.chart, WorldManager.terrainChart, state.anchor),
+    };
+  }
   function park() {
     if (!state.anchor || (state.replacementPending && !state.landingPose)) {
       ship.root.setEnabled(false);
@@ -430,10 +442,9 @@ export function startPersonalStarship(scene: Scene): PersonalStarship {
     ship.root.setEnabled(true);
     parkedPadRevision = padSupportRevision();
     ship.root.position.copyFrom(position(state.anchor));
-    ship.root.rotationQuaternion = state.landingPose
-      ? flightAttitudeQuaternion(state.landingPose)
-      : null;
-    if (!state.landingPose) ship.root.rotation.setAll(0);
+    const pose = parkedAttitude();
+    ship.root.rotationQuaternion = pose ? flightAttitudeQuaternion(pose) : null;
+    if (!pose) ship.root.rotation.setAll(0);
     selectedPadId = state.landingPose?.padId;
     const pad =
       selectedPadId &&
@@ -510,23 +521,20 @@ export function startPersonalStarship(scene: Scene): PersonalStarship {
   function launchAttitude() {
     const site = WorldManager.toGlobal(ship.root.position);
     const theta = frameHeadingDelta('raster', WorldManager.terrainChart, site);
+    const pose = parkedAttitude();
     return {
-      yaw: (state.landingPose?.yaw ?? ship.root.rotation.y) - theta,
-      pitch: state.landingPose?.pitch ?? 0,
-      roll: state.landingPose?.roll ?? 0,
+      yaw: (pose?.yaw ?? ship.root.rotation.y) - theta,
+      pitch: pose?.pitch ?? 0,
+      roll: pose?.roll ?? 0,
     };
   }
   function landingPose(f: RocketFlightState) {
     // Persist the heading in the landing site's chart. The walking robot
     // can be on another chart when an uncrewed landing is saved.
-    const frame = nativeFlightFrame(
-      f.position,
-      environment(),
-      state.flightGeographicAnchor!,
-      supportOrigin()
-    );
+    const origin = supportOrigin();
+    const frame = nativeFlightFrame(f.position, environment(), state.flightGeographicAnchor!, origin);
     const { pitch, yaw, roll } = reframeFlightAttitude(f, frame.toNative);
-    return { pitch, yaw, roll };
+    return { pitch, yaw, roll, chart: origin.chart };
   }
   function actualPadSupport(p: { x: number; z: number }, yaw: number) {
     const pad =
@@ -858,6 +866,7 @@ export function startPersonalStarship(scene: Scene): PersonalStarship {
       plan && state.flightGeographicAnchor ? { ...state.flightGeographicAnchor } : null;
   }
   function resetFlightClock() {
+    chaseHeading = undefined;
     state.flightElapsedSeconds = 0;
     lastSnapshotSeconds = 0;
     nextSurfaceAttempt = 0;
@@ -1129,7 +1138,7 @@ export function startPersonalStarship(scene: Scene): PersonalStarship {
         flightAttitudeQuaternion(
           state.flight
             ? landingPose(state.flight)
-            : (state.landingPose ?? { pitch: 0, yaw: 0, roll: 0 })
+            : (parkedAttitude() ?? { pitch: 0, yaw: 0, roll: 0 })
         )
       );
       const x = at.x + offset.x,
@@ -1498,7 +1507,8 @@ export function startPersonalStarship(scene: Scene): PersonalStarship {
       state.watching &&
       !window.terrainManager?.sampleHeightAtEngine(frame.point.x, frame.point.z);
     const weight = globeOnly ? 0 : observing ? flightNativeWeight(frame, ground) : 1;
-    const pose = flightScenePose(f, e, frame, weight);
+    const pose = flightScenePose(f, e, frame, weight, chaseHeading);
+    chaseHeading = pose.heading;
     ship.root.position.copyFrom(pose.position);
     ship.root.rotationQuaternion = pose.rotation;
     ship.root.setEnabled(true);
@@ -2059,7 +2069,7 @@ export function startPersonalStarship(scene: Scene): PersonalStarship {
   }
   async function descend(target: Vector3, camera: FreeCamera, disembark: boolean) {
     ship.root.rotationQuaternion = null;
-    ship.root.rotation.y = state.landingPose?.yaw ?? ship.root.rotation.y;
+    ship.root.rotation.y = parkedAttitude()?.yaw ?? ship.root.rotation.y;
     ship.root.setEnabled(true);
     ship.setHatch(0);
     phase('Mars arrival', 'Retro burn · landing supports deployed');
@@ -2624,6 +2634,7 @@ export function startPersonalStarship(scene: Scene): PersonalStarship {
             selectedPadId = candidate.padId;
             selectedPadDeck = candidate.padId ? candidate.position.y - 0.16 : null;
             initialPose = {
+              chart: region.chart,
               pitch: 0,
               yaw: candidate.yaw,
               roll: 0,
@@ -3051,7 +3062,7 @@ export function startPersonalStarship(scene: Scene): PersonalStarship {
           nativeFlightFrame(source, e, geo, {
             x: state.anchor.x,
             z: state.anchor.z,
-            chart: chartAt(state.anchor),
+            chart: state.landingPose?.chart ?? chartAt(state.anchor),
           }).toFlight
         ),
         fuel: state.fuel,
