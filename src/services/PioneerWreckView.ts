@@ -10,6 +10,11 @@ import {
 import { createStarship, type StarshipModel } from '@/models/starship/StarshipModel';
 import type { PioneerWreck, PioneerWrecks } from '@/models/starship/WreckInventory';
 import {
+  createWreckDebris,
+  createWreckParticles,
+  WRECK_EFFECT_DISTANCE,
+} from '@/models/starship/PioneerWreckEffects';
+import {
   PIONEER_WRECKS_CHANGED,
   PIONEER_WRECKS_LOADED,
   PIONEER_WRECK_LOAD_ERROR,
@@ -25,6 +30,7 @@ import crosshair, { type InteractionHandler } from '@/services/CrosshairService'
 interface WreckVisual {
   ship?: StarshipModel;
   box?: Mesh;
+  debris?: ReturnType<typeof createWreckDebris>;
 }
 export interface PioneerWreckView {
   current(): boolean;
@@ -50,6 +56,13 @@ export function startPioneerWreckView(scene: Scene): PioneerWreckView {
   material.metallic = 0.5;
   material.roughness = 0.8;
   const visuals = new Map<string, WreckVisual>();
+  let particleWreck = '';
+  let particles: ReturnType<typeof createWreckParticles> | undefined;
+  const clearParticles = () => {
+    particles?.dispose();
+    particles = undefined;
+    particleWreck = '';
+  };
   let records: PioneerWrecks = { version: 1, wrecks: [] };
   let pending = '',
     disposed = false,
@@ -169,6 +182,7 @@ export function startPioneerWreckView(scene: Scene): PioneerWreckView {
   const observer = scene.onBeforeRenderObservable.add(() => {
     if (!current()) rebind();
     if (!current()) {
+      clearParticles();
       for (const visual of visuals.values()) {
         visual.ship?.root.setEnabled(false);
         visual.box?.setEnabled(false);
@@ -223,6 +237,7 @@ export function startPioneerWreckView(scene: Scene): PioneerWreckView {
     const crateIds = new Set(nearestCrates.map((wreck) => wreck.id));
     const wanted = new Map([...nearestModels, ...nearestCrates].map((wreck) => [wreck.id, wreck]));
     const visible = new Set<string>();
+    let effectVisible = false;
     for (const wreck of wanted.values()) {
       const p = WorldManager.toEngine(new Vector3(wreck.anchor.x, wreck.anchor.y, wreck.anchor.z));
       const ground = window.terrainManager?.sampleHeightAtEngine(p.x, p.z);
@@ -258,8 +273,11 @@ export function startPioneerWreckView(scene: Scene): PioneerWreckView {
         ship.setLanding(0);
         ship.setHatch(0);
         ship.setThrust(0);
+        visual.debris = createWreckDebris(scene, ship.root);
         visual.ship = ship;
       } else if (!modelIds.has(wreck.id) && visual.ship) {
+        visual.debris?.dispose();
+        visual.debris = undefined;
         visual.ship.dispose();
         visual.ship = undefined;
       }
@@ -279,6 +297,18 @@ export function startPioneerWreckView(scene: Scene): PioneerWreckView {
       if (visual.ship) {
         visual.ship.root.position.set(p.x - 4, ground.y + 1, p.z);
         visual.ship.root.setEnabled(true);
+        if (
+          nearestModels[0]?.id === wreck.id &&
+          Math.hypot(p.x - x, p.z - z) <= WRECK_EFFECT_DISTANCE
+        ) {
+          if (particleWreck !== wreck.id) {
+            clearParticles();
+            particles = createWreckParticles(scene);
+            particleWreck = wreck.id;
+          }
+          particles?.update(new Vector3(p.x + 0.8, ground.y + 1.5, p.z), now);
+          effectVisible = true;
+        }
       }
       if (visual.box) {
         // Separate overlapping wreck inventories into reachable nearby crates.
@@ -298,8 +328,10 @@ export function startPioneerWreckView(scene: Scene): PioneerWreckView {
         visual.box.setEnabled(true);
       }
     }
+    if (!effectVisible) clearParticles();
     for (const [id, visual] of visuals)
       if (!visible.has(id)) {
+        visual.debris?.dispose();
         visual.ship?.dispose();
         visual.box?.dispose();
         visuals.delete(id);
@@ -327,7 +359,9 @@ export function startPioneerWreckView(scene: Scene): PioneerWreckView {
       refreshVersion++;
       if (observer) scene.onBeforeRenderObservable.remove(observer);
       crosshair.unregisterInteractionHandler(handler);
+      clearParticles();
       for (const visual of visuals.values()) {
+        visual.debris?.dispose();
         visual.ship?.dispose();
         visual.box?.dispose();
       }
@@ -373,6 +407,7 @@ export function startPioneerWreckView(scene: Scene): PioneerWreckView {
     confirmedView = false;
     records = { version: 1, wrecks: [] };
     rankVersion++;
+    clearParticles();
     for (const visual of visuals.values()) {
       visual.ship?.root.setEnabled(false);
       visual.box?.setEnabled(false);
