@@ -8,6 +8,7 @@ import { Color3 } from '@babylonjs/core';
 import {
   GamepadInput,
   gamepadMenuActive,
+  gamepadSelectButton,
   gamepadUI,
   activateMenu,
   finishGamepadText,
@@ -223,6 +224,119 @@ it('returns from a construction inspector with its opening gamepad action', () =
   expect(escape).toHaveBeenCalledTimes(1);
   expect(buildings.worldBuild).toBeNull();
 });
+it('selects once with RT in an A-owned world menu and consumes the closing press', () => {
+  const buildings = useBuildingStore();
+  useMachineControlsStore().bindings.pad.F = 'A';
+  buildings.enterWorldBuild('connection');
+  gamepadUI.opener = { menu: buildings.worldBuild!, pad: 0 };
+  document.body.innerHTML = '<section role="dialog"><button id="zoom">Zoom</button></section>';
+  const button = document.getElementById('zoom')!;
+  const activate = vi.fn();
+  button.onclick = activate;
+  button.focus();
+  expect(gamepadSelectButton()).toBe('RT');
+  pad.buttons[7].pressed = true;
+  sample();
+  sample();
+  pad.buttons[7].pressed = false;
+  sample();
+  expect(activate).toHaveBeenCalledTimes(1);
+  const close = vi.fn((event: KeyboardEvent) => {
+    if (event.code !== 'Escape') return;
+    event.preventDefault();
+    buildings.exitWorldBuild();
+    button.parentElement!.remove();
+  });
+  document.body.addEventListener('keydown', close);
+  pad.buttons[0].pressed = true;
+  sample();
+  sample();
+  sample();
+  expect(close).toHaveBeenCalledTimes(1);
+  expect(usePlayerStore().selfPlayer?.move.jump).toBe(false);
+  pad.buttons[0].pressed = false;
+  sample();
+  document.body.removeEventListener('keydown', close);
+  tap(0);
+  expect(gamepadUI.opener).toBeNull();
+});
+it('keeps selection tied to its world object and restores text and placement ownership', () => {
+  const buildings = useBuildingStore();
+  useMachineControlsStore().bindings.pad.F = 'A';
+  buildings.enterWorldBuild('connection');
+  expect(gamepadSelectButton()).toBe('A');
+  const menu = buildings.worldBuild!;
+  gamepadUI.opener = { menu, pad: 0 };
+  expect(gamepadSelectButton()).toBe('RT');
+  gamepadUI.editing = document.createElement('input');
+  expect(gamepadSelectButton()).toBe('A');
+  gamepadUI.editing = null;
+  buildings.isPlacing = true;
+  expect(gamepadSelectButton()).toBe('A');
+  sample();
+  expect(gamepadUI.opener).toBeNull();
+  buildings.isPlacing = false;
+  expect(gamepadSelectButton()).toBe('A');
+  buildings.exitWorldBuild();
+  buildings.enterWorldBuild('different-connection');
+  gamepadUI.opener = { menu, pad: 0 };
+  expect(gamepadSelectButton()).toBe('A');
+  sample();
+  expect(gamepadUI.opener).toBeNull();
+});
+it('holds an alternate RT confirmation until RT releases or the pad resets', () => {
+  useMachineStore().isOpen = true;
+  useMachineControlsStore().bindings.pad.F = 'A';
+  document.body.innerHTML =
+    '<section role="dialog"><button data-gamepad-hold>Drive</button></section>';
+  const button = document.querySelector('button')!;
+  const down = vi.fn(),
+    up = vi.fn();
+  button.addEventListener('keydown', (event) => {
+    if (event.code === 'Space') {
+      event.preventDefault();
+      down();
+    }
+  });
+  button.addEventListener('keyup', (event) => {
+    if (event.code === 'Space') up();
+  });
+  button.focus();
+  pad.buttons[7].pressed = true;
+  sample();
+  sample();
+  expect(down).toHaveBeenCalledTimes(1);
+  expect(up).not.toHaveBeenCalled();
+  pad.buttons[7].pressed = false;
+  sample();
+  expect(up).toHaveBeenCalledTimes(1);
+  pad.buttons[7].pressed = true;
+  sample();
+  input.stop();
+  expect(up).toHaveBeenCalledTimes(2);
+});
+it('does not turn a held native menu confirmation into a field jump', () => {
+  const app = useAppStore();
+  app.setMenuOpen(true);
+  document.body.innerHTML = '<section role="dialog"><button>Resume</button></section>';
+  const button = document.querySelector('button')!;
+  const click = vi.fn(() => {
+    app.setMenuOpen(false);
+    button.parentElement!.remove();
+  });
+  button.onclick = click;
+  button.focus();
+  pad.buttons[0].pressed = true;
+  sample();
+  sample();
+  expect(click).toHaveBeenCalledTimes(1);
+  expect(usePlayerStore().selfPlayer?.move.jump).toBe(false);
+  pad.buttons[0].pressed = false;
+  sample();
+  pad.buttons[0].pressed = true;
+  sample();
+  expect(usePlayerStore().selfPlayer?.move.jump).toBe(true);
+});
 it('ignores a jump button already held when the pad connects', () => {
   input.stop();
   pad.buttons[0].pressed = true;
@@ -402,6 +516,39 @@ it('records keyboard menu entry after native capture and bubble handlers complet
   expect(buildings.worldBuild).toBeNull();
   input.stop();
   vi.useRealTimers();
+});
+
+it('does not turn native Enter activation into a world-menu close shortcut', () => {
+  vi.useFakeTimers();
+  input.start();
+  const buildings = useBuildingStore();
+  const open = document.createElement('button');
+  open.onclick = () => buildings.enterWorldBuild('connection');
+  const next = document.createElement('button'),
+    choose = vi.fn();
+  next.onclick = choose;
+  document.body.append(open, next);
+  const escape = vi.fn((event: KeyboardEvent) => {
+    if (event.code === 'Escape') {
+      event.preventDefault();
+      buildings.exitWorldBuild();
+    }
+  });
+  document.body.addEventListener('keydown', escape);
+  try {
+    activateMenu(open);
+    vi.advanceTimersByTime(0);
+    expect(buildings.worldBuild?.focusId).toBe('connection');
+    expect(gamepadUI.opener).toBeNull();
+    activateMenu(next);
+    expect(choose).toHaveBeenCalledTimes(1);
+    expect(buildings.worldBuild?.focusId).toBe('connection');
+    expect(escape.mock.calls.some(([event]) => event.code === 'Escape')).toBe(false);
+  } finally {
+    document.body.removeEventListener('keydown', escape);
+    input.stop();
+    vi.useRealTimers();
+  }
 });
 
 it('shares menu context with action prompts, including pointer and software keyboard', () => {

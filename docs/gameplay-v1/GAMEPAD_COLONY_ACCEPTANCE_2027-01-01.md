@@ -138,10 +138,21 @@ include an overview, oblique view, ground view and action mappings.
   Playwright's Node-side profile/trace allocation. The runner now scopes Node's
   temp environment to its existing owned disk scratch and restores it after
   cleanup, including failures. The same host admission and pressure guard apply.
-- Verification of the complete sustained campaign is pending.
+- `gamepad-colony-full-03`: the clean campaign passed all 100 checks on
+  `ddd1aa43`. It paid for all 19 structures, operated production and hauling,
+  installed two wires and three pipes, and supplied four residents through
+  clocks 1793 → 2093. Minimum food was 4.9867, water 16.4333 L, and reserve
+  8.2874 kWh. Reload retained structures, services and crops; water collection
+  increased carried water from 18 to 19. Both input audits found zero trusted
+  physical inputs, both mutation audits passed, and no page errors occurred.
+- Final combined verification is pending for the additional saved-A opener,
+  alternate RT selection/hold and menu-to-field carry suppression repairs.
+  The dedicated connection regression pays for a wire through controller UI;
+  endpoint placement and first-person aiming are declared setup assistance.
+  Native Enter/Space activation retains its selection/hold role in world menus.
 
 Targeted checks currently pass: type checking, 76 UI/input tests in eleven files,
-and 25 runner/storage/cache checks. The final combined source needs its release
+and 27 runner/storage/cache checks. The final combined source needs its release
 checks and successful full replay before this is an acceptance pass.
 
 Independent rendered review found the right-side Build glyphs readable without
@@ -164,7 +175,7 @@ machine remaps, and place the action glyph on the right of Build buttons. Native
 menu actions receive a nearby badge while focused or hovered by the controller
 pointer. The shared routing predicate suppresses Select prompts during on-foot
 Jump input. The independent hint UI review passed desktop and constrained renders;
-the sustained-colony verdict remains pending. A later source review also caught
+the full03 sustained campaign passed; the final combined review remains pending. A later source review also caught
 option-command shortcut metadata overriding a picker's activation key. Generic
 focused hints now use Enter (Space for marked hold actions); a regression covers
 E/F/Q option metadata. Independent review closed that finding.
@@ -173,7 +184,7 @@ Durable local evidence: `/mnt/TeeBee/agent-sandboxes/gamepad-colony-evidence-202
 Managed scratch/manifests use `/mnt/TeeBee/agent-sandboxes/gpad-qa/`; profiles and
 unique evidence remain protected. The full scenario allows 45 minutes, including
 up to 20 minutes of real generation/charging; the owned QA batch is bounded to
-50 minutes and runs one clean campaign.
+55 minutes and runs one clean campaign.
 
 Diagnostic continuations accept `--from=haul` or `--from=services` only with an
 exact retained save and its prior report. They verify saved production/tool or

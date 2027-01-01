@@ -8,6 +8,8 @@ export default function (options = {}) {
   return {
     mode: 'fixture',
     input: 'gamepad',
+    // Full video and numbered PNGs retain the scene; avoid duplicate raw frames.
+    traceScreenshots: false,
     timeout: 2_700_000,
     controller: options.controller ?? 'xbox',
     hypothesis: catalogOnly
@@ -480,10 +482,7 @@ export default function (options = {}) {
         const water = s.colony.stored[qa.aliases.tank] ?? 0;
         minFood = Math.min(minFood, s.colony.food);
         minWater = Math.min(minWater, water);
-        minReserveKwh = Math.min(
-          minReserveKwh,
-          s.production.units[qa.aliases.reserve].reserveKwh
-        );
+        minReserveKwh = Math.min(minReserveKwh, s.production.units[qa.aliases.reserve].reserveKwh);
         samples++;
         if (s.colony.clock >= lastClock + 5) {
           lastClock = s.colony.clock;

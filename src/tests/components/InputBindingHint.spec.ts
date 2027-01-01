@@ -7,16 +7,40 @@ import ActionBindingHint from '@/views/gui/ActionBindingHint.vue';
 import { gamepadUI } from '@/services/GamepadState';
 import { useMachineControlsStore } from '@/stores/machineControlsStore';
 import { useMachineStore } from '@/stores/machineStore';
+import { useAppStore } from '@/stores/appStore';
+import { useBuildingStore } from '@/stores/buildingStore';
 beforeEach(() => {
   setActivePinia(createPinia());
+  useAppStore().currentPage = 'LevelPage';
+  gamepadUI.opener = null;
   gamepadUI.active = false;
   gamepadUI.family = 'xbox';
   gamepadUI.editing = null;
 });
 afterEach(() => {
+  gamepadUI.opener = null;
   gamepadUI.active = false;
   gamepadUI.family = 'xbox';
   gamepadUI.editing = null;
+});
+
+it('advertises RT only for the owned world menu, with A for text entry and placement', async () => {
+  gamepadUI.active = true;
+  useMachineControlsStore().bindings.pad.F = 'A';
+  const buildings = useBuildingStore();
+  buildings.enterWorldBuild('connection');
+  const view = render(ActionBindingHint);
+  expect(view.container.querySelector('[data-button=A]')).not.toBeNull();
+  gamepadUI.opener = { menu: buildings.worldBuild!, pad: 0 };
+  await nextTick();
+  expect(view.container.querySelector('[data-button=RT]')).not.toBeNull();
+  gamepadUI.editing = document.createElement('input');
+  await nextTick();
+  expect(view.container.querySelector('[data-button=A]')).not.toBeNull();
+  gamepadUI.editing = null;
+  buildings.isPlacing = true;
+  await nextTick();
+  expect(view.container.querySelector('[data-button=A]')).not.toBeNull();
 });
 it('changes from keyboard to the active controller family without changing the button name', async () => {
   const view = render(InputBindingHint, { props: { keyboard: 'Enter', gamepad: 'A' } });

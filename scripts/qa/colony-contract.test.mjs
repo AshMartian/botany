@@ -10,9 +10,11 @@ const fresh = () => ({
     // This test exercises validation only.
   },
 });
-test('controller-only input is explicit and cannot silently fall back to a misspelled mode',()=>{
-  assert.equal(validateScenario({...fresh(),input:'gamepad'}).input,'gamepad');
-  assert.throws(()=>validateScenario({...fresh(),input:'game-pad'}),/input mode/);
+test('controller-only input is explicit and cannot silently fall back to a misspelled mode', () => {
+  assert.equal(validateScenario({ ...fresh(), input: 'gamepad' }).input, 'gamepad');
+  assert.throws(() => validateScenario({ ...fresh(), input: 'game-pad' }), /input mode/);
+  assert.equal(validateScenario({ ...fresh(), traceScreenshots: false }).traceScreenshots, false);
+  assert.throws(() => validateScenario({ ...fresh(), traceScreenshots: 'false' }), /capture flag/);
 });
 test('fresh strategy trials reject each kind of setup assistance', () => {
   for (const setup of [
@@ -115,9 +117,16 @@ test('declared gas fixtures use the crafting registry and unknown grants fail be
 
 test('prepared support deficits are bounded and fixture-only', () => {
   const base = scenario();
-  assert.equal(validateScenario({ ...base, layout: [{ ...base.layout[0], supportOffset: -0.6 }] }).layout[0].supportOffset, -0.6);
+  assert.equal(
+    validateScenario({ ...base, layout: [{ ...base.layout[0], supportOffset: -0.6 }] }).layout[0]
+      .supportOffset,
+    -0.6
+  );
   for (const supportOffset of [NaN, -1.1, Infinity])
-    assert.throws(() => validateScenario({ ...base, layout: [{ ...base.layout[0], supportOffset }] }), /finite/);
+    assert.throws(
+      () => validateScenario({ ...base, layout: [{ ...base.layout[0], supportOffset }] }),
+      /finite/
+    );
 });
 
 test('only fixtures may declare an initial durable clock', () => {

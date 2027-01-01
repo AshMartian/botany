@@ -189,6 +189,7 @@ async function runManagedColony(
     hypothesis: scenario.hypothesis,
     started: new Date().toISOString(),
     result: 'running',
+    capture: { traceScreenshots: scenario.traceScreenshots !== false, video: true, snapshots: true },
     claim:
       scenario.mode === 'fixture'
         ? 'Prepared colony feature test; no progression claim'
@@ -928,7 +929,7 @@ async function runManagedColony(
         size: touch ? { width: 844, height: 844 } : viewport,
       },
     });
-    await context.tracing.start({ screenshots: true, snapshots: true });
+    await context.tracing.start({ screenshots: report.capture.traceScreenshots, snapshots: true });
     page = await context.newPage();
     if (scenario.input === 'gamepad') {
       pad = new GamepadDriver(page, log, scenario.controller);

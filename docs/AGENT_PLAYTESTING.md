@@ -128,6 +128,12 @@ For strategy comparisons hold revision, site, starting resources, duration and o
 
 Each managed run is stored on disk under `TERRAFORM_QA_ROOT/runs/<task>/<run-id>/`; Ashbox defaults to `/mnt/TeeBee/agent-sandboxes/terraform-qa`. It includes `run.json`, `report.json`, `provenance.json`, `replay-input.json`, the copied scenario, numbered PNG/state/save checkpoints, `telemetry.json` after successful play, a Playwright `trace.zip`, and browser video. Provenance hashes actual source/QA files and records dirty state; a commit ID alone does not describe an uncommitted candidate. The replay input records the invocation with credential-like arguments redacted, the package-lock hash, runtime, setup and durable scenario path. Reports include setup assistance, checks, errors, timing, aliases and pair distances. Distances are centre-to-centre on the active local chart, not building-edge or path distances. Review the full scene before relying on them after a long travel/rebase.
 
+Long scenarios can declare `traceScreenshots: false` to omit the duplicate raw
+trace screencast while retaining continuous video, numbered PNGs and the API/DOM
+trace. The report records the capture choice. Node and Chromium temporary files
+use the run's owned disk scratch until helpers close; the parent environment is
+restored afterward.
+
 Use `node scripts/qa/run-storage.mjs status` to inspect managed runs and `node scripts/qa/run-storage.mjs gc` to see abandoned scratch candidates. GC is a dry run; `gc --apply` only removes scratch with a dead matching owner and no live references. It never removes evidence, profiles, saves or checkpoints. The old `--evidence-root` option is for a direct disk-backed path with no symlink components; normal runs should use managed storage.
 
 Open the trace with `npx playwright show-trace <run>/trace.zip`. Saves include IndexedDB and their original loopback origin; preserve the file and origin when using a continuation workflow. An export is a checkpoint, not proof that a resumed session has been tested. Outputs are ignored by Git: retain them locally and link relevant files in the QA handoff. For durable NAS archival, use `/mnt/nas/data/agents/terraform-together/playtests/README.md`; copy completed runs without deletion, verify the destination before updating the index, and leave active run scratch on the local SSD. Never commit videos, screenshots, browser caches or exported player saves.

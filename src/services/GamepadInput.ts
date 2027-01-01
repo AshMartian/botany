@@ -30,6 +30,30 @@ export function gamepadMenuActive(): boolean {
   );
 }
 
+function worldMenuContext(): object | string | null {
+  const buildings = useBuildingStore();
+  if (useAppStore().currentPage !== 'LevelPage' || buildings.isPlacing) return null;
+  return buildings.worldBuild ?? (buildings.isBuildModeActive ? 'catalog' : null);
+}
+function gamepadCloseButton(): number | undefined {
+  if (
+    gamepadUI.editing ||
+    useAppStore().currentPage !== 'LevelPage' ||
+    useBuildingStore().isPlacing
+  )
+    return;
+  if (useMachineStore().isOpen) {
+    const index = names.indexOf(useMachineControlsStore().bindings.pad.F);
+    return index >= 0 ? index : undefined;
+  }
+  const menu = worldMenuContext();
+  if (menu && gamepadUI.opener?.menu === menu) return gamepadUI.opener.pad;
+}
+/** Routing and artwork consume the same current menu ownership. */
+export function gamepadSelectButton(): 'A' | 'RT' {
+  return gamepadCloseButton() === 0 ? 'RT' : 'A';
+}
+
 const names = [
   'A',
   'B',
@@ -253,16 +277,11 @@ export class GamepadInput {
   private moving = false;
   private heldActions = new Set<string>();
   private drag: Element | null = null;
-  private heldMenu: HTMLElement | null = null;
+  private heldMenu: { element: HTMLElement; button: number } | null = null;
+  private menuOwned = false;
   private flightKeys = new Set<string>();
   private started = false;
   private openerTimer: ReturnType<typeof setTimeout> | undefined;
-  private opener: { menu: object | string; key?: string; pad?: number } | null = null;
-  private worldMenu(): object | string | null {
-    const buildings = useBuildingStore();
-    if (buildings.isPlacing) return null;
-    return buildings.worldBuild ?? (buildings.isBuildModeActive ? 'catalog' : null);
-  }
   start() {
     if (this.started) return;
     this.started = true;
@@ -308,17 +327,22 @@ export class GamepadInput {
       return;
     const code = gameplayCode(event),
       binding = useMachineControlsStore().bindings.key.F;
-    const before = this.worldMenu();
+    const before = worldMenuContext();
     if (
-      (useMachineStore().isOpen && binding && code === 'Key' + binding) ||
-      (before && this.opener?.menu === before && this.opener.key === code)
+      (useMachineStore().isOpen &&
+        !useBuildingStore().isPlacing &&
+        binding &&
+        code === 'Key' + binding) ||
+      (before && gamepadUI.opener?.menu === before && gamepadUI.opener.key === code)
     ) {
       event.preventDefault();
       event.stopImmediatePropagation();
       if (!event.repeat) this.closeConsole();
       return;
     }
-    if (event.repeat) return;
+    // Native activation can open a world screen too. Enter/Space keep their
+    // normal selection/hold role there rather than becoming a close shortcut.
+    if (event.repeat || code === 'Enter' || code === 'Space') return;
     // Record the actual opening input after the existing shortcut/interaction
     // handlers run. A later placement command owns F again, never this toggle.
     clearTimeout(this.openerTimer);
@@ -326,8 +350,8 @@ export class GamepadInput {
     // listeners. A task boundary observes the completed interaction instead.
     this.openerTimer = setTimeout(() => {
       this.openerTimer = undefined;
-      const after = this.worldMenu();
-      if (after && after !== before) this.opener = { menu: after, key: code };
+      const after = worldMenuContext();
+      if (after && after !== before) gamepadUI.opener = { menu: after, key: code };
     }, 0);
   };
   private closeConsole() {
@@ -346,7 +370,8 @@ export class GamepadInput {
     this.previous = null;
     this.index = null;
     this.repeat = '';
-    this.opener = null;
+    this.menuOwned = false;
+    gamepadUI.opener = null;
     clearTimeout(this.openerTimer);
     this.openerTimer = undefined;
     gamepadUI.active = false;
@@ -357,7 +382,7 @@ export class GamepadInput {
   };
   private release(pointer = true) {
     if (pointer && this.heldMenu) {
-      key(this.heldMenu, 'Space', ' ', false);
+      key(this.heldMenu.element, 'Space', ' ', false);
       this.heldMenu = null;
     }
     for (const owner of this.heldActions) crosshairService.endHold(owner);
@@ -426,8 +451,8 @@ export class GamepadInput {
       return false;
     });
     const pressed = (i: number) => down[i] && !this.previous?.[i];
-    if (!down[0] && this.heldMenu) {
-      key(this.heldMenu, 'Space', ' ', false);
+    if (this.heldMenu && !down[this.heldMenu.button]) {
+      key(this.heldMenu.element, 'Space', ' ', false);
       this.heldMenu = null;
     }
     const dt = Math.min(0.05, Math.max(0, (now - this.last) / 1000));
@@ -445,8 +470,7 @@ export class GamepadInput {
     if (down.some(Boolean) || x || y || rx || ry) gamepadUI.active = true;
     if (gamepadUI.scope && !gamepadUI.scope.isConnected) gamepadUI.scope = null;
     const app = useAppStore(),
-      buildings = useBuildingStore(),
-      machine = useMachineStore();
+      buildings = useBuildingStore();
     if (app.isWorldLoading) {
       this.release();
       this.previous = down;
@@ -463,6 +487,19 @@ export class GamepadInput {
       gamepadUI.y ||= innerHeight / 2;
     }
     const menu = gamepadMenuActive();
+    if (gamepadUI.opener?.menu !== worldMenuContext()) gamepadUI.opener = null;
+    if (!menu && this.menuOwned) {
+      this.release();
+      // A consumed menu press must be released before it can jump or use a
+      // field tool. This also covers native buttons that close their menu.
+      raw.forEach((held, i) => {
+        if (held) this.suppressed.add(i);
+        down[i] = false;
+      });
+    }
+    this.menuOwned = menu;
+    const closeButton = gamepadCloseButton();
+    const selectButton = gamepadSelectButton() === 'RT' ? 7 : 0;
     if (menu) {
       this.release(false);
       if (document.pointerLockElement) document.exitPointerLock?.();
@@ -478,21 +515,8 @@ export class GamepadInput {
           !!gamepadUI.scope)
       )
         this.back();
-      else if (
-        (this.worldMenu() &&
-          !gamepadUI.editing &&
-          this.opener?.menu === this.worldMenu() &&
-          this.opener.pad !== undefined &&
-          pressed(this.opener.pad)) ||
-        (machine.isOpen &&
-          !gamepadUI.editing &&
-          pressed(names.indexOf(useMachineControlsStore().bindings.pad.F)))
-      )
-        this.closeConsole();
-      else if (
-        pressed(0) ||
-        (machine.isOpen && useMachineControlsStore().bindings.pad.F === 'A' && pressed(7))
-      ) {
+      else if (closeButton !== undefined && pressed(closeButton)) this.closeConsole();
+      else if (pressed(selectButton)) {
         const target = gamepadUI.pointer
           ? (document.elementFromPoint(gamepadUI.x, gamepadUI.y) as HTMLElement)
           : (document.activeElement as HTMLElement);
@@ -511,7 +535,7 @@ export class GamepadInput {
         } else {
           const control = target?.closest<HTMLElement>(candidates) ?? target;
           if (control?.matches('button[data-gamepad-hold]') && key(control, 'Space', ' '))
-            this.heldMenu = control;
+            this.heldMenu = { element: control, button: selectButton };
           else activateMenu(control);
         }
       }
@@ -648,15 +672,16 @@ export class GamepadInput {
             ? useMachineControlsStore().lookup('pad', names[i])
             : ({ 2: 'E', 3: 'Q', 6: 'R', 7: 'F' } as Record<number, string>)[i];
           if (action) {
-            const before = this.worldMenu();
+            const before = worldMenuContext();
             crosshairService.beginHold(owner, action);
             this.heldActions.add(owner);
-            const after = this.worldMenu();
-            if (after && after !== before) this.opener = { menu: after, pad: i };
+            const after = worldMenuContext();
+            if (after && after !== before) gamepadUI.opener = { menu: after, pad: i };
           }
         }
       }
     }
+    if (gamepadUI.opener?.menu !== worldMenuContext()) gamepadUI.opener = null;
     this.previous = down;
   }
   private point(type: string, target: Element, buttons: number) {

@@ -30,7 +30,12 @@ The global `FocusedActionHint` supplies a nearby activation badge for ordinary
 native menu buttons that do not contain an explicit hint. It uses Enter for focused
 activation, or Space for a marked hold action. Option-command `aria-keyshortcuts`
 metadata does not change that activation key. It uses the
-alternate RT selection binding if A closes the current machine console. It
+alternate RT selection binding if A closes the current machine console or owns
+the current world editor. The sampler and artwork share `gamepadSelectButton()`;
+saved F=A alone does not change an unrelated drone screen. Software text entry
+and explicit placement retain A. A held confirmation is released by the same
+physical button that began it, and consumed menu presses wait for release before
+they can jump or use a field tool. It
 observes focus and geometry without inserting content into other components or
 changing their layout. Controller prompts share the input router’s exact menu-context predicate, so an on-foot Jump never advertises Select. Pointer mode follows the hovered action. Generic activation is shown only for the current action;
 dedicated shortcuts belong directly in that action's component.

@@ -15,10 +15,9 @@ export type InterfaceAction = keyof typeof interfaceBindings;
 export function inputBinding(
   action: InterfaceAction | Command,
   bindings?: Bindings,
-  consoleOpen = false
+  selectButton: 'A' | 'RT' = 'A'
 ) {
-  if (action === 'select' && consoleOpen && bindings?.pad.F === 'A')
-    return { key: 'Enter', pad: 'RT' };
+  if (action === 'select') return { key: 'Enter', pad: selectButton };
   if (action in interfaceBindings) return interfaceBindings[action as InterfaceAction];
   return bindings
     ? { key: bindings.key[action as Command], pad: bindings.pad[action as Command] }

@@ -6,7 +6,12 @@ export function validateScenario(scenario) {
     throw Error('Provide a hypothesis and async run(qa)');
   if (scenario.input !== undefined && scenario.input !== 'gamepad')
     throw Error('Optional input mode must be gamepad');
-  if(scenario.controller !== undefined && (scenario.input!=='gamepad' || !['xbox','playstation'].includes(scenario.controller)))
+  if (scenario.traceScreenshots !== undefined && typeof scenario.traceScreenshots !== 'boolean')
+    throw Error('Optional traceScreenshots capture flag must be boolean');
+  if (
+    scenario.controller !== undefined &&
+    (scenario.input !== 'gamepad' || !['xbox', 'playstation'].includes(scenario.controller))
+  )
     throw Error('Controller family requires gamepad input and xbox or playstation');
   if (
     scenario.onArrival !== undefined &&
