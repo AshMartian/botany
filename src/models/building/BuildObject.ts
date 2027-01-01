@@ -157,6 +157,7 @@ export class BuildObject implements IBuildObject {
     this.tags = options.tags ? [...options.tags] : [];
     this.proceduralPreset = options.proceduralPreset;
     this.footprintRadius = options.footprintRadius;
+    this.placementFactoryLayout = options.placementFactoryLayout;
     this.placementFootprint = options.placementFootprint;
     this.foundationFootprint = options.foundationFootprint;
     this.onPlacedEffect = options.onPlacedEffect;

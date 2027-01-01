@@ -46,7 +46,7 @@ export function previewBoundary(
   yaw: number,
   foundationId?: string
 ): Boundary {
-  const contours = structureContours(
+  const contours = blueprint.foundationFootprint && blueprint.id !== 'industrial_factory_01' ? undefined : structureContours(
     {
       id: 'preview',
       blueprintId: blueprint.id,

@@ -208,3 +208,14 @@ it('matches the expanded factory saved by construction, and preserves legacy mov
   expect(previewBoundary({...bp,placementFactoryLayout:0},p,0).contours)
     .toEqual(siteBoundary(legacy,newProduction(),origin).contours);
 });
+
+it('matches an expanded factory move preview to its saved occupied contours', () => {
+  const bp=BuildRegistry.getById('industrial_factory_01')!;
+  const p={x:0,y:0,z:0};
+  const saved={id:'factory',blueprintId:bp.id,position:p,factoryLayout:1 as const};
+  const state=newProduction();
+  unitFor(state,saved.id).expanded=2;
+  expect(previewBoundary({...bp,placementFactoryLayout:1,previewFactoryExpansion:2,
+    foundationFootprint:{shape:'rectangle',width:20.8,depth:14.6}},p,0).contours)
+    .toEqual(siteBoundary(saved,state,origin).contours);
+});

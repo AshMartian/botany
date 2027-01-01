@@ -80,8 +80,12 @@ for (const touch of [false, true])
       const build = ui.getByTestId('world-place');
       const shot = (name: string) => captureUi(page, info, name + '.jpg', 94);
       await expect(ui).toHaveAttribute('data-camera', 'drone');
-      await expect(rig).toBeVisible();
+      // Frame the prepared layout through ordinary camera controls. Labels can
+      // otherwise fall beneath the inspector at the drone's initial close range.
+      for (let i = 0; i < 3 && !(await rig.isVisible()); i++)
+        await ui.getByRole('button', { name: 'Zoom out', exact: true })[touch ? 'tap' : 'click']();
       await shot('before');
+      await expect(rig).toBeVisible();
       const count = await countUiClicks(page, touch);
       const cdp = await context.newCDPSession(page);
       if (touch) {
