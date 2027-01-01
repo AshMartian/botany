@@ -40,3 +40,9 @@ handler and advertise the same mapping. Do not use machine remaps for field
 rotation or a drone menu: those contexts own different inputs.
 
 `IconSelect` exposes an optional `selected` slot for compact selected artwork. Machine controls uses it for keycaps/controller glyphs while retaining full option names and an accessible selected-value description.
+
+The renderer also supports directional D-pad glyphs (`gamepad="Right"`, etc.).
+Tool settings shows the actual D-pad Right entry only in its field context;
+scoped controls keep their normal Select binding. `ToolPanel.controllerHint`
+retains neutral range/capability information while `keyboardHint` marks copy
+whose literal keyboard shortcuts should not appear for controller input.

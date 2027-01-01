@@ -73,10 +73,25 @@ include an overview, oblique view, ground view and action mappings.
   structures and two wire runs. The next inspection stopped on a harness pointer
   overshoot. Stick pulses now span two actual frames and neutralize immediately;
   inspection panning selects the real Pan control before LT dragging.
+- `gamepad-colony-07`: crafted wire and activated collection. The immediate
+  assertion raced the asynchronous transfer; the following capture showed the
+  empty buffer. The scenario now waits for both buffer and pack changes.
+- `gamepad-colony-08`: verified crafted/collected wire, crafted/equipped shovel,
+  actual regolith digging and refined/collected iron. The hauler step used legacy
+  console selectors. It now uses Set route → Pickup / Delivery / Rover cargo →
+  Save route in the current map editor.
+- `gamepad-bindings-04`: all four browser cases passed after adding a shared
+  D-pad entry glyph to tool settings and replacing keyboard-only controller help
+  with neutral capability/range information. Titles are 218 × 44 px on desktop
+  and 154 × 44 px at 390 px. Independent review closed this finding.
+- `gamepad-colony-09`: the map route editor saved a real route and the rover
+  delivered four regolith to storage. The planned pump site intersected the
+  active quarry and was correctly rejected. Water-service candidates now start
+  40 m forward of the original base origin, clear of that excavation.
 - Verification of the sustained campaign is pending.
 
-Targeted checks currently pass: type checking, 46 UI/input tests in seven files,
-and nine runner-contract checks. The final combined source needs its release
+Targeted checks currently pass: type checking, 75 UI/input tests in ten files,
+and ten runner-contract checks. The final combined source needs its release
 checks and successful full replay before this is an acceptance pass.
 
 Independent rendered review found the right-side Build glyphs readable without
@@ -102,3 +117,9 @@ Jump input. The independent hint UI review passed desktop and constrained render
 the sustained-colony verdict remains pending.
 
 Durable local evidence: `/mnt/TeeBee/agent-sandboxes/gamepad-colony-evidence-2027-01-01/`. Only this task’s ignored artifacts were moved from the pressured primary volume; all failure saves and traces are retained.
+
+Diagnostic continuations accept `--from=haul` or `--from=services` only with an
+exact retained save and its prior report. They verify saved production/tool or
+hauling prerequisites and skip previously exercised phases without new grants.
+Use their prior reports for earlier coverage. They do not replace the clean full
+replay, which always constructs and operates the full base from its funded start.
