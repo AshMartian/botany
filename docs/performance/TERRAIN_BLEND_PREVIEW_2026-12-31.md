@@ -1,6 +1,6 @@
 # Auger preview and hybrid shovel editing
 
-Status: implementation draft, not released. Final rendered acceptance is pending.
+Status: bounded artifact qualification complete; normal local publication requested.
 All January 1 browser, compiler and model work uses the canonical shared-host
 admission lane. No preview or draft commit is claimed as a production release.
 The clean public build83432e16 retains both the prior polar/cave registration
@@ -13,10 +13,31 @@ shovel editing, with worker preparation overlapping rendered tool contact. It
 also bounds nearly saturated backfill before support-shell construction. Matched
 source checks establish 498 active terrain/input cases and two existing skips;
 the retained-state API reproduction below demonstrates bounded fault prevention.
-Rendered auger and continuous native-to-CSG input pass on desktop, tablet touch
-and phone touch. Completed blending, bag payment, broader seams and final reload
-still require acceptance. These are prepared engineering fixtures, not funded
+Rendered auger, continuous native-to-CSG input and paid saved-cave restoration,
+deepening, blending and reload pass on desktop, tablet touch and phone touch.
+These are prepared engineering fixtures, not funded
 fresh-save playthroughs or physical iPad performance measurements.
+
+Final candidate 16 passes types, 502 terrain/input cases with two existing skips,
+production build and all nine compiled desktop/tablet/phone tool cases. The
+128-cycle fill/re-dig diagnostic conserves soil, and all 24 retained historical
+cold/warm volume and triangle rows remain exactly equal. The prior broad 13 run
+passes all 16 deep-cave, powered Terr-C, seam and native hand/shovel cases,
+including both caps and reload. The duplicate broad 16 rerun was gracefully
+interrupted at the user's request to ship the verified slice promptly; its
+partial report is retained and is not counted as a complete pass.
+
+Independent bounded UI review passes all three profiles: actual quoted bag
+payment, clear controls, unobstructed result views, textures and exact reload.
+Latest main `6a43c91b` is merged, preserving its camera, construction-view,
+terrain fog and social changes. The normal publisher must validate the combined
+source and verify its served identity before this is reported as live.
+
+Limits: a nearly saturated or numerically difficult workface can still refuse
+another non-spending stroke; indefinite repeated blending is not established.
+At 128 cycles the CPU fixture measures about 1.39 s cold replay, 12.6 ms warm
+lookup, 2.89 MB JSON and 35.5 ms signature/key work. This remains a dense-history
+cold-load limit, not a universal realtime or physical-device FPS claim.
 
 The remaining sections retain the audit chronology, including rejected trials.
 An earlier pass does not supersede a later failure, and a later fixture repair
