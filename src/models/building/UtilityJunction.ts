@@ -46,7 +46,7 @@ export function tapPoint(line: SiteLine, sites: readonly ProductionSite[], aim?:
   }
   for (const j of [index, index + 1])
     if (j > 0 && j < points.length - 1 && distance(point, points[j]) < 0.55) point = points[j];
-  return { point: { ...point }, index, points };
+  return { point: raisedPipe(line) ? { ...point } : { x:point.x, z:point.z }, index, points };
 }
 
 // Two real spans, sharing only the fitting. Credit every previously paid

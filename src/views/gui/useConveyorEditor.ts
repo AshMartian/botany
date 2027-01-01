@@ -213,7 +213,7 @@ export function useConveyorEditor(
   const bendHeight = computed(() => {
     const i = selected.value;
     const points = anchors.value;
-    return i !== undefined && points[i + 1] ? points[i + 1].y - points[0].y : undefined;
+    return i !== undefined && points[i + 1] ? +(points[i + 1].y - points[0].y).toFixed(6) : undefined;
   });
   function height(value?: number) {
     if (selected.value === undefined) return;

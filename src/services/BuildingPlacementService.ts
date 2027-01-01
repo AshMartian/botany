@@ -179,7 +179,6 @@ export default class BuildingPlacementService {
   private isEarthworksSettled = false;
   private earthworksBlock = '';
   private heightStamp = '';
-  private baseGround = 0;
   private lastScheduledEarthworksPoint: Vector3 = new Vector3(Infinity, Infinity, Infinity);
   private lastScheduledEarthworksChunkId: string | null = null;
   private cachedCanAffordEarthworks = true;
@@ -713,7 +712,6 @@ export default class BuildingPlacementService {
 
         this.heightStamp = heightStamp;
         const support = structureSupport(this.currentBlueprint);
-        this.baseGround = targetGroundPoint.y;
         const snap = snapFoundation(
           this.buildingStore.placedBuildings,
           this.currentBlueprint,
@@ -827,6 +825,8 @@ export default class BuildingPlacementService {
       this.syncPlacementFeedback(clear && funded);
     } else {
       this.heightPose.value = undefined;
+      heightDraft.enabled = false;
+      heightDraft.quoting = false;
       this.routeConflict = '';
       this.buildingStore.placementBlock = world && aim ? 'Ground loading · try another spot' : '';
       this.clearEarthworksDebounce();
@@ -1144,7 +1144,7 @@ export default class BuildingPlacementService {
           Math.abs(old.y - target.y) < 0.001 &&
           Math.cos(rotationYaw(source.rotation) - yaw) > 1 - 1e-8
         )
-          return this.blocked('Change the position, height or angle');
+          return this.blocked('Choose a different position, height or angle');
       }
       this.routeConflict = moveIssue(
         useProductionStore().data,

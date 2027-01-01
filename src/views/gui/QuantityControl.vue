@@ -20,12 +20,14 @@ const props = withDefaults(
     hint?: string;
     compact?: boolean;
     resettable?: boolean;
+    cancelOnEscape?: boolean;
   }>(),
   { min: 0, step: 1, increments: () => [5, 10, 100], disabled: false }
 );
 const emit = defineEmits<{
   (e: 'update:modelValue', value: number): void;
   (e: 'commit', value: number): void;
+  (e: 'cancel'): void;
 }>();
 function reset() {
   emit('update:modelValue', props.min);
@@ -45,13 +47,19 @@ function adjust(delta: number) {
   emit('commit', value);
 }
 let beforeEdit = props.modelValue;
+let cancelled = false;
 function beginEdit() {
+  cancelled = false;
   beforeEdit = props.modelValue;
 }
 function input(event: Event) {
   emit('update:modelValue', (event.target as HTMLInputElement).valueAsNumber);
 }
 function normalize() {
+  if (cancelled) {
+    cancelled = false;
+    return;
+  }
   if (!Number.isFinite(props.modelValue)) {
     emit('update:modelValue', beforeEdit);
     return;
@@ -65,6 +73,16 @@ function normalize() {
   }
 }
 function isolate(event: KeyboardEvent) {
+  if (props.cancelOnEscape && event.key === 'Escape' && event.target instanceof HTMLInputElement) {
+    cancelled = true;
+    event.preventDefault();
+    event.stopPropagation();
+    emit('update:modelValue', beforeEdit);
+    emit('cancel');
+    event.target.value = String(beforeEdit);
+    event.target.blur();
+    return;
+  }
   if (event.key !== 'Tab' && event.key !== 'Escape') event.stopPropagation();
 }
 </script>

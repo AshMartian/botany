@@ -3,6 +3,7 @@ import { captureControlPointer } from '@/services/ControlPointer';
 import { solarOperation } from '@/models/machines/SolarArray';
 import { floorExtension } from '@/models/building/FactoryLayout';
 import { useBuildHeightStore } from '@/stores/buildHeightStore';
+import { structureSupport } from '@/models/building/StructureSupport';
 import { useBuildHeightReferences } from './useBuildHeightReferences';
 import { raisedPipe, pipeCurve } from '@/models/building/PipeHeight';
 import BuildHeightControl from './BuildHeightControl.vue';
@@ -1740,10 +1741,22 @@ function relocate(id: string) {
   change('structure');
   buildings.worldBuild.moving = { id, planned: !!production.data.worksites?.[id] };
   blueprint.value = site.blueprintId;
-  // Keep the current camera and let the first deliberate point start the move.
+  // Begin at this object's current pose, so the height grip can make a truly
+  // vertical correction. The unchanged-pose guard keeps Build unavailable.
+  const source = BuildRegistry.getById(site.blueprintId)!;
+  buildHeight.$patch({
+    mode: 'level',
+    level: site.position.y + structureSupport({ ...source, floorPlan: site.floorPlan }).floor,
+    reference: '',
+    quoting: true,
+  });
   message.value = '';
   surfaceElement.value?.focus({ preventScroll: true });
-  void nextTick(() => commandPanel.value?.scrollTo(0, 0));
+  void nextTick(() => {
+    if (moving.value?.id !== id) return;
+    void position({ x: site.position.x, z: site.position.z });
+    commandPanel.value?.scrollTo(0, 0);
+  });
 }
 // Return to the very same site only once both the database and the scene are ready.
 let movingId = '';
@@ -2359,6 +2372,12 @@ function beltAction(token: string, run: () => void) {
     },
     click: (e: MouseEvent) => beltTap.click(e, run),
   };
+}
+function guardElevationClick(event: MouseEvent) {
+  if (document.querySelector('[data-elevating]') && !(event.target instanceof Element && event.target.closest('.height-hit'))) {
+    event.preventDefault();
+    event.stopPropagation();
+  }
 }
 function clearSecondTouch(event: PointerEvent) {
   if (event.pointerType === 'touch' && !event.isPrimary) beltTap.clear();
@@ -3835,7 +3854,7 @@ onBeforeUnmount(() => {
     }"
     data-testid="world-build-view"
     @pointerdown.capture="clearSecondTouch"
-    @click.capture="($event) => { if (document.querySelector('[data-elevating]') && !($event.target as Element)?.closest('.height-hit')) { $event.preventDefault(); $event.stopPropagation(); } }"
+    @click.capture="guardElevationClick"
     :data-ground-width="trailWidth"
     :data-camera="flying ? 'launching' : 'drone'"
     :style="{ '--accent': routing ? tool.color : '#79e4fb' }"
@@ -7095,14 +7114,12 @@ footer :deep(.row + .row),
 <style scoped>
 .build-price { display:flex; flex:1 0 100%; gap:8px; flex-wrap:wrap; color:#e2f6ff; font:600 13px/1.3 system-ui; }
 .build-price span + span { color:#8af0d1; }
-.build-height :deep(.select-value) { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 @media (max-width:580px) {
   #level .world .primary-toolbar.with-history { display:grid; grid-template-columns:auto auto 1fr auto; width:calc(100vw - 12px); box-sizing:border-box; }
   #level .world .primary-toolbar.with-history > button:not(.history-step),
   #level .world .primary-toolbar.with-history .world-tools > button { width:auto; min-width:44px; font-size:13px; padding-inline:6px; }
-  #level .world .primary-toolbar.with-history > .history-step { grid-row:2; }
-  #level .world .primary-toolbar.with-history > .history-step:nth-of-type(3) { grid-column:1; }
-  #level .world .primary-toolbar.with-history > .history-step:nth-of-type(4) { grid-column:2; }
+  #level .world .primary-toolbar.with-history > .history-step { grid-row:2; grid-column:1; }
+  #level .world .primary-toolbar.with-history > .history-step + .history-step { grid-column:2; }
 }
 @media (orientation:landscape) and (max-height:450px) {
   .world.constructing .command-panel > .prompt { display:none; }

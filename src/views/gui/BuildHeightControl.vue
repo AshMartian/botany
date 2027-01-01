@@ -11,7 +11,10 @@ const options = computed(() => [
   ...height.references.map((r) => ({
     value: r.id,
     label: r.label,
-    description: (r.kind ? r.kind + ' · ' : '') + (r.point.y + r.floor - height.ground - height.floor).toFixed(2) + ' m from ground',
+    description:
+      (r.kind ? r.kind + ' · ' : '') +
+      (r.point.y + r.floor - height.ground - height.floor).toFixed(2) +
+      ' m from ground',
     disabled: Math.abs(r.point.y + r.floor - height.ground - height.floor) > MAX_GRADE_OFFSET,
   })),
   ...(height.mode === 'level' && !height.references.some((r) => r.id === height.reference)
@@ -114,8 +117,12 @@ function edit(event: Event) {
 .build-height :deep(.select-trigger small) {
   display: none;
 }
-.build-height :deep(.select-trigger .select-copy) { min-width:0; }
-.build-height :deep(.select-trigger b) { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.build-height :deep(.select-trigger .select-copy) {
+  min-width: 0;
+}
+.build-height :deep(.select-trigger b) {
+  overflow-wrap: anywhere;
+}
 .height-number {
   display: flex;
   align-items: center;
@@ -136,5 +143,10 @@ function edit(event: Event) {
 }
 .fixed-height {
   color: #bde6ed;
+}
+@media (max-width: 580px), (orientation: landscape) and (max-height: 450px) {
+  .build-height :deep(.icon-select) {
+    flex-basis: 100%;
+  }
 }
 </style>

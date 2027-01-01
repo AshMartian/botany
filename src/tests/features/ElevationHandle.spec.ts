@@ -42,6 +42,15 @@ it('uses one tenth per tap, continuous vertical drag, and cancels without commit
   pointer(up, 'pointerdown', 100);
   pointer(up, 'pointermove', 64);
   expect(ui.emitted().change.at(-1)).toEqual([2.3, false]);
+  const command = new KeyboardEvent('keydown', {
+    key: 'f',
+    code: 'KeyF',
+    bubbles: true,
+    cancelable: true,
+  });
+  window.dispatchEvent(command);
+  expect(command.defaultPrevented).toBe(true);
+  expect(ui.emitted().change.at(-1)).toEqual([2.3, false]);
   await fireEvent.keyDown(window, { key: 'Escape' });
   expect(ui.emitted().cancel).toHaveLength(1);
   expect(ui.emitted().change.at(-1)).toEqual([2, false]);

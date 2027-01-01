@@ -113,16 +113,12 @@ function cancel() {
   emit('editing', false);
 }
 function key(event: KeyboardEvent) {
-  if (drag.value && ['PageUp', 'PageDown', 'Delete', 'Backspace'].includes(event.key)) {
-    event.preventDefault();
-    event.stopImmediatePropagation();
-    return;
-  }
-  if (event.key === 'Escape' && drag.value) {
-    event.preventDefault();
-    event.stopImmediatePropagation();
-    cancel();
-  }
+  if (!drag.value || ['Shift', 'Control', 'Alt', 'Meta'].includes(event.key)) return;
+  // The grip owns the draft until release. Do not let a simultaneous build,
+  // movement or editor shortcut commit it or transfer the active target.
+  event.preventDefault();
+  event.stopImmediatePropagation();
+  if (event.key === 'Escape') cancel();
 }
 window.addEventListener('keydown', key, true);
 window.addEventListener('blur', cancel);

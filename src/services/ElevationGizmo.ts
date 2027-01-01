@@ -214,7 +214,9 @@ export function createElevationGizmo(
         control.arrow.rotationQuaternion!.multiplyInPlace(
           Quaternion.RotationAxis(Vector3.Forward(), Math.PI)
         );
-      control.face.emissiveColor.copyFrom(Color3.Lerp(new Color3(0.02, 0.08, 0.14), Color3.White(), control.hover));
+      control.face.emissiveColor.copyFrom(
+        Color3.Lerp(new Color3(0.02, 0.08, 0.14), Color3.White(), control.hover)
+      );
       control.bubble.emissiveColor.copyFrom(color);
       control.face.alpha = enabled ? 1 : 0.35;
       control.bubble.alpha = enabled ? 0.34 : 0.12;

@@ -131,7 +131,7 @@ export const useSitePlanStore = defineStore('sitePlan', {
         kind: input.kind,
         from: input.from,
         to: input.to,
-        bends: input.bends.map(({ x, z }) => ({ x, z })),
+        bends: input.bends.map(({ x, z, y }) => ({ x, z, ...(y !== undefined ? { y } : {}) })),
         item: input.item,
         auto: input.auto,
         reserve: input.reserve,
