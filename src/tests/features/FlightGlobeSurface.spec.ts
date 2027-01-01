@@ -1,5 +1,14 @@
 import { afterEach, expect, it, vi } from 'vitest';
-import { NullEngine, Scene, Vector3, VertexBuffer } from '@babylonjs/core';
+import {
+  type AbstractMesh,
+  DirectionalLight,
+  NullEngine,
+  PBRMaterial,
+  Scene,
+  type UniformBuffer,
+  Vector3,
+  VertexBuffer,
+} from '@babylonjs/core';
 import { FlightGlobeSurface } from '@/models/starship/FlightGlobeSurface';
 import { flightMetresPerSceneUnit } from '@/models/starship/FlightSceneFrame';
 import { COMPRESSED_MARS, PIONEER_VEHICLE } from '@/models/starship/PlanetFlightConfig';
@@ -68,6 +77,71 @@ it('orients native-height globe geometry into the launch tangent frame with a un
     expect(world.y).toBeCloseTo(75, 2);
     expect(world.z).toBeCloseTo(-10, 2);
     expect(surface.heightAt({ x: 0, z: 4608 })).toBe(75);
+  } finally {
+    surface.dispose();
+    scene.dispose();
+    engine.dispose();
+  }
+});
+
+it('adapts the bare globe, overview and detail to night without turning on the sun', async () => {
+  const engine = new NullEngine(),
+    scene = new Scene(engine),
+    surface = new FlightGlobeSurface(scene);
+  const sun = new DirectionalLight('MainDirectionLight', Vector3.Up(), scene);
+  sun.intensity = 0;
+  const toSun = new Vector3(0, -0.26, 0);
+  scene.metadata = { toSun };
+  const check = (mesh: AbstractMesh, textured: boolean) => {
+    const material = mesh.material as PBRMaterial;
+    expect(material).toBeInstanceOf(PBRMaterial);
+    expect(material.unlit).toBe(false);
+    expect(material.emissiveColor.asArray()).toEqual([0, 0, 0]);
+    expect(material.fogEnabled).toBe(false);
+    expect(material.environmentIntensity).toBeGreaterThan(0);
+    if (textured) {
+      expect(material.albedoTexture?.gammaSpace).toBe(true);
+      expect(material.albedoColor.asArray()).toEqual([1, 1, 1]);
+    }
+    const light = material.pluginManager!.getPlugin('FlightRegolithLight')!;
+    const updateFloat3 = vi.fn();
+    const buffer = { updateFloat3 } as unknown as UniformBuffer;
+    for (const up of [-0.26, 0.01, 0.5]) {
+      toSun.y = up;
+      light.bindForSubMesh(buffer, scene, engine, mesh.subMeshes[0]);
+    }
+    expect(updateFloat3.mock.calls[0]).toEqual(['flightAmbient', 0.1, 0.22, 0.47]);
+    expect(updateFloat3.mock.calls[1][1]).toBeCloseTo(0.05);
+    expect(updateFloat3.mock.calls[2]).toEqual(['flightAmbient', 0, 0, 0]);
+    expect(sun.intensity).toBe(0);
+  };
+  try {
+    check(surface.mesh, false);
+    surface.connect({
+      overview: async () => tile(),
+      request: async (r) => tile(r),
+      subscribe: () => () => {},
+      onCapacityAvailable: () => () => {},
+    });
+    surface.update(
+      {
+        position: { x: 0, y: 4000, z: 0 },
+        velocity: { x: 0, y: 0, z: 0 },
+        fuel: 0.3,
+        throttle: 0,
+        pitch: 0,
+        yaw: 0,
+        roll: 0,
+      },
+      { planet: COMPRESSED_MARS, vehicle: PIONEER_VEHICLE },
+      { x: 4000, z: 4608 },
+      true,
+      4000
+    );
+    expect(await surface.prepareOverview()).toBe(true);
+    check(surface.mesh, true);
+    const detail = scene.meshes.find((mesh) => mesh.name.startsWith('Pioneer globe detail'))!;
+    check(detail, true);
   } finally {
     surface.dispose();
     scene.dispose();

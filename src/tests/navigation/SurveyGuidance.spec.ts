@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
-import { render } from '@testing-library/vue';
+import { fireEvent, render } from '@testing-library/vue';
 import { createPinia, setActivePinia } from 'pinia';
 import SurfaceSurvey from '@/views/gui/SurfaceSurvey.vue';
 import { useTerrainStore } from '@/stores/terrainStore';
@@ -150,5 +150,28 @@ test('removes only the saved marker when hidden and leaves pan/selection state a
     before.getAttribute('data-center-z'),
     before.getAttribute('data-span'),
   ]).toEqual(center);
+  view.unmount();
+});
+
+test('keeps hazards and the selected ship target visible with the full key folded away', async () => {
+  const view = setup();
+  await view.rerender({
+    water: true,
+    structures: true,
+    landingTarget: { x: 810, z: 4610 },
+    landingTargetLabel: 'Active target',
+  });
+  const status = view.getByRole('status').textContent ?? '';
+  expect(status).toContain('planning water only');
+  expect(status).toContain('Active target');
+  expect(status).not.toContain('Cyan');
+  expect(status.trim().split(/\s+/).length).toBeLessThanOrEqual(20);
+  const summary = view.getByText('Legend');
+  const legend = summary.closest('details')!;
+  expect(legend.open).toBe(false);
+  await fireEvent.click(summary);
+  expect(legend.open).toBe(true);
+  expect(legend.textContent).toContain('Cyan structures');
+  expect(legend.textContent).toContain('Gold waypoint');
   view.unmount();
 });

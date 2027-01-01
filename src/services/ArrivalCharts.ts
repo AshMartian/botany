@@ -139,8 +139,30 @@ export function createArrivalCharts(scene: Scene, high: boolean) {
   light.disableLighting = true;
   light.emissiveColor = color('#ffdc91');
   sun.material = light;
-  const earthLabel = label(solar, 'Earth', '#a9dafe');
-  const marsLabel = label(solar, 'Mars', '#ffc69c');
+  // On this north-up transfer Earth stays below the ship and Mars above it.
+  // Keep the AU point in front of the hardware at rendezvous and shift only
+  // the oversized globe away from the track. Its leader ends behind the disc.
+  function planetMarker(name: string, tint: string, offset: number, radius: number) {
+    const dot = MeshBuilder.CreateDisc(name + ' position', { radius: 2.25, tessellation: 20 }, scene);
+    const ink = new StandardMaterial(name + ' position', scene);
+    ink.disableLighting = true;
+    ink.emissiveColor = color(tint);
+    dot.material = ink;
+    dot.parent = solar;
+    const markerDepth = -25;
+    const leader = orbitLine(dot, name + ' leader', [Vector3.Zero(), new Vector3(0, offset, 0)], tint);
+    leader.position.z = chartDepth - 2 - markerDepth;
+    const text = label(solar, name, tint);
+    return (body: typeof earth, pos: { x: number; y: number }, fontScale: number) => {
+      const x = au * pos.x, y = au * pos.y;
+      dot.position.set(x, y, markerDepth);
+      place(body, new Vector3(x, y + offset, radius + 1), radius, 0);
+      text.scaling.setAll(fontScale);
+      text.position.set(x, y + offset + Math.sign(offset) * (radius + 2 + 7 * fontScale), -21);
+    };
+  }
+  const markEarth = planetMarker('Earth', '#a9dafe', -30, 11.5);
+  const markMars = planetMarker('Mars', '#ffc69c', 30, 9);
   const targetLabel = label(solar, 'Intercept', '#ffc69c');
   const parking = orbitLine(earth.root, 'Parking orbit',
     circle(1 + ARRIVAL_ORBIT.parkingAltitudeM / ARRIVAL_ORBIT.earthRadiusM), '#78c4df');
@@ -234,14 +256,12 @@ export function createArrivalCharts(scene: Scene, high: boolean) {
     solar.setEnabled(true);
     // Keep a consistent near face as each planet icon moves. Daily rotation
     // at 16 days/s would alias severely on a phone.
-    place(earth, new Vector3(au * p.earth.x, au * p.earth.y, 13), 11.5, 0);
-    place(mars, new Vector3(au * p.mars.x, au * p.mars.y, 10), 9, 0);
+    markEarth(earth, p.earth, fontScale);
+    markMars(mars, p.mars, fontScale);
     const travelled = Math.floor(p.progress * 240);
     route.setEnabled(travelled > 0);
     route.subMeshes[0].indexCount = Math.round(indices * travelled / 240);
-    for (const text of [earthLabel, marsLabel, targetLabel]) text.scaling.setAll(fontScale);
-    earthLabel.position.set(earth.root.position.x, earth.root.position.y - 14 - 7 * fontScale, -21);
-    marsLabel.position.set(mars.root.position.x, mars.root.position.y + 11 + 7 * fontScale, -21);
+    targetLabel.scaling.setAll(fontScale);
     targetLabel.position.set(intercept + 6, -17 - 7 * fontScale, -21);
   }
   return { reset, earth, mars, place, local, transfer };

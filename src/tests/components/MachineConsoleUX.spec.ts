@@ -1,4 +1,5 @@
 import { freshStorage, failRecord } from '../persistence/gameStorage';
+import { pioneerLandingReservations } from '@/models/starship/LandingPads';
 import { useColonyStore } from '@/stores/colonyStore';
 import { flushPromises } from '@vue/test-utils';
 import ColonyPanel from '@/views/gui/ColonyPanel.vue';
@@ -522,3 +523,32 @@ it.each(['panel', 'station', 'orders'])(
     }
   }
 );
+
+it('distinguishes Pioneer occupancy from starter aid reserved elsewhere and notices release', async () => {
+  const pad = { id: 'aid-pad', x: 0, y: 0, z: 0, available: true };
+  const owner = 'pioneer-panel-test';
+  useMachineStore().openMachine(pad.id, 'landing_pad_01');
+  const colony = useColonyStore();
+  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+  try {
+    expect(pioneerLandingReservations.acquire(pad, owner, Date.now())).toBeTruthy();
+    const view = render(ColonyPanel, { global: { stubs: { AtmospherePanel: true } } });
+    const iron = view.getByRole('button', { name: 'iron' }) as HTMLButtonElement;
+    expect(iron.disabled).toBe(true);
+    expect(view.getByText(/Pioneer is using this landing pad/)).toBeTruthy();
+    expect(view.queryByText(/reserved at another landing pad/)).toBeNull();
+    pioneerLandingReservations.release(owner);
+    vi.advanceTimersByTime(501);
+    await nextTick();
+    expect(iron.disabled).toBe(false);
+    expect(view.queryByText(/Pioneer is using this landing pad/)).toBeNull();
+    Object.assign(colony.data, { aidState: 'reserved', aidPadId: 'elsewhere' });
+    await nextTick();
+    expect(iron.disabled).toBe(true);
+    expect(view.getByText(/reserved at another landing pad/)).toBeTruthy();
+    view.unmount();
+  } finally {
+    pioneerLandingReservations.release(owner);
+    vi.useRealTimers();
+  }
+});

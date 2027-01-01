@@ -16,20 +16,15 @@
           : `Propellant ${Math.floor(state.fuel * 100)}%`
       }}</span>
     </div>
-    <div v-if="state.boarding" class="ship-actions">
+    <div v-if="state.boarding && !state.watching" class="ship-actions">
       <button @click="service()?.cancelBoarding()">Cancel boarding</button>
     </div>
     <div v-else-if="state.landingCheckpointPending" class="ship-actions">
       <button :disabled="state.busy" @click="service()?.summon()">Retry landing save</button>
       <button v-if="state.watching" @click="service()?.watch(false)">Return to robot</button>
     </div>
-    <div
-      v-else-if="
-        (state.busy || state.autonomousFlight) && state.landingTarget && !state.disembarking
-      "
-      class="ship-actions"
-    >
-      <button class="watch" :aria-pressed="state.watching" @click="service()?.watch()">
+    <div v-else-if="canWatch" class="ship-actions">
+      <button class="watch" :aria-pressed="state.watching" @click="service()?.watch(!state.watching)">
         {{ state.watching ? 'Return to robot' : 'Watch ship' }}
       </button>
       <button v-if="state.watching && state.cameraAvailable" @click="service()?.cycleCamera()">
@@ -51,6 +46,12 @@ import { getPersonalStarship } from '@/services/PersonalStarship';
 const state = useStarshipStore(),
   app = useAppStore();
 const service = () => getPersonalStarship();
+// A failed survey may clear the draft while the current flight and camera continue.
+const canWatch = computed(() =>
+  state.watching ||
+  ((state.busy || state.autonomousFlight) && !state.disembarking &&
+    !!(state.commandedLandingTarget ?? state.landingTarget))
+);
 const visible = computed(
   () =>
     !app.mapOpen &&
@@ -64,11 +65,9 @@ const visible = computed(
     !state.cinematic &&
     !state.piloting &&
     !app.isWorldLoading &&
-    (state.busy || state.autonomousFlight || state.landingCheckpointPending) &&
-    (state.boarding ||
-      state.disembarking ||
+    (canWatch.value ||
       state.landingCheckpointPending ||
-      !!state.landingTarget)
+      (state.busy && (state.boarding || state.disembarking)))
 );
 </script>
 <style scoped>

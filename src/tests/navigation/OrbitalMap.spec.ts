@@ -1,6 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createPinia, setActivePinia } from 'pinia';
-import { fireEvent, render, screen } from '@testing-library/vue';
+import { fireEvent, render, screen, waitFor } from '@testing-library/vue';
+import { routeFixture } from '../components/flightRouteFixture';
+import { failRecord } from '../persistence/gameStorage';
+import { gameSaves } from '@/services/GameSaves';
+import ShipPanel from '@/views/gui/ShipPanel.vue';
+import type { MapPoint } from '@/models/navigation/AtlasCoordinates';
 import { Vector3 } from '@babylonjs/core';
 import OrbitalMap from '@/views/gui/OrbitalMap.vue';
 import { useBuildingStore } from '@/stores/buildingStore';
@@ -18,6 +23,7 @@ const renderer = vi.hoisted(() => ({
   focus: vi.fn(),
   cancelOrbitGesture: vi.fn(),
   setSites: vi.fn(),
+  setWaterLevel: vi.fn(),
 }));
 const shuttle = vi.hoisted(() => ({
   current: () => true,
@@ -25,6 +31,8 @@ const shuttle = vi.hoisted(() => ({
   summon: vi.fn(),
   quote: vi.fn(() => 0.025),
   setAutopilot: vi.fn(),
+  watch: vi.fn(),
+  previewLanding: vi.fn<(point: MapPoint) => Promise<boolean>>(),
 }));
 vi.mock('@/services/PersonalStarship', () => ({ getPersonalStarship: () => shuttle }));
 vi.mock('@/models/navigation/PlanetRenderer', () => ({
@@ -50,9 +58,7 @@ vi.mock('@/models/navigation/PlanetRenderer', () => ({
     setSites(...args: unknown[]) {
       renderer.setSites(...args);
     }
-    setWaterLevel() {
-      /* Renderer stub. */
-    }
+    setWaterLevel = renderer.setWaterLevel;
     setVisible() {
       /* Renderer stub. */
     }
@@ -74,6 +80,16 @@ describe('atlas destination and travel flow', () => {
     window.game = { teleportToVirtualPosition: vi.fn().mockResolvedValue(false) };
     useAppStore().setMapOpen(true);
     useStarshipStore().nearby = true;
+    shuttle.watch.mockReset();
+    shuttle.quote.mockReset().mockReturnValue(0.025);
+    shuttle.setAutopilot.mockReset();
+    shuttle.previewLanding.mockReset().mockImplementation(async (requestedWaypoint) => {
+      const ship = useStarshipStore();
+      ship.landingTarget = { ...requestedWaypoint, y: 0 };
+      ship.landingTargetKind = 'terrain';
+      ship.routePlan = routeFixture({ requestedWaypoint, fuelRequired: 0.05 });
+      return true;
+    });
     shuttle.travel.mockReset().mockResolvedValue(false);
     shuttle.summon.mockReset().mockResolvedValue(true);
   });
@@ -207,5 +223,150 @@ describe('atlas destination and travel flow', () => {
     view.unmount();
     expect(Object.hasOwn(canvas, 'atlasView')).toBe(false);
     expect(renderer.dispose).toHaveBeenCalled();
+  });
+
+  it('opens on the latest saved waypoint after a past flight, except while boarding', () => {
+    const ship = useStarshipStore();
+    const pin = { x: 111, z: 4608 };
+    useNavigationStore().waypoint = pin;
+    ship.pendingDestination = { x: 222, z: 4608 };
+    const view = render(OrbitalMap);
+    expect(renderer.focus).toHaveBeenLastCalledWith(pin);
+    view.unmount();
+    ship.boarding = true;
+    render(OrbitalMap);
+    expect(renderer.focus).toHaveBeenLastCalledWith(ship.pendingDestination);
+  });
+
+  it.each(['plane-change', 'prediction-timeout', 'insufficient-fuel'] as const)(
+    'shows the %s blocker without pricing an incomplete flight or a sentinel summon',
+    async (abortReason) => {
+      shuttle.quote.mockReturnValue(2);
+      shuttle.previewLanding.mockImplementationOnce(async (requestedWaypoint) => {
+        useStarshipStore().routePlan = routeFixture({
+          requestedWaypoint,
+          feasible: false,
+          abortReason,
+          travelSeconds: abortReason === 'plane-change' ? 0 : 119,
+          fuelRequired: 0,
+        });
+        return true;
+      });
+      const view = render(OrbitalMap);
+      await view.findByText(/orbital plane|No complete safe flight|Insufficient fuel/);
+      expect(view.queryByText('Flight estimate')).toBeNull();
+      expect(view.queryByText('Burn fuel')).toBeNull();
+      expect(view.queryByText(/Planned burns/)).toBeNull();
+      expect(view.queryByText(/200\.0%/)).toBeNull();
+      expect(view.getByText(/No safe summon route/)).toBeTruthy();
+      await fireEvent.click(view.getByRole('checkbox', { name: /Proceed with unverified/ }));
+      for (const name of ['Fly shuttle to destination', 'Summon ship to me'])
+        expect((view.getByRole('button', { name }) as HTMLButtonElement).disabled).toBe(true);
+    }
+  );
+
+  it('quotes and gates a live route redirect, then delegates one pin write to navigation', async () => {
+    Object.assign(useStarshipStore(), {
+      mode: 'autopilot',
+      piloting: true,
+      activeRoutePlan: routeFixture(),
+      commandedLandingTarget: { x: 501, y: 0, z: 4608 },
+    });
+    const save = vi.spyOn(useNavigationStore(), 'setWaypoint').mockResolvedValue(true);
+    const view = render(OrbitalMap);
+    const point = { x: 801, z: 4608 };
+    renderer.select?.(point);
+    await view.findByText('Redirect estimate');
+    const redirect = view.getByRole('button', { name: 'Set & redirect' }) as HTMLButtonElement;
+    expect(redirect.disabled).toBe(true);
+    expect(view.queryByRole('button', { name: 'Fly shuttle to destination' })).toBeNull();
+    expect(view.getByText('Landing reserve').nextElementSibling?.textContent).toBe('12.5%');
+    expect(view.getByText('Required with margin').nextElementSibling?.textContent).toBe('19.0%');
+    expect(view.getByTestId('ship-target').textContent).toContain('Active target · X 501.0');
+    expect(renderer.setSites.mock.lastCall?.[4]).toMatchObject({ x: 501 });
+    await fireEvent.click(view.getByRole('checkbox', { name: /Proceed with unverified/ }));
+    expect(redirect.disabled).toBe(false);
+    await fireEvent.click(redirect);
+    expect(save).toHaveBeenCalledExactlyOnceWith(point);
+    expect(shuttle.setAutopilot).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { mode: 'manual', piloting: true },
+    { mode: 'autopilot', piloting: true, maneuver: 'deorbit' },
+    { mode: 'autopilot', piloting: true, landingPhase: 'braking' },
+    { mode: 'autopilot', piloting: false, autonomousFlight: true },
+  ])('keeps Set waypoint a save-only action for %o', async (state) => {
+    Object.assign(useStarshipStore(), { ...state, activeRoutePlan: routeFixture() });
+    const save = vi.spyOn(useNavigationStore(), 'setWaypoint').mockResolvedValue(true);
+    const view = render(OrbitalMap);
+    expect(view.queryByRole('button', { name: 'Set & redirect' })).toBeNull();
+    await fireEvent.click(view.getByRole('button', { name: 'Set waypoint' }));
+    expect(save).toHaveBeenCalledOnce();
+    expect(shuttle.setAutopilot).not.toHaveBeenCalled();
+  });
+
+  it('keeps the commanded marker and return action after a failed alternate survey', async () => {
+    const target = { x: 501, y: 1, z: 4608 };
+    const ship = useStarshipStore();
+    Object.assign(ship, {
+      mode: 'autopilot',
+      autonomousFlight: true,
+      watching: true,
+      activeRoutePlan: routeFixture(),
+      commandedLandingTarget: target,
+    });
+    const view = render(OrbitalMap);
+    await view.findByText('Flight estimate');
+    shuttle.previewLanding.mockImplementationOnce(async () => {
+      ship.landingTarget = null;
+      ship.routePlan = null;
+      ship.landingTargetStatus = 'No supported landing area nearby.';
+      return false;
+    });
+    renderer.select?.({ x: 1000, z: 4700 });
+    await view.findByText('No supported landing area nearby.');
+    expect(renderer.setSites.mock.lastCall?.[4]).toEqual(target);
+    expect(view.getByTestId('ship-target').textContent).toContain('Active target · X 501.0');
+    expect(view.container.querySelector('.atlas-footer')?.textContent).toContain('Active target');
+    view.unmount();
+    useAppStore().setMapOpen(false);
+    const panel = render(ShipPanel);
+    await fireEvent.click(panel.getByRole('button', { name: 'Return to robot' }));
+    expect(shuttle.watch).toHaveBeenCalledExactlyOnceWith(false);
+  });
+
+  it('previews water continuously, saves once, cancels without a write and rolls back failure', async () => {
+    const navigation = useNavigationStore();
+    const save = vi.spyOn(navigation, 'setWaterLevel');
+    const view = render(OrbitalMap);
+    await fireEvent.click(view.getByText(/^Planning water ·/));
+    const slider = view.getByRole('slider') as HTMLInputElement;
+    const slide = (value: number) => fireEvent.input(slider, { target: { value: String(value) } });
+    await slide(2);
+    await slide(512);
+    expect(renderer.setWaterLevel).toHaveBeenLastCalledWith(512, false);
+    expect(save).not.toHaveBeenCalled();
+    await fireEvent.change(slider);
+    await gameSaves().flush();
+    expect(save).toHaveBeenCalledExactlyOnceWith(512);
+    await slide(300);
+    await fireEvent.keyDown(slider, { key: 'Escape', code: 'Escape' });
+    expect(slider.valueAsNumber).toBe(512);
+    expect(useAppStore().mapOpen).toBe(true);
+    await slide(512);
+    await fireEvent.change(slider);
+    expect(save).toHaveBeenCalledOnce();
+    const failure = failRecord('terraform-navigation-v1');
+    try {
+      await slide(5);
+      await fireEvent.change(slider);
+      await waitFor(() => expect(navigation.errors.water).toContain('Water level not saved'));
+      expect(slider.valueAsNumber).toBe(512);
+      expect(renderer.setWaterLevel).toHaveBeenLastCalledWith(512, false);
+      expect(save).toHaveBeenCalledTimes(2);
+    } finally {
+      failure.mockRestore();
+    }
   });
 });

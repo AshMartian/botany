@@ -72,14 +72,18 @@ describe('Pioneer arrival chronology', () => {
     expect(arrivalFrameAt(t.entry).burn).toBeNull();
   });
 
-  it('shows three complete circuits while Earth turns only about 66 degrees', () => {
-    const start = arrivalFrameAt(t.parking);
-    const finish = arrivalFrameAt(t.tmi);
+  it('shows all three circuits after the fairing close-up while Earth turns only about 66 degrees', () => {
+    const start = arrivalFrameAt(t.parkingChart + 0.25);
+    const finish = arrivalFrameAt(t.tmi - 0.25);
+    expect(arrivalFrameAt(t.fairingRelease).detail).toContain('fairing');
+    expect(start.missionSeconds).toBeCloseTo(arrivalFrameAt(t.parking).missionSeconds, 8);
+    expect(finish.missionSeconds).toBeCloseTo(arrivalFrameAt(t.tmi).missionSeconds, 8);
     expect(finish.missionSeconds - start.missionSeconds).toBeCloseTo(3 * orbit.parkingPeriodS);
     let previous = start.local!.ship;
     let angle = 0;
     for (let i = 1; i <= 90; i++) {
-      const frame = arrivalFrameAt(t.parking + ((t.tmi - t.parking) * i) / 90);
+      const time = t.parkingChart + 0.25 + ((t.tmi - t.parkingChart - 0.5) * i) / 90;
+      const frame = arrivalFrameAt(time);
       const { ship, altitudeM } = frame.local!;
       angle += Math.atan2(
         previous.x * ship.y - previous.y * ship.x,
@@ -87,7 +91,8 @@ describe('Pioneer arrival chronology', () => {
       );
       previous = ship;
       expect(altitudeM).toBeCloseTo(185_000);
-      if (i < 90) expect(frame.burn).toBeNull();
+      if (i % 30) expect(frame.parkingOrbit).toBe(1 + Math.floor(i / 30));
+      expect(frame.burn).toBeNull();
     }
     expect(angle).toBeCloseTo(6 * Math.PI, 9);
     expect(((finish.local!.spinRad - start.local!.spinRad) * 180) / Math.PI).toBeCloseTo(66.22);
@@ -99,6 +104,7 @@ describe('Pioneer arrival chronology', () => {
 
   it('seeks to the same chart poses, elapsed days and caption at 30, 60 and 120 fps', () => {
     const departure = arrivalFrameAt(t.departure);
+    expect(departure.detail).toContain('Dots mark planets');
     expect(departure.transfer.ship).toEqual(departure.transfer.earth);
     expect(arrivalFrameAt(t.coast).transfer).toEqual(departure.transfer);
     const halfway = (t.coast + t.intercept) / 2;

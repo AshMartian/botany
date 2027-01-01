@@ -42,20 +42,26 @@
     <div class="survey-toolbar">
       <button aria-label="Zoom in on surface" :disabled="!active" @click="zoom(0.6)">+</button>
       <button aria-label="Zoom out on surface" :disabled="!active" @click="zoom(1.6)">−</button>
-      <span
-        >{{ Math.round(span) }} terrain units across · drag or flick to pan · pinch or ± to zoom ·
-        zoom out for planet</span
-      >
+      <span>{{ Math.round(span) }} terrain units across</span>
+      <details class="survey-legend">
+        <summary>Legend</summary>
+        <div>
+          <p>Drag to pan · Pinch or ± to zoom · Zoom out for planet</p>
+          <p>
+            <span v-if="structures">Cyan structures · </span>
+            <span v-if="patches">Green moss · </span>Ochre excavation
+            <span v-if="player"> · White player</span>
+            <span v-if="waypoint"> · Gold waypoint</span>
+            <span v-if="wrecks.length"> · Coral wreck</span>
+          </p>
+        </div>
+      </details>
     </div>
     <p class="survey-status" role="status">
-      {{ status }} · Cyan: structures · Green: moss · Ochre: excavation<span v-if="water">
-        · Blue: sea-level planning preview (not actual water)</span
-      >
-      <span v-if="player"> · White: player</span
-      ><span v-if="waypoint"> · Gold: saved waypoint</span>
-      <span v-if="landingTarget"> · ▴ SHIP: safe landing target</span>
-      <span v-if="wrecks.length"> · Coral: wreck</span>
-      <span v-if="mapDiagnostics.unavailable"> · Dark: surface unavailable; cave floor not mapped</span>
+      {{ status }}
+      <span v-if="water"> · Blue shows planning water only</span>
+      <span v-if="landingTarget"> · ▴ SHIP · {{ landingTargetLabel }}</span>
+      <span v-if="mapDiagnostics.unavailable"> · Dark areas unmapped</span>
     </p>
   </div>
 </template>
@@ -99,6 +105,7 @@ const props = withDefaults(
     player?: MapPoint | null;
     waypoint?: MapPoint | null;
     landingTarget?: MapPoint | null;
+    landingTargetLabel?: string;
     sites: Site[];
     entrances?: { id: string; point: MapPoint; label: string }[];
     wrecks?: { id: string; point: MapPoint }[];
@@ -122,6 +129,7 @@ const props = withDefaults(
     player: null,
     waypoint: null,
     landingTarget: null,
+    landingTargetLabel: 'Landing target',
     entrances: () => [],
     wrecks: () => [],
   }
@@ -1216,6 +1224,35 @@ canvas:active {
   flex-shrink: 0;
   cursor: pointer;
 }
+.survey-legend {
+  position: relative;
+}
+.survey-legend summary {
+  display: list-item;
+  cursor: pointer;
+  box-sizing: border-box;
+  min-height: 44px;
+  padding: 13px 8px;
+  border-radius: 5px;
+  border: 1px solid #526878;
+  background: #142534;
+}
+.survey-legend > div {
+  position: absolute;
+  top: 48px;
+  right: 0;
+  width: min(240px, 68vw);
+  padding: 8px;
+  background: #102331f5;
+  line-height: 1.4;
+  border-radius: 5px;
+}
+.survey-legend p {
+  margin: 0;
+}
+.survey-legend p + p {
+  margin-top: 6px;
+}
 .survey-status {
   position: absolute;
   bottom: 12px;
@@ -1234,7 +1271,7 @@ canvas:active {
     right: 12px;
     gap: 8px;
   }
-  .survey-toolbar span {
+  .survey-toolbar > span {
     font-size: 10px;
     line-height: 1.5;
   }

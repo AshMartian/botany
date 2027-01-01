@@ -22,6 +22,7 @@ export const ARRIVAL_TIMES = {
   parking: 18,
   fairingOpen: 18,
   fairingRelease: 18.7,
+  parkingChart: 19.65,
   tmi: 27,
   escape: 29,
   shipRelease: 29.4,
@@ -106,7 +107,7 @@ export const ARRIVAL_PHASES = [
     start: t.departure,
     end: t.coast,
     title: 'Earth → Mars',
-    detail: 'Mars leads by 44° · Bodies and craft enlarged',
+    detail: 'Mars leads by 44° · Dots mark planets · Symbols enlarged',
   },
   {
     id: 'coast',
@@ -212,6 +213,11 @@ const clock = [
   [t.secondSeparation, ascent.secondSeparation],
   [t.thirdStart, ascent.thirdStart],
   [t.parking, ascent.parkingInsertion],
+  // Show the fairing deployment at insertion before advancing orbital time.
+  // Hold each end of the wide shot for one maximum playback step so the
+  // entire three circuits remain visible even across a slow frame.
+  [t.parkingChart + 0.25, ascent.parkingInsertion],
+  [t.tmi - 0.25, ignition],
   [t.tmi, ignition],
   [t.escape, ignition + budget.tmiSeconds],
   [t.escapeChart, injection + 420],
@@ -258,8 +264,9 @@ function localAt(seconds: number, mission: number) {
   return null;
 }
 
-function caption(phase: Phase, parkingOrbit: number, transfer: ReturnType<typeof transferAt>) {
+function caption(phase: Phase, time: number, parkingOrbit: number, transfer: ReturnType<typeof transferAt>) {
   if (phase.id === 'parking') {
+    if (time < t.parkingChart) return '185 km · Payload fairing separation';
     return `Orbit ${parkingOrbit}/${orbit.parkingOrbits} · ${phase.detail}`;
   }
   if (phase.id === 'coast') {
@@ -286,14 +293,14 @@ export function arrivalFrameAt(seconds: number, segment?: 'launch' | 'entry') {
   const missionSeconds = missionTimeAt(time);
   const parkingOrbit = Math.min(
     orbit.parkingOrbits,
-    1 + Math.floor(orbit.parkingOrbits * arrivalProgress(time, t.parking, t.tmi))
+    1 + Math.floor(orbit.parkingOrbits * arrivalProgress(missionSeconds, ascent.parkingInsertion, ignition))
   );
   const transfer = transferAt(arrivalProgress(time, t.coast, t.intercept));
   return {
     phase,
     progress: arrivalProgress(time, phase.start, phase.end),
     title: phase.title,
-    detail: caption(phase, parkingOrbit, transfer),
+    detail: caption(phase, time, parkingOrbit, transfer),
     missionSeconds,
     parkingOrbit,
     transfer,

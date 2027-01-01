@@ -1,12 +1,14 @@
 import {
   Color3,
+  MaterialPluginBase,
   Matrix,
   Mesh,
+  PBRMaterial,
   Quaternion,
   RawTexture,
-  StandardMaterial,
   Texture,
   TransformNode,
+  type UniformBuffer,
   VertexBuffer,
   VertexData,
   type Scene,
@@ -27,19 +29,58 @@ import {
 } from './FlightGlobeGeometry';
 import { flightMetresPerSceneUnit, flightSceneRadius } from './FlightSceneFrame';
 
-type Patch = { mesh: Mesh; material: StandardMaterial; texture: RawTexture; tile: LiveMapTile };
+type Patch = { mesh: Mesh; material: PBRMaterial; texture: RawTexture; tile: LiveMapTile };
 type Adapter = Pick<
   LiveMapTileAdapter,
   'overview' | 'request' | 'subscribe' | 'onCapacityAvailable'
 >;
 const keyOf = (r: LiveMapRequest) => `${r.lod}:${r.x}:${r.z}`;
 
+// Match TerrainMaterial's low-light adaptation across the globe/chunk handoff.
+// Work in linear light before ACES, retaining albedo and slope even when the
+// local sun is below the horizon. The daylight contribution is exactly zero.
+class FlightRegolithLight extends MaterialPluginBase {
+  constructor(material: PBRMaterial) {
+    super(material, 'FlightRegolithLight', 160, {}, true, true);
+    this.doNotSerialize = true;
+  }
+
+  getClassName() {
+    return 'FlightRegolithLight';
+  }
+
+  getUniforms() {
+    return {
+      ubo: [{ name: 'flightAmbient', size: 3, type: 'vec3' }],
+      fragment: 'uniform vec3 flightAmbient;',
+    };
+  }
+
+  bindForSubMesh(buffer: UniformBuffer, scene: Scene) {
+    // 1 - smoothstep(-0.12, 0.14, sun.y), as on the native terrain.
+    const up = scene.metadata?.toSun?.y ?? 1;
+    const t = Math.max(0, Math.min(1, (up + 0.12) / 0.26));
+    const night = 1 - t * t * (3 - 2 * t);
+    buffer.updateFloat3('flightAmbient', 0.1 * night, 0.22 * night, 0.47 * night);
+  }
+
+  getCustomCode(stage: string) {
+    if (stage !== 'fragment') return null;
+    return {
+      CUSTOM_FRAGMENT_BEFORE_FINALCOLORCOMPOSITION: `
+        finalAmbient += flightAmbient * surfaceAlbedo *
+          (.60 + .4 * max(0., dot(normalW, normalize(vec3(.3, .8, -.5)))));
+      `,
+    };
+  }
+}
+
 /** One persistent native-height globe and at most nine detail meshes/two shared-cache jobs.
  * This is presentation only; detailed terrain chunks remain collision/landing authority. */
 export class FlightGlobeSurface {
   readonly mesh: Mesh;
   private readonly frame: TransformNode;
-  private readonly material: StandardMaterial;
+  private readonly material: PBRMaterial;
   private readonly rotation = Matrix.Identity();
   private readonly frameQuaternion = Quaternion.Identity();
   private overview: LiveMapTile | null = null;
@@ -71,6 +112,9 @@ export class FlightGlobeSurface {
     this.mesh.parent = this.frame;
     this.mesh.isPickable = false;
     this.material = this.makeMaterial('Pioneer distant regolith');
+    // Neutral regolith until the first overview arrives. The live tile then
+    // supplies the full palette, including polar ice and edits.
+    this.material.albedoColor = Color3.FromHexString('#9a6349').toLinearSpace();
     this.mesh.material = this.material;
     this.applyGeometry(this.mesh, null, 192, 96);
     this.frame.setEnabled(false);
@@ -136,7 +180,8 @@ export class FlightGlobeSurface {
         this.overview = tile;
         this.applyGeometry(this.mesh, tile, 192, 96);
         const texture = this.makeTexture(tile);
-        this.material.diffuseTexture = texture;
+        this.material.albedoColor.setAll(1);
+        this.material.albedoTexture = texture;
         this.texture?.dispose();
         this.texture = texture;
         return true;
@@ -270,7 +315,7 @@ export class FlightGlobeSurface {
           mesh.isPickable = false;
           const texture = this.makeTexture(tile),
             material = this.makeMaterial(`Pioneer globe material ${key}`);
-          material.diffuseTexture = texture;
+          material.albedoTexture = texture;
           // Keep detail in front of its coarse parent without changing physical height data.
           material.zOffset = -1;
           mesh.material = material;
@@ -288,11 +333,13 @@ export class FlightGlobeSurface {
   }
 
   private makeMaterial(name: string) {
-    const material = new StandardMaterial(name, this.scene);
-    material.diffuseColor = new Color3(0.72, 0.48, 0.3);
-    material.specularColor.setAll(0);
-    material.emissiveColor = new Color3(0.055, 0.03, 0.018);
+    const material = new PBRMaterial(name, this.scene);
+    material.metallic = 0;
+    material.roughness = 0.95;
+    material.environmentIntensity = 0.2;
+    material.directIntensity = 1.15;
     material.fogEnabled = false;
+    if (!this.scene.getEngine().isWebGPU) new FlightRegolithLight(material);
     return material;
   }
 
@@ -306,6 +353,7 @@ export class FlightGlobeSurface {
       false,
       Texture.BILINEAR_SAMPLINGMODE
     );
+    texture.gammaSpace = true;
     texture.wrapU =
       tile.bounds.width === 18432 ? Texture.WRAP_ADDRESSMODE : Texture.CLAMP_ADDRESSMODE;
     texture.wrapV = Texture.CLAMP_ADDRESSMODE;

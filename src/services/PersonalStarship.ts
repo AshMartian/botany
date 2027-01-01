@@ -265,6 +265,7 @@ export function startPersonalStarship(scene: Scene): PersonalStarship {
   let lastSnapshotSeconds = 0;
   let periodicSave: Promise<boolean> | undefined;
   let pendingLand: Promise<boolean> | undefined;
+  let pendingAutopilot: { point: MapPoint; promise: Promise<boolean> } | undefined;
   let pendingManeuver:
     | { kind: 'launch' | 'circularize' | 'deorbit'; promise: Promise<boolean> }
     | undefined;
@@ -2172,6 +2173,7 @@ export function startPersonalStarship(scene: Scene): PersonalStarship {
         'KeyX',
         'KeyZ',
         'KeyT',
+        'KeyR',
         'KeyL',
         'KeyM',
         'Escape',
@@ -2190,6 +2192,7 @@ export function startPersonalStarship(scene: Scene): PersonalStarship {
     if (code === 'KeyX') handle.setThrottle(0);
     if (code === 'KeyZ') handle.setThrottle(1);
     if (code === 'KeyT') void handle.setAutopilot(state.mode !== 'autopilot');
+    if (code === 'KeyR') handle.setSas(!state.sas);
     if (code === 'KeyL') void handle.land();
     if (code === 'KeyM') {
       keys.clear();
@@ -2275,12 +2278,21 @@ export function startPersonalStarship(scene: Scene): PersonalStarship {
     () => app.mapOpen,
     () => resetFlightInput()
   );
+  let confirmedWaypoint = useNavigationStore().waypoint;
   const onWaypoint = watch(
     [() => useNavigationStore().waypoint, () => useNavigationStore().pending.waypoint],
     ([point, saving]) => {
       if (saving) return;
+      if (point?.x === confirmedWaypoint?.x && point?.z === confirmedWaypoint?.z) return;
+      confirmedWaypoint = point && { ...point };
       if (point && current()) {
-        if (state.mode === 'autopilot' && (state.piloting || autonomous))
+        if (
+          state.piloting &&
+          state.mode === 'autopilot' &&
+          state.activeRoutePlan &&
+          !state.maneuver &&
+          !state.landingPhase
+        )
           void handle.setAutopilot(true, point);
         else void handle.previewLanding(point);
       }
@@ -2664,6 +2676,7 @@ export function startPersonalStarship(scene: Scene): PersonalStarship {
     async setAutopilot(enabled = true, destination?: MapPoint) {
       if (!current()) return false;
       if (!enabled) {
+        pendingAutopilot = undefined;
         previewGeneration++;
         surveyAbort?.abort();
         abortAutopilot('');
@@ -2678,6 +2691,17 @@ export function startPersonalStarship(scene: Scene): PersonalStarship {
         state.error = 'Set a waypoint in the atlas before engaging autopilot.';
         return false;
       }
+      if (pendingAutopilot) {
+        if (
+          Math.abs(pendingAutopilot.point.x - point.x) < 0.01 &&
+          Math.abs(pendingAutopilot.point.z - point.z) < 0.01
+        )
+          return pendingAutopilot.promise;
+        // A newer target cancels only the survey; the current course stays live.
+        pendingAutopilot = undefined;
+        previewGeneration++;
+        surveyAbort?.abort();
+      }
       const commanded = state.activeRoutePlan?.requestedWaypoint;
       if (
         state.mode === 'autopilot' &&
@@ -2686,36 +2710,45 @@ export function startPersonalStarship(scene: Scene): PersonalStarship {
         Math.abs(commanded.z - point.z) < 0.01
       )
         return true;
-      const generation = landingGeneration;
-      if (
-        !(await handle.previewLanding(point)) ||
-        !current() ||
-        generation !== landingGeneration ||
-        !state.flight
-      )
-        return false;
-      const plan = state.routePlan,
-        target = state.landingTarget;
-      if (!plan?.feasible || !target) {
-        state.error =
-          plan?.abortReason === 'plane-change'
-            ? 'Destination lies outside the current orbital plane. Choose a point along the orbit or maneuver manually.'
-            : 'This route cannot reach safe approach with the landing reserve. Refuel or choose a nearer destination.';
-        return false;
-      }
-      clearManeuver();
-      activeRoute = JSON.parse(JSON.stringify(plan));
-      publishActiveRoute(activeRoute);
-      activeLanding = { ...target };
-      state.commandedLandingTarget = { ...target };
-      routeStartedSeconds = state.flightElapsedSeconds;
-      const at = planetPositionToLocal(geographicPlanetPoint(target), environment());
-      autoTarget = new Vector3(at.x, at.y, at.z);
-      autoDescending = false;
-      state.mode = 'autopilot';
-      state.error = '';
-      state.status = 'Following physical flight plan';
-      return true;
+      const promise: Promise<boolean> = (async () => {
+        const generation = landingGeneration;
+        const surveyed = await handle.previewLanding(point);
+        if (!current() || generation !== landingGeneration || !state.flight) return false;
+        if (!surveyed) {
+          if (state.mode === 'autopilot' && state.activeRoutePlan)
+            state.error =
+              'Landing survey failed. Previous course retained. Choose another target.';
+          return false;
+        }
+        const plan = state.routePlan,
+          target = state.landingTarget;
+        if (!plan?.feasible || !target) {
+          state.error =
+            plan?.abortReason === 'plane-change'
+              ? 'Destination lies outside the current orbital plane. Choose a point along the orbit or maneuver manually.'
+              : 'This route cannot reach safe approach with the landing reserve. Refuel or choose a nearer destination.';
+          if (state.mode === 'autopilot' && state.activeRoutePlan)
+            state.error += ' Previous course retained.';
+          return false;
+        }
+        clearManeuver();
+        activeRoute = JSON.parse(JSON.stringify(plan));
+        publishActiveRoute(activeRoute);
+        activeLanding = { ...target };
+        state.commandedLandingTarget = { ...target };
+        routeStartedSeconds = state.flightElapsedSeconds;
+        const at = planetPositionToLocal(geographicPlanetPoint(target), environment());
+        autoTarget = new Vector3(at.x, at.y, at.z);
+        autoDescending = false;
+        state.mode = 'autopilot';
+        state.error = '';
+        state.status = 'Following physical flight plan';
+        return true;
+      })().finally(() => {
+        if (pendingAutopilot?.promise === promise) pendingAutopilot = undefined;
+      });
+      pendingAutopilot = { point: { ...point }, promise };
+      return promise;
     },
     async executeManeuver(kind) {
       if (!current()) return false;

@@ -3,11 +3,12 @@ import '@testing-library/jest-dom';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { createPinia, setActivePinia } from 'pinia';
 import { cleanup, fireEvent, render, waitFor } from '@testing-library/vue';
-import { computed, defineComponent, h, ref, shallowRef } from 'vue';
+import { defineComponent, h, nextTick, shallowRef } from 'vue';
 import FlightPlan from '@/views/gui/FlightPlan.vue';
 import { useStarshipStore } from '@/stores/starshipStore';
-import { maneuverPlan, flightTelemetry } from '@/models/starship/FlightPlanning';
-import { FLIGHT_ROUTE, type FlightRoutePlan } from '@/models/starship/FlightRoutes';
+import { routeFixture } from './flightRouteFixture';
+import { flightDuration } from '@/views/gui/flightFormat';
+import type { FlightRoutePlan } from '@/models/starship/FlightRoutes';
 import { COMPRESSED_MARS, PIONEER_VEHICLE } from '@/models/starship/PlanetFlightConfig';
 import { usePioneerFlightPlan } from '@/views/gui/usePioneerFlightPlan';
 const service = vi.hoisted(() => ({ executeManeuver: vi.fn(), setAutopilot: vi.fn() }));
@@ -29,29 +30,30 @@ function fixture(fuel = 1) {
     roll: 0,
   };
   const environment = { planet: COMPRESSED_MARS, vehicle: PIONEER_VEHICLE };
-  const preview = ref<'launch' | 'circularize' | 'deorbit'>('circularize');
-  const selected = computed({
-    get: () => preview.value,
-    set: (kind: 'launch' | 'circularize' | 'deorbit') => {
-      preview.value = kind;
-    },
+  const anchor = { x: 0, z: 4608 };
+  Object.assign(useStarshipStore(), {
+    piloting: true,
+    fuel,
+    flight: state,
+    flightEnvironment: environment,
+    flightGeographicAnchor: anchor,
+    routeEnvironment: environment,
+    routeGeographicAnchor: anchor,
+    activeRouteEnvironment: environment,
+    activeRouteGeographicAnchor: anchor,
   });
-  const flightPlan = {
-    selected,
-    selectManeuver: (kind: 'launch' | 'circularize' | 'deorbit') => {
-      selected.value = kind;
-    },
-    snapshot: shallowRef({ state, environment, anchor: { x: 0, z: 4608 } }),
-    telemetry: computed(() => flightTelemetry(state, environment)),
-    plan: computed(() =>
-      maneuverPlan(state, environment, selected.value === 'launch' ? 'orbit' : selected.value)
-    ),
-    prediction: computed(() => null),
-    trajectory: computed(() => null),
-    refresh: vi.fn(),
-  } as ReturnType<typeof usePioneerFlightPlan>;
-  Object.assign(useStarshipStore(), { piloting: true, fuel });
-  return { flightPlan, ...render(FlightPlan, { props: { flightPlan } }) };
+  const draft = shallowRef<FlightRoutePlan | null>(null);
+  let flightPlan!: ReturnType<typeof usePioneerFlightPlan>;
+  const view = render(
+    defineComponent({
+      setup() {
+        flightPlan = usePioneerFlightPlan(draft);
+        vi.spyOn(flightPlan, 'refresh');
+        return () => h(FlightPlan, { flightPlan });
+      },
+    })
+  );
+  return { flightPlan, draft, ...view };
 }
 
 it('selects a plan without engine side effects, then issues exactly the named maneuver', async () => {
@@ -171,34 +173,6 @@ it('shows the active landing without orbital burn fields or a hypothetical amber
   expect(holder.plan?.trajectory.value?.planned).toBeUndefined();
 });
 
-function routeFixture(): FlightRoutePlan {
-  return {
-    requestedWaypoint: { x: 500, z: 4608 },
-    landingTarget: { x: 0, y: 30000, z: 0 },
-    planeNormal: { x: 1, y: 0, z: 0 },
-    departureRadius: 37200,
-    cruiseHeight: 7000,
-    orbital: true,
-    options: { ...FLIGHT_ROUTE },
-    feasible: true,
-    abortReason: null,
-    prediction: [],
-    burns: [
-      { phase: 'deorbit', startSeconds: 400, endSeconds: 415, fuelRequired: 0.015 },
-      { phase: 'brake', startSeconds: 490, endSeconds: 510, fuelRequired: 0.12 },
-    ],
-    travelSeconds: 540,
-    firstBurnSeconds: 400,
-    deorbitSeconds: 400,
-    fuelRequired: 0.235,
-    landingReserve: 0.125,
-    fuelAfter: 0.15,
-    entry: null,
-    orbitSeconds: 0,
-    captureSeconds: 490,
-    model: 'finite-thrust-great-circle',
-  };
-}
 it('shows the commanded route budget and elapsed ETA independently from the map preview or maneuver selection', async () => {
   const view = fixture(),
     ship = useStarshipStore(),
@@ -240,4 +214,65 @@ it('retains the reserve warning and direct recovery action during waypoint fligh
   expect(await view.findByRole('alert')).toHaveTextContent('Below landing reserve');
   expect(view.getByRole('button', { name: 'Take manual control' })).toBeEnabled();
   expect(view.queryByText(/including reserve · Have/)).toBeNull();
+});
+
+it('keeps the last deliberate selection through pending, failed and late landing surveys', async () => {
+  const view = fixture();
+  const { flightPlan, draft } = view;
+  const ship = useStarshipStore();
+  const route = routeFixture();
+  // The mount survey can supply a route without any user destination input.
+  ship.routePlan = route;
+  draft.value = route;
+  expect(flightPlan.forecast.value).toBe('maneuver');
+  expect(flightPlan.trajectory.value?.planned?.length).toBeGreaterThan(3);
+  flightPlan.selectManeuver('deorbit');
+  draft.value = null;
+  flightPlan.selectDestination();
+  await nextTick();
+  expect(flightPlan.forecast.value).toBe('waypoint');
+  expect(flightPlan.trajectory.value?.planned).toBeUndefined();
+  expect(view.queryByRole('button', { name: 'Begin deorbit' })).toBeNull();
+  expect(view.queryByText('Burn estimate')).toBeNull();
+  draft.value = routeFixture({ feasible: false, abortReason: 'prediction-timeout' });
+  expect(flightPlan.forecast.value).toBe('waypoint');
+  expect(flightPlan.trajectory.value?.planned).toBeUndefined();
+  // Re-selecting the previously used maneuver is a real change of forecast.
+  await fireEvent.click(view.getByRole('combobox', { name: 'Maneuver' }));
+  await fireEvent.click(view.getByRole('option', { name: 'Deorbit into atmosphere' }));
+  const deorbit = flightPlan.trajectory.value?.planned;
+  expect(deorbit?.length).toBeGreaterThan(3);
+  draft.value = route;
+  expect(flightPlan.forecast.value).toBe('maneuver');
+  expect(flightPlan.trajectory.value?.planned).toEqual(deorbit);
+  expect(view.getByRole('button', { name: 'Begin deorbit' })).toBeEnabled();
+  flightPlan.selectDestination();
+  expect(flightPlan.trajectory.value?.planned).toHaveLength(3);
+  expect(service.executeManeuver).not.toHaveBeenCalled();
+});
+
+it('uses the commanded route, maneuver or autoland even with a feasible alternate survey', () => {
+  const { flightPlan, draft } = fixture();
+  const ship = useStarshipStore();
+  draft.value = routeFixture();
+  flightPlan.selectDestination();
+  Object.assign(ship, {
+    mode: 'autopilot',
+    activeRoutePlan: routeFixture({ prediction: draft.value.prediction.slice(0, 2) }),
+  });
+  expect(flightPlan.forecast.value).toBe('active-route');
+  expect(flightPlan.trajectory.value?.planned).toHaveLength(2);
+  ship.maneuver = 'deorbit';
+  expect(flightPlan.forecast.value).toBe('maneuver');
+  expect(flightPlan.trajectory.value?.planned?.length).toBeGreaterThan(3);
+  ship.maneuver = null;
+  ship.landingPhase = 'braking';
+  expect(flightPlan.forecast.value).toBe('landing');
+  expect(flightPlan.trajectory.value?.planned).toBeUndefined();
+});
+
+it('carries rounded seconds into the next minute on both flight surfaces', () => {
+  expect(flightDuration(59.99)).toBe('1 m 0 s');
+  expect(flightDuration(119.01)).toBe('2 m 0 s');
+  expect(flightDuration(Infinity)).toBe('Unavailable');
 });

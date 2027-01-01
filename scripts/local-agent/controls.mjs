@@ -58,7 +58,7 @@ export function createControls({ page, state, config, data, manifest }) {
       await input.fill(String(target[axis]));
       await input.press('Tab');
     }
-    const save = button('Set waypoint');
+    const save = button(/^Set (?:waypoint|& redirect)$/);
     if (await save.isVisible()) await save.click();
     await page.waitForFunction(
       () => !window.__colonyStores().get('navigation').pending.waypoint,

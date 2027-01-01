@@ -57,6 +57,66 @@ it('confines the additive glow to the limb and draws solar paths behind both glo
   }
 });
 
+it('keeps the three complete parking revolutions in the wide shot', () => {
+  const scene = new Scene(engine);
+  const stage = createArrivalStage(scene);
+  const dot = scene.getMeshByName('Orbit position')!;
+  let sweep = 0;
+  let previous = Vector3.Zero();
+  for (let i = 0; i <= 48; i++) {
+    const time = t.parkingChart + 0.1 + (t.tmi - t.parkingChart - 0.2) * i / 48;
+    stage.show(time, 'launch');
+    expect(dot.isEnabled() && scene.getMeshByName('Parking orbit')!.isEnabled()).toBe(true);
+    const { x, y } = dot.position;
+    if (i) sweep += Math.atan2(previous.x * y - previous.y * x, previous.x * x + previous.y * y);
+    previous.copyFrom(dot.position);
+  }
+  expect(sweep).toBeCloseTo(6 * Math.PI, 8);
+});
+
+it('marks the planets in AU while keeping both enlarged globes clear of the entire shuttle', () => {
+  const scene = new Scene(engine);
+  const stage = createArrivalStage(scene);
+  const ship = stage.vehicle.ship.root;
+  stage.show(t.departure, 'launch');
+  // The shuttle and attached bus keep their scale and rotate only about Z
+  // during the transfer, so a projected enclosing circle covers every pose.
+  const start = point(ship, 4.6);
+  let radius = 0;
+  for (const mesh of ship.getChildMeshes()) {
+    if (!mesh.isEnabled() || mesh.metadata?.exhaust) continue;
+    const world = mesh.computeWorldMatrix(true);
+    const vertices = mesh.getVerticesData(VertexBuffer.PositionKind)!;
+    for (let i = 0; i < vertices.length; i += 3) {
+      const p = Vector3.TransformCoordinates(Vector3.FromArray(vertices, i), world);
+      radius = Math.max(radius, Math.hypot(p.x - start.x, p.y - start.y));
+    }
+  }
+  expect(radius).toBeGreaterThan(9);
+  for (let i = 0; i <= 60; i++) {
+    const { transfer } = stage.show(t.coast + (t.intercept - t.coast) * i / 60, 'launch');
+    const centre = point(ship, 4.6);
+    expect(centre.x).toBeCloseTo(transfer.ship.x * 100, 3);
+    expect(centre.y).toBeCloseTo(transfer.ship.y * 100, 3);
+    for (const [body, name] of [['earth', 'Earth'], ['mars', 'Mars']] as const) {
+      const dot = scene.getMeshByName(name + ' position')!;
+      const line = scene.getMeshByName(name + ' leader')!;
+      expect(dot.isEnabled() && line.isEnabled()).toBe(true);
+      expect(dot.position.x).toBeCloseTo(transfer[body].x * 100);
+      expect(dot.position.y).toBeCloseTo(transfer[body].y * 100);
+      expect(dot.position.z).toBeLessThan(centre.z);
+      const world = line.computeWorldMatrix(true);
+      const vertices = line.getVerticesData(VertexBuffer.PositionKind)!;
+      const end = Vector3.TransformCoordinates(Vector3.FromArray(vertices, 3), world);
+      const globe = scene.getTransformNodeByName('arrival-' + body)!;
+      expect(end.x).toBeCloseTo(globe.position.x);
+      expect(end.y).toBeCloseTo(globe.position.y);
+      const distance = Math.hypot(globe.position.x - centre.x, globe.position.y - centre.y);
+      expect(distance - radius - globe.scaling.x * 1.005).toBeGreaterThan(2);
+    }
+  }
+});
+
 it('separates in world space with positive clearance before each restart, even after a skipped frame', () => {
   const scene = new Scene(engine);
   const { rocket, ship, pose } = createArrivalVehicle(scene);
@@ -107,8 +167,8 @@ it('draws the flown route, holds capture at survey, then presents a windward bel
   const route = scene.getMeshByName('Flown trajectory')!;
   expect(route.subMeshes[0].indexCount).toBe(route.getTotalIndices() / 2);
   expect(scene.getMeshByName('Future trajectory')!.getTotalIndices()).toBeGreaterThan(0);
-  expect(scene.getTransformNodeByName('arrival-earth')!.position.x).toBeCloseTo(half.transfer.earth.x * 100);
-  expect(scene.getTransformNodeByName('arrival-mars')!.position.y).toBeCloseTo(half.transfer.mars.y * 100);
+  expect(scene.getMeshByName('Earth position')!.position.x).toBeCloseTo(half.transfer.earth.x * 100);
+  expect(scene.getMeshByName('Mars position')!.position.y).toBeCloseTo(half.transfer.mars.y * 100);
   expect(scene.meshes.some((m) => m.metadata?.exhaust && m.isEnabled())).toBe(false);
   const burn = stage.show(t.insertion + 0.5, 'launch');
   const heading = burn.local!.headingRad;
@@ -182,7 +242,7 @@ it('plots true orbital positions and keeps the entire enlarged symbol outside ea
   const dot = scene.getMeshByName('Orbit position')!;
   const pointer = scene.getMeshByName('Craft pointer')!;
   const vertex = Vector3.Zero();
-  for (const time of [19.65, 21.4, 23.7, 26.99, 55, 55.1, 56.99, 57, 58.4, 59.9, 59.999]) {
+  for (const time of [t.parkingChart, 21.4, 23.7, 26.99, 55, 55.1, 56.99, 57, 58.4, 59.9, 59.999]) {
     const frame = stage.show(time, time < t.survey ? 'launch' : 'entry');
     const orbit = frame.local!;
     const earth = orbit.body === 'earth';

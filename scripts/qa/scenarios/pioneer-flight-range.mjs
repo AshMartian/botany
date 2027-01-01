@@ -55,7 +55,7 @@ async function select(qa, origin, far) {
     });
   }
   await page.waitForTimeout(500);
-  await button(page, 'Set waypoint').click();
+  await button(page, /^Set (?:waypoint|& redirect)$/).click();
   await page.waitForTimeout(450);
   const risk = page.getByRole('checkbox', { name: /Accept future|Proceed with unverified/ });
   if (await risk.isVisible()) await risk.check();

@@ -230,3 +230,36 @@ it('does not replace a landing selection after the player starts acknowledging i
     candidates.mockRestore();
   }
 });
+
+it('keeps the chosen landing point when water reranks or removes a suggestion', async () => {
+  vi.spyOn(useInventoryStore(), 'loadWrecks').mockResolvedValue({ version: 1, wrecks: [] });
+  const tile = { width: 1, height: 1, heights: new Float32Array([350]) };
+  const adapter = vi.spyOn(tiles, 'getLiveMapTileAdapter').mockReturnValue({
+    overview: async () => tile,
+  } as never);
+  const a = { name: 'First terrace', point: { x: 500, z: 600 }, elevation: 350, margin: 94 };
+  const b = { name: 'Chosen rim', point: { x: 801, z: 901 }, elevation: 340, margin: 84 };
+  const candidates = vi.spyOn(landingSites, 'shoreLandingCandidates').mockImplementation(
+    (_, level) => level === 300 ? [{ ...b, margin: 40 }, a] : level === 320 ? [a] : [a, b]
+  );
+  try {
+    const view = render(OrbitalMap, { props: { arrival: true } });
+    const picker = await view.findByRole('combobox', { name: 'Suggested landing region' });
+    await fireEvent.click(picker);
+    await fireEvent.click(view.getByRole('option', { name: /Chosen rim/ }));
+    await fireEvent.click(view.getByText(/^Planning water ·/));
+    const slider = view.getByRole('slider');
+    renderer.focus.mockClear();
+    await fireEvent.input(slider, { target: { value: '300' } });
+    await waitFor(() => expect(picker.getAttribute('data-value')).toBe('0'));
+    expect(picker.textContent).toContain('Chosen rim');
+    expect(picker.textContent).toContain('40 above planning water');
+    await fireEvent.input(slider, { target: { value: '320' } });
+    await waitFor(() => expect(picker.textContent).toContain('Custom coordinates'));
+    expect(view.container.querySelector('.coords')?.textContent).toContain('801, 901');
+    expect(renderer.focus).not.toHaveBeenCalled();
+  } finally {
+    adapter.mockRestore();
+    candidates.mockRestore();
+  }
+});

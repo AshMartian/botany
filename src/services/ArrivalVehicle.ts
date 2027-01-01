@@ -26,7 +26,7 @@ export const SHOTS = {
   ascent: 4.6,
   second: 12,
   shroud: t.ascentChart,
-  parking: 19.65,
+  parking: t.parkingChart,
   restart: t.tmi,
   solar: t.departure,
   approach: t.approach,

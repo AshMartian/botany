@@ -5,12 +5,13 @@
     <IconSelect
       v-else
       label="Maneuver"
-      :model-value="selected"
+      :model-value="waypointPreview ? '' : selected"
+      placeholder="Choose a maneuver"
       :options="options"
       :disabled="ship.mode === 'autopilot' || engaging"
       @update:model-value="choose"
     />
-    <dl class="flight-values">
+    <dl v-if="!waypointPreview" class="flight-values">
       <div>
         <dt>Apoapsis</dt>
         <dd>{{ altitude(telemetry.vacuum.apoapsisAltitude) }}</dd>
@@ -45,7 +46,7 @@
       </div>
     </dl>
     <p
-      v-if="!route && !ship.landingPhase && plan.fuelAfter < plan.reserveFraction"
+      v-if="!waypointPreview && !route && !ship.landingPhase && plan.fuelAfter < plan.reserveFraction"
       class="plan-warning"
       role="status"
     >
@@ -66,7 +67,7 @@
     >
       {{ ship.mode === 'autopilot' ? 'Take manual control' : 'Cancel maneuver' }}
     </button>
-    <button v-else class="plan-action" :disabled="!plan.feasible" @click="engage">
+    <button v-else-if="!waypointPreview" class="plan-action" :disabled="!plan.feasible" @click="engage">
       {{
         selected === 'launch'
           ? 'Launch to orbit'
@@ -77,6 +78,7 @@
     </button>
     <p
       v-if="
+        !waypointPreview &&
         !route &&
         (ship.maneuver ||
           ship.landingPhase ||
@@ -87,7 +89,7 @@
       {{ ship.landingPhase || ship.maneuver ? ship.maneuverPhase || ship.status : plan.warning }}
     </p>
     <p v-if="ship.error" class="plan-warning" role="alert">{{ ship.error }}</p>
-    <details @toggle="revealDetails">
+    <details v-if="!waypointPreview" @toggle="revealDetails">
       <summary>Flight data and estimate limits</summary>
       <dl class="flight-values">
         <div v-if="route">
@@ -164,8 +166,9 @@
 import IconSelect, { type IconSelectValue } from './IconSelect.vue';
 import { useStarshipStore } from '@/stores/starshipStore';
 import { getPersonalStarship } from '@/services/PersonalStarship';
+import { flightDuration as duration, flightPercent as percent } from './flightFormat';
 import type { usePioneerFlightPlan } from './usePioneerFlightPlan';
-import { computed, ref } from 'vue';
+import { computed } from 'vue';
 const props = defineProps<{ flightPlan: ReturnType<typeof usePioneerFlightPlan> }>();
 const selected = computed(() => props.flightPlan.selected.value);
 const snapshot = computed(() => props.flightPlan.snapshot.value);
@@ -173,9 +176,8 @@ const telemetry = computed(() => props.flightPlan.telemetry.value);
 const plan = computed(() => props.flightPlan.plan.value);
 const prediction = computed(() => props.flightPlan.prediction.value);
 const ship = useStarshipStore();
-const route = computed(() =>
-  ship.mode === 'autopilot' && !ship.maneuver && !ship.landingPhase ? ship.activeRoutePlan : null
-);
+const route = computed(() => props.flightPlan.activeRoute.value);
+const waypointPreview = computed(() => props.flightPlan.forecast.value === 'waypoint');
 const remainingSeconds = computed(() =>
   Math.max(0, (route.value?.travelSeconds ?? 0) - ship.routeElapsedSeconds)
 );
@@ -184,7 +186,7 @@ const remainingBurns = computed(
     route.value?.burns.filter((burn) => burn.endSeconds >= ship.routeElapsedSeconds).slice(0, 8) ??
     []
 );
-const engaging = ref(false);
+const engaging = props.flightPlan.engaging;
 const service = () => getPersonalStarship();
 const options = [
   { value: 'launch', label: 'Launch to orbit' },
@@ -195,20 +197,12 @@ function choose(value: IconSelectValue) {
   if (value === 'launch' || value === 'circularize' || value === 'deorbit')
     props.flightPlan.selectManeuver(value);
 }
-function percent(value: number) {
-  return `${(value * 100).toFixed(1)}%`;
-}
-function duration(value: number) {
-  if (!Number.isFinite(value)) return 'Unavailable';
-  const seconds = Math.max(0, Math.ceil(value));
-  return seconds < 60 ? `${seconds} s` : `${Math.floor(seconds / 60)} m ${seconds % 60} s`;
-}
 function altitude(value: number | null) {
   if (value === null) return 'Escape';
   return Math.abs(value) >= 1000 ? `${(value / 1000).toFixed(2)} km` : `${value.toFixed(0)} m`;
 }
 async function engage() {
-  if (engaging.value) return;
+  if (engaging.value || waypointPreview.value) return;
   engaging.value = true;
   try {
     props.flightPlan.refresh();

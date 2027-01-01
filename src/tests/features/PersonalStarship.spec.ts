@@ -899,6 +899,78 @@ it('clears only the missing-waypoint blocker as soon as an atlas waypoint is cho
   }
 });
 
+it('shares a saved waypoint redirect with Fly and retains the prior course after a rejected survey', async () => {
+  const r = await runtimeShip();
+  const navigation = useNavigationStore();
+  try {
+    r.handle.pilot();
+    expect(await r.handle.setAutopilot(true, { x: 3804, z: 3744 })).toBe(true);
+    const original = r.handle.previewLanding;
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    const survey = vi.spyOn(r.handle, 'previewLanding').mockImplementation(async (point) => {
+      await gate;
+      return original(point);
+    });
+    const destination = { x: 3805, z: 3744 };
+    await navigation.setWaypoint(destination);
+    const explicit = r.handle.setAutopilot(true, destination);
+    expect(survey).toHaveBeenCalledOnce();
+    release();
+    expect(await explicit).toBe(true);
+    expect(r.state.activeRoutePlan?.requestedWaypoint).toEqual(destination);
+    const commanded = r.state.activeRoutePlan;
+    const fuel = r.state.fuel;
+    survey.mockClear();
+    await navigation.setWaypoint(destination);
+    expect(survey).not.toHaveBeenCalled();
+    failRecord('terraform-navigation-v1');
+    expect(await navigation.setWaypoint({ x: 3806, z: 3744 })).toBe(false);
+    expect(survey).not.toHaveBeenCalled();
+    expect(r.state.activeRoutePlan).toBe(commanded);
+    survey.mockResolvedValue(false);
+    expect(await r.handle.setAutopilot(true, { x: 3807, z: 3744 })).toBe(false);
+    expect(r.state.activeRoutePlan).toBe(commanded);
+    expect(r.state.error).toContain('Previous course retained');
+    expect(r.state.fuel).toBe(fuel);
+  } finally {
+    r.dispose();
+  }
+});
+
+it('keeps an unattended summon when the walking robot saves a waypoint', async () => {
+  const r = await runtimeShip();
+  try {
+    expect(await r.handle.summon()).toBe(true);
+    const commanded = r.state.activeRoutePlan;
+    const redirect = vi.spyOn(r.handle, 'setAutopilot');
+    await useNavigationStore().setWaypoint({ x: 3804, z: 3744 });
+    expect(redirect).not.toHaveBeenCalled();
+    expect(r.state.activeRoutePlan).toBe(commanded);
+    expect(r.state.piloting).toBe(false);
+  } finally {
+    r.dispose();
+  }
+});
+
+it('toggles SAS with R once per press and ignores it inside the atlas', async () => {
+  const r = await runtimeShip();
+  try {
+    r.handle.pilot();
+    const initial = r.state.sas;
+    window.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyR' }));
+    expect(r.state.sas).toBe(!initial);
+    window.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyR', repeat: true }));
+    expect(r.state.sas).toBe(!initial);
+    window.dispatchEvent(new KeyboardEvent('keyup', { code: 'KeyR' }));
+    useAppStore().setMapOpen(true);
+    window.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyR' }));
+    expect(r.state.sas).toBe(!initial);
+  } finally {
+    r.dispose();
+  }
+});
+
 it('checks actual boarding range at refuel commit and accepts a later in-range attempt', async () => {
   const r = await runtimeShip();
   try {
@@ -1388,6 +1460,10 @@ it('executes an admitted launch with finite measured thrust and cancels guidance
     }
     expect(r.state.altitude).toBeGreaterThan(30);
     expect(r.state.fuel).toBeLessThan(0.95);
+    expect(r.state.maneuver).toBe('launch');
+    const redirect = vi.spyOn(r.handle, 'setAutopilot');
+    await useNavigationStore().setWaypoint({ x: 3804, z: 3744 });
+    expect(redirect).not.toHaveBeenCalled();
     expect(r.state.maneuver).toBe('launch');
     await r.handle.setAutopilot(false);
     r.handle.setThrottle(0);
