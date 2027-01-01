@@ -1,0 +1,137 @@
+import {
+  requireContinuation,
+  nativeReady,
+  settlePlayerSave,
+} from './conveyor-common.mjs';
+import {
+  recordWorldCardIdentity,
+  worldCardCustody,
+} from './visual-performance-world-card.mjs';
+
+async function selectOption(qa, control, value) {
+  await qa.activate(control);
+  await qa.activate(qa.page.locator('#' + (await control.getAttribute('aria-controls')))
+    .locator('[role=option][data-value=' + JSON.stringify(value) + ']'));
+}
+async function openStation(qa, name) {
+  const { page, activate: a } = qa;
+  const panel = page.getByTestId('building-inspector');
+  if (await panel.isVisible()) await a(panel.getByRole('button', {name:'Close building inspector',exact:true}));
+  const ui = await qa.world();
+  await a(ui.getByRole('button', {name:'Manage',exact:true}));
+  await a(ui.getByTestId('world-flow'));
+  await selectOption(qa,page.getByRole('combobox',{name:'Find machine or route',exact:true}),qa.aliases[name]);
+  await a(page.getByRole('button',{name:'Manage station',exact:true}));
+  await panel.waitFor();
+  const active = await page.evaluate(() => window.__colonyStores().get('building-inspector').activeId);
+  const state = await qa.state();
+  const expectedTitle = state.colony.names?.[qa.aliases[name]];
+  const renderedTitle = (await panel.locator('h2').innerText()).trim();
+  qa.check('native-drone-inspector-target-' + name,
+    active === qa.aliases[name] && !!expectedTitle && renderedTitle === expectedTitle,
+    {active,expected:qa.aliases[name],expectedTitle,renderedTitle,entry:'Flow -> Manage station (not on-foot Console)'});
+  return panel;
+}
+async function tabMeasurements(qa,panel,label,count) {
+  // Wait for rendered layout, without accepting a transient hidden wrapper.
+  const samples=[];
+  for(let n=0;n<3;n++) {
+    samples.push(await panel.evaluate(async(el)=>{
+      await new Promise(resolve=>requestAnimationFrame(resolve));
+      const r=el.getBoundingClientRect();
+      return {viewport:{w:innerWidth,h:innerHeight},panel:{x:r.x,y:r.y,w:r.width,h:r.height,
+        inside:r.x>=0&&r.y>=0&&r.right<=innerWidth&&r.bottom<=innerHeight,
+        overflow:el.scrollWidth-el.clientWidth},
+        tabs:[...el.querySelectorAll('[role=tab]')].map(button=>{
+          const b=button.getBoundingClientRect(),span=button.querySelector('span');
+          const range=document.createRange();range.selectNodeContents(span);
+          const rects=[...range.getClientRects()].filter(r=>r.width>0&&r.height>0);
+          const lines=new Set(rects.map(r=>Math.round(r.top*2)/2)).size;
+          const style=getComputedStyle(span);
+          return {label:span.textContent.trim(),x:b.x,y:b.y,w:b.width,h:b.height,
+            fontSize:parseFloat(style.fontSize),selected:button.getAttribute('aria-selected'),focused:document.activeElement===button,focusVisible:button.matches(':focus-visible'),outline:getComputedStyle(button).outline,lines,textRects:rects.map(r=>({x:r.x,y:r.y,w:r.width,h:r.height})),
+            inside:b.x>=0&&b.y>=0&&b.right<=innerWidth&&b.bottom<=innerHeight,
+            textInside:rects.every(r=>r.x>=b.x&&r.right<=b.right&&r.y>=b.y&&r.bottom<=b.bottom),
+            hit:button.contains(document.elementFromPoint(b.x+b.width/2,b.y+b.height/2)),
+            overflow:button.scrollWidth-button.clientWidth};
+        })};
+    }));
+    if(n<2)await qa.page.waitForTimeout(125);
+  }
+  qa.check(label,samples.every(s=>s.panel.w>0&&s.panel.h>0&&s.panel.inside&&s.panel.overflow<=1&&
+    s.tabs.length===count&&s.tabs.every(t=>t.w>=44&&t.h>=44&&t.fontSize>=11&&t.inside&&t.hit&&t.overflow<=1)),samples);
+  qa.check(label + '-singleline', samples.every(s=>s.tabs.every(t=>t.lines===1&&t.textInside)),samples);
+  await qa.checkpoint(label);
+}
+export default function(options={}) {
+  requireContinuation(options);
+  return {
+    mode:'fixture',touch:true,timeout:300000,
+    hypothesis:'The same retained colony inspector has readable single-line whole-word tabs with44px targets at320px and shortheight, preserving UI drafts across stations without ordering or spending resources.',
+    async run(qa) {
+      await nativeReady(qa);
+      await recordWorldCardIdentity(qa,options,'compact-tabs-source-before');
+      const initial=await qa.state();
+      qa.check('retained-B-and-pylon',!!qa.aliases.processor&&!!qa.aliases.pylon,qa.aliases);
+      const profiles=options['red-probe']==='true'?[{width:320,height:568}]:[{width:320,height:568},{width:320,height:390},{width:390,height:844},{width:844,height:390},{width:1280,height:820}];
+      qa.note('One true-touch context;1280 captures are desktop-sized touch geometry, not desktop mouse input. Five-profile300sUI budget; no material work.');
+      for(const viewport of profiles) {
+        await qa.page.setViewportSize(viewport);
+        qa.log('compact-tab-viewport',viewport);
+        const panel=await openStation(qa,'processor');
+        await qa.activate(panel.getByRole('tab',{name:'Operate',exact:true}));
+        await selectOption(qa,panel.getByRole('combobox',{name:'Building task',exact:true}),'orders');
+        const quantity=panel.getByRole('spinbutton',{name:'Batches',exact:true});
+        await tabMeasurements(qa,panel,'B-entry-tabs-' + viewport.width + '-' + viewport.height,4);
+        await quantity.fill('7');
+        const recipe=await panel.getByRole('combobox',{name:'Automatic recipe',exact:true}).getAttribute('data-value');
+        await tabMeasurements(qa,panel,'B-tabs-' + viewport.width + '-' + viewport.height,4);
+        if(viewport.width===1280) {
+          const operate=panel.getByRole('tab',{name:'Operate',exact:true});
+          await operate.focus();
+          qa.log('declared-keyboard-focus-setup',{target:'Operate tab',setup:'programmatic focus only',scope:'desktop-sized touch context, not mouse or full Tab navigation'});
+          await qa.page.keyboard.press('ArrowRight');
+          const inventory=panel.getByRole('tab',{name:'Inventory',exact:true});
+          const focused=await inventory.evaluate(el=>({focused:document.activeElement===el,focusVisible:el.matches(':focus-visible'),selected:el.getAttribute('aria-selected')}));
+          qa.check('native-arrow-Inventory-focus-visible',focused.focused&&focused.focusVisible&&focused.selected==='true',focused);
+          await tabMeasurements(qa,panel,'keyboard-focused-Inventory-tabs-1280-820',4);
+          await qa.page.keyboard.press('ArrowLeft');
+          qa.check('native-arrow-return-Operate-draft-retained',await operate.getAttribute('aria-selected')==='true'&&await quantity.inputValue()==='7'&&await panel.getByRole('combobox',{name:'Automatic recipe',exact:true}).getAttribute('data-value')===recipe,{draftBatches:await quantity.inputValue(),recipe});
+          qa.log('compact-tabs-native-key-counts',{ArrowRight:1,ArrowLeft:1,total:2,setupFocus:1});
+        }
+        await qa.activate(panel.getByRole('tab',{name:'Connections',exact:true}));
+        qa.check('native-Connections-selected-' + viewport.width + '-' + viewport.height,await panel.getByRole('tab',{name:'Connections',exact:true}).getAttribute('aria-selected')==='true',{});
+        await tabMeasurements(qa,panel,'B-Connections-tabs-' + viewport.width + '-' + viewport.height,4);
+        await qa.activate(panel.getByRole('tab',{name:'Inventory',exact:true}));
+        qa.check('native-Inventory-selected-' + viewport.width + '-' + viewport.height,await panel.getByRole('tab',{name:'Inventory',exact:true}).getAttribute('aria-selected')==='true',{});
+        await qa.activate(panel.getByRole('tab',{name:'Operate',exact:true}));
+        qa.check('B-draft-after-tabs-' + viewport.width + '-' + viewport.height,
+          await quantity.inputValue()==='7'&&await panel.getByRole('combobox',{name:'Automatic recipe',exact:true}).getAttribute('data-value')===recipe,
+          {batches:await quantity.inputValue(),recipe});
+        const pylon=await openStation(qa,'pylon');
+        await tabMeasurements(qa,pylon,'pylon-tabs-' + viewport.width + '-' + viewport.height,3);
+        const returned=await openStation(qa,'processor');
+        const actualRecipe=await returned.getByRole('combobox',{name:'Automatic recipe',exact:true}).getAttribute('data-value');
+        qa.check('B-draft-after-station-return-' + viewport.width + '-' + viewport.height,
+          await returned.getByRole('tab',{name:'Operate',exact:true}).getAttribute('aria-selected')==='true'&&await quantity.inputValue()==='7'&&actualRecipe===recipe,
+          {batches:await quantity.inputValue(),expectedRecipe:recipe,actualRecipe});
+        qa.check('UI-only-no-production-change-' + viewport.width + '-' + viewport.height,
+          JSON.stringify(worldCardCustody(initial))===JSON.stringify(worldCardCustody(await qa.state())),{});
+      }
+      const panel=qa.page.getByTestId('building-inspector');
+      await qa.activate(panel.getByRole('button',{name:'Close building inspector',exact:true}));
+      await qa.walk();
+      await settlePlayerSave(qa);
+      await qa.checkpoint('compact-tabs-natural-save-no-resource-work');
+    },
+    async afterReload(qa,before) {
+      await nativeReady(qa);
+      await recordWorldCardIdentity(qa,options,'compact-tabs-source-after-reload');
+      const after=await qa.state();
+      qa.check('compact-tabs-exact-custody-reload',JSON.stringify(worldCardCustody(before))===JSON.stringify(worldCardCustody(after)),{});
+      qa.check('compact-tabs-exact-horizontal-pose',Math.hypot(before.geographicPlayer.x-after.geographicPlayer.x,before.geographicPlayer.z-after.geographicPlayer.z)<.001,
+        {before:before.geographicPlayer,after:after.geographicPlayer});
+      await qa.checkpoint('compact-tabs-reload-verified');
+    },
+  };
+}

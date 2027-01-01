@@ -603,6 +603,12 @@ footer span {
   }
   .building-inspector nav[role='tablist'] button[role='tab'] {
     font-size: 11px;
+    flex-direction: column;
+    gap: 1px;
+  }
+  .building-inspector nav[role='tablist'] button[role='tab'] span {
+    white-space: nowrap;
+    overflow-wrap: normal;
   }
 }
 @media (max-height: 450px) {
