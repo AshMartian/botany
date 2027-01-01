@@ -110,14 +110,9 @@ it('changes a controller binding only after selection, preserving shortcut swaps
     expect(controls.bindings.key).toMatchObject({ E: 'F', F: 'E' });
     expect(gameKey).not.toHaveBeenCalled();
     const triggers = view.getAllByRole('combobox');
-    expect(triggers.map((el) => el.querySelector('b')?.textContent)).toEqual([
-      'E',
-      'RT',
-      'F',
-      'X',
-      'Q',
-      'Y',
-    ]);
+    expect(
+      triggers.map((el) => el.querySelector('.input-binding-hint')?.getAttribute('data-button'))
+    ).toEqual(['E', 'RT', 'F', 'X', 'Q', 'Y']);
     expect(view.container.textContent?.match(/Saving…/g) ?? []).toHaveLength(1);
     expect(document.activeElement).toBe(control);
     // The shared picker stays busy until the shortcut swap commits.

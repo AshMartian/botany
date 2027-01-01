@@ -76,6 +76,9 @@ for (const width of [1280, 390]) {
       'data-label',
       'Cross'
     );
+    const mapped = page.getByRole('combobox', { name: 'Open console gamepad', exact: true });
+    await expect(mapped.locator('.input-binding-hint')).toHaveAttribute('data-label', 'Cross');
+    expect((await mapped.boundingBox())!.height).toBeLessThanOrEqual(52);
     await captureUi(page, info, `binding-remapped-playstation-${width}.png`);
   });
 }

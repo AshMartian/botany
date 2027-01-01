@@ -31,10 +31,12 @@ native menu buttons that do not contain an explicit hint. It uses their real
 `aria-keyshortcuts` when supplied, or Enter for focused activation. It uses the
 alternate RT selection binding if A closes the current machine console. It
 observes focus and geometry without inserting content into other components or
-changing their layout. Generic activation is shown only for the focused action;
+changing their layout. Controller prompts share the input router’s exact menu-context predicate, so an on-foot Jump never advertises Select. Pointer mode follows the hovered action. Generic activation is shown only for the current action;
 dedicated shortcuts belong directly in that action's component.
 
 Keep glyphs beside their action and preserve its label and 44 px hit area. Do
 not give a button a dedicated shortcut merely to display a badge: wire the
 handler and advertise the same mapping. Do not use machine remaps for field
 rotation or a drone menu: those contexts own different inputs.
+
+`IconSelect` exposes an optional `selected` slot for compact selected artwork. Machine controls uses it for keycaps/controller glyphs while retaining full option names and an accessible selected-value description.

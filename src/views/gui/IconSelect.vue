@@ -216,13 +216,15 @@ onBeforeUnmount(() => {
       @keydown="keydown"
       @keyup.stop
     >
-      <img v-if="selected?.image" class="select-art" :src="selected.image" alt="" />
-      <ResourceItemIcon v-else-if="selected?.item" :item="selected.item" decorative />
-      <WorldBuildIcon v-else :name="selected?.icon || 'cargo'" />
-      <span class="select-copy"
-        ><b>{{ selected?.label || placeholder }}</b
-        ><small v-if="selected?.description">{{ selected.description }}</small></span
-      >
+      <slot name="selected" :option="selected">
+        <img v-if="selected?.image" class="select-art" :src="selected.image" alt="" />
+        <ResourceItemIcon v-else-if="selected?.item" :item="selected.item" decorative />
+        <WorldBuildIcon v-else :name="selected?.icon || 'cargo'" />
+        <span class="select-copy"
+          ><b>{{ selected?.label || placeholder }}</b
+          ><small v-if="selected?.description">{{ selected.description }}</small></span
+        >
+      </slot>
       <span v-if="busy && !groupBusy" class="save-progress" role="status">Saving…</span>
       <svg
         class="select-chevron"

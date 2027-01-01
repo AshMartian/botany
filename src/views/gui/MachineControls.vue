@@ -17,7 +17,7 @@ function options(device: (typeof devices)[number]): IconSelectOption[] {
     { value: '', label: 'Off', icon: 'cancel' },
     ...(device === 'key' ? keys : padButtons).map((button) => ({
       value: button,
-      label: device==='pad' ? controllerLabel(button,gamepadUI.family) : button,
+      label: device === 'pad' ? controllerLabel(button, gamepadUI.family) : button,
       icon: 'settings' as const,
     })),
   ];
@@ -27,7 +27,12 @@ defineEmits<{ (event: 'back'): void }>();
 <template>
   <section class="bindings">
     <h2 id="mission-menu-title">Machine controls</h2>
-    <p>Left stick: move. Right stick: look.<span v-if="controls.bindings.pad.F"> <InputBindingHint device="gamepad" :gamepad="controls.bindings.pad.F" /> Action / close console.</span></p>
+    <p>
+      Left stick: move. Right stick: look.<span v-if="controls.bindings.pad.F">
+        <InputBindingHint device="gamepad" :gamepad="controls.bindings.pad.F" /> Action / close
+        console.</span
+      >
+    </p>
     <details>
       <summary>Controller navigation</summary>
       <p>
@@ -51,12 +56,27 @@ defineEmits<{ (event: 'back'): void }>();
         :key="device"
         :label="device === 'key' ? 'Keyboard' : 'Gamepad'"
         :aria-label="titles[id] + ' ' + (device === 'key' ? 'key' : 'gamepad')"
+        :aria-description="
+          device === 'pad'
+            ? controllerLabel(controls.bindings.pad[id], gamepadUI.family) || 'Off'
+            : controls.bindings.key[id] || 'Off'
+        "
         :busy="!!controls.saving"
         group-busy
         :model-value="controls.bindings[device][id]"
         :options="options(device)"
         @change="controls.assign(device, id, String($event))"
-      />
+      >
+        <template #selected>
+          <InputBindingHint
+            v-if="controls.bindings[device][id]"
+            :device="device === 'key' ? 'keyboard' : 'gamepad'"
+            :keyboard="controls.bindings.key[id]"
+            :gamepad="controls.bindings.pad[id]"
+          />
+          <span v-else>Off</span>
+        </template>
+      </IconSelect>
     </div>
     <p>Occupied shortcuts swap. Quick action loads, collects or enables the aimed machine.</p>
     <p role="status">
@@ -121,6 +141,12 @@ button {
   font: inherit;
   cursor: pointer;
   min-width: 0;
+}
+.bindings :deep(.select-trigger) {
+  min-height: 44px;
+  gap: 6px;
+  padding: 6px 8px;
+  justify-content: space-between;
 }
 .bindings :deep(.select-label) {
   display: none;
