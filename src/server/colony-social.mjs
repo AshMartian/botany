@@ -55,7 +55,32 @@ export function colonySocial(db, now, emit) {
   }
   function chat(r, p, input, nearby) {
     const { requestId, channel, target } = input;
-    const text = typeof input.text === 'string' ? input.text.trim() : '';
+    let control;
+    if (input.kind !== undefined) {
+      if (
+        input.kind !== 'agent-control' ||
+        channel !== 'dm' ||
+        !input.control ||
+        typeof input.control !== 'object'
+      )
+        throw fail('Invalid agent request.');
+      const action = input.control.action;
+      if (action === 'set-goal') {
+        const objective =
+          typeof input.control.objective === 'string' ? input.control.objective.trim() : '';
+        if (!objective || objective.length > 400 || /[\p{Cc}\p{Cf}]/u.test(objective))
+          throw fail('Enter a goal of 1–400 characters on one line.');
+        control = { action, objective };
+      } else if (action === 'pause' || action === 'resume') control = { action };
+      else throw fail('Unknown agent request.');
+    }
+    const text = control
+      ? control.action === 'set-goal'
+        ? control.objective
+        : control.action + ' request'
+      : typeof input.text === 'string'
+        ? input.text.trim()
+        : '';
     if (
       !/^[\w-]{12,100}$/.test(requestId ?? '') ||
       !['global', 'local', 'dm'].includes(channel) ||
@@ -64,7 +89,12 @@ export function colonySocial(db, now, emit) {
       /[\p{Cc}\p{Cf}]/u.test(text)
     )
       throw fail('Enter 1–400 characters on one line.');
-    const payload = JSON.stringify({ channel, target, text });
+    const payload = JSON.stringify({
+      channel,
+      target,
+      text,
+      ...(control ? { kind: 'agent-control', control } : {}),
+    });
     const prior = db
       .prepare('SELECT * FROM social_receipts WHERE room=? AND sender=? AND request=?')
       .get(r.code, p.id, requestId);
@@ -87,6 +117,7 @@ export function colonySocial(db, now, emit) {
       sender: p.id,
       name: p.name,
       text,
+      ...(control ? { kind: 'agent-control', control } : {}),
       ...(recipient ? { target: recipient.id, targetName: recipient.name } : {}),
     };
     db.exec('BEGIN IMMEDIATE');
@@ -127,7 +158,7 @@ export function colonySocial(db, now, emit) {
     if (!emotes.has(input.id) && input.id !== null) throw fail('Unknown emote.');
     if (input.id !== null && now() - (p.lastEmote ?? -Infinity) < 600)
       throw fail('Wait a moment before another emote.', 429);
-    p.lastEmote = now();
+    if (input.id !== null) p.lastEmote = now();
     p.emote =
       input.id === null
         ? null

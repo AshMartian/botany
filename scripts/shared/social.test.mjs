@@ -3,6 +3,9 @@ import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { mkdtemp, rm } from 'node:fs/promises';
 import path from 'node:path';
+import { existsSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+const scratch = existsSync('/mnt/TeeBee/agent-sandboxes') ? '/mnt/TeeBee/agent-sandboxes' : tmpdir();
 import { createColonies } from '../../src/server/colonies.mjs';
 async function host(file, now) {
   const colonies = createColonies({ filename: file, now });
@@ -42,7 +45,7 @@ const msg = (text, channel = 'global', target) => ({
 });
 const pose = (x) => ({ ready: true, visible: true, pose: { x, y: 20, z: 100, yaw: 0 } });
 test('room chat is durable, private, deduplicated and bounded; appearance resumes', async () => {
-  const dir = await mkdtemp('/mnt/TeeBee/agent-sandboxes/social-test-');
+  const dir = await mkdtemp(path.join(scratch, 'social-test-'));
   let time = 100000,
     h = await host(path.join(dir, 'room.sqlite'), () => time);
   try {
@@ -147,7 +150,7 @@ test('spatial crossings notify departures; emotes cancel on movement and idle ha
 });
 
 test('scoped simulation cannot fall back to an older whole-world client after restart', async () => {
-  const dir = await mkdtemp('/mnt/TeeBee/agent-sandboxes/activity-fence-');
+  const dir = await mkdtemp(path.join(scratch, 'activity-fence-'));
   const filename = path.join(dir, 'room.sqlite');
   let h = await host(filename);
   try {
@@ -196,6 +199,43 @@ test('empty room caches stay bounded without discarding durable worlds', async (
       connection: connection(),
     });
     assert.equal(resumed.playerId, first.playerId);
+  } finally {
+    await h.close();
+  }
+});
+
+test('agent requests retain authenticated sender and participant-only control metadata', async () => {
+  let time = 10000;
+  const h = await host(':memory:', () => time);
+  try {
+    const a = await h.send('', { connection: connection(), name: 'Operator' });
+    const b = await h.send(`${a.code}/join`, { connection: connection(), name: 'Agent' });
+    const c = await h.send(`${a.code}/join`, { connection: connection(), name: 'Observer' });
+    const ordinary = await h.send('chat', msg('/goal just ordinary DM text', 'dm', b.playerId), a);
+    assert.equal(ordinary.kind, undefined);
+    time += 1000;
+    const input = {
+      ...msg('ignored supplied text', 'dm', b.playerId),
+      kind: 'agent-control',
+      sender: c.playerId,
+      control: { action: 'set-goal', objective: 'Build one solar array' },
+    };
+    const request = await h.send('chat', input, a);
+    assert.equal(request.status, 200);
+    assert.equal(request.sender, a.playerId);
+    assert.equal(request.text, 'Build one solar array');
+    assert.deepEqual(request.control, { action: 'set-goal', objective: 'Build one solar array' });
+    assert.equal((await h.send('chat', input, a)).id, request.id);
+    assert.equal((await h.send('chat', { ...input, control: { action: 'pause' } }, a)).status, 409);
+    assert.equal((await h.send('social', undefined, c)).messages.length, 0);
+    assert.deepEqual(
+      (await h.send('social', undefined, b)).messages.at(-1).control,
+      request.control
+    );
+    assert.equal(
+      (await h.send('chat', { ...input, requestId: connection(), channel: 'global' }, a)).status,
+      400
+    );
   } finally {
     await h.close();
   }
