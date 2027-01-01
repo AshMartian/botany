@@ -5,9 +5,9 @@ cd "$(git rev-parse --show-toplevel)"
 home=$HOME/.local/share/terraform-ipad
 url=${TERRAFORM_PLAY_URL:-https://ashbox.tailb01c12.ts.net:4175}
 tip=$(git rev-parse HEAD)
-# Allow a complete 45-minute publisher run plus queue/host overhead. This remains
+# Allow a complete 60-minute publisher run plus queue/host overhead. This remains
 # a stall timeout, refreshed only for this exact submission when main advances.
-wait_seconds=${TERRAFORM_RELEASE_WAIT_SECONDS:-3600}
+wait_seconds=${TERRAFORM_RELEASE_WAIT_SECONDS:-3900}
 if [[ ! $wait_seconds =~ ^[1-9][0-9]{0,4}$ ]] || (( wait_seconds > 86400 )); then
   echo 'TERRAFORM_RELEASE_WAIT_SECONDS must be whole seconds from 1 to 86400.' >&2
   exit 2

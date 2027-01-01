@@ -7,6 +7,7 @@ import { colonyBrowserOptions } from './colony-options.mjs';
 import { chromium } from '@playwright/test';
 import { createServer, loadEnv } from 'vite';
 import { temporaryViteCache } from './temporary-cache.mjs';
+import { assertQaAdmission } from './host-resources.mjs';
 import { installTelemetry, readTelemetry } from './telemetry.mjs';
 import { validateScenario, measureLayout, durableLayout } from './colony-contract.mjs';
 
@@ -36,6 +37,7 @@ export async function fixtureItems(
 /** A fresh browser and local server per run. All setup writes finish before input play begins. */
 export async function runColonyScenario(scenario, options = {}) {
   validateScenario(scenario);
+  assertQaAdmission(); // Public and preview targets skip the local Vite cache.
   const root = process.cwd();
   const target = colonyBrowserOptions(scenario, options);
   const devUrl = target.devUrl;
