@@ -25,6 +25,7 @@ function blade(
 ) {
   const positions: number[] = [],
     indices: number[] = [],
+    uvs: number[] = [],
     colors: number[] = [];
   const shell = [0.66, 0.72, 0.77],
     cell = [0.025, 0.12, 0.28],
@@ -36,6 +37,11 @@ function blade(
     points.forEach((p) => {
       positions.push(...p);
       colors.push(...color, 1);
+      // Planar mapping in each shell face's own plane, including the thin rim.
+      // The current finish uses vertex colours; keep valid mapping for future finishes.
+      if (Math.abs(facing[1]) > 0) uvs.push(p[0], p[2]);
+      else if (Math.abs(facing[0]) > 0) uvs.push(p[2], p[1]);
+      else uvs.push(p[0], p[1]);
     });
     // Babylon's left-handed normal convention uses (p0-p1) × (p2-p1).
     const u = points[0].map((v, i) => v - points[1][i]);
@@ -109,6 +115,7 @@ function blade(
   data.positions = positions;
   data.indices = indices;
   data.colors = colors;
+  data.uvs = uvs;
   const normals: number[] = [];
   VertexData.ComputeNormals(positions, indices, normals);
   data.normals = normals;

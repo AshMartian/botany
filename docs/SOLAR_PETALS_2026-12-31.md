@@ -91,11 +91,21 @@ recorded input outcomes. This does not approve the separate Terr-C animation
 backlog or establish physical-device FPS.
 
 Evidence root: `/mnt/sammy/qa/solar-petals/`; normal-input reports, videos, traces,
-DOM inventories and save checkpoints remain in this task's
-`playtest-results/colony/` until archived before worktree cleanup. Failed and
+DOM inventories and save checkpoints are archived under `colony/`, with original
+paths recorded in `ARCHIVE_MAP.json`. Failed and
 preliminary attempts are retained, including storage/harness failures; they are
 not acceptance passes. The local publisher repeats the full suite and verifies
 the clean served revision before publication is reported.
+
+The first combined publisher suite passed 3,913 tests and caught the old rectangular
+array's geometry ceiling in `CraftingModels.spec.ts`. The flower now has explicit
+ceilings for its 50 articulated mesh/instance objects, 14 shared source geometries,
+2,500 source triangles and 11,000 expanded triangles. The generic mapping check also
+identified missing petal UVs; each shell face now has finite planar mapping without
+changing its vertex-colour appearance. All 16 focused Solar/WeatherGrid/CraftingModels
+checks passed after the correction; TypeScript passed and checked files have zero
+lint errors. The isolated render's 15 submissions remain
+a measured fixture result, rather than a claim inferred from the mesh count.
 
 Reload intentionally reconstructs a safe weather-selected endpoint rather than
 persisting continuous sub-frame animation. Full natural-storm campaigns and
