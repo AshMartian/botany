@@ -132,12 +132,22 @@ three taps each, preview cancellation one tap, Undo and Redo one tap each.
 Simulated persistence failure is component coverage, not a physical device
 storage failure trial. Chromium touch emulation does not establish Safari/device
 performance. The updated desktop camera/keyboard regression passed in
-`grid-camera-regression-03`. Its four legacy routing fixtures reached their
-inspectors but still expected branch controls in the default Operate tab. The
-fixtures now explicitly select Connections. The first rerun of those four checks
-was interrupted while queued, before any browser launched. Shared-host memory
-pressure was blocking admission at the subsequent status check. Those routing
-regressions and local release verification remain submission gates.
+`grid-camera-regression-03`. The four routing fixtures now explicitly select the
+Connections task. Run05 passed opening the new view picker, checking camera
+reference text and dismissing it with Escape in all four contexts. The **full
+routing suite failed later**, outside this diff: gas/belt expected numeric zero
+instead of explicit waiting states, and wire/water compared changing live rates
+against earlier preview values. Do not report that suite as passing. A proposed
+test-only assertion update is preserved outside the release at
+`/home/ash/.cache/terraform-build-grid-water-ux/legacy-routing-assertions-unverified.patch`.
+Its rerun was interrupted while queued, before browser launch: **Blocked**, not Pass.
+
+The independent auditor rechecked this distinction and confirmed that the UI Pass
+stands: no critical proof is missing for unchanged grid/picker/water runtime.
+These later legacy simulation assertions are separate test debt. Mandatory
+publisher types, unit, build and PWA checks remain the release gate. The publisher
+uses its own validated canonical dependency installation; no further validation
+will use the task's unregistered dependency backup without provenance verification.
 
 The newer local-main commits `ff95b959` and `9c9ad6a1` were fast-forwarded into
 this worktree after the feature checks; they change documentation and QA tooling,
