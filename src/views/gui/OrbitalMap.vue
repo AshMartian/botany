@@ -169,27 +169,63 @@
           <h2 v-if="!arrival">
             {{ selectedSite?.name ?? (arrival ? 'Landing coordinates' : 'Surface waypoint') }}
           </h2>
-          <p class="coords">
+          <details v-if="!arrival" class="coordinate-entry">
+            <summary aria-label="Edit destination coordinates">
+              <span class="coords">
+                {{ latitude }} · {{ longitude }}<br />PATCH {{ destinationChunk.x }}:{{
+                  destinationChunk.z
+                }}
+                · {{ Math.round(selected.x) }}, {{ Math.round(selected.z) }}
+              </span>
+              <span>Edit</span>
+            </summary>
+            <div class="coordinate-fields">
+              <label v-for="axis in axes" :key="axis">
+                Map {{ axis.toUpperCase() }}
+                <input
+                  :aria-label="'Destination map ' + axis.toUpperCase()"
+                  :aria-invalid="!!coordinateErrors[axis]"
+                  type="number"
+                  inputmode="decimal"
+                  step="any"
+                  min="0"
+                  required
+                  :value="coordinateDraft[axis] ?? displayCoordinate(axis)"
+                  @input="draftCoordinate(axis, $event)"
+                  @change="editCoordinate(axis)"
+                  @keydown.enter.prevent="finishCoordinate"
+                  @keydown.esc.prevent="restoreCoordinate(axis, $event)"
+                />
+              </label>
+            </div>
+          </details>
+          <p v-else class="coords">
             {{ latitude }} · {{ longitude }}<br />PATCH {{ destinationChunk.x }}:{{
               destinationChunk.z
             }}
             · {{ Math.round(selected.x) }}, {{ Math.round(selected.z) }}
           </p>
+          <small v-if="coordinateError" role="alert">{{ coordinateError }}</small>
           <p v-if="selectedSite?.estimated" class="notice">
             Legacy save: position estimated from the current world origin.
           </p>
           <div v-if="!arrival" class="destination-actions">
-            <button @click="openSurvey">Inspect surface ↗</button>
+            <button :disabled="!!coordinateError" @click="openSurvey">Inspect surface ↗</button>
+            <button
+              v-if="!arrival"
+              class="primary-action"
+              :disabled="!!coordinateError || navigation.pending.waypoint"
+              @click="setWaypoint"
+            >
+              {{
+                waypointTarget && navigation.pending.waypoint
+                  ? 'Saving…'
+                  : waypointSet
+                    ? 'Waypoint saved ✓'
+                    : 'Set waypoint'
+              }}
+            </button>
           </div>
-          <button v-if="!arrival" class="primary-action" @click="setWaypoint">
-            {{
-              waypointTarget && navigation.pending.waypoint
-                ? 'Saving…'
-                : waypointSet
-                  ? 'Waypoint saved ✓'
-                  : 'Set waypoint'
-            }}
-          </button>
           <small v-if="waypointTarget && navigation.errors.waypoint" role="alert">{{
             navigation.errors.waypoint
           }}</small>
@@ -329,6 +365,7 @@
           <button
             class="transfer-action"
             :disabled="
+              !!coordinateError ||
               starship.busy ||
               transferring ||
               flightQuote > starship.fuel ||
@@ -777,11 +814,12 @@ function close(): void {
   }
   app.setMapOpen(false);
 }
-function select(point: MapPoint, siteId?: string): void {
+function select(point: MapPoint, siteId?: string, exact = false): void {
+  if (!exact) resetCoordinates();
   selectionTouched = true;
   suggestedIndex.value = 'custom';
   let chosen = siteId ? sites.value.find((site) => site.id === siteId) : undefined;
-  if (!chosen && snap.value && structures.value && mode.value === 'planet') {
+  if (!exact && !chosen && snap.value && structures.value && mode.value === 'planet') {
     // A quarter chunk is close enough to snap at planet scale; seam-aware distance.
     let best = 32;
     for (const site of sites.value) {
@@ -803,6 +841,58 @@ function select(point: MapPoint, siteId?: string): void {
   transferError.value = '';
   renderer?.setDestination(selected.value);
   if (props.arrival) void sampleSelectedHeight();
+}
+const axes = ['x', 'z'] as const;
+type Axis = (typeof axes)[number];
+const coordinateDraft = ref<Partial<Record<Axis, string>>>({});
+const coordinateErrors = computed(() => {
+  const errors: Partial<Record<Axis, string>> = {};
+  for (const axis of axes) {
+    const raw = coordinateDraft.value[axis];
+    if (raw === undefined) continue;
+    const limit = axis === 'x' ? WorldManager.WORLD_WIDTH : WorldManager.WORLD_HEIGHT;
+    const n = Number(raw);
+    if (!raw || !Number.isFinite(n) || n < 0 || n >= limit)
+      errors[axis] = `Enter Map ${axis.toUpperCase()} from 0 to below ${limit}.`;
+  }
+  return errors;
+});
+const coordinateError = computed(() => coordinateErrors.value.x || coordinateErrors.value.z);
+// The player pose and globe projection carry long floating-point tails.
+// Keep the selected point intact and echo exact user input while editing.
+const entered = ref<Partial<Record<Axis, string>>>({});
+function resetCoordinates() {
+  coordinateDraft.value = {};
+  entered.value = {};
+}
+function displayCoordinate(axis: Axis): string {
+  const value = selected.value[axis];
+  // Longitude wrapping can leave a tiny binary remainder on saved waypoints.
+  // Only format the readout. Never round the selected or stored coordinates.
+  return entered.value[axis] ?? String(Number(value.toFixed(waypointSet.value ? 10 : 4)));
+}
+function draftCoordinate(axis: Axis, event: Event) {
+  coordinateDraft.value[axis] = (event.target as HTMLInputElement).value;
+}
+function restoreCoordinate(axis: Axis, event: Event) {
+  delete coordinateDraft.value[axis];
+  const input = event.target as HTMLInputElement;
+  input.value = displayCoordinate(axis);
+  input.blur();
+}
+function finishCoordinate(event: KeyboardEvent) {
+  (event.target as HTMLInputElement).blur();
+}
+function editCoordinate(axis: Axis) {
+  const raw = coordinateDraft.value[axis];
+  if (raw === undefined || coordinateErrors.value[axis]) return;
+  delete coordinateDraft.value[axis];
+  entered.value[axis] = raw;
+  const point = clampPoint({ ...selected.value, [axis]: Number(raw) });
+  if (point.x === selected.value.x && point.z === selected.value.z) return;
+  select(point, undefined, true);
+  renderer?.focus(selected.value);
+  surveyFocus.value = { ...selected.value };
 }
 function chooseSite(site: (typeof sites.value)[number]): void {
   select(site.position, site.id);
@@ -851,6 +941,7 @@ function focusPlayer(): void {
   surfaceSurvey.value?.cancelGesture?.();
   renderer?.cancelOrbitGesture?.();
   // Locating the body bypasses destination snap; nearby buildings must not move the centre.
+  resetCoordinates();
   selected.value = { ...point };
   selectedSiteId.value = null;
   height.value = null;
@@ -1023,7 +1114,8 @@ function setHeight(point: MapPoint, value: number | null, source: string): void 
   heightSource.value = source;
 }
 function setWaypoint(): void {
-  navigation.setWaypoint(selected.value);
+  if (!coordinateError.value && !waypointSet.value && !navigation.pending.waypoint)
+    navigation.setWaypoint(selected.value);
 }
 async function transfer(): Promise<void> {
   if (!window.game || transferring.value) {
@@ -1101,6 +1193,7 @@ function refreshEntrances(): boolean {
   return true;
 }
 function key(event: KeyboardEvent): void {
+  if (event.target instanceof HTMLInputElement && event.target.type === 'number') return;
   const code = gameplayCode(event);
   if (code === 'Escape' || (code === 'KeyM' && !event.repeat && acceptsShortcut(event))) {
     event.preventDefault();
@@ -1290,6 +1383,42 @@ onBeforeUnmount(() => {
 </script>
 
 <style scoped>
+.coordinate-entry .coords {
+  flex: 1;
+}
+.coordinate-entry summary {
+  gap: 6px;
+}
+.coordinate-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  margin-block: 8px;
+}
+.coordinate-fields label {
+  display: grid;
+  gap: 4px;
+  font-size: 14px;
+}
+.coordinate-fields input {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  min-height: 44px;
+  padding: 8px;
+  border: 1px solid #496877;
+  border-radius: 6px;
+  background: #18394c;
+  color: #e3f0f7;
+  font: inherit;
+  font-size: 16px;
+}
+.coordinate-entry summary:focus-visible,
+.coordinate-fields input:focus-visible {
+  outline: 2px solid #89e3e7;
+  outline-offset: 2px;
+}
+
 .orbital-map {
   text-transform: none;
   letter-spacing: normal;
@@ -1306,6 +1435,7 @@ onBeforeUnmount(() => {
     14px/1.45 Arial,
     sans-serif;
 }
+.coordinate-entry summary,
 .water-settings summary {
   cursor: pointer;
   min-height: 44px;
@@ -1445,10 +1575,12 @@ kbd {
   display: block;
   margin-bottom: 6px;
 }
+.coordinate-entry summary::after,
 .water-settings summary::after {
   content: '▾';
   margin-left: auto;
 }
+.coordinate-entry[open] summary::after,
 .water-settings[open] summary::after {
   content: '▴';
 }
@@ -1488,6 +1620,7 @@ h2 {
 }
 .destination-actions {
   display: flex;
+  flex-wrap: wrap;
   gap: 6px;
   margin: 12px 0;
 }
@@ -1558,6 +1691,10 @@ h2 {
   .arrival-commit .toggle {
     margin: 2px 0;
   }
+}
+.destination-actions .primary-action {
+  width: auto;
+  min-height: 44px;
 }
 .primary-action {
   width: 100%;

@@ -44,6 +44,8 @@ export default (options) => {
         if (await close.isVisible()) await a(close);
         await qa.walk();
         const map = page.getByRole('button', { name: 'Open orbital atlas', exact: true });
+        if (!(await map.isVisible()))
+          await a(page.getByRole('button', { name: 'Open navigation', exact: true }));
         await page.evaluate(() => performance.mark('audit-atlas-input'));
         await a(map);
         await page.waitForTimeout(Math.max(0, 10000 - (Date.now() - start)));

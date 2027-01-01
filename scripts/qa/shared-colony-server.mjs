@@ -1,9 +1,21 @@
 import path from 'node:path';
+import { execFileSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
 import { createServer, loadEnv } from 'vite';
 import { temporaryViteCache } from './temporary-cache.mjs';
 const root = process.cwd(),
   scratch = temporaryViteCache();
 const cacheDir = path.join(scratch, 'optimizer');
+// Source QA provenance is distinct from a clean production build identity.
+const buildInfo = {
+  version: JSON.parse(readFileSync(path.join(root, 'package.json'), 'utf8')).version,
+  revision: execFileSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8' }).trim(),
+  dirty: Boolean(
+    execFileSync('git', ['status', '--porcelain'], { cwd: root, encoding: 'utf8' }).trim()
+  ),
+  renderer: 'webgl',
+  source: 'qa-worktree',
+};
 process.env.TERRAFORM_COLONY_DB = path.join(scratch, 'colony.sqlite');
 const server = await createServer({
   root,
@@ -12,6 +24,14 @@ const server = await createServer({
   plugins: [
     {
       name: 'shared-qa-no-watch',
+      configureServer(server) {
+        server.middlewares.use((req, res, next) => {
+          if (req.url?.split('?')[0] !== '/build-info.json') return next();
+          res.setHeader('content-type', 'application/json; charset=utf-8');
+          res.setHeader('cache-control', 'no-store');
+          res.end(JSON.stringify(buildInfo));
+        });
+      },
       configResolved(config) {
         config.server.watch = null;
       },

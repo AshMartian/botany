@@ -1,5 +1,7 @@
 #!/usr/bin/env node
 // Persistent, local-only player client. The model never receives an eval or save-edit tool.
+import { createControls } from './controls.mjs';
+import { readQuestSnapshot } from './quests.mjs';
 import { chromium } from '@playwright/test';
 import { build } from 'esbuild';
 import { DatabaseSync } from 'node:sqlite';
@@ -11,12 +13,19 @@ import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import {
   localURL,
+  mapDistance,
+  mapDelta,
   validateAction,
   within,
   buildAllowed,
-  progressKey,
+  progressTracker,
+  allowedWhilePaused,
+  guardInteraction,
+  guardPlayerButton,
   readonlyInspectorButtons,
   walkKey,
+  cachedAutopilot,
+  cachedWalk,
 } from './contract.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
@@ -34,11 +43,14 @@ const log = (kind, value) =>
     .prepare('INSERT INTO events(at,run,kind,value) VALUES(?,?,?,?)')
     .run(new Date().toISOString(), run, kind, JSON.stringify(value));
 const source = await fs.readFile(fileURLToPath(import.meta.url));
+const qaEvidence = config.qaEvidence === true;
+if (qaEvidence) await fs.mkdir(path.join(data, 'evidence/video'), { recursive: true, mode: 0o700 });
 const context = await chromium.launchPersistentContext(path.join(data, 'browser'), {
   executablePath: config.chromium || '/usr/bin/chromium-browser',
   headless: true,
   viewport: { width: 1280, height: 800 },
   serviceWorkers: 'block',
+  ...(qaEvidence ? { recordVideo: { dir: path.join(data, 'evidence/video') } } : {}),
   args: [
     '--no-sandbox',
     '--use-gl=angle',
@@ -47,6 +59,23 @@ const context = await chromium.launchPersistentContext(path.join(data, 'browser'
     '--ignore-gpu-blocklist',
   ],
 });
+if (qaEvidence) await context.tracing.start({ screenshots: true, snapshots: true, sources: true });
+let disposed = false;
+async function disposeContext() {
+  if (disposed) return;
+  disposed = true;
+  if (qaEvidence)
+    await context.tracing
+      .stop({ path: path.join(data, 'evidence/controller-trace.zip') })
+      .catch(() => {});
+  await context.close();
+}
+let shutdown = async () => {
+  await disposeContext().catch(() => {});
+  db.close();
+  process.exit();
+};
+for (const signal of ['SIGINT', 'SIGTERM']) process.once(signal, () => void shutdown());
 const bridge = await build({
   entryPoints: [path.join(root, 'scripts/qa/colony-browser.ts')],
   bundle: true,
@@ -99,7 +128,7 @@ await page.goto(base.href, {
   timeout: 120000,
 });
 await page.getByRole('button', { name: /play with friends/i }).click();
-await page.getByLabel('Your callsign').fill('Hermes local QA');
+await page.getByLabel('Your callsign').fill(config.callsign || 'Hermes local QA');
 await page.getByLabel('Join code').fill(config.code);
 await page.getByRole('button', { name: 'Join colony', exact: true }).click({ noWaitAfter: true });
 async function ready() {
@@ -128,7 +157,7 @@ try {
   await page
     .screenshot({ path: path.join(data, 'evidence', run + '-startup-failure.png') })
     .catch(() => {});
-  await context.close();
+  await disposeContext();
   throw error;
 } finally {
   clearInterval(startupPoll);
@@ -157,9 +186,7 @@ const instrument = () => {
 };
 await context.addInitScript(instrument);
 await page.evaluate(instrument);
-let serial = 0,
-  previous,
-  unchanged = 0;
+let serial = 0;
 async function state() {
   return page.evaluate(() => {
     const stores = window.__colonyStores(),
@@ -168,18 +195,23 @@ async function state() {
       b = stores.get('building'),
       p = stores.get('production'),
       c = stores.get('colony'),
-      access = stores.get('materials')?.accessSnapshot();
-    const position = {
-      x: g.playerPosition.x + g.terrainOrigin.x,
-      z: g.playerPosition.z + g.terrainOrigin.z,
-    };
-    const sites = b.placedBuildings.map((s) => ({
-      id: s.id,
-      blueprint: s.blueprintId,
-      x: s.globalPosition?.x ?? s.position.x + g.terrainOrigin.x,
-      z: s.globalPosition?.z ?? s.position.z + g.terrainOrigin.z,
-      owned: s.placedByPlayerId === inv.currentPlayerId,
-    }));
+      access = stores.get('materials')?.accessSnapshot(),
+      ship = stores.get('personal-starship'),
+      nav = stores.get('navigation');
+    const { x, z } = g.playerPosition
+      ? window.__colonyGeographic(g.playerPosition)
+      : g.geographicOrigin;
+    const position = { x, z };
+    const sites = b.placedBuildings.map((s) => {
+      const point = s.globalPosition ?? window.__colonyGeographic(s.position);
+      return {
+        id: s.id,
+        blueprint: s.blueprintId,
+        x: point.x,
+        z: point.z,
+        owned: !!inv.currentPlayerId && s.placedByPlayerId === inv.currentPlayerId,
+      };
+    });
     const owned = sites.filter((s) => s.owned).map((s) => s.id);
     const pack =
       inv.items?.map((item) => ({
@@ -192,6 +224,65 @@ async function state() {
     const xs = [...(window.__localFrames || [])].sort((a, b) => a - b);
     return {
       player: inv.currentPlayerId,
+      terrainRadius: window.terrainManager?.renderDistance,
+      terrainChart: g.terrainChart,
+      polarHarvest: !!stores
+        .get('player')
+        ?.interactions.some((action) => action.alias === 'G' && !action.disabled),
+      identity: { id: inv.currentPlayerId, ...g.multiplayer },
+      navigation: nav
+        ? {
+            waypoint: nav.waypoint && { ...nav.waypoint },
+            label: nav.waypointLabel,
+            pending: nav.pending.waypoint,
+            error: nav.errors.waypoint,
+          }
+        : null,
+      ship: ship
+        ? {
+            anchor: ship.anchor && { ...ship.anchor },
+            fuel: ship.fuel,
+            mode: ship.mode,
+            piloting: ship.piloting,
+            landed: ship.landed,
+            nearby: ship.nearby,
+            busy: ship.busy,
+            altitude: ship.altitude,
+            cameraMode: ship.cameraMode,
+            watching: ship.watching,
+            status: ship.status,
+            error: ship.error,
+            landingTarget: ship.landingTarget && { ...ship.landingTarget },
+            position: ship.flight
+              ? window.__colonyGeographic(ship.flight.position)
+              : ship.anchor && { ...ship.anchor },
+            flight: ship.flight
+              ? {
+                  position: {
+                    x: ship.flight.position.x,
+                    y: ship.flight.position.y,
+                    z: ship.flight.position.z,
+                  },
+                  velocity: {
+                    x: ship.flight.velocity.x,
+                    y: ship.flight.velocity.y,
+                    z: ship.flight.velocity.z,
+                  },
+                  throttle: ship.flight.throttle,
+                }
+              : null,
+          }
+        : null,
+      camera: window.scene?.activeCamera
+        ? {
+            name: window.scene.activeCamera.name,
+            position: {
+              x: window.scene.activeCamera.position.x,
+              y: window.scene.activeCamera.position.y,
+              z: window.scene.activeCamera.position.z,
+            },
+          }
+        : null,
       position,
       sites,
       owned,
@@ -202,7 +293,9 @@ async function state() {
             nearbyStorage: access.storage,
             available: access.available,
             sources: access.sources.map((source) => ({
-              id: source.id, distance: source.distance, owned: owned.includes(source.id),
+              id: source.id,
+              distance: source.distance,
+              owned: owned.includes(source.id),
             })),
           }
         : null,
@@ -277,9 +370,21 @@ async function observe(focus = '') {
     goal,
     zone: config.zone,
     position: s.position,
-    distanceToZone: Math.round(
-      Math.hypot(s.position.x - config.zone.x, s.position.z - config.zone.z)
-    ),
+    distanceToZone: Math.round(mapDistance(s.position, config.zone)),
+    identity: {
+      ...s.identity,
+      agentNamedAt:
+        config.agentChosenName && s.identity.name === config.agentChosenName
+          ? config.agentNamedAt || null
+          : null,
+    },
+    terrainRadius: s.terrainRadius,
+    terrainChart: s.terrainChart,
+    polarHarvest: s.polarHarvest,
+    navigation: s.navigation,
+    quests: await page.evaluate(readQuestSnapshot),
+    ship: s.ship,
+    camera: s.camera,
     owned: s.owned,
     pack: s.pack,
     materials: s.materials,
@@ -290,7 +395,7 @@ async function observe(focus = '') {
     nearby: s.sites
       .map((b) => ({
         ...b,
-        metres: Math.round(Math.hypot(b.x - s.position.x, b.z - s.position.z)),
+        metres: Math.round(mapDistance(b, s.position)),
       }))
       .sort((a, b) => a.metres - b.metres)
       .slice(0, 8),
@@ -306,8 +411,40 @@ async function observe(focus = '') {
   );
   return result;
 }
-const buildInfo = await (await context.request.get(new URL('/build-info.json', base).href)).json();
+let buildInfo;
+try {
+  const response = await context.request.get(new URL('/build-info.json', base).href);
+  if (!response.ok() || !response.headers()['content-type']?.includes('application/json'))
+    throw Error(
+      'Game host must serve JSON /build-info.json. Use the canonical compiled game or a declared QA source host.'
+    );
+  buildInfo = await response.json();
+  if (!buildInfo || typeof buildInfo.revision !== 'string' || typeof buildInfo.dirty !== 'boolean')
+    throw Error('Game build identity is missing its revision or dirty state.');
+} catch (error) {
+  log('startup-error', { stage: 'build-info', error: String(error) });
+  await page
+    .screenshot({ path: path.join(data, 'evidence', run + '-startup-error.png') })
+    .catch(() => {});
+  await disposeContext().catch(() => {});
+  db.close();
+  throw error;
+}
 const starting = await state();
+const track = progressTracker(starting);
+function recordAction(action, after, details) {
+  const operator = action.operator === true;
+  const unchanged = track(after, operator);
+  log('action', { action, ...details, source: operator ? 'operator' : 'agent', unchanged });
+  if (unchanged === 3)
+    log('incident', {
+      category: 'stalled',
+      observed: 'Three actions produced no measured progress',
+      action,
+      hypothesis: null,
+    });
+  return unchanged;
+}
 log('start', {
   code: config.code,
   player: starting.player,
@@ -317,8 +454,8 @@ log('start', {
   assistance: { grantsToThisActor: false, sharedWorld: true, existingFixtureWorld: true },
   terrain: manifest,
 });
-async function checkpoint() {
-  await page.evaluate(() => window.game.savePosition());
+async function checkpoint(save = true) {
+  if (save && !missing.size) await page.evaluate(() => window.game.savePosition());
   const name = run + '-' + Date.now();
   await page.screenshot({ path: path.join(data, 'evidence', name + '.png') });
   const s = await state();
@@ -329,20 +466,11 @@ async function checkpoint() {
 async function act(input) {
   const a = validateAction(input),
     s = await state();
-  if (missing.size)
-    throw Error(
-      'Offline terrain coverage is incomplete. Do not play on fallback heights; extend the pack and reload.'
-    );
-  const goal = JSON.parse(await fs.readFile(path.join(data, 'goal.json'), 'utf8'));
-  if (goal.paused) throw Error('Campaign paused by its operator.');
+  let evidence;
   if (['key', 'hold'].includes(a.action)) {
-    if (['KeyE', 'KeyQ', 'KeyF'].includes(a.key)) {
-      if (!within(s.position, config.zone))
-        throw Error('Interaction is restricted to the outpost zone.');
-      if (s.sites.some((b) => !b.owned && Math.hypot(b.x - s.position.x, b.z - s.position.z) < 20))
-        throw Error('Move clear of other players’ structures before interacting.');
-      if (s.placing && a.key === 'KeyF') buildAllowed(s, config.zone);
-    }
+    guardInteraction(a.key, s, config.zone);
+    if (s.ship?.piloting && s.ship.mode !== 'autopilot' && a.key === 'KeyT')
+      cachedAutopilot(manifest, s);
     await page.locator('#canvas').focus();
     if (a.action === 'key') await page.keyboard.press(a.key);
     else {
@@ -359,15 +487,14 @@ async function act(input) {
       if (!el?.isConnected) return null;
       const r = el.getBoundingClientRect();
       return {
-        name: (
-          el.getAttribute('aria-label') ||
-          el.innerText ||
-          el.getAttribute('title') ||
-          ''
-        ).trim(),
+        name: (el.getAttribute('aria-label') || el.innerText || el.getAttribute('title') || '')
+          .trim()
+          .replace(/\s+/g, ' '),
         x: r.x + r.width / 2,
         y: r.y + r.height / 2,
-        disabled: !!el.disabled,
+        disabled:
+          !!el.disabled ||
+          !el.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)),
       };
     }, a.ref);
     if (!item || Number(a.ref.split(':')[0]) !== serial || item.disabled)
@@ -384,6 +511,8 @@ async function act(input) {
       await page.keyboard.press('ControlOrMeta+A');
       await page.keyboard.type(a.text);
     } else if (a.action === 'click') {
+      guardPlayerButton(item.name);
+      if (s.ship?.piloting && item.name === 'Autopilot off') cachedAutopilot(manifest, s);
       if (
         /\b(place|construct|plan|build|craft|make|queue|dispatch|stage|install|stack)\b/i.test(
           item.name
@@ -401,12 +530,6 @@ async function act(input) {
         );
       if (s.chosen && !s.chosen.owned && !readonlyInspectorButtons.has(item.name))
         throw Error('Existing colony structures are inspection-only for this player.');
-      if (
-        /leave colony|leave mission|exit game|return to menu|delete save|reset colony|clear data/i.test(
-          item.name
-        )
-      )
-        throw Error('Leaving or resetting the campaign is an operator action.');
       await page.mouse.click(item.x, item.y);
     } else {
       await page.mouse.move(item.x, item.y);
@@ -425,9 +548,7 @@ async function act(input) {
         throw Error('Ground interaction is restricted to the outpost zone.');
       if (s.placing) buildAllowed(s, config.zone);
       if (a.action === 'hold_mouse') {
-        if (
-          s.sites.some((b) => !b.owned && Math.hypot(b.x - s.position.x, b.z - s.position.z) < 20)
-        )
+        if (s.sites.some((b) => !b.owned && mapDistance(b, s.position) < 20))
           throw Error('Move clear of other players’ structures before terrain work.');
         await page.mouse.move(a.x, a.y);
         await page.mouse.down();
@@ -447,6 +568,8 @@ async function act(input) {
       }
     }
   } else if (a.action === 'inspect') {
+    if (s.placing || s.ship?.piloting || s.ship?.busy)
+      throw Error('Finish placement or exit Pioneer before inspecting buildings.');
     if (!s.sites.some((b) => b.id === a.id)) throw Error('Unknown building ID.');
     if (s.view !== 'drone') {
       await page.locator('#canvas').focus();
@@ -461,31 +584,25 @@ async function act(input) {
     await pin.focus({ timeout: 3000 });
     await pin.click({ timeout: 3000 });
   } else if (a.action === 'wait') await page.waitForTimeout(a.seconds * 1000);
-  else if (a.action === 'checkpoint') return { checkpoint: await checkpoint() };
+  else if (a.action === 'checkpoint') evidence = await checkpoint();
   else if (a.action === 'reload') {
     await checkpoint();
     await page.reload({ waitUntil: 'domcontentloaded' });
     await ready();
   }
-  serial++; // Every action invalidates prior references, including a failed next observation.
-  const after = await state(),
-    key = progressKey(after);
-  unchanged = key === previous ? unchanged + 1 : 0;
-  previous = key;
-  log('action', {
-    action: a,
+  const after = await state();
+  const unchanged = recordAction(a, after, {
     before: { position: s.position, owned: s.owned },
     after: { position: after.position, owned: after.owned },
-    unchanged,
+    checkpoint: evidence,
   });
-  if (unchanged === 3)
-    log('incident', {
-      category: 'stalled',
-      observed: 'Three actions produced no measured progress',
-      action: a,
-      hypothesis: null,
-    });
-  return { ok: true, unchanged, position: after.position, owned: after.owned };
+  return {
+    ok: true,
+    unchanged,
+    position: after.position,
+    owned: after.owned,
+    checkpoint: evidence,
+  };
 }
 async function walkTo(target) {
   if (
@@ -494,17 +611,14 @@ async function walkTo(target) {
     (target.seconds ?? 15) > 20
   )
     throw Error('walk_to requires finite global x/z and a 1–20 second budget.');
-  if (
-    target.x < Math.min(3744, config.zone.x) - 128 ||
-    target.x > Math.max(3744, config.zone.x) + 128 ||
-    Math.abs(target.z - config.zone.z) > 256
-  )
-    throw Error('Destination is outside the prepared campaign corridor.');
   const initial = await state();
+  if (initial.ship?.piloting || initial.ship?.busy)
+    throw Error('Land and exit the ship before walking.');
   if (initial.view !== 'ground') throw Error('Return to ground with Done before walking.');
   if (missing.size) throw Error('Offline terrain coverage is incomplete.');
+  cachedWalk(manifest, initial, target);
   const deadline = Date.now() + (target.seconds ?? 15) * 1000;
-  const distance = (s) => Math.hypot(target.x - s.position.x, target.z - s.position.z);
+  const distance = (s) => mapDistance(target, s.position);
   async function step(key, ms) {
     if (JSON.parse(await fs.readFile(path.join(data, 'goal.json'), 'utf8')).paused)
       throw Error('Campaign paused.');
@@ -524,8 +638,11 @@ async function walkTo(target) {
   if (distance(current) > 2) {
     const r = await step('KeyD', 300),
       f = await step('KeyW', 300);
-    const right = { x: r.position.x - initial.position.x, z: r.position.z - initial.position.z };
-    const forward = { x: f.position.x - r.position.x, z: f.position.z - r.position.z };
+    const right = {
+      x: mapDelta(initial.position.x, r.position.x),
+      z: r.position.z - initial.position.z,
+    };
+    const forward = { x: mapDelta(r.position.x, f.position.x), z: f.position.z - r.position.z };
     current = f;
     while (Date.now() < deadline && distance(current) > 2) {
       if (missing.size) {
@@ -552,7 +669,6 @@ async function walkTo(target) {
       }
     }
   }
-  serial++;
   const result = {
     position: current.position,
     reached: distance(current) <= 2,
@@ -567,10 +683,11 @@ async function walkTo(target) {
           : 'blocked',
     metresCloser: Math.round((distance(initial) - distance(current)) * 10) / 10,
   };
-  log('action', { action: { action: 'walk_to', ...target }, before: initial.position, result });
+  recordAction({ ...target, action: 'walk_to' }, current, { before: initial.position, result });
   return result;
 }
 let busy = false;
+const controls = createControls({ page, state, config, data, manifest, log });
 const server = createServer(async (req, res) => {
   res.setHeader('content-type', 'application/json');
   if (req.method !== 'POST' || req.url !== '/command') {
@@ -592,9 +709,35 @@ const server = createServer(async (req, res) => {
     if (body.command !== 'observe') log('request', body);
     let result;
     if (body.command === 'observe') result = await observe(String(body.focus || '').slice(0, 80));
-    else if (body.command === 'act') result = await act(body);
-    else if (body.command === 'walk_to') result = await walkTo(body);
-    else if (body.command === 'screenshot') {
+    else if (body.command === 'quests') {
+      result = {
+        goal: JSON.parse(await fs.readFile(path.join(data, 'goal.json'), 'utf8')),
+        quests: await page.evaluate(readQuestSnapshot),
+      };
+      log('quest-observation', result);
+    } else if (
+      ['act', 'walk_to', 'waypoint', 'fly_to', 'ship', 'view', 'name', 'quest'].includes(
+        body.command
+      )
+    ) {
+      const goal = JSON.parse(await fs.readFile(path.join(data, 'goal.json'), 'utf8'));
+      if (goal.paused && !allowedWhilePaused(body)) throw Error('Campaign paused by its operator.');
+      if (missing.size && !(body.command === 'act' && body.action === 'checkpoint'))
+        throw Error(
+          'Offline terrain coverage is incomplete. Extend the pack and restart the controller.'
+        );
+      // Even failed controls can change the dialog or move the player.
+      try {
+        if (body.command === 'act') result = await act(body);
+        else if (body.command === 'walk_to') result = await walkTo(body);
+        else {
+          result = await controls(body);
+          recordAction(body, await state(), { result });
+        }
+      } finally {
+        serial++;
+      }
+    } else if (body.command === 'screenshot') {
       const image = run + '-' + Date.now() + '.png';
       await page.screenshot({ path: path.join(data, 'evidence', image) });
       log('screenshot', { image });
@@ -604,7 +747,7 @@ const server = createServer(async (req, res) => {
         category: String(body.category || 'unknown').slice(0, 60),
         observed: String(body.observed || '').slice(0, 2000),
         hypothesis: body.hypothesis ? String(body.hypothesis).slice(0, 1000) : null,
-        checkpoint: await checkpoint(),
+        checkpoint: await checkpoint(false),
       };
       log('incident', issue);
       result = { recorded: true, ...issue };
@@ -638,9 +781,9 @@ async function close() {
   server.close();
   await checkpoint().catch(() => {});
   await page.goto('about:blank').catch(() => {});
-  await context.close();
+  await disposeContext();
   await fs.unlink(socket).catch(() => {});
   db.close();
   process.exit();
 }
-for (const signal of ['SIGINT', 'SIGTERM']) process.once(signal, () => void close());
+shutdown = close;

@@ -1,4 +1,5 @@
 import { FoundryFinish, LensTint, pigment } from '@/models/common/character/FoundryFinish';
+import { bankIntegral } from '@/models/scene/FogBanks';
 import { socketFace } from '@/models/common/character/Hardpoints';
 import { shellKit } from '@/models/common/character/ShellKit';
 import {
@@ -551,6 +552,39 @@ test('applies refraction only to covered lenses and tracks sunlight through the 
       [0.25, 0.7, 0.8, 0],
     ]);
     expect(scene.lights).toHaveLength(0);
+  } finally {
+    scene.dispose();
+    engine.dispose();
+  }
+});
+
+test('visor and fog bank shader injections compose without redeclaring fragment locals', () => {
+  const engine = new NullEngine();
+  const scene = new Scene(engine);
+  try {
+    const visor = new LensTint(new PBRMaterial('fogged visor', scene), true);
+    const finish = new FoundryFinish(new PBRMaterial('fogged coating', scene));
+    const hook = 'CUSTOM_FRAGMENT_BEFORE_FINALCOLORCOMPOSITION';
+    const blocks = [
+      finish.getCustomCode('fragment')[hook],
+      visor.getCustomCode('fragment')?.[hook],
+      bankIntegral,
+    ];
+    // With VERTEXCOLOR, TT_VISOR and TT_FOG_BANKS enabled, all three
+    // injections share Babylon's main() scope. Preprocessor guards do not
+    // provide GLSL lexical scope, so declarations must remain distinct.
+    const declarations = (code: string) =>
+      [...code.matchAll(/\b(?:float|int|bool|[biu]?vec[234]|mat[234])\s+(\w+)\s*(?:=|;)/g)].map(
+        (match) => match[1]
+      );
+    for (const block of blocks) {
+      expect(block).toBeTypeOf('string');
+      expect(declarations(block!)).not.toHaveLength(0);
+    }
+    const locals = declarations(blocks.join('\n'));
+    expect(new Set(locals).size, 'duplicate locals in the composed fragment shader').toBe(
+      locals.length
+    );
   } finally {
     scene.dispose();
     engine.dispose();

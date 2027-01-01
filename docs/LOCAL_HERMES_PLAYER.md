@@ -24,6 +24,8 @@ teleport, replace the clock or inject simulation ticks.
 | Tool                                           | Contract                                                                                                                                                           |
 | ---------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `colony_observe(focus?)`                       | Read state and current clickable references; optional label filter.                                                                                                |
+| `colony_quests()` | Read current/next/selected quests, hints, progress, tracking and turn-in state with the latest operator goal. Shared completion can include other players. |
+| `colony_quest(action,id?)` | Open/close the normal journal, track an incomplete observed quest ID or turn in a completed unclaimed quest. No direct progress writes. |
 | `colony_walk_to(x,z,seconds=15)`               | Calibrate actual movement and steer with WASD toward a waypoint, for at most 20 seconds. Return actual progress, arrival, obstruction or timeout. No image needed. |
 | `colony_act(...)`                              | Press a game key, hold movement up to 3 seconds, click a current UI ref, fill a short field, click ground, pan, scroll, inspect, wait, checkpoint or reload.       |
 | `colony_screenshot()`                          | Optional live image for a vision-capable reviewer; the LFM text player uses structured observations.                                                               |
@@ -46,6 +48,8 @@ The same controls have a CLI, from the canonical checkout:
 
 ```sh
 node scripts/local-agent/manage.mjs state
+node scripts/local-agent/manage.mjs quests
+node scripts/local-agent/manage.mjs quest track QUEST_ID
 node scripts/local-agent/manage.mjs walk-to 4256 3744 15
 node scripts/local-agent/manage.mjs press KeyB
 node scripts/local-agent/manage.mjs inspect BUILDING_ID
@@ -127,10 +131,12 @@ turns. MCP sampling is disabled. The profile selects only the game server and
 disables general terminal, file, browser and delegation toolsets.
 
 ```sh
-npm ci
+node scripts/qa/host-resources.mjs run --kind=install -- npm ci
 node scripts/local-agent/manage.mjs prepare
 # Extend the pack after a coverage report; restart the player to load its manifest.
 node scripts/local-agent/manage.mjs pack
+# Extend around another target without deleting the existing pack (setup only):
+node scripts/local-agent/manage.mjs pack 4256 3744 2
 node scripts/local-agent/manage.mjs profile
 node scripts/local-agent/install.mjs
 node scripts/local-agent/manage.mjs doctor
@@ -205,3 +211,91 @@ recovery, production and collection, reload, and a repeated resource-limited
 campaign. A model that gets stuck should produce a reproducible finding, not a
 fabricated successful colony. Distinguish missing controls, model mistakes,
 intentional constraints, resource exhaustion and confirmed game defects.
+
+## Waypoints, flight, view and identity
+
+The operator changes the target with `manage.mjs steer 'OBJECTIVE'`, or pauses and
+resumes with `steer pause` / `steer resume`. Every observation and bounded turn
+reads the latest goal. `manage.mjs goal` shows it, and `goal OBJECTIVE` is an alias
+for steering. The model cannot rewrite the operator goal through its game tools. This changes the agent's objective, not the world's clock.
+
+```sh
+node scripts/local-agent/manage.mjs waypoint 4256 3744
+node scripts/local-agent/manage.mjs fly-to 4256 3744 15
+node scripts/local-agent/manage.mjs ship autopilot-off
+node scripts/local-agent/manage.mjs view ship-orbit
+node scripts/local-agent/manage.mjs view overview
+node scripts/local-agent/manage.mjs view oblique
+node scripts/local-agent/manage.mjs view player
+node scripts/local-agent/manage.mjs name 'OPERATOR CHOSEN CALLSIGN'
+```
+
+The corresponding MCP tools are `colony_waypoint`, `colony_fly_to`, `colony_ship`,
+`colony_view` and `colony_name`. Flight uses the normal Pioneer reserve, boarding,
+engine/autopilot, landing and paid refuelling. Native flight runs between model
+turns. A bounded tool call may return **in-flight**; only observed landing at the
+target establishes arrival. `--acknowledge-risk` explicitly accepts a visible
+landing/flood warning; the default preserves the game's warning gate. Flight
+requires the destination and neighbouring Mars tiles in the offline pack.
+Waypoints and ship saves are private to this multiplayer player.
+
+Views use ordinary player camera inputs. Ship cameras are Chase, Orbit and
+Overhead. The macro does not exit a vehicle or discard a construction preview.
+Screenshots remain a separate optional command.
+
+A callsign edit changes the existing player's authenticated profile, not its
+resume token or inventory owner. Nearby explorers receive the updated name and
+see it over the avatar and in the shared-colony list. Names persist across
+rejoining and server restart. Ask the local model to choose its own name through
+`colony_name` when shared inference is available; a test label or an operator edit
+is not a model choice.
+
+### UI decisions and acceptance scope
+
+Previously, precise waypoints required globe pointing and repeated corrections.
+The existing coordinate readout now opens two coordinate fields; edit, finish,
+then use the existing Set waypoint action. This keeps navigation precise without
+adding a second Apply step or any flight charge while browsing.
+
+Previously, callsigns were entered only when joining and could not be changed on
+resume. An inline field in the existing shared-colony panel lets teammates
+identify the current player. Edit → Enter or blur persists once; Escape restores
+the confirmed name. No additional Save dialog is needed. The world remains
+visible when returning to play. Tests use declared temporary names; the real
+agent's naming choice remains pending until the approved model host responds.
+
+## Short goals and persistent curriculum
+
+`profile` injects the canonical PLAYER.md playbook and writes a standard
+`hermes/skills/terraform-player/SKILL.md` plus its hash. The restricted profile
+receives these instructions explicitly; it does not require general file or
+skill-editing tools. Every short turn observes the latest operator goal and
+real quest state. Journal actions use normal UI and preserve the game's
+tracking, turn-in and persistence rules. Recovery hints can differ from an
+older completed quest with the same ID.
+
+The CLI defaults to operator attribution. A local harness using the CLI sets
+`TERRAFORM_AGENT_CALLER=agent`; MCP always uses agent actions. Operator view,
+inspection, waypoint and checkpoint controls remain available while paused;
+agent movement and quest turn-in require a resumed campaign. Operator activity
+does not count as model progress. CLI controller failures return a nonzero exit.
+
+World walking supports cached nonpolar routes up to 512 map units per request,
+with actual movement limited to 20 seconds. Use successive observed waypoints for
+longer walks or the native Pioneer flight helper. `pack X Z` prepares radius 3 by
+default, wraps longitude tiles at the map seam and preserves existing hashes.
+Coordinates are in `[0,18432)` by `[0,9216)`; polar projection remains unsupported
+by this rectangular offline pack.
+
+Persistent player/research services are capped at two CPU cores and 3 GiB memory
+apiece. The player cannot move into a separate desktop scope. Unattended research
+still has a bounded turn/time budget and uses the common inference host. QA uses
+the shared host admission lane and a private disk scratch directory; no model
+weights are downloaded or copied by these scripts.
+
+[Harness research and comparison protocol](LOCAL_AGENT_HARNESS_EVALUATION.md)
+keeps Hermes provisional, identifies Pi as the first lightweight comparison,
+and separates controller correctness from unmeasured local model competence.
+
+[Navigation acceptance and retained failures](LOCAL_AGENT_NAVIGATION_ACCEPTANCE_2027-01-01.md)
+records the controller checks, private evidence paths and campaign limits.

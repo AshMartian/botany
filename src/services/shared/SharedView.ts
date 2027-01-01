@@ -4,6 +4,7 @@ import {
   StandardMaterial,
   TransformNode,
   Vector3,
+  Vector4,
   type Scene,
 } from '@babylonjs/core';
 import { invalidateRemoteTerrain } from '../RemoteTerrain';
@@ -22,6 +23,7 @@ import { usePlayerStore } from '@/stores/playerStore';
 import { newProduction, type ProductionState } from '@/models/machines/Production';
 import WorldManager from '@/models/terrain/WorldManager';
 import BuildingSpawnService, { removedSites } from '@/services/BuildingSpawnService';
+import { sharedNameLayout, type ScreenRect } from './SharedNameLayout';
 
 export async function startSharedView(scene: Scene) {
   if (!sharedActive()) return;
@@ -31,7 +33,10 @@ export async function startSharedView(scene: Scene) {
     colony = useColonyStore(),
     terrain = useTerrainStore(),
     players = usePlayerStore();
-  const visuals = new Map<string, { root: TransformNode; target: Vector3 }>();
+  const visuals = new Map<
+    string,
+    { root: TransformNode; target: Vector3; label: HTMLElement; leader: HTMLElement }
+  >();
   const client = gameSaves(),
     player = players.selfPlayerId;
   if (!player) throw Error('Missing colony player.');
@@ -116,6 +121,94 @@ export async function startSharedView(scene: Scene) {
       return { x: p.x, y: p.y, z: p.z, yaw: foot.rotation.y };
     },
   });
+  // Like FieldSurvey markers, project in CSS pixels after the camera has rendered.
+  // Measure only on resize/rename, never force layout in the render loop.
+  const canvas = scene.getEngine().getRenderingCanvas();
+  const hud = canvas?.parentElement?.querySelector('.game-hud');
+  const dimensions = new WeakMap<Element, ResizeObserverSize>();
+  const resize =
+    canvas && typeof ResizeObserver !== 'undefined'
+      ? new ResizeObserver((entries) => {
+          for (const entry of entries) dimensions.set(entry.target, entry.borderBoxSize[0]);
+        })
+      : null;
+  if (canvas) resize?.observe(canvas);
+  const selfBody = scene.getMeshByName('playerFoot_' + player);
+  const clip = Vector4.Zero();
+  const names = scene.onAfterRenderObservable.add(() => {
+    if (!canvas || !resize || !visuals.size) return;
+    const size = dimensions.get(canvas);
+    const camera = scene.activeCamera;
+    if (!size || !camera) return;
+    const { inlineSize: width, blockSize: height } = size;
+    const view = camera.viewport;
+    const matrix = scene.getTransformMatrix();
+    function project(p: Vector3, lift: number, inFrame = true) {
+      Vector4.TransformCoordinatesFromFloatsToRef(p.x, p.y + lift, p.z, matrix, clip);
+      if (
+        clip.w <= 0 ||
+        (inFrame && Math.abs(clip.x) > clip.w) ||
+        (inFrame && Math.abs(clip.y) > clip.w) ||
+        clip.z < (scene.getEngine().isNDCHalfZRange ? 0 : -clip.w) ||
+        clip.z > clip.w
+      )
+        return false;
+      clip.x = width * (view.x + (view.width * (1 + clip.x / clip.w)) / 2);
+      clip.y = height * (view.y + (view.height * (1 - clip.y / clip.w)) / 2);
+      return true;
+    }
+    const obstacles: ScreenRect[] = [
+      {
+        left: width / 2 - 24,
+        right: width / 2 + 24,
+        top: height / 2 - 24,
+        bottom: height / 2 + 24,
+      },
+    ];
+    if (selfBody && camera.name === 'player') {
+      selfBody.computeWorldMatrix();
+      const points = selfBody
+        .getBoundingInfo()
+        .boundingBox.vectorsWorld.flatMap((point) =>
+          project(point, 0, false) ? [{ x: clip.x, y: clip.y }] : []
+        );
+      if (points.length)
+        obstacles.push({
+          left: Math.max(0, Math.min(...points.map((p) => p.x))),
+          right: Math.min(width, Math.max(...points.map((p) => p.x))),
+          top: Math.max(0, Math.min(...points.map((p) => p.y))),
+          bottom: Math.min(height, Math.max(...points.map((p) => p.y))),
+        });
+    }
+    for (const { root, label, leader } of visuals.values()) {
+      const box = dimensions.get(label);
+      if (
+        !box ||
+        Vector3.DistanceSquared(camera.globalPosition, root.position) > 96 ** 2 ||
+        !project(root.position, 1.24)
+      ) {
+        label.style.visibility = 'hidden';
+        leader.style.visibility = 'hidden';
+        continue;
+      }
+      const { inlineSize: w, blockSize: h } = box;
+      const anchor = { x: clip.x, y: clip.y };
+      const layout = sharedNameLayout(
+        anchor,
+        { width: w, height: h },
+        { width, height },
+        obstacles
+      );
+      label.style.visibility = layout ? 'visible' : 'hidden';
+      leader.style.visibility = layout?.displaced ? 'visible' : 'hidden';
+      if (!layout) continue;
+      label.style.transform = `translate3d(${Math.round(layout.left)}px,${Math.round(layout.top)}px,0)`;
+      const dx = anchor.x - layout.joinX,
+        dy = anchor.y - layout.joinY;
+      leader.style.width = `${Math.hypot(dx, dy)}px`;
+      leader.style.transform = `translate3d(${layout.joinX}px,${layout.joinY}px,0) rotate(${Math.atan2(dy, dx)}rad)`;
+    }
+  });
   let elapsed = 0;
   const observer = scene.onBeforeRenderObservable.add(() => {
     elapsed += Math.min(100, scene.getEngine().getDeltaTime());
@@ -155,12 +248,39 @@ export async function startSharedView(scene: Scene) {
             mesh.checkCollisions = false;
           }
           root.metadata = { sharedPlayerId: peer.id, name: peer.name };
-          root.onDisposeObservable.addOnce(() => material.dispose());
-          visual = { root, target: Vector3.Zero() };
+          const label = document.createElement('span');
+          label.dataset.sharedName = peer.id;
+          label.dir = 'auto';
+          label.textContent = peer.name;
+          label.style.cssText = `
+            position:absolute; left:0; top:0; visibility:hidden; pointer-events:none;
+            width:max-content; max-width:min(46vw, 240px); box-sizing:border-box;
+            overflow-wrap:anywhere; text-align:center; font:600 14px/18px system-ui;
+            text-transform:none; letter-spacing:normal;
+            padding:3px 7px; border-radius:5px; background:#081928e8; color:#e8faff;
+          `;
+          const leader = document.createElement('span');
+          leader.dataset.sharedLeader = peer.id;
+          leader.style.cssText =
+            'position:absolute;left:0;top:0;height:1px;background:#a5e6ef;transform-origin:0 50%;pointer-events:none;visibility:hidden;';
+          hud?.prepend(leader);
+          hud?.prepend(label);
+          resize?.observe(label);
+          root.onDisposeObservable.addOnce(() => {
+            resize?.unobserve(label);
+            label.remove();
+            leader.remove();
+            material.dispose();
+          });
+          visual = { root, target: Vector3.Zero(), label, leader };
           visuals.set(peer.id, visual);
           root.position.copyFrom(
             WorldManager.toEngine(new Vector3(peer.pose.x, peer.pose.y, peer.pose.z))
           );
+        }
+        if (visual.root.metadata.name !== peer.name) {
+          visual.root.metadata.name = peer.name;
+          visual.label.textContent = peer.name;
         }
         visual.target.copyFrom(
           WorldManager.toEngine(new Vector3(peer.pose.x, peer.pose.y - 0.2, peer.pose.z))
@@ -175,6 +295,8 @@ export async function startSharedView(scene: Scene) {
   scene.onDisposeObservable.addOnce(() => {
     unbind();
     scene.onBeforeRenderObservable.remove(observer);
+    scene.onAfterRenderObservable.remove(names);
+    resize?.disconnect();
     for (const { root } of visuals.values()) root.dispose();
   });
   // Changes can arrive while the engine is loading, before a view exists.
