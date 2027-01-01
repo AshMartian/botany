@@ -225,6 +225,67 @@ it('ascent guidance reaches a bound orbit outside the configured atmosphere', ()
   expect(s.fuel).toBeGreaterThan(0);
 });
 
+const journey04 = {
+  ...environment(),
+  metresPerSceneUnit: 10.226538585904274,
+  anchor: { x: 163.6246173744684, y: 2930.937437604402, z: 0 },
+  frameRadius: 32930.9374376044,
+};
+
+it('keeps burning at the Journey 04 cutoff while damping the recorded yaw rate', () => {
+  const s = {
+    position: { x: 163.6246173744684, y: 2931.6565611944966, z: 9.584515387156717e-17 },
+    velocity: { x: -1.4744643063914663e-12, y: 3.1062777913981146, z: 1.6408868440900196e-16 },
+    yaw: 1.57605850635281,
+    pitch: -4.725917987127125e-11,
+    roll: 0,
+    fuel: 0.9937022326688107,
+    throttle: 0,
+    angularVelocity: { x: -2.7386704483153275e-10, y: 0.09477161511972779, z: 0 },
+  };
+  const plan = maneuverPlan(s, journey04, 'orbit');
+  const command = maneuverGuidance(s, journey04, plan);
+  expect(command.throttle).toBe(1);
+  expect(command.yaw).toBeCloseTo(-2.4 * s.angularVelocity.y, 10);
+  const next = stepRocketFlight(s, command, 1 / 60, journey04);
+  expect(next.velocity.y).toBeGreaterThan(s.velocity.y);
+  expect(next.fuel).toBeLessThan(s.fuel);
+  for (const pitch of [-0.151, 0.151, Math.PI]) {
+    expect(maneuverGuidance({ ...s, pitch }, journey04, plan).throttle).toBe(0);
+  }
+});
+
+it.each([0, 90, 180, -90])(
+  'sustains the high-site launch through orbital insertion at heading %i with signed noise',
+  (heading) => {
+    for (const sign of [-1, 1]) {
+      let s: RocketFlightState = {
+        ...state(journey04),
+        position: { ...journey04.anchor, z: sign * 4.682436229973102e-17 },
+        velocity: { x: sign * 1.344216404887044e-16, y: 0, z: 1.032455371223484e-17 },
+        yaw: (heading * Math.PI) / 180,
+      };
+      const p = maneuverPlan(s, journey04, 'orbit');
+      expect(p.feasible).toBe(true);
+      for (let i = 0; i < 1800 && !maneuverComplete(s, journey04, p); i++) {
+        if (s.fuel <= landingReserve(s, journey04).fuelFraction) break;
+        const command = maneuverGuidance(s, journey04, p);
+        if (i < 30) {
+          expect(command.throttle).toBe(1);
+          expect(command.yaw).toBeCloseTo(0, 8);
+        }
+        s = stepRocketFlight(s, command, 0.1, journey04);
+      }
+      const t = flightTelemetry(s, journey04);
+      expect(maneuverComplete(s, journey04, p), JSON.stringify({ sign, t })).toBe(true);
+      expect(t.vacuum.bound).toBe(true);
+      expect(t.vacuum.periapsisAltitude).toBeGreaterThan(journey04.planet.atmosphere.top);
+      expect(s.fuel).toBeLessThan(1);
+      expect(s.fuel).toBeGreaterThan(t.landingReserve.fuelFraction);
+    }
+  }
+);
+
 it('blocks orbital burns inside atmosphere and completion with a buried periapsis', () => {
   const e = environment(),
     ground = state(e);

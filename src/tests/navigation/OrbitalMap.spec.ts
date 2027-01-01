@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createPinia, setActivePinia } from 'pinia';
+import { nextTick } from 'vue';
 import { fireEvent, render, screen, waitFor } from '@testing-library/vue';
 import type { LandingPreview } from '@/services/PersonalStarship';
 import { COMPRESSED_MARS, FLIGHT_PREDICTION, PIONEER_VEHICLE } from '@/models/starship/PlanetFlightConfig';
@@ -420,6 +421,12 @@ describe('atlas destination and travel flow', () => {
     renderer.select?.(other);
     await view.findByText('Time to approach');
     expect(view.getByText(/Proposed.*Supported ground/).textContent).toContain('X 800.0');
+    const fly = view.getByRole('button', { name: 'Fly shuttle to destination' });
+    const quote = view.getByTestId('command-destination');
+    expect(fly.contains(quote)).toBe(true);
+    expect(fly.getAttribute('aria-describedby')).toBe(quote.id);
+    expect(quote.textContent).toContain('Proposed landing · X 800.0 / Z 4608.0');
+    expect(quote.textContent).toContain('19.0% required');
     expect(view.getByTestId('ship-target').textContent).toContain('Saved target · X 510.0');
     expect(renderer.setSites.mock.lastCall?.[4]).toEqual(target);
     await fireEvent.keyDown(document, { key: 'Escape', code: 'Escape' });
@@ -467,11 +474,14 @@ describe('atlas destination and travel flow', () => {
       landingCheckpointPending: true,
       autonomousFlight: true,
       watching: true,
-      error: 'Landing checkpoint could not be saved. Free up storage, then select Retry landing save.',
+      status: 'Final approach · landing reserve in use',
+      error: 'Landing checkpoint failed. Free up storage, then select Retry landing save.',
     });
     useAppStore().isWorldLoading = false;
     useAppStore().setMapOpen(false);
     const panel = render(ShipPanel);
+    expect(panel.getByText('Landed · save pending')).toBeTruthy();
+    expect(panel.queryByText(/^Final approach/)).toBeNull();
     expect(panel.getByRole('button', { name: 'Return to robot' })).toBeTruthy();
     shuttle.summon.mockImplementationOnce(async () => {
       Object.assign(ship, {
@@ -543,6 +553,9 @@ describe('atlas destination and travel flow', () => {
       routeCommandPending: point,
     });
     const view = render(OrbitalMap);
+    const reveal = vi.fn();
+    const contact = view.getByTestId('ship-target');
+    contact.scrollIntoView = reveal;
     expect(view.getByText(/Redirecting…/).textContent).toContain('X 801.0');
     expect(view.getByTestId('ship-target').textContent).toContain('Active target · X 501.0');
     expect(view.queryByRole('button', { name: /Fly shuttle|Set & redirect/ })).toBeNull();
@@ -551,8 +564,26 @@ describe('atlas destination and travel flow', () => {
     await waitFor(() => expect(shuttle.previewLandingDraft).toHaveBeenCalledTimes(2));
     expect(view.getByText(/Redirecting…/).textContent).toContain('X 801.0');
     expect(view.queryByRole('button', { name: /Fly shuttle|Set & redirect|Set waypoint/ })).toBeNull();
+    expect(reveal).not.toHaveBeenCalled();
     ship.routeCommandPending = null;
-    expect(await view.findByRole('button', { name: 'Set & redirect' })).toBeTruthy();
+    const redirect = await view.findByRole('button', { name: 'Set & redirect' });
+    const quote = view.getByTestId('command-destination');
+    expect(redirect.contains(quote)).toBe(true);
+    expect(redirect.getAttribute('aria-describedby')).toBe(quote.id);
+    expect(quote.textContent).toContain('Proposed landing · X 905.0 / Z 4608.0');
+    expect(quote.textContent).toContain('19.0% required');
+    useNavigationStore().waypoint = { x: 905, z: 4608 };
+    ship.activeRoutePlan = routeFixture({ requestedWaypoint: { x: 905, z: 4608 } });
+    ship.commandedLandingTarget = { x: 910, y: 0.3, z: 4608 };
+    await waitFor(() => expect(reveal).toHaveBeenCalledOnce());
+    expect(reveal).toHaveBeenCalledWith({ block: 'nearest' });
+    expect(contact.textContent).toContain('Active target · X 910.0');
+    ship.commandedLandingTarget = { ...ship.commandedLandingTarget! };
+    await nextTick();
+    expect(reveal).toHaveBeenCalledOnce();
+    ship.commandedLandingTarget = { ...ship.commandedLandingTarget!, y: 0.4 };
+    await nextTick();
+    expect(reveal).toHaveBeenCalledOnce();
   });
 
   it('qualifies a moving departure without resurveying or disabling its flight command', async () => {

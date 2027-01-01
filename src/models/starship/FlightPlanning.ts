@@ -1,4 +1,5 @@
 import {
+  rocketThrustDirection,
   stepRocketFlight,
   type RocketFlightState,
   type FlightVector,
@@ -332,24 +333,26 @@ export function maneuverGuidance(
         );
   const change = add(desired, scale(s.velocity, -1)),
     direction = unit(change),
+    horizontal = Math.hypot(direction.x, direction.z),
     angle = (v: number) => Math.atan2(Math.sin(v), Math.cos(v));
-  let pitch = Math.acos(Math.max(-1, Math.min(1, direction.y))),
-    yaw = Math.atan2(direction.x, direction.z);
+  // Vertical thrust has no preferred azimuth. Keep the current heading and
+  // damp its rate until there is a meaningful horizontal direction to follow.
+  let pitch = Math.atan2(horizontal, direction.y),
+    yaw = horizontal > 1e-5 ? Math.atan2(direction.x, direction.z) : s.yaw;
   if (Math.abs(angle(yaw - s.yaw)) > Math.PI / 2) {
     yaw = angle(yaw + Math.PI);
     pitch = -pitch;
   }
   const rates = s.angularVelocity ?? { x: 0, y: 0, z: 0 },
-    error = Math.abs(angle(pitch - s.pitch)) + Math.abs(angle(yaw - s.yaw));
+    aligned = dot(rocketThrustDirection(s), direction) > Math.cos(0.15);
   return {
     pitch: Math.max(-1, Math.min(1, angle(pitch - s.pitch) * 2.6 - rates.x * 2.4)),
     yaw: Math.max(-1, Math.min(1, angle(yaw - s.yaw) * 2.6 - rates.y * 2.4)),
     roll: Math.max(-1, Math.min(1, -s.roll * 2.6 - rates.z * 2.4)),
     sas: true,
-    throttle:
-      error < 0.15
-        ? Math.min(1, length(change) / (e.vehicle.thrustN / vehicleMass(s.fuel, e.vehicle)))
-        : 0,
+    throttle: aligned
+      ? Math.min(1, length(change) / (e.vehicle.thrustN / vehicleMass(s.fuel, e.vehicle)))
+      : 0,
   };
 }
 

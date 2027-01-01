@@ -204,6 +204,25 @@ it('shows the commanded route budget and elapsed ETA independently from the map 
   await fireEvent.click(view.getByRole('button', { name: 'Take manual control' }));
   expect(service.setAutopilot).toHaveBeenCalledExactlyOnceWith(false);
 });
+it.each([
+  [false, 'Approach'],
+  [true, 'deorbit'],
+] as const)('labels planned local and orbital burns correctly (orbital %s)', async (orbital, label) => {
+  const view = fixture();
+  const ship = useStarshipStore();
+  Object.assign(ship, {
+    mode: 'autopilot',
+    activeRoutePlan: routeFixture({ orbital }),
+    routeElapsedSeconds: 120,
+  });
+  await view.findByRole('heading', { name: 'Waypoint flight' });
+  await fireEvent.click(view.getByText('Flight data and estimate limits'));
+  expect(view.getByRole('list', { name: 'Next planned burns' })).toHaveTextContent(
+    `${label} · 4 m 40 s from now · 1.5%`
+  );
+  expect(ship.activeRoutePlan?.burns[0]?.phase).toBe('deorbit');
+});
+
 it('retains the reserve warning and direct recovery action during waypoint flight', async () => {
   const view = fixture(0.1),
     ship = useStarshipStore();

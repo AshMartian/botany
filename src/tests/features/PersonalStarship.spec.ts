@@ -5,6 +5,7 @@ import { createTestGameClient, TestSavePort } from '../persistence/testTransport
 import { MAX_THRUST_CREDIT } from '@/services/PersonalStarship';
 import { newShip, type DurableShip } from '@/models/starship/ShipState';
 import { flightAttitudeQuaternion } from '@/models/starship/FlightAttitude';
+import { flightTelemetry } from '@/models/starship/FlightPlanning';
 import { useNavigationStore } from '@/stores/navigationStore';
 import { useAppStore } from '@/stores/appStore';
 import 'fake-indexeddb/auto';
@@ -1817,6 +1818,59 @@ it('executes an admitted launch with finite measured thrust and cancels guidance
     expect(r.state.maneuver).toBeNull();
     expect(r.state.mode).toBe('manual');
     expect(r.state.fuel).toBeCloseTo(fuel, 12);
+  } finally {
+    r.dispose();
+  }
+});
+
+it('launches from the east-facing Journey 04 site and coasts in orbit above the atmosphere', async () => {
+  const anchor = { x: 816, z: 6304, y: 286.60112246036533 };
+  const r = await runtimeShip(undefined, new Vector3(16, anchor.y + 0.94, 0), 'profile');
+  try {
+    // Prepared full tank and level supports at the recorded parked height and attitude.
+    WorldManager.initialize(new Vector3(800, 0, 6304));
+    vi.spyOn(window.terrainManager!, 'sampleHeightAtEngine').mockReturnValue({
+      y: anchor.y - LANDING_CONTACT_LIMITS.hullClearance,
+      chunkId: '6_49',
+    });
+    vi.spyOn(r.engine, 'getDeltaTime').mockReturnValue(100);
+    await r.state.write((ship) => {
+      ship.anchor = anchor;
+      ship.fuel = 1;
+      ship.landingPose = {
+        chart: 'raster',
+        yaw: Math.PI / 2,
+        pitch: 0,
+        roll: 0,
+        outcome: 'controlled',
+      };
+    });
+    r.scene.onBeforeRenderObservable.notifyObservers(r.scene);
+    expect(r.handle.pilot(), r.state.error).toBe(true);
+    await advanceUntil(r, () => r.state.flightElapsedSeconds >= 7, 100);
+    expect(r.state.landed).toBe(true);
+    expect(r.state.flight!.yaw).toBeCloseTo(Math.PI / 2, 6);
+    expect(r.state.flightEnvironment!.frameRadius).toBeCloseTo(32930.9374376044, 6);
+    expect(await r.handle.executeManeuver('launch'), r.state.error).toBe(true);
+    const launch = r.state.flightElapsedSeconds;
+    await advanceUntil(r, () => r.state.flightElapsedSeconds >= launch + 3, 60);
+    expect(r.state.landed).toBe(false);
+    expect(r.state.maneuverPhase).toBe('Ascent');
+    expect(r.state.altitude).toBeGreaterThan(30);
+    expect(r.state.fuel).toBeLessThan(1);
+    await advanceUntil(r, () => !r.state.maneuver, 1800);
+    expect(r.state.maneuver, r.state.error).toBeNull();
+    expect(r.state.error).toBe('');
+    expect(r.state.piloting).toBe(true);
+    expect(r.state.landingOutcome).toBeNull();
+    expect(r.state.replacementPending).toBeFalsy();
+    expect(r.state.flight!.throttle).toBe(0);
+    const env = r.state.flightEnvironment!;
+    const t = flightTelemetry(r.state.flight!, env);
+    expect(t.vacuum.bound).toBe(true);
+    expect(t.vacuum.periapsisAltitude).toBeGreaterThan(env.planet.atmosphere.top);
+    expect(r.state.fuel).toBeGreaterThan(t.landingReserve.fuelFraction);
+    expect(window.game!.teleportToVirtualPosition).not.toHaveBeenCalled();
   } finally {
     r.dispose();
   }

@@ -153,7 +153,7 @@
       </dl>
       <ol v-if="route && remainingBurns.length" class="route-burns" aria-label="Next planned burns">
         <li v-for="(burn, index) in remainingBurns" :key="index">
-          {{ burn.phase }} ·
+          {{ flightRoutePhaseLabel(burn.phase, route) }} ·
           {{ duration(Math.max(0, burn.startSeconds - ship.routeElapsedSeconds)) }} from now ·
           {{ percent(burn.fuelRequired) }}
         </li>
@@ -177,6 +177,7 @@ import { getPersonalStarship } from '@/services/PersonalStarship';
 import { flightDuration as duration, flightPercent as percent } from './flightFormat';
 import type { usePioneerFlightPlan } from './usePioneerFlightPlan';
 import { computed } from 'vue';
+import { flightRoutePhaseLabel } from '@/models/starship/FlightRouteFeedback';
 const props = defineProps<{ flightPlan: ReturnType<typeof usePioneerFlightPlan> }>();
 const selected = computed(() => props.flightPlan.selected.value);
 const snapshot = computed(() => props.flightPlan.snapshot.value);

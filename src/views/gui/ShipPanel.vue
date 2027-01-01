@@ -11,7 +11,9 @@
     <div class="ship-reading">
       <strong v-if="!state.boarding && !state.disembarking">PIONEER</strong
       ><span>{{
-        state.busy || state.autonomousFlight
+        state.landingCheckpointPending
+          ? 'Landed · save pending'
+          : state.busy || state.autonomousFlight
           ? state.status
           : `Propellant ${Math.floor(state.fuel * 100)}%`
       }}</span>

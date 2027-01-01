@@ -47,7 +47,7 @@ import {
   flightRouteGuidance,
   type FlightRoutePlan,
 } from '@/models/starship/FlightRoutes';
-import { flightRouteBlocker } from '@/models/starship/FlightRouteFeedback';
+import { flightRouteBlocker, flightRoutePhaseLabel } from '@/models/starship/FlightRouteFeedback';
 import { resolveLandingSite, type LandingCandidate } from '@/models/starship/LandingSites';
 import {
   assessLandingContacts,
@@ -1070,7 +1070,7 @@ export function startPersonalStarship(scene: Scene): PersonalStarship {
   const coastWarning = 'Thrust unavailable. Coast to touchdown, then retry Full.';
   const landingSaveWarning = 'Landing checkpoint could not be saved. Free storage and retry Exit.';
   const uncrewedSaveWarning =
-    'Landing checkpoint could not be saved. Free up storage, then select Retry landing save.';
+    'Landing checkpoint failed. Free up storage, then select Retry landing save.';
   const landingRecoveryWarning =
     'Touchdown recovery needs loaded, clear ground beside the stairs. Wait for terrain, then retry Exit.';
   function reserveThrust() {
@@ -1640,7 +1640,7 @@ export function startPersonalStarship(scene: Scene): PersonalStarship {
           activeRoute,
           state.routeElapsedSeconds
         );
-        state.maneuverPhase = `${guidance.phase} · ${(guidance.groundDistance / 1000).toFixed(1)} km to landing`;
+        state.maneuverPhase = `${flightRoutePhaseLabel(guidance.phase, activeRoute)} · ${(guidance.groundDistance / 1000).toFixed(1)} km to landing`;
         command = guidance.command;
         if (guidance.abortReason) {
           const e = environment(),

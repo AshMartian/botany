@@ -1,6 +1,13 @@
 import type { MapPoint } from '../navigation/AtlasCoordinates';
 import type { RocketFlightState } from './FlightDynamics';
-import type { FlightRouteAbort, FlightRoutePlan } from './FlightRoutes';
+import type { FlightRouteAbort, FlightRoutePhase, FlightRoutePlan } from './FlightRoutes';
+
+export function flightRoutePhaseLabel(
+  phase: FlightRoutePhase,
+  route: Pick<FlightRoutePlan, 'orbital'> | null
+): string {
+  return phase === 'deorbit' && route?.orbital === false ? 'Approach' : phase;
+}
 
 /** Compare the departure sample at HUD precision without rerunning the route solver. */
 export function flightQuoteIsCurrent(

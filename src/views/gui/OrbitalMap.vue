@@ -287,7 +287,7 @@
         </section>
         <section v-if="!arrival" class="prototype-section" aria-label="Pioneer destination">
           <p class="help">{{ starship.status }} · Fuel {{ routePercent(starship.fuel) }}</p>
-          <p v-if="landingTarget" class="landing-contact" data-testid="ship-target">
+          <p v-if="landingTarget" ref="landingContact" class="landing-contact" data-testid="ship-target">
             ▴ Landing · {{ landingTargetLabel }} · X {{ landingTarget.x.toFixed(1) }} /
             Z {{ landingTarget.z.toFixed(1) }}
           </p>
@@ -346,13 +346,24 @@
             <button
               v-if="redirect"
               class="plan-redirect primary-action"
+              :aria-label="navigation.pending.waypoint ? 'Saving…' : 'Set & redirect'"
+              :aria-describedby="commandLandingQuote ? 'pioneer-command-quote' : undefined"
               :disabled="flightBlocked"
               @click="setWaypoint"
             >
               {{ navigation.pending.waypoint ? 'Saving…' : 'Set & redirect' }}
+              <small v-if="commandLandingQuote" id="pioneer-command-quote" class="command-quote" data-testid="command-destination">{{ commandLandingQuote }}</small>
             </button>
-            <button v-else class="transfer-action" :disabled="flightBlocked" @click="transfer">
+            <button
+              v-else
+              class="transfer-action"
+              :aria-label="transferring ? 'Engaging autopilot…' : 'Fly shuttle to destination'"
+              :aria-describedby="commandLandingQuote ? 'pioneer-command-quote' : undefined"
+              :disabled="flightBlocked"
+              @click="transfer"
+            >
               {{ transferring ? 'Engaging autopilot…' : 'Fly shuttle to destination' }}
+              <small v-if="commandLandingQuote" id="pioneer-command-quote" class="command-quote" data-testid="command-destination">{{ commandLandingQuote }}</small>
             </button>
           </template>
           <p v-if="transferError || (!starship.piloting && starship.error)" class="notice" role="alert">
@@ -366,7 +377,7 @@
             <p>After approach · {{ routePercent(Math.max(0, selectedRoute.fuelAfter)) }}</p>
             <ol>
               <li v-for="(burn, index) in selectedRoute.burns" :key="index">
-                {{ burn.phase }} · {{ routeDuration(burn.startSeconds) }}–{{
+                {{ flightRoutePhaseLabel(burn.phase, selectedRoute) }} · {{ routeDuration(burn.startSeconds) }}–{{
                   routeDuration(burn.endSeconds)
                 }}
                 · {{ routePercent(burn.fuelRequired) }}
@@ -493,7 +504,7 @@ const arrival = computed(() => props.arrival);
 import { useStarshipStore } from '@/stores/starshipStore';
 import { useNotificationStore } from '@/stores/notificationStore';
 import { getPersonalStarship, type LandingPreview } from '@/services/PersonalStarship';
-import { flightQuoteIsCurrent, flightRouteBlocker } from '@/models/starship/FlightRouteFeedback';
+import { flightQuoteIsCurrent, flightRouteBlocker, flightRoutePhaseLabel } from '@/models/starship/FlightRouteFeedback';
 const starship = useStarshipStore();
 async function summonShip(): Promise<void> {
   const ship = getPersonalStarship();
@@ -914,6 +925,17 @@ const landingTarget = computed(() =>
 const landingTargetLabel = computed(() =>
   starship.commandedLandingTarget ? 'Active target' : savedLanding.value ? 'Saved target' : 'Proposed target'
 );
+const landingContact = ref<HTMLElement>();
+watch(
+  () => {
+    const target = starship.commandedLandingTarget;
+    return target ? `${target.x.toFixed(1)}:${target.z.toFixed(1)}` : null;
+  },
+  (target) => {
+    if (target && app.mapOpen) landingContact.value?.scrollIntoView?.({ block: 'nearest' });
+  },
+  { flush: 'post' }
+);
 const alternateLanding = computed(() =>
   !!starship.commandedLandingTarget || (!!savedLanding.value && !waypointSet.value)
 );
@@ -937,6 +959,11 @@ const flightQuote = computed(() =>
       selectedRoute.value.options.fuelUncertainty
     : Infinity
 );
+const commandLandingQuote = computed(() => {
+  const target = selectedDraft.value?.landingTarget;
+  if (!selectedRoute.value?.feasible || !target) return '';
+  return `${alternateLanding.value ? 'Proposed landing' : 'Landing'} · X ${target.x.toFixed(1)} / Z ${target.z.toFixed(1)} · ${routePercent(flightQuote.value)} required`;
+});
 const routeBlocker = computed(() => {
   if (previewingLanding.value) return '';
   const route = selectedRoute.value;
@@ -1955,6 +1982,15 @@ h2 {
 .coords {
   font: 11px/1.9 monospace;
   color: #a8c3ce;
+}
+.command-quote {
+  display: block;
+  margin-top: 5px;
+  color: inherit;
+  font: 12px/1.5 system-ui;
+  letter-spacing: normal;
+  text-transform: none;
+  overflow-wrap: anywhere;
 }
 .destination-actions {
   display: flex;
