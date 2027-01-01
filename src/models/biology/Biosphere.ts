@@ -26,6 +26,7 @@ import { worldPosition, type Point2 } from '../machines/Spatial';
 
 export const LAB = 'biology_lab_01';
 export const COMPOSTER = 'soil_reclaimer_01';
+export const COMPOST_SECONDS = 8;
 export const MAT = 'mycelium_bed_01';
 export const DOME = 'living_dome_01';
 // Saved district stations keep their original identifier.
@@ -516,7 +517,7 @@ export function advanceBiology(
         unit.status = 'Load nutrients or biomass, or wait for waste';
       else {
         unit.status = 'Reclaiming soil';
-        if (++unit.progress >= 8) {
+        if (++unit.progress >= COMPOST_SECONDS) {
           // Concentrated nutrients double the yield. Use only one source of
           // organic material, leaving the shared habitat reserve for last.
           const enriched = !!stock.nutrients;
