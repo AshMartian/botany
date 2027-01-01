@@ -98,7 +98,7 @@ function createStarterBlueprints(): IBuildObject[] {
     new BuildObject(
       'industrial_factory_01',
       'Industrial Factory',
-      'Fit 6 machines, expandable to 8. Cable a generator to the 0.25 kWh battery. Use F inside to fit machines and conveyors. Holds 192 items.',
+      '6 mounts, expandable to 64. Wire power, then install machines and conveyors. 192-item buffer.',
       { Iron: 15, Regolith: 18, Wire: 8, 'Power Core': 3 },
       '',
       Vector3.Zero(),

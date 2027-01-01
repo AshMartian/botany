@@ -45,12 +45,12 @@ export function pigment(batch: Surface, channel: Coating, d: Frame) {
 // the outer Fresnel reflection without sampling the framebuffer or exposing
 // the interior of the helmet. The PBR surface still reflects local lights.
 const visorOptics = `
-  vec3 ttRay = refract(-viewDirectionW, normalW, 1.0 / 1.49);
-  float ttBend = 1.0 - clamp(dot(ttRay, -viewDirectionW), 0.0, 1.0);
-  float ttLip = smoothstep(0.045, 0.14, ttBend);
-  float ttFresnel = pow(1.0 - clamp(dot(normalW, viewDirectionW), 0.0, 1.0), 5.0);
-  vec3 ttLining = mix(sqrt(max(vColor.rgb, vec3(0.0))), vec3(0.21, 0.66, 0.84), 0.19);
-  finalEmissive += ttLining * (0.32 * ttLip + 0.62 * ttFresnel);
+  vec3 ttVisorRay = refract(-viewDirectionW, normalW, 1.0 / 1.49);
+  float ttVisorBend = 1.0 - clamp(dot(ttVisorRay, -viewDirectionW), 0.0, 1.0);
+  float ttVisorLip = smoothstep(0.045, 0.14, ttVisorBend);
+  float ttVisorFresnel = pow(1.0 - clamp(dot(normalW, viewDirectionW), 0.0, 1.0), 5.0);
+  vec3 ttVisorLining = mix(sqrt(max(vColor.rgb, vec3(0.0))), vec3(0.21, 0.66, 0.84), 0.19);
+  finalEmissive += ttVisorLining * (0.32 * ttVisorLip + 0.62 * ttVisorFresnel);
 `;
 
 // Babylon applies vertex color to albedo only. Tint emission too, keeping

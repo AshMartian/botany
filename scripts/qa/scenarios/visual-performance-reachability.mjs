@@ -1,4 +1,9 @@
-import { nativeReady, settlePlayerSave, requireContinuation } from './conveyor-common.mjs';
+import {
+  actualEntry,
+  nativeReady,
+  settlePlayerSave,
+  requireContinuation,
+} from './conveyor-common.mjs';
 async function visibleIn(locator, parent) {
   return locator.evaluate((el, selector) => {
     const r = el.getBoundingClientRect(),
@@ -48,6 +53,7 @@ export default (options) => {
     async run(qa) {
       const { page, activate: a } = qa;
       await nativeReady(qa);
+      if (options.url) await actualEntry(qa, 'reachability-public-entry-before');
       await page.setViewportSize(
         options.touch === 'true' ? { width: 320, height: 568 } : { width: 1280, height: 820 }
       );
@@ -287,6 +293,7 @@ export default (options) => {
     },
     async afterReload(qa, before, after) {
       await nativeReady(qa);
+      if (options.url) await actualEntry(qa, 'reachability-public-entry-after-reload');
       after = await qa.state();
       qa.check(
         'compact-proof-exact-production-pack-reload',

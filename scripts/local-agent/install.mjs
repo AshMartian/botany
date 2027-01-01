@@ -18,9 +18,9 @@ if (config.modelHost !== 'existing-llama-swap')
   );
 const units = path.join(homedir(), '.config/systemd/user');
 const q = (s) => '"' + String(s).replace(/\\/g, '\\\\').replace(/"/g, '\\"') + '"';
-const common = `\n[Service]\nType=simple\nWorkingDirectory=${root}\nEnvironment=TERRAFORM_AGENT_DATA=${data}\nIPAddressDeny=any\nIPAddressAllow=localhost\nNoNewPrivileges=yes\nPrivateTmp=yes\nUMask=0077\nRestart=no\nTimeoutStopSec=90\n`;
+const common = `\n[Service]\nType=simple\nWorkingDirectory=${root}\nEnvironment=TERRAFORM_AGENT_DATA=${data}\nIPAddressDeny=any\nIPAddressAllow=localhost\nNoNewPrivileges=yes\nPrivateTmp=yes\nUMask=0077\nRestart=no\nTimeoutStopSec=90\nCPUQuota=200%\nMemoryHigh=2G\nMemoryMax=3G\n`;
 const defs = {
-  'terraform-colony-player': `[Unit]\nDescription=Offline persistent player in shared Terraform world\n${common}ExecStart=/usr/bin/node ${q(path.join(root, 'scripts/local-agent/browser.mjs'))}\nRuntimeMaxSec=14400\n`,
+  'terraform-colony-player': `[Unit]\nDescription=Offline persistent player in shared Terraform world\n${common}Environment=DBUS_SESSION_BUS_ADDRESS=unix:path=/dev/null\nExecStart=/usr/bin/node ${q(path.join(root, 'scripts/local-agent/browser.mjs'))}\nRuntimeMaxSec=14400\n`,
   'terraform-colony-research': `[Unit]\nDescription=Bounded local research campaign through shared inference\nAfter=terraform-colony-player.service qwen-serial-proxy.service\nRequires=terraform-colony-player.service\n${common}ExecStart=/usr/bin/node ${q(path.join(root, 'scripts/local-agent/run.mjs'))}\nRuntimeMaxSec=1260\n`,
 };
 await fs.mkdir(units, { recursive: true });
