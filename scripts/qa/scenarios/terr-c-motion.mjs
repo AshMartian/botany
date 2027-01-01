@@ -38,6 +38,9 @@ export default function scenario() {
         );
         await activate(world.getByTestId('world-connect'));
       }
+      await qa.walk();
+      await qa.holdKey('KeyD', 2200);
+      qa.note('Normal-input sidestep clears the astronaut from the planned reverse parking area.');
       await qa.inspect('mine');
       await activate(inspector.getByRole('button', { name: 'Resume building', exact: true }));
       const count = await countUiClicks(page, qa.touch ? 'pointerup' : false);
@@ -58,6 +61,7 @@ export default function scenario() {
           const unit = window.__colonyStores().get('production').data.units[id];
           return {
             metadata: root?.metadata,
+            hopper: window.scene.getTransformNodeByName('placed_' + id + '_root')?.metadata?.terrCHopper,
             unit: structuredClone(JSON.parse(JSON.stringify(unit))),
           };
         }, aliases.mine);
@@ -99,6 +103,8 @@ export default function scenario() {
         null,
         { timeout: 45000 }
       );
+      await activate(page.getByRole('button', { name: /High view/ }).first());
+      await page.waitForTimeout(600);
       await captureUi(page, info, 'manual-drill-ready.png');
       await activate(fire);
       await page.waitForFunction(
@@ -169,9 +175,12 @@ export default function scenario() {
         { timeout: 45000 }
       );
       await page.locator('#canvas').focus();
-      await qa.holdKey('KeyS', 4200);
+      await qa.holdKey('KeyA', 1100);
+      await qa.holdKey('KeyW', 2800);
       await qa.holdKey('Space', 400);
-      await activate(controls.getByTestId('terr-c-drive-off'));
+      await page.keyboard.press('Escape');
+      qa.log('drive-exit', { keyboard: 'Escape', pointer: 0 });
+      await controls.waitFor({ state: 'hidden' });
       const moved = await qa.waitFor((s) => !!s.production.units[aliases.mine]?.terrC);
       const local = moved.production.units[aliases.mine].terrC;
       check(
@@ -222,6 +231,14 @@ export default function scenario() {
         u
       );
       await captureUi(page, info, 'paused-unload.png');
+      await page.waitForTimeout(100);
+      const heldVisual = (await observe()).hopper;
+      await page.waitForTimeout(1100);
+      const pausedVisual = (await observe()).hopper;
+      check('paused-hopper-stops-visible-discharge',
+        !!pausedVisual && !pausedVisual.pouring && pausedVisual.elapsed === heldVisual.elapsed &&
+        pausedVisual.visualAmount === heldVisual.visualAmount,
+        { before: heldVisual, after: pausedVisual });
       for (const name of ['power', 'power2']) {
         await qa.inspect(name);
         await activate(inspector.getByRole('button', { name: 'Pause building', exact: true }));
@@ -270,6 +287,36 @@ export default function scenario() {
         after: u,
       });
       await qa.checkpoint('resumed-unload-committed');
+      await qa.waitFor(s => s.production.units[id].terrC?.phase === 'working', 60000);
+      await qa.inspect('mine');
+      await qa.activate(inspector.getByTestId('drive-terr-c'));
+      const controls = qa.page.getByTestId('terr-c-control');
+      await qa.activate(controls.getByRole('tab', { name: 'Dig', exact: true }));
+      const fire = qa.page.getByTestId('arm-fire');
+      await qa.page.waitForFunction(() => !document.querySelector('[data-testid="arm-fire"]')?.disabled,
+        null, { timeout: 45000 });
+      const slider = qa.page.getByTestId('arm-heading'), box = await slider.boundingBox();
+      await slider.click({ position: { x: box.width * .836, y: box.height / 2 } });
+      await qa.activate(fire);
+      await qa.waitFor(s => s.production.units[id].terrC?.phase === 'return' &&
+        !!s.production.units[id].terrC.cargo, 45000);
+      await qa.checkpoint('new-manual-load-hauls-with-dig-open');
+      await qa.waitFor(s => s.production.units[id].terrC?.phase === 'working', 90000);
+      await qa.page.waitForFunction(() => !document.querySelector('[data-testid="arm-fire"]')?.disabled,
+        null, { timeout: 45000 });
+      const returned = (await qa.state()).production.units[id];
+      qa.check('open-dig-recovers-after-complete-haul', await fire.isEnabled() &&
+        size(returned) === size(u) + 1 && !returned.terrC.cargo, returned);
+      await qa.activate(qa.page.getByRole('button', { name: /High view/ }).first());
+      await qa.page.waitForTimeout(600);
+      const { captureUi } = await uiAuditHelper();
+      await captureUi(qa.page, { project: { metadata: { uiAudit: true } },
+        outputPath: n => path.join(qa.out, n) }, 'returned-work-ready.png');
+      await qa.page.keyboard.press('Escape');
+      await controls.waitFor({ state: 'hidden' });
+      await qa.inspect('mine');
+      await qa.activate(inspector.getByRole('button', { name: 'Pause building', exact: true }));
+      await qa.checkpoint('complete-return-and-reacquisition');
     },
   };
 }

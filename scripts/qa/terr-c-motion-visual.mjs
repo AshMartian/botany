@@ -56,7 +56,10 @@ async function main() {
       recordVideo: { dir: path.join(out, 'video'), size: { width: 1600, height: 900 } },
     });
     const page = await context.newPage();
-    page.on('pageerror', (error) => errors.push(error.message));
+    page.on('pageerror', (error) => {
+      errors.push(error.message);
+      console.error('fixture-page-error', error.message);
+    });
     await page.goto(externalUrl ?? 'http://127.0.0.1:4398/terr-c-motion-lab', {
       timeout: 120000,
       waitUntil: 'domcontentloaded',
@@ -82,8 +85,20 @@ async function main() {
         },
         { seconds, options }
       );
-      await page.screenshot({ path: path.join(out, name + '.png') });
-      observations.push({ name, ...data });
+      const png = await page.screenshot({ path: path.join(out, name + '.png') });
+      const imageHealth = await page.evaluate(async (base64) => {
+        const img = new Image(); img.src = 'data:image/png;base64,' + base64;
+        await img.decode();
+        const c = document.createElement('canvas'); c.width = c.height = 8;
+        const ctx = c.getContext('2d'); ctx.drawImage(img, 0, 0, 8, 8);
+        const pixels = ctx.getImageData(0, 0, 8, 8).data;
+        let white = 0;
+        for (let i = 0; i < pixels.length; i += 4)
+          if (pixels[i] > 245 && pixels[i+1] > 245 && pixels[i+2] > 245) white++;
+        return { whitePixels: white, samples: 64 };
+      }, png.toString('base64'));
+      observations.push({ name, ...data, imageHealth });
+      if (imageHealth.whitePixels > 60) throw Error('Blank white capture: ' + name);
     };
     // Start offset.52: first contact is1.6s, loaded lift2.4s, pour4.4–5s.
     await shot('01-far-approach', 1.55, { yawDegrees: 0, diagnostics: false });
@@ -112,6 +127,9 @@ async function main() {
     const discharge = byName('10-hopper-discharge').hopper,
       secured = byName('11-empty-gate-secured').hopper;
     checks.push(
+      { name: 'real-ore-hardware-is-deployed-below-ground',
+        result: drill.oreRig.assembled && drill.oreRig.parent?.endsWith('_ore_bearing') &&
+          drill.oreRig.cutter[1] < -1 ? 'pass' : 'fail' },
       {
         name: 'drill-handoff-completes',
         result:

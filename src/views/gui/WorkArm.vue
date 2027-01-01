@@ -173,7 +173,7 @@ watch([lock, pending, () => operator.value?.result?.status], () => {
       'feedback',
       lock.value ||
         (pending.value
-          ? 'Finishing cut before changing mode…'
+          ? 'Working…'
           : operator.value?.result?.status || '')
     );
 });

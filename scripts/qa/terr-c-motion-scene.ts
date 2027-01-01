@@ -27,7 +27,8 @@ import type { ScoopContact } from '../../src/models/terrain/BackhoeMotion';
 import type { ProductionUnit } from '../../src/models/machines/Production';
 import { BackhoeSoilView } from '../../src/services/BackhoeSoilView';
 import { updateOreRig } from '../../src/models/building/OreRig';
-import { engineToOre } from '../../src/models/terrain/OreCoordinates';
+import { drillPose } from '../../src/models/machines/OreDrill';
+import { activeOreFrame, engineToOre } from '../../src/models/terrain/OreCoordinates';
 import WorldManager from '../../src/models/terrain/WorldManager';
 import type { ProductionSite } from '../../src/models/machines/Production';
 import type { OreDeposit } from '../../src/models/terrain/UndergroundOre';
@@ -41,12 +42,12 @@ if (!canvas) throw Error('Terr-C fixture requires a canvas');
 const engine = new Engine(canvas, true, { preserveDrawingBuffer: true, stencil: true });
 const scene = new Scene(engine);
 scene.clearColor = new Color4(0.12, 0.16, 0.19, 1);
-const side = new ArcRotateCamera('side', 0, 1.25, 18, new Vector3(0, 0.6, 3), scene);
+const side = new ArcRotateCamera('side', 0, 1.25, 20, new Vector3(0, 0.6, 3.75), scene);
 const threeQuarter = new ArcRotateCamera(
   'three-quarter',
   -1.05,
   1.05,
-  18,
+  20,
   side.target.clone(),
   scene
 );
@@ -232,14 +233,15 @@ function oreAt(time: number) {
     position: Vector3.Zero(),
     globalPosition: { x: home.x, y: home.y, z: home.z },
   };
-  const center = engineToOre(
+  const nativeCenter = engineToOre(
     Vector3.TransformCoordinates(new Vector3(0, -6, 10), Matrix.RotationY(yaw))
   );
   const surface = engineToOre(new Vector3(0, 0, 0));
   const deposit: OreDeposit = {
     id: 'synthetic-vein',
     itemId: 'iron_ore',
-    center,
+    center: { x: nativeCenter.x, y: nativeCenter.y, z: nativeCenter.z },
+    frame: activeOreFrame(),
     surfaceY: surface.y,
     radius: 3.75,
     capacity: 48,
@@ -249,10 +251,12 @@ function oreAt(time: number) {
     stock: {},
     batches: 0,
     progress: Math.min(5, Math.max(0, (time - 13.6) * 1.6)),
-    oreCursor: 2,
+    oreCursor: 7,
     oreDepositId: deposit.id,
-    drill: { phase: 'boring', travel: 1, stroke: 2 },
+    drill: { phase: 'boring', travel: 1, stroke: 7 },
   };
+  if (!drillPose(site, deposit, unit))
+    throw Error('Authored ore workplan rejected: ' + JSON.stringify({ site, deposit }));
   return { site, deposit, unit };
 }
 function reset() {
@@ -269,7 +273,7 @@ function reset() {
   tracks = new TerrCTrackMotion(crawlerNode, trackMesh);
   yard.rotation.y = yaw;
   pullArrow.rotation.y = yaw;
-  const target = Vector3.TransformCoordinates(new Vector3(0, 0.6, 3), Matrix.RotationY(yaw));
+  const target = Vector3.TransformCoordinates(new Vector3(0, 0.6, 3.75), Matrix.RotationY(yaw));
   side.target.copyFrom(target);
   threeQuarter.target.copyFrom(target);
   side.alpha = -yaw;
@@ -379,6 +383,7 @@ function measure() {
       load: time < 10 ? motion.load : 0,
     },
     oreRig: {
+      assembled: !!scene.getTransformNodeByName('motion_probe_ore_bearing'),
       cutter: drive.computeWorldMatrix(true).getTranslation().asArray(),
       crawler: crawlerNode.position.asArray(),
       chuck: scene.getTransformNodeByName('motion_probe_chuck')?.position.asArray(),
@@ -427,7 +432,7 @@ function render() {
     drawCalls: (engine as unknown as { _drawCalls: { current: number } })._drawCalls.current,
   };
 }
-(window as unknown as { terrCMotionLab: unknown }).terrCMotionLab = {
+const lab = {
   scene,
   root,
   rig,
@@ -463,9 +468,18 @@ function render() {
     return { ...reading, render: render() };
   },
   async ready() {
+    if ((engine as unknown as { _gl: WebGLRenderingContext })._gl.isContextLost())
+      throw Error('Mechanical fixture lost its WebGL context');
     await scene.whenReadyAsync();
     render();
     await scene.whenReadyAsync();
+    for (let frame = 0; frame < 2; frame++) {
+      await new Promise(requestAnimationFrame);
+      render();
+    }
+    const pixel = await engine.readPixels(2, 2, 1, 1);
+    if (!pixel || Array.from(new Uint8Array(pixel.buffer, pixel.byteOffset, 3)).every(v => v > 245))
+      throw Error('Mechanical fixture WebGL buffer is blank white');
     return true;
   },
   play(seconds = duration) {
@@ -525,3 +539,4 @@ engine.runRenderLoop(() => {
   render();
 });
 window.addEventListener('resize', () => engine.resize());
+(window as unknown as { terrCMotionLab: unknown }).terrCMotionLab = lab;
