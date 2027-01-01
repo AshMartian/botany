@@ -105,7 +105,7 @@ function triangleInBox(a: Vector3, b: Vector3, c: Vector3, box: (typeof fixedFro
 it.each([
   { label: 'hopper empty', loaded: false, heading: undefined },
   { label: 'hopper loaded', loaded: true, heading: undefined },
-  ...[-170, -90, 0, 90, 170].map((heading) => ({
+  ...[-170, -135, -90, -45, 0, 45, 90, 135, 170].map((heading) => ({
     label: 'raised heading ' + heading,
     loaded: false,
     heading,
