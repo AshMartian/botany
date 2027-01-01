@@ -165,8 +165,28 @@ it('keeps phone scene handles reachable below a collapsed right inspector instea
     expect(surface.querySelector('[data-spatial-point="a"]')).not.toBeNull();
     await fireEvent.click(label('a'));
     expect(ui.emitted().select).toEqual([['a']]);
+
+    // A taller port panel leaves just one row below it. Keep the selected
+    // label and the full list of actions without stacking duplicate labels.
+    vi.spyOn(footer, 'getBoundingClientRect').mockReturnValue(new DOMRect(8, 68, 328, 536));
+    const points = [...bays, { ...bays[0], id: 'c', label: 'West' }];
+    await ui.rerender({ inspector: false, points, revision: 1 });
+    expect(surface.querySelectorAll('[data-spatial-point]')).toHaveLength(1);
+    expect(label('a').getAttribute('aria-pressed')).toBe('true');
+    await fireEvent.click(row('b'));
+    expect(ui.emitted().select).toEqual([['a'], ['b']]);
   } finally {
     ui.unmount();
     world.remove();
   }
+});
+
+it('leaves native taps on projected controls uncancelled while terrain gestures stay guarded', () => {
+  surface.addEventListener('touchend', (event) => event.preventDefault());
+  render(SpatialEditor, { props: args() });
+  const tap = (node: Element) =>
+    node.dispatchEvent(new Event('touchend', { bubbles: true, cancelable: true }));
+  expect(tap(label('a'))).toBe(true);
+  expect(tap(hit('a'))).toBe(true);
+  expect(tap(surface)).toBe(false);
 });

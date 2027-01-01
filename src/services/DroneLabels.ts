@@ -47,9 +47,12 @@ export function layoutLabels(
     if (keepClear) {
       const x = keepClear.x - m.x,
         y = keepClear.y - m.y;
+      // When an inspector covers the anchor, start spillover at the nearest
+      // visible row. Otherwise every candidate can clamp onto the same row.
+      const row = clamp(m.y, top + ry, bottom - ry) - m.y;
       for (const side of [-1, 1]) {
         for (const lane of [0, -1, 1, -2, 2]) {
-          perimeter.push([x + side * (keepClear.rx + rx + 12), lane * (height + 6)]);
+          perimeter.push([x + side * (keepClear.rx + rx + 12), row + lane * (height + 6)]);
           perimeter.push([lane * (m.width + 6), y + side * (keepClear.ry + ry + 12)]);
         }
       }

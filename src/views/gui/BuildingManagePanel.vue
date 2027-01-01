@@ -13,8 +13,6 @@ import { recoveryPreview } from './recoveryPreview';
 import { useProductionStore } from '@/stores/productionStore';
 import { supportsActiveHours } from '@/models/machines/ActiveHours';
 import ActiveHoursControl from './ActiveHoursControl.vue';
-import FloodlightControls from './FloodlightControls.vue';
-import { FLOODLIGHT } from '@/models/building/FloodlightSpec';
 import MachineIdentity from './MachineIdentity.vue';
 import BuildingSdkPanel from './BuildingSdkPanel.vue';
 import ServicePanel from './ServicePanel.vue';
@@ -52,7 +50,6 @@ const pending = ref(false);
 <template>
   <section aria-label="Building management">
     <ActiveHoursControl v-if="supportsActiveHours(site)" :site="site" />
-    <FloodlightControls v-if="site.blueprintId === FLOODLIGHT.id" :site="site" />
     <MachineIdentity
       :key="site.id"
       :site-id="site.id"

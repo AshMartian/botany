@@ -1,0 +1,4 @@
+interface:
+  display_name: "Game Footage Curator"
+  short_description: "Archive QA timelapses with replay provenance"
+  default_prompt: "Use $game-footage-curator to select and verify a local QA timelapse while retaining its replay setup."
