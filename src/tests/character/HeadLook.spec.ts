@@ -142,3 +142,40 @@ test('animation-owned gaze release preserves authored head pose and external wri
     r.engine.dispose();
   }
 });
+
+test('parent lean and authored head counter-tilt are retained together without double compensation', async () => {
+  const r = await rig();
+  try {
+    const rest = Quaternion.FromRotationMatrix(r.bone.getBindMatrix().getRotationMatrix());
+    const neck = r.bone.getParent()!.getTransformNode()!;
+    const neckRest = neck.rotationQuaternion!.clone();
+    const localForward = Vector3.TransformNormal(
+      Vector3.Forward(),
+      r.bone.getAbsoluteInverseBindMatrix()
+    ).normalize();
+    const observed = () =>
+      Vector3.TransformNormal(localForward, r.node.computeWorldMatrix(true)).normalize();
+    r.node.rotationQuaternion!.copyFrom(rest);
+    r.aim.rotation.set(1.05, 0, 0);
+    r.look();
+    const baseline = observed();
+    for (const counterTilt of [-0.45, -0.33]) {
+      r.look.prepare();
+      neck.rotationQuaternion!.copyFrom(
+        neckRest.multiply(Quaternion.RotationAxis(Vector3.Right(), 0.45))
+      );
+      r.node.rotationQuaternion!.copyFrom(
+        rest.multiply(Quaternion.RotationAxis(Vector3.Right(), counterTilt))
+      );
+      r.look();
+      const difference = Math.acos(Math.max(-1, Math.min(1, Vector3.Dot(baseline, observed()))));
+      // Equal opposing authored rotations leave intent intact; incomplete
+      // counter-rotation retains the remaining 0.12 rad of animation motion.
+      expect(difference).toBeCloseTo(Math.abs(0.45 + counterTilt), 4);
+    }
+  } finally {
+    r.look.dispose();
+    r.scene.dispose();
+    r.engine.dispose();
+  }
+});

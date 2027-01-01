@@ -21,6 +21,18 @@ export function mountHeadLook(skeleton: Skeleton, head: AbstractMesh, torso: Abs
   const applied = Quaternion.Identity();
   const authoredDelta = Quaternion.Identity();
   const inverseRest = rest.conjugate();
+  // Calibrate gaze independently of the current animated neck/spine. Using
+  // their live lean here would cancel it before reapplying an authored Head
+  // counter-pose, counting that compensation twice during physical actions.
+  const mountingRotation = node.rotationQuaternion.clone();
+  node.rotationQuaternion.copyFrom(rest);
+  const neutralToTorso = node
+    .computeWorldMatrix(true)
+    .multiply(Matrix.Invert(torso.computeWorldMatrix(true)));
+  node.rotationQuaternion.copyFrom(mountingRotation);
+  node.computeWorldMatrix(true);
+  const neutralWorld = Matrix.Identity();
+  const inverseNeutral = Matrix.Identity();
   let changed = false;
   let weight = 1;
   const prepare = () => {
@@ -48,8 +60,9 @@ export function mountHeadLook(skeleton: Skeleton, head: AbstractMesh, torso: Abs
       -Math.sin(pitch),
       Math.cos(yaw) * Math.cos(pitch)
     );
-    const inverse = Matrix.Invert(node.computeWorldMatrix(true));
-    const target = Vector3.TransformNormal(wanted, inverse).normalize();
+    neutralToTorso.multiplyToRef(torso.computeWorldMatrix(true), neutralWorld);
+    neutralWorld.invertToRef(inverseNeutral);
+    const target = Vector3.TransformNormal(wanted, inverseNeutral).normalize();
     Quaternion.FromUnitVectorsToRef(localForward, target, delta);
     node.rotationQuaternion!.multiplyInPlace(delta).normalize();
     weight = Math.max(0, Math.min(1, gazeWeight));

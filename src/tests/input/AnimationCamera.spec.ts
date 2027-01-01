@@ -18,6 +18,7 @@ import {
   animationCameraDirector,
   animationCameraSnapshot,
   landingRollCamera,
+  blendAnimationCameraPosition,
 } from '@/models/playerSelf/AnimationCamera';
 import Camera from '@/models/playerSelf/Camera';
 import { mountPlayerHeadPose, getPlayerHeadPose } from '@/models/common/character/HeadPose';
@@ -63,6 +64,11 @@ it('blends in and returns smoothly when the owning animation releases', () => {
   expect(director.snapshot()).toMatchObject({ releasing: true, pending: 0 });
   time = 180;
   expect(director.resolve(context)?.weight).toBeCloseTo(0.5);
+  time = 257.5;
+  const tail = director.resolve(context)!;
+  expect(tail.weight).toBeGreaterThan(0);
+  expect(tail.weight).toBeLessThan(0.001);
+  expect(director.snapshot()).toMatchObject({ active: true, blocksActions: true });
   time = 260;
   expect(director.resolve(context)).toBeUndefined();
   expect(director.snapshot()).toMatchObject({ active: false, owner: null });
@@ -136,8 +142,52 @@ it('rejects invalid lifetimes and recovers from invalid or throwing samplers', (
     sample: () => ({ ...shot(), rotation: null as unknown as Quaternion }),
     maxDurationMs: 100,
   });
+  director.play({
+    owner: 'invalid arc',
+    sample: () => ({ ...shot(), blendArc: new Vector3(NaN, 0, 0) }),
+    maxDurationMs: 100,
+  });
   expect(director.resolve(context)).toBeUndefined();
   expect(director.snapshot().pending).toBe(0);
+});
+
+it('keeps work actions usable while blocking an external-shot preemption and handoff', () => {
+  const work = director.play({
+    owner: 'work',
+    sample: () => shot(1),
+    blocksActions: false,
+    blendInMs: 0,
+    maxDurationMs: 1000,
+  });
+  expect(director.snapshot().blocksActions).toBe(false);
+  director.resolve(context);
+  expect(director.snapshot()).toMatchObject({ active: true, blocksActions: false });
+  const observation = director.snapshot(true);
+  expect(observation.pose?.position).toEqual([1, 2, -3]);
+  observation.pose!.position[0] = 99;
+  expect(director.snapshot(true).pose?.position[0]).toBe(1);
+  const roll = director.play({
+    owner: 'roll',
+    sample: () => shot(4),
+    priority: 50,
+    blendInMs: 0,
+    maxDurationMs: 1000,
+  });
+  expect(director.snapshot().blocksActions).toBe(true);
+  director.resolve(context);
+  time = 100;
+  director.resolve(context);
+  roll.release();
+  director.resolve(context);
+  expect(director.snapshot().blocksActions).toBe(true);
+  time = 200;
+  director.resolve(context);
+  expect(director.snapshot()).toMatchObject({ owner: 'work', blocksActions: false });
+  work.release();
+  director.resolve(context);
+  expect(director.snapshot().blocksActions).toBe(false);
+  director.cancel();
+  expect(director.snapshot()).toMatchObject({ active: false, blocksActions: false, pending: 0 });
 });
 
 it('authors a finite external roll arc with zero-weight ends', () => {
@@ -156,6 +206,112 @@ it('authors a finite external roll arc with zero-weight ends', () => {
   expect(landingRollCamera(context, 0.2).position.x).not.toBe(
     landingRollCamera(context, 0.8).position.x
   );
+});
+
+it('exits first person around the shoulder while retaining the rear shot heading', () => {
+  for (const yaw of [0, Math.PI / 2, Math.PI, -Math.PI / 2]) {
+    const forward = new Vector3(Math.sin(yaw), 0, Math.cos(yaw));
+    const right = new Vector3(Math.cos(yaw), 0, -Math.sin(yaw));
+    const anchor = new Vector3(1, 1.17, -2);
+    const entry = {
+      anchor,
+      eye: anchor
+        .add(forward.scale(0.5671945))
+        .add(right.scale(0.0986757))
+        .add(new Vector3(0, 0.2900319, 0)),
+      yaw,
+    };
+    const head = anchor
+      .add(right.scale(0.1219261))
+      .add(forward.scale(0.2452738))
+      .add(new Vector3(0, 0.2396546, 0));
+    const torso = anchor.add(new Vector3(0, -0.27, 0)).add(forward.scale(0.12));
+    for (const phase of [0, 0.01, 0.03, 0.05, 0.08, 0.12, 0.16, 0.5, 0.9, 1]) {
+      const pose = landingRollCamera(entry, phase, true);
+      expect(pose.position.equalsWithEpsilon(landingRollCamera(entry, phase).position)).toBe(true);
+      for (let step = 0; step <= 100; step++) {
+        const point = blendAnimationCameraPosition(entry.eye, { ...pose, weight: step / 100 });
+        const h = point.subtract(head),
+          body = point.subtract(torso);
+        const headClearance =
+          (Vector3.Dot(h, right) / 0.18) ** 2 +
+          (h.y / 0.18) ** 2 +
+          (Vector3.Dot(h, forward) / 0.15) ** 2;
+        const bodyClearance =
+          (Vector3.Dot(body, right) / 0.3) ** 2 +
+          (body.y / 0.45) ** 2 +
+          (Vector3.Dot(body, forward) / 0.24) ** 2;
+        expect(headClearance).toBeGreaterThan(1);
+        expect(bodyClearance).toBeGreaterThan(1);
+      }
+      expect(blendAnimationCameraPosition(entry.eye, { ...pose, weight: 0 }).asArray()).toEqual(
+        entry.eye.asArray()
+      );
+      expect(blendAnimationCameraPosition(entry.eye, { ...pose, weight: 1 }).asArray()).toEqual(
+        pose.position.asArray()
+      );
+      const matrix = Matrix.Identity();
+      pose.rotation.toRotationMatrix(matrix);
+      const aim = Vector3.TransformNormal(Vector3.Forward(), matrix).normalize();
+      expect(Vector3.Dot(aim, pose.focus.subtract(pose.position).normalize())).toBeCloseTo(1, 8);
+      const heading = Math.atan2(aim.x, aim.z) - yaw;
+      expect(Math.abs(Math.atan2(Math.sin(heading), Math.cos(heading)))).toBeLessThan(0.3);
+    }
+    expect(
+      Vector3.Dot(landingRollCamera(entry, 0.5).position.subtract(anchor), forward)
+    ).toBeLessThan(-2.7);
+    expect(
+      Vector3.Dot(
+        blendAnimationCameraPosition(entry.eye, landingRollCamera(entry, 0.5, true)).subtract(
+          anchor
+        ),
+        forward
+      )
+    ).toBeLessThan(-2.7);
+  }
+});
+
+it('copies authored arcs through handoff, return and read-only snapshots', () => {
+  const arc = new Vector3(1.6, 0.4, 0);
+  const original = director.play({
+    owner: 'arc',
+    sample: () => ({ ...shot(), blendArc: arc }),
+    blendInMs: 0,
+    maxDurationMs: 1000,
+  });
+  const first = director.resolve(context)!;
+  arc.x = 99;
+  expect(first.blendArc?.x).toBe(1.6);
+  const snapshot = director.snapshot(true);
+  snapshot.pose!.blendArc![0] = 88;
+  expect(director.snapshot(true).pose?.blendArc?.[0]).toBe(1.6);
+  const lease = director.play({
+    owner: 'second',
+    priority: 1,
+    sample: () => ({ ...shot(), blendArc: new Vector3(0, 0.8, 0.4) }),
+    blendInMs: 0,
+    maxDurationMs: 1000,
+  });
+  director.resolve(context);
+  time = 50;
+  expect(director.resolve(context)!.blendArc!.equalsWithEpsilon(new Vector3(0.8, 0.6, 0.2))).toBe(
+    true
+  );
+  time = 100;
+  director.resolve(context);
+  original.release();
+  lease.release();
+  time = 150;
+  expect(director.resolve(context)!.blendArc!.equalsWithEpsilon(new Vector3(0, 0.8, 0.4))).toBe(
+    true
+  );
+  const plain = shot();
+  plain.weight = 0.3;
+  expect(
+    blendAnimationCameraPosition(context.eye, plain).equalsWithEpsilon(
+      Vector3.Lerp(context.eye, plain.position, 0.3)
+    )
+  ).toBe(true);
 });
 
 function setup() {

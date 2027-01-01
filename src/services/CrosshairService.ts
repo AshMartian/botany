@@ -160,7 +160,7 @@ class CrosshairService {
   private currentHit: PickingInfo | null = null;
   private observer: Nullable<Observer<Camera>> = null;
   private inputBlocked() {
-    return isGameplayInputBlocked() || !!globalThis.camera?.isAnimationCameraActive;
+    return isGameplayInputBlocked() || !!globalThis.camera?.isAnimationCameraInputBlocked;
   }
   // private interactionText = ''; // Removed as interactions are now managed in playerStore
   // private interactionKey = 'F'; // Removed as interactions are now managed in playerStore

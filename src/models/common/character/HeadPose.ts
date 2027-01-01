@@ -112,6 +112,7 @@ export function mountPlayerHeadPose(
     Vector3.CrossToRef(forward, right, up);
     up.normalize();
     Quaternion.RotationQuaternionFromAxisToRef(right, up, forward, result);
+    result.normalize();
   };
   return {
     eye,

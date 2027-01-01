@@ -250,3 +250,40 @@ test('pose ownership is player/scene scoped and old disposal cannot remove a rep
     otherEngine.dispose();
   }
 });
+
+test('head-attached camera retains full look intent through a parent lean and counter-pose', async () => {
+  const r = await rig();
+  try {
+    const rest = Quaternion.FromRotationMatrix(r.bone.getBindMatrix().getRotationMatrix());
+    const neck = r.bone.getParent()!.getTransformNode()!;
+    const neckRest = neck.rotationQuaternion!.clone();
+    r.head.rotationQuaternion!.copyFrom(rest);
+    r.aim.rotation.set(1.1, 0, 0);
+    r.look();
+    r.publisher.publish();
+    const baseline = getPlayerHeadPose(r.scene, 'self')!;
+    const cameraRotation = baseline.cameraRotation.clone();
+    const eye = baseline.position.clone();
+    const head = baseline.headPosition.clone();
+    r.look.prepare();
+    neck.rotationQuaternion!.copyFrom(
+      neckRest.multiply(Quaternion.RotationAxis(Vector3.Right(), 0.6))
+    );
+    r.head.rotationQuaternion!.copyFrom(
+      rest.multiply(Quaternion.RotationAxis(Vector3.Right(), -0.6))
+    );
+    r.look();
+    r.publisher.publish();
+    const moved = getPlayerHeadPose(r.scene, 'self')!;
+    expect(Math.abs(Quaternion.Dot(moved.cameraRotation, cameraRotation))).toBeCloseTo(1, 8);
+    expect(Vector3.Distance(moved.headPosition, head)).toBeGreaterThan(0.01);
+    expect(
+      Vector3.Distance(moved.position.subtract(eye), moved.headPosition.subtract(head))
+    ).toBeLessThan(1e-5);
+  } finally {
+    r.publisher.dispose();
+    r.look.dispose();
+    r.scene.dispose();
+    r.engine.dispose();
+  }
+});

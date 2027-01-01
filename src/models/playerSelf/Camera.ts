@@ -3,7 +3,11 @@ import { shuttleObstruction } from '@/services/DistrictRoutes';
 import { pickWorldRay } from '@/models/terrain/TerrainRayPicker';
 import performanceService from '@/services/PerformanceService';
 import { getPlayerHeadPose } from '@/models/common/character/HeadPose';
-import { animationCameraDirector, animationCameraSnapshot } from './AnimationCamera';
+import {
+  animationCameraDirector,
+  animationCameraSnapshot,
+  blendAnimationCameraPosition,
+} from './AnimationCamera';
 import { isPlayerViewMesh } from '@/models/scene/ViewRay';
 import {
   Vector3,
@@ -58,6 +62,10 @@ export default class Camera {
   get isAnimationCameraActive() {
     const state = animationCameraSnapshot(this.scene, this.playerId);
     return state.active || state.pending > 0;
+  }
+
+  get isAnimationCameraInputBlocked() {
+    return animationCameraSnapshot(this.scene, this.playerId).blocksActions;
   }
 
   public get mode() {
@@ -379,7 +387,10 @@ export default class Camera {
     });
     if (!shot || shot.weight <= 0) return;
     const camera = this.babylonCamera;
-    const destination = shot.position.clone();
+    const curved = !!shot.blendArc;
+    const destination = curved
+      ? blendAnimationCameraPosition(camera.position, shot)
+      : shot.position.clone();
     const ground = window.terrainManager?.sampleHeightAtEngine(destination.x, destination.z)?.y;
     const focusGround = window.terrainManager?.sampleHeightAtEngine(shot.focus.x, shot.focus.z)?.y;
     if (ground !== undefined && (focusGround === undefined || shot.focus.y >= focusGround - 0.6))
@@ -409,7 +420,9 @@ export default class Camera {
     const from =
       camera.rotationQuaternion ??
       Quaternion.RotationYawPitchRoll(camera.rotation.y, camera.rotation.x, camera.rotation.z);
-    camera.position.copyFrom(Vector3.Lerp(camera.position, destination, shot.weight));
+    camera.position.copyFrom(
+      curved ? destination : Vector3.Lerp(camera.position, destination, shot.weight)
+    );
     camera.rotationQuaternion = Quaternion.Slerp(from, shot.rotation, shot.weight).normalize();
     camera.rotation.copyFrom(camera.rotationQuaternion.toEulerAngles());
     this.actualDistance = -Vector3.Distance(camera.position, shot.focus);
