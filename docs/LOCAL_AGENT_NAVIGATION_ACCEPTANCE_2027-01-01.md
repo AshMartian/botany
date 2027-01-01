@@ -72,7 +72,21 @@ JavaScript import lacked a declaration; a typed snapshot declaration repairs it.
 Code review then found that flight arrival checked a parked ship without requiring
 the actor nearby. The correction requires both positions near the destination;
 its focused contracts and desktop flight replay passed in run 07.
+The first official candidate, `f8f82ae7`, failed 34 RoomGameplay cases because the
+new name projection dereferenced a missing rendering canvas in the NullEngine
+fixture. The other 523 files passed (3,956 tests, two skipped); this was not a
+resource admission failure. The live game stayed on the previous release.
+SharedView now makes only canvas/observer projection optional, retaining room
+binding, hydration and synchronization. Focused retest 08 passed TypeScript,
+all 34 RoomGameplay cases, five layout regressions and the two-client identity
+trial (45.9 seconds). Independent supplemental UI review passed; head gaps were
+7.55–8.21px with no new controls, overlap or input changes. The original log remains
+`evidence/publisher-f8f82ae7-failure.log`.
 Original failures remain retained alongside later runs.
+
+Final publication and the retained-world smoke are recorded separately in
+`/home/ash/.local/share/terraform-qa/hermes-nav-01/release-receipt.json`. A focused
+pass does not bypass the publisher's combined suite, build and public-client check.
 
 ## Model and campaign limits
 

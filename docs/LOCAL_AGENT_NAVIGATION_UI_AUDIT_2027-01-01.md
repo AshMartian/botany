@@ -133,3 +133,30 @@ The first view stays the playable world: current objective, relevant target,
 attached peer identity and clear reticle/movement. Atlas, journal and identity
 detail open on demand. Existing subtitles/utility stacks are follow-up density
 work, distinct from this repaired navigation interaction.
+
+## Supplemental review: optional canvas
+
+**Pass at d5993121, including 36c19b53.** The same independent reviewer inspected
+the guard and run 08's four rendered near/far captures. Missing rendering
+infrastructure had blocked shared setup; retaining persistence enables room play;
+guarding optional projection adds no player input or screen space. Room binding,
+hydration and refresh remain active without a canvas or ResizeObserver.
+
+Types, all 34 RoomGameplay cases, five name-layout regressions and identity
+(45.9 seconds) passed. Actual head gaps were 7.55/7.98/8.13/8.21px. Names remained
+14px with 24px-high labels, clear of self/reticle. The displaced desktop-far name
+used a 68.31px noninteractive leader satisfying head attachment. Rename counts
+remained 3 clicks/5 taps; quest counts 4 clicks/3 taps with no redundant Track.
+Cancel, unchanged, delayed failure, reopen/retry/discard and reconnect still passed.
+
+| Inventory row | Supplemental evidence | Decision/layout |
+| --- | --- | --- |
+| Text | Same short case-preserving names/feedback. | Keep; no added explanation. |
+| Button size | No control/hit-area change; names noninteractive. | Existing controls. |
+| Stacks | One peer per tested client; no new stack. | Keep; three-plus density unverified. |
+| Navigation | No new navigation, focus stop or pointer capture. | Existing detail triggers. |
+| Space | Approximately 8px attachment and bounded horizontal shift. | Protect reticle/movement. |
+| Noise/reuse | Same helper and conditional leader. | No new container/component. |
+
+No further UI repair is required for this supplement. All residual coverage
+limits above remain applicable.

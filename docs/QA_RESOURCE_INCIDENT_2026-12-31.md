@@ -52,6 +52,13 @@ The private `resume-manifest.json` records all 13 game peers, their branches, re
 
 ## Verification
 
+Guarded command output belongs to its `terraform-qa-<UUID>.scope` in the journal.
+The publisher service log shows its admission line but can omit the child test
+failure details after the child moves into that scope. Read the named scope with
+`journalctl _SYSTEMD_USER_UNIT=terraform-qa-<UUID>.scope --no-pager`, or filter by
+the recorded child PID. An empty publisher-only log is not evidence that a check
+passed. Preserve the candidate revision and exact scope/PID with the failure.
+
 Navigation QA later found a separate startup stall with healthy host headroom: visor and fog injections both declared `ttRay` in the same fragment scope. The player remained at “Spawning player…” and the trace contained shader compilation errors. Namespacing visor locals preserves the optics and fog algorithms; a regression checks the actual combined blocks. Corrected desktop trials reached the player and completed paid native flight, return and reload. The failed artifact remains under `hermes-nav-01/evidence/navigation-01/`; it must not be retried as a presumed resource problem without inspecting rendering evidence.
 
 The next controller trial exposed a private QA-host setup gap: `/build-info.json` returned Vite HTML. The QA host now identifies source builds explicitly with Git revision/dirty state; production identity parsing stays strict. Metadata failure captures a diagnostic and closes the context so trace/video can finalize. The failed trial is retained separately under `navigation-02/`, and the subsequent actual-controller navigation trial passed.
