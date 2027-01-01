@@ -1,5 +1,12 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { NullEngine, Scene, StandardMaterial, TransformNode, Vector3 } from '@babylonjs/core';
+import {
+  FreeCamera,
+  NullEngine,
+  Scene,
+  StandardMaterial,
+  TransformNode,
+  Vector3,
+} from '@babylonjs/core';
 import { buildBackhoe } from '@/models/building/BackhoeRig';
 import {
   mountWorkArm,
@@ -137,7 +144,10 @@ describe('manual arm actor lifecycle with the actual world rig', () => {
   it('releases a disposed model without trapping exit or resurrecting a parking lease', () => {
     const f = fixture();
     f.acquire();
+    const camera = f.scene.activeCamera!;
     f.scene.getTransformNodeByName('placed_C_root')!.dispose();
+    expect(camera.isDisposed()).toBe(true);
+    f.tick();
     expect(f.lost).toHaveBeenCalledTimes(1);
     expect(f.handle.isParked()).toBe(true);
     expect(workArmOwnsRig.C).toBeUndefined();
@@ -239,6 +249,9 @@ describe('manual arm actor lifecycle with the actual world rig', () => {
   it('requires retirement of the compact haul actor before remounting Dig on return', () => {
     const f = fixture();
     f.acquire();
+    const original = JSON.stringify(f.data.target);
+    f.data.overhead = true;
+    const workCamera = f.scene.activeCamera!;
     f.data.travelling = true;
     f.advance(4);
     expect(f.handle.isParked()).toBe(true);
@@ -251,8 +264,83 @@ describe('manual arm actor lifecycle with the actual world rig', () => {
     f.advance(5);
     expect(workArmReady.C).toBe(true);
     expect(f.rig.root.metadata.toolStage).toBe('manual');
+    expect(workCamera.isDisposed()).toBe(true);
+    const returnedCamera = f.scene.activeCamera as FreeCamera;
+    expect(returnedCamera).not.toBe(workCamera);
+    expect(returnedCamera.getTarget().z).toBeGreaterThan(2);
+    expect(returnedCamera.position.y).toBeGreaterThan(15);
+    expect(JSON.stringify(f.data.target)).toBe(original);
+    expect(f.data.overhead).toBe(true);
     next.detach();
     f.advance(4);
     expect(next.isParked()).toBe(true);
+  });
+  it('keeps an attached parked Dig camera on the actual crawler and receiver throughout a paused haul', () => {
+    const f = fixture();
+    f.acquire();
+    const originalTarget = JSON.stringify(f.data.target);
+    const crawler = f.scene.getTransformNodeByName('placed_C_crawler')!;
+    const root = f.scene.getTransformNodeByName('placed_C_root')!;
+    const receiver = Vector3.TransformCoordinates(
+      new Vector3(0.15, 0.2, -1.65),
+      crawler.computeWorldMatrix(true)
+    );
+    root.metadata = { ...root.metadata, terrCHopper: { receiverWorld: receiver.asArray() } };
+    f.data.travelling = true;
+    f.advance(4);
+    expect(f.handle.isParked()).toBe(true);
+    const camera = f.scene.activeCamera as FreeCamera;
+    const before = camera.position.clone(),
+      target = camera.getTarget().clone();
+    crawler.position.x += 18;
+    crawler.position.z -= 12;
+    receiver.x += 18;
+    receiver.z -= 12;
+    root.metadata.terrCHopper.receiverWorld = receiver.asArray();
+    driver.powered = false;
+    driver.rate = 0;
+    f.tick();
+    expect(f.scene.activeCamera).toBe(camera);
+    expect(camera.position.x - before.x).toBeCloseTo(18, 5);
+    expect(camera.position.z - before.z).toBeCloseTo(-12, 5);
+    expect(camera.getTarget().x - target.x).toBeCloseTo(18, 5);
+    expect(camera.getTarget().z - target.z).toBeCloseTo(-12, 5);
+    expect(workArmOwnsRig.C).toBe(false);
+    // Frustum evidence covers evaluated geometry, not only a camera offset.
+    const projection = camera.getViewMatrix(true).multiply(camera.getProjectionMatrix(true));
+    for (const mesh of f.rig.root.getChildMeshes()) {
+      mesh.computeWorldMatrix(true);
+      for (const point of mesh.getBoundingInfo().boundingBox.vectorsWorld) {
+        const screen = Vector3.TransformCoordinates(point, projection);
+        expect(Math.abs(screen.x)).toBeLessThan(1);
+        expect(Math.abs(screen.y)).toBeLessThan(1);
+        expect(screen.z).toBeGreaterThan(0);
+      }
+    }
+    const port = Vector3.TransformCoordinates(receiver, projection);
+    expect(Math.abs(port.x)).toBeLessThan(1);
+    expect(Math.abs(port.y)).toBeLessThan(1);
+    const low = camera.position.y;
+    f.data.overhead = true;
+    f.tick();
+    expect(camera.position.y).toBeGreaterThan(low + 5);
+    expect(JSON.stringify(f.data.target)).toBe(originalTarget);
+    expect(f.data.bucket).toBe(true);
+  });
+  it('never moves or reacquires the camera after detaching from a compact travelling actor', () => {
+    const f = fixture();
+    f.acquire();
+    f.data.travelling = true;
+    f.advance(4);
+    const oldCamera = f.scene.activeCamera!;
+    f.handle.detach();
+    expect(oldCamera.isDisposed()).toBe(true);
+    const player = new FreeCamera('returned-player', new Vector3(10, 11, 12), f.scene);
+    f.scene.activeCamera = player;
+    f.scene.getTransformNodeByName('placed_C_crawler')!.position.x += 50;
+    f.advance(3);
+    expect(f.scene.activeCamera).toBe(player);
+    expect(player.position.asArray()).toEqual([10, 11, 12]);
+    expect(workArmVisible.C).toBeUndefined();
   });
 });

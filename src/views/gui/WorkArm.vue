@@ -71,7 +71,7 @@ const lock = computed(() => {
   return '';
 });
 let dispose: ReturnType<typeof mountWorkArm> | undefined;
-function enter() {
+function enter(initializeAim = true) {
   if (!site.value || !anchor.value || !production.ready) {
     emit('feedback', 'Waiting for Terr-C to load · close Drive and move closer if needed');
     return;
@@ -81,7 +81,7 @@ function enter() {
     return;
   }
   error.value = '';
-  aim.value = {
+  if (initializeAim) aim.value = {
     ...aim.value,
     heading: compassHeading(rotationYaw(workingSite.value!.rotation)),
     tool: vein.value ? 'vein' : unit.value?.excavationPlan?.mode === 'tunnel' ? 'bore' : 'bucket',
@@ -145,7 +145,7 @@ watch(
   () => {
     if (!pending.value && props.embedded) {
       leave();
-      enter();
+      enter(false);
     }
   }
 );
@@ -154,7 +154,7 @@ watch(
   (phase) => {
     if (phase === 'working' && props.embedded && open.value && dispose?.isParked()) {
       leave();
-      enter();
+      enter(false);
     }
   }
 );
@@ -227,9 +227,14 @@ defineExpose({ park });
 watch(
   () => aim.value.tool,
   (tool) => {
-    if (open.value && operator.value?.id === props.id && !pending.value)
+    if (open.value && operator.value?.id === props.id && !pending.value) {
+      // The previous attachment's ready acknowledgement cannot authorize a
+      // shot between this selection and the next evaluated rig frame.
+      workArmReady[props.id] = false;
       operator.value = { ...operator.value, tool };
-  }
+    }
+  },
+  { flush: 'sync' }
 );
 function fire() {
   if (!open.value || pending.value || lock.value) return;
@@ -266,7 +271,7 @@ function key(e: KeyboardEvent) {
 }
 </script>
 <template>
-  <button v-if="!embedded" class="arm-launch" data-testid="arm-enter" type="button" @click="enter">
+  <button v-if="!embedded" class="arm-launch" data-testid="arm-enter" type="button" @click="enter()">
     <WorldBuildIcon name="build" />Operate {{ vein ? 'ore drill' : 'bucket & drill' }}
   </button>
   <span v-if="error && !embedded" role="status">{{ error }}</span>

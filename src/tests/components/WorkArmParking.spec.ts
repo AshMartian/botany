@@ -212,6 +212,33 @@ describe('Terr-C Dig exit intent through WorkArm.vue', () => {
     expect(handle.detach).toHaveBeenCalledTimes(1);
     expect(handle.compact).toBe(false);
   });
+  it('invalidates the previous hardware acknowledgement immediately on tool selection', async () => {
+    const view = await parent();
+    expect(view.getByTestId('arm-fire').hasAttribute('disabled')).toBe(false);
+    await fireEvent.click(view.getByTestId('arm-bore'));
+    expect(shared.ready.C).toBe(false);
+    expect(view.getByTestId('arm-fire').hasAttribute('disabled')).toBe(true);
+    await fireEvent.click(view.getByTestId('arm-fire'));
+    expect(shared.operator.value.tool).toBe('bore');
+    expect(shared.operator.value.shot).toBeUndefined();
+    expect(shared.stores.production.transact).not.toHaveBeenCalled();
+  });
+  it('keeps the selected sector and attachment settings when Dig remounts after a haul', async () => {
+    const view = await parent();
+    await fireEvent.update(view.getByTestId('arm-heading'), '315');
+    await fireEvent.click(view.getByTestId('arm-bore'));
+    await fireEvent.update(view.getByLabelText(/Down angle/), '42');
+    shared.handles[0].compact = true;
+    shared.stores.unit.terrC.phase = 'return';
+    await nextTick();
+    shared.stores.unit.terrC.phase = 'working';
+    await nextTick();
+    expect(shared.handles).toHaveLength(2);
+    expect((view.getByTestId('arm-heading') as HTMLInputElement).value).toBe('315');
+    expect((view.getByLabelText(/Down angle/) as HTMLInputElement).value).toBe('42');
+    expect(view.getByTestId('arm-bore').getAttribute('aria-pressed')).toBe('true');
+    expect(shared.operator.value.tool).toBe('bore');
+  });
   it('does not let an older exit wait close or park a watcher-replaced vein handle', async () => {
     const view = await parent();
     const first = shared.handles[0];

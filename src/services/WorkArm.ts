@@ -284,6 +284,49 @@ export function mountWorkArm(
     workArmOwnsRig[id] = false;
     workArmReady[id] = false;
   };
+  /** Keep camera ownership separate from attachment ownership. A compact arm may
+   * be back under automation while Dig still observes the travelling crawler. */
+  const updateCamera = (follow: boolean, overhead: boolean, seconds: number) => {
+    if (closed || detached || cam.isDisposed() || root.isDisposed() || scene.activeCamera !== cam)
+      return;
+    tilt += (Number(overhead) - tilt) * (1 - Math.exp(-9 * seconds));
+    const engine = scene.getEngine(),
+      portrait = engine.getRenderWidth() / engine.getRenderHeight() < 0.9;
+    const body = rig.root.parent as TransformNode;
+    const bodyWorld = body.computeWorldMatrix(true);
+    let center = follow ? bodyWorld.getTranslation() : pivot.position;
+    let heading = yaw,
+      span = 0;
+    if (follow) {
+      const forward = Vector3.TransformNormal(Vector3.Forward(), bodyWorld);
+      heading = Math.atan2(forward.x, forward.z);
+      const receiver = root.metadata?.terrCHopper?.receiverWorld;
+      if (Array.isArray(receiver) && receiver.length === 3 && receiver.every(Number.isFinite)) {
+        const destination = Vector3.FromArray(receiver);
+        span = Vector3.Distance(center, destination);
+        if (span <= 8) center = Vector3.Center(center, destination);
+        else span = 0;
+      }
+    }
+    const framing = follow ? 1 + span / 12 : 1;
+    const side = (portrait ? 8.3 : 10.7) * framing,
+      behind = (portrait ? 12.3 : 4.8) * framing;
+    const focus = follow ? 0 : Math.min(3.2, armReach * 0.5);
+    const x = center.x + Math.cos(heading) * side - Math.sin(heading) * behind,
+      z = center.z - Math.sin(heading) * side - Math.cos(heading) * behind;
+    const eye = Math.max(
+      (follow ? center.y : origin.y) + ((portrait ? 8.2 : 6.6) + tilt * 10) * framing,
+      (window.terrainManager?.sampleHeightAtEngine(x, z)?.y ?? (follow ? center.y : origin.y)) + 1
+    );
+    cam.position.set(x, eye, z);
+    cam.setTarget(
+      new Vector3(
+        center.x + Math.sin(heading) * focus,
+        (follow ? center.y : origin.y) + (portrait ? 1.17 : 1.72),
+        center.z + Math.cos(heading) * focus
+      )
+    );
+  };
   const start = scene.onBeforeRenderObservable.add(() => {
     if (closed) return;
     if (root.isDisposed() || scene.isDisposed) {
@@ -324,8 +367,7 @@ export function mountWorkArm(
     let dx = t.x - origin.x,
       dz = t.z - origin.z,
       reach = Math.hypot(dx, dz);
-    const dt = Math.max(0, Math.min(4, scene.getEngine().getDeltaTime() / 1000)),
-      blend = 1 - Math.exp(-9 * dt);
+    const dt = Math.max(0, Math.min(4, scene.getEngine().getDeltaTime() / 1000));
     const rate =
       data.rate === undefined
         ? 1
@@ -360,6 +402,7 @@ export function mountWorkArm(
     workArmOwnsRig[id] = visible && !parked;
     if (parked) {
       if (detached) retire();
+      else if (data.travelling) updateCamera(true, overhead, dt);
       return;
     }
     if (visible)
@@ -530,6 +573,7 @@ export function mountWorkArm(
     }
     if (parked) {
       if (detached) retire();
+      else if (data.travelling) updateCamera(true, overhead, dt);
       return;
     }
     workArmReady[id] =
@@ -585,7 +629,6 @@ export function mountWorkArm(
       receipt: accepted ? seenReceipt : undefined,
       contact: { x: 0, y: motion.contact.y, z: motion.contact.z },
     };
-    tilt += (Number(overhead) - tilt) * blend;
     const marker = data.bucket ? reach : desired;
     const mx = pivot.position.x + Math.sin(yaw) * marker,
       mz = pivot.position.z + Math.cos(yaw) * marker;
@@ -600,25 +643,7 @@ export function mountWorkArm(
     ring.scaling.setAll(data.radius);
     signal.emissiveColor = Color3.FromHexString(cutting ? '#ffb354' : '#65ffe0');
     if (detached) return;
-    const engine = scene.getEngine(),
-      portrait = engine.getRenderWidth() / engine.getRenderHeight() < 0.9;
-    const side = portrait ? 8.3 : 10.7,
-      behind = portrait ? 12.3 : 4.8;
-    const focus = Math.min(3.2, armReach * 0.5);
-    const x = pivot.position.x + Math.cos(yaw) * side - Math.sin(yaw) * behind,
-      z = pivot.position.z - Math.sin(yaw) * side - Math.cos(yaw) * behind;
-    const eye = Math.max(
-      origin.y + ((portrait ? 8.2 : 6.6) + tilt * 10),
-      (window.terrainManager?.sampleHeightAtEngine(x, z)?.y ?? origin.y) + 1
-    );
-    cam.position.set(x, eye, z);
-    cam.setTarget(
-      new Vector3(
-        pivot.position.x + Math.sin(yaw) * focus,
-        origin.y + (portrait ? 1.17 : 1.72),
-        pivot.position.z + Math.cos(yaw) * focus
-      )
-    );
+    updateCamera(false, overhead, dt);
   });
   scene.activeCamera = cam;
   const handle = (() => {
