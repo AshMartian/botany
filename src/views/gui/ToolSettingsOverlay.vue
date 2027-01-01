@@ -2,7 +2,7 @@
   <aside
     v-if="id && panel"
     class="tool-overlay no_focus_game"
-    :class="{ scanner: id === 'scanner' }"
+    :class="{ scanner: id === 'scanner', shovel: id === 'shovel' }"
     aria-label="Tool settings"
     @pointerdown.stop
     @mousedown.stop
@@ -400,7 +400,8 @@ small {
   .choices {
     grid-template-columns: 1fr;
   }
-  .scanner .choices {
+  .scanner .choices,
+  .shovel .choices {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
   .scanner .choices button {

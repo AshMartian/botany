@@ -399,6 +399,7 @@ function supportedFill(solid: Manifold, shape: Manifold): Manifold {
     region = cube.translate([box.min[0] - pad, box.min[1] - rise - pad, box.min[2] - pad]);
     cropped = solid.intersect(region);
     source = cropped.asOriginal();
+    assertSolidStatus(source);
     const mesh = source.getMesh(),
       p = mesh.vertProperties,
       ids = mesh.triVerts,
@@ -485,7 +486,9 @@ function supportedFill(solid: Manifold, shape: Manifold): Manifold {
         )
       );
     }
+    for (const shell of shells) assertSolidStatus(shell);
     support = Solid.union(shells);
+    assertSolidStatus(support);
     const result = shape.intersect(support);
     result.volume();
     return result;
@@ -520,6 +523,11 @@ function applyFill(
     if (!m.indices.length) return solid.translate([0, 0, 0]);
     if (
       m.positions.length % 3 ||
+      (m.tolerance !== undefined && (!Number.isFinite(m.tolerance) || m.tolerance < 0 || m.tolerance > 0.001)) ||
+      ((m.mergeFromVert !== undefined || m.mergeToVert !== undefined) &&
+        (!m.mergeFromVert || !m.mergeToVert || m.mergeFromVert.length !== m.mergeToVert.length ||
+          m.mergeFromVert.length > m.positions.length / 3 ||
+          ![...m.mergeFromVert, ...m.mergeToVert].every(i => Number.isInteger(i) && i >= 0 && i < m.positions.length / 3))) ||
       m.positions.length > 12288 ||
       m.indices.length % 3 ||
       m.indices.length > 24576 ||
@@ -533,10 +541,14 @@ function applyFill(
         numProp: 3,
         vertProperties: Float32Array.from(m.positions),
         triVerts: Uint32Array.from(m.indices),
+        tolerance: m.tolerance ?? 0,
+        mergeFromVert: m.mergeFromVert ? Uint32Array.from(m.mergeFromVert) : undefined,
+        mergeToVert: m.mergeToVert ? Uint32Array.from(m.mergeToVert) : undefined,
       })
     );
     let placed: Manifold | undefined;
     try {
+      assertSolidStatus(body);
       placed = body.translate([
         m.origin.x - patch.origin.x,
         m.origin.y - patch.origin.y,
@@ -630,14 +642,24 @@ export function prepareVolumeFillMaterial(
   try {
     // Keep the tiny bearing overlap in the saved stamp. Removing it before
     // Float32 serialization could recreate sub-millimetre gaps on reload.
-    deposit = applyFill(before, patch, { ...fill, material: undefined }, true);
-    const mesh = deposit.getMesh();
+    deposit = terrainWork('fill.stamp.prepare', () =>
+      applyFill(before, patch, { ...fill, material: undefined }, true)
+    );
+    assertSolidStatus(deposit);
+    const mesh = terrainWork('fill.stamp.export', () => deposit!.getMesh());
+    if (!Number.isFinite(mesh.tolerance) || mesh.tolerance > 0.001)
+      throw new Error('Soil precision limit reached · aim at a simpler floor.');
     if (mesh.vertProperties.length > 12288 || mesh.triVerts.length > 24576)
       throw new Error('Soil layer is too detailed · aim at a simpler floor.');
     return {
       origin: { ...patch.origin },
       positions: Array.from(mesh.vertProperties),
       indices: Array.from(mesh.triVerts),
+      tolerance: mesh.tolerance,
+      ...(mesh.mergeFromVert.length ? {
+        mergeFromVert: Array.from(mesh.mergeFromVert),
+        mergeToVert: Array.from(mesh.mergeToVert),
+      } : {}),
     };
   } finally {
     deposit?.delete();
@@ -735,7 +757,7 @@ export function measureFilledChange(
     }
     a = runtime().Manifold.union(before);
     b = runtime().Manifold.union(after);
-    const added = b.volume() - a.volume();
+    const added = terrainWork('fill.measure.volume', () => b!.volume() - a!.volume());
     if (added < -1e-5) throw new Error('Backfill cannot remove existing terrain.');
     if (added <= 1e-6) return 0;
     pieces.push(...b.decompose());
@@ -825,11 +847,15 @@ function solidWithVoids(patch: VolumePatch, voids: readonly VolumeVoid[] = []): 
   }
 }
 
-function meshFor(solid: Manifold): VolumeMeshData {
+function assertSolidStatus(solid: Manifold): void {
   // 3.4's runtime returns an embind enum although its declaration says string.
   const status: unknown = solid.status();
   const code = typeof status === 'string' ? status : (status as { value: number }).value;
   if (code !== 'NoError' && code !== 0) throw new Error(`Terrain volume geometry failed: ${code}.`);
+}
+
+function meshFor(solid: Manifold): VolumeMeshData {
+  assertSolidStatus(solid);
   const mesh = solid.getMesh();
   const positions = new Float32Array((mesh.vertProperties.length / mesh.numProp) * 3);
   for (let i = 0; i < positions.length / 3; i++)

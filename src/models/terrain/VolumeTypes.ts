@@ -60,7 +60,15 @@ export interface VolumeFill {
   yaw?: number;
   /** Accepted positive soil only. Persist once so support is not recomputed
    * against a later/foreign edit during cold replay or chart projection. */
-  material?: { origin: VolumePoint; positions: number[]; indices: number[] };
+  material?: {
+    origin: VolumePoint;
+    positions: number[];
+    indices: number[];
+    /** Preserve the kernel's Float32 reconstruction contract, not just its triangles. */
+    tolerance?: number;
+    mergeFromVert?: number[];
+    mergeToVert?: number[];
+  };
 }
 
 /** A terrain grid sector. Heights are global Y; origin.y is the solid floor. */

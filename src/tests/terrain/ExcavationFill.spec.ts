@@ -663,3 +663,45 @@ it('includes an adjacent registered soil sector when an unfilled seed severs the
   ).toThrow(/Ground support blocks this cut/);
   expect(JSON.stringify(filled.state)).toBe(before);
 });
+
+it('does not persist or bill sub-display saturated backfill, even on repeated cold attempts', () => {
+  const p = sector();
+  const tiny = { id: 'tiny-crown', center: { x: 4, y: -0.02, z: 4 }, radius: 0.1 };
+  const first = applyExcavation(newExcavation(), [p], tiny, true);
+  expect(first.removedVolume).toBeGreaterThan(0);
+  expect(first.removedVolume).toBeLessThan(0.005);
+  const state = first.state, before = JSON.stringify(state);
+  for (let i = 0; i < 8; i++) {
+    clearVolumeKernelCache();
+    const request = target(state.patches[p.key], 4, -0.02);
+    request.fill.id = 'saturated-' + i;
+    const result = prepareExcavationFill(state, [request]);
+    expect(result.addedVolume).toBe(0);
+    expect(result.state).toBe(state);
+    expect(backfillPayment(state.manualRemainder, result.addedVolume)).toEqual({
+      regolith: 0, remainder: state.manualRemainder,
+    });
+    expect(JSON.stringify(state)).toBe(before);
+  }
+});
+
+it('persists bounded reconstruction metadata and rejects corrupted metadata before kernel replay', () => {
+  const p = sector(), first = applyExcavation(newExcavation(), [p], cut(), true);
+  const filled = prepareExcavationFill(first.state, [target(first.state.patches[p.key])]);
+  const material = filled.state.patches[p.key].fills![0].material!;
+  expect(material.tolerance).toBeGreaterThanOrEqual(0);
+  expect(material.tolerance).toBeLessThanOrEqual(0.001);
+  const volume = buildVolumePatch(filled.state.patches[p.key]).volume;
+  clearVolumeKernelCache();
+  expect(buildVolumePatch(JSON.parse(JSON.stringify(filled.state.patches[p.key]))).volume).toBeCloseTo(volume, 6);
+  for (const bad of [
+    { tolerance: Number.NaN }, { tolerance: 1 },
+    { mergeFromVert: [0], mergeToVert: [] },
+    { mergeFromVert: [0], mergeToVert: [100000] },
+  ]) {
+    const copy = JSON.parse(JSON.stringify(filled.state));
+    Object.assign(copy.patches[p.key].fills[0].material, bad);
+    expect(isExcavation(copy)).toBe(false);
+    expect(() => buildVolumePatch(copy.patches[p.key])).toThrow(/saved soil geometry/);
+  }
+});

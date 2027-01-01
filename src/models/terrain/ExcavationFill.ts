@@ -10,6 +10,10 @@ import {
 } from './ExcavationState';
 import type { VolumeFill, VolumeVoid } from './VolumeTypes';
 
+/** Five litres is below the displayed 0.01 m³ soil increment. This is an
+ * acceptance floor for NEW edits, never a rounding rule for saved balances. */
+export const MIN_BACKFILL_VOLUME = 0.005;
+
 export interface BackfillRequest {
   id: string;
   center: VolumeFill['brush']['center'];
@@ -65,6 +69,7 @@ export function prepareExcavationFill(state: ExcavationState, targets: readonly 
     if (fill.afterCut !== source.cuts.length || (source.fills?.length ?? 0) >= MAX_EXCAVATION_FILLS)
       throw new Error('Backfill history capacity reached.');
     const material = prepareVolumeFillMaterial(source, fill, voids);
+    if (!material.indices.length) continue;
     const next = {
       ...source,
       fills: [...(source.fills ?? []), { ...structuredClone(fill), material }],
@@ -80,12 +85,13 @@ export function prepareExcavationFill(state: ExcavationState, targets: readonly 
       .filter((t) => t.billable)
       .map((t) => ({
         before: state.patches[t.patch.key] ?? t.patch,
-        after: patches[t.patch.key],
+        after: patches[t.patch.key] ?? t.patch,
         beforeVoids: t.voids,
         afterVoids: t.voids.map((v) => ({ ...v, patch: patches[v.patch.key] ?? v.patch })),
       }))
   );
-  const next = addedVolume > 1e-6 ? { ...state, patches } : state;
+  if (addedVolume < MIN_BACKFILL_VOLUME) return { state, addedVolume: 0 };
+  const next = { ...state, patches };
   if (!isExcavation(next)) throw new Error('Backfill save capacity reached.');
   return { state: next, addedVolume };
 }

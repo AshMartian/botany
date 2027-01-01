@@ -205,3 +205,29 @@ The independent compiled-04 visual verdict is **Unverified overall**, with no ne
 demonstrated terrain/source blocker. It requested shorter auger text and touch
 instructions without unavailable keyboard keys; those changes and the stale
 fixed-price inventory description are included in the pending rebuilt artifact.
+
+Compiled-05 stopped at TypeScript before building or launching a browser: the new
+read-only pointer logger narrowed an `EventListener` parameter incompatibly.
+The logger now accepts an `Event`, narrows inside and returns void. This is a QA
+signature correction, not a new gameplay result. Compiled-06 is queued with the
+same three presentation-only runtime deltas from the 490-test compiled-04 tree.
+
+Compiled-06 passed all three auger and all three held native→CSG/reload cases.
+Its three blend cases failed while trying to force a bag debit by repeatedly
+raising an almost restored cavity. That premise was wrong: all manually removed
+soil remained available fractionally, and backfill stops at the native envelope.
+The corrected declared fixture starts with 3.5 m³ recovered soil, records the
+first Bore's threshold grant, and requires a later meaningful quoted bag debit.
+
+Repeated nearly saturated fills also exposed a real numerical/kernel edge:
+positive changes displayed as 0.00 m³ accumulated saved sliver geometry and a
+WASM fault. The failed exported state is retained. Read-only five-whys review
+found many zero-area Float32 triangles, but no demonstrated cache alias or
+lifetime defect. A frozen old-kernel replay is queued; prospective preservation
+of mesh reconstruction metadata and a global five-litre new-edit floor remain
+unqualified. Existing histories and fractional balances are not rounded away.
+
+Independent compiled-06 review requested a phone-only two-column shovel choice
+grid and one-word auger qualifier. The prospective layout keeps the same four
+immediate mode actions and 44 px touch height. Overall acceptance remains
+Unverified until the stability, payment and final rendered checks pass.

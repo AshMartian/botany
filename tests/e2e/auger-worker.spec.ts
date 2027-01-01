@@ -55,7 +55,7 @@ test('auger worker cuts irregular ground across a patch corner and restores exac
   const radius = page.getByRole('slider', { name: 'Dig radius' });
   if (!(await radius.isVisible())) await page.locator('.tool-title').tap({ timeout: 10000 });
   await radius.fill('1.5', { timeout: 10000 });
-  if(touch)await expect(page.locator('.tool-overlay')).not.toContainText('F ·');
+  if (touch) await expect(page.locator('.tool-overlay')).not.toContainText('F ·');
   await expect
     .poll(() => page.evaluate(() => window.scene.getMeshByName('Auger cut envelope')?.scaling.x))
     .toBe(1.5);

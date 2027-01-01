@@ -182,25 +182,37 @@ test('one held shovel command crosses native and saved-cave ground without anoth
     viewport = page.viewportSize()!,
     look = { x: viewport.width * 0.65, y: viewport.height * 0.5 };
   let heldPoint: { x: number; y: number; id: number } | undefined;
-  let heldLook: {x:number;y:number;id:number}|undefined;
+  let heldLook: { x: number; y: number; id: number } | undefined;
   async function drag(dx: number, dy: number) {
     if (session) {
       const anchor = heldPoint ? [heldPoint] : [];
-      const start=heldLook??{...look,id:2};
-      if(!heldLook)await session.send('Input.dispatchTouchEvent', {
-        type: 'touchStart', touchPoints: [...anchor,start],
-      });
-      const end={x:Math.max(8,Math.min(viewport.width-8,start.x+dx)),
-        y:Math.max(8,Math.min(viewport.height-8,start.y+dy)),id:2};
+      const start = heldLook ?? { ...look, id: 2 };
+      if (!heldLook)
+        await session.send('Input.dispatchTouchEvent', {
+          type: 'touchStart',
+          touchPoints: [...anchor, start],
+        });
+      const end = {
+        x: Math.max(8, Math.min(viewport.width - 8, start.x + dx)),
+        y: Math.max(8, Math.min(viewport.height - 8, start.y + dy)),
+        id: 2,
+      };
       for (let i = 1; i <= 8; i++)
         await session.send('Input.dispatchTouchEvent', {
           type: 'touchMove',
-          touchPoints: [...anchor,{x:start.x+(end.x-start.x)*i/8,y:start.y+(end.y-start.y)*i/8,id:2}],
+          touchPoints: [
+            ...anchor,
+            {
+              x: start.x + ((end.x - start.x) * i) / 8,
+              y: start.y + ((end.y - start.y) * i) / 8,
+              id: 2,
+            },
+          ],
         });
       // CDP TouchEnd requires an empty list. Keep BOTH fingers down through
       // the held phase; a partial TouchEnd would release the action finger.
-      if(heldPoint)heldLook=end;
-      else await session.send('Input.dispatchTouchEvent', { type:'touchEnd',touchPoints:[] });
+      if (heldPoint) heldLook = end;
+      else await session.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
     } else {
       await page.mouse.move(look.x, look.y);
       await page.mouse.down({ button: 'right' });
@@ -245,24 +257,33 @@ test('one held shovel command crosses native and saved-cave ground without anoth
     };
     document.addEventListener('keydown', key, true);
     document.addEventListener('keyup', key, true);
-    const pointer=(e:PointerEvent)=>rows.push({at:performance.now(),event:e.type,id:e.pointerId,
-      x:e.clientX,y:e.clientY,trusted:e.isTrusted,
-      target:(e.target as Element)?.id||((e.target as Element)?.closest?.('button')?.getAttribute('aria-label'))});
-    const pointerEvents=['pointerdown','pointerup','pointercancel','lostpointercapture'];
-    pointerEvents.forEach(type=>document.addEventListener(type,pointer as EventListener,true));
+    const pointer = (event: Event): void => {
+      const e = event as PointerEvent;
+      rows.push({
+        at: performance.now(),
+        event: e.type,
+        id: e.pointerId,
+        x: e.clientX,
+        y: e.clientY,
+        trusted: e.isTrusted,
+        target:
+          (e.target as Element)?.id ||
+          (e.target as Element)?.closest?.('button')?.getAttribute('aria-label'),
+      });
+    };
+    const pointerEvents = ['pointerdown', 'pointerup', 'pointercancel', 'lostpointercapture'];
+    pointerEvents.forEach((type) => document.addEventListener(type, pointer, true));
     const observer = w.scene.onAfterRenderObservable.add(() => {
       if (rows.length >= 600) return;
       rows.push({
         at: performance.now(),
         yaw: w.camera.meshHead.rotation.y,
         pitch: w.camera.meshHead.rotation.x,
-        actions: stores
-          .get('player')
-          .interactions.map((a: any) => ({
-            text: a.text,
-            disabled: a.disabled,
-            cooldown: a.cooldown ? { ...a.cooldown } : undefined,
-          })),
+        actions: stores.get('player').interactions.map((a: any) => ({
+          text: a.text,
+          disabled: a.disabled,
+          cooldown: a.cooldown ? { ...a.cooldown } : undefined,
+        })),
         removed: stores.get('production').data.excavation?.removedVolume,
       });
     });
@@ -271,7 +292,7 @@ test('one held shovel command crosses native and saved-cave ground without anoth
         w.scene.onAfterRenderObservable.remove(observer);
         document.removeEventListener('keydown', key, true);
         document.removeEventListener('keyup', key, true);
-        pointerEvents.forEach(type=>document.removeEventListener(type,pointer as EventListener,true));
+        pointerEvents.forEach((type) => document.removeEventListener(type, pointer, true));
         return rows;
       },
     };
@@ -319,10 +340,14 @@ test('one held shovel command crosses native and saved-cave ground without anoth
       JSON.stringify(timeline, null, 2)
     );
   }
-  await page.waitForFunction(()=>{
-    const stores=(document.querySelector('#app') as any).__vue_app__.config.globalProperties.$pinia._s;
-    return !stores.get('player').interactions.some((a:any)=>a.cooldown?.pending)&&
-      !window.scene.metadata?.excavationWorker?.pendingJobs&&!window.scene.metadata?.excavationViewPending;
+  await page.waitForFunction(() => {
+    const stores = (document.querySelector('#app') as any).__vue_app__.config.globalProperties
+      .$pinia._s;
+    return (
+      !stores.get('player').interactions.some((a: any) => a.cooldown?.pending) &&
+      !window.scene.metadata?.excavationWorker?.pendingJobs &&
+      !window.scene.metadata?.excavationViewPending
+    );
   });
   await ready(page);
   const after = await state(page);

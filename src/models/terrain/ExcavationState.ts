@@ -212,6 +212,13 @@ export function isSavedVolumePatch(value: unknown): value is SavedVolumePatch {
           !Array.isArray(m.indices) ||
           m.positions.length > 12288 ||
           m.indices.length > 24576 ||
+          (m.tolerance !== undefined && !finite(m.tolerance, 0, 0.001)) ||
+          ((m.mergeFromVert !== undefined || m.mergeToVert !== undefined) &&
+            (!Array.isArray(m.mergeFromVert) || !Array.isArray(m.mergeToVert) ||
+              m.mergeFromVert.length !== m.mergeToVert.length ||
+              m.mergeFromVert.length > m.positions.length / 3 ||
+              ![...m.mergeFromVert, ...m.mergeToVert].every((i) =>
+                integer(i, 0, (m.positions as unknown[]).length / 3 - 1)))) ||
           m.positions.length % 3 ||
           m.indices.length % 3 ||
           !m.positions.every((v) => finite(v, -4096, 4096)) ||

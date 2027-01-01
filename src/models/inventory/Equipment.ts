@@ -13,21 +13,28 @@ interface EquipmentSpec {
 // Only the equipped flag is stored on a wearable. Stats always come from here.
 export const equipment = {
   scanner: {
-    name: 'Portable Scanner', slot: 'hand', level: 1,
-    inputs: {Iron: 2, Wire: 1, Regolith: 2},
-    description: 'Equip to survey nearby ground or aim a directional scan. R changes mode. Eight charges. Recharge at a powered Replicator or Service Depot.',
+    name: 'Portable Scanner',
+    slot: 'hand',
+    level: 1,
+    inputs: { Iron: 2, Wire: 1, Regolith: 2 },
+    description:
+      'Equip to survey nearby ground or aim a directional scan. R changes mode. Eight charges. Recharge at a powered Replicator or Service Depot.',
   },
   survey_controller: {
-    name: 'Survey Controller', slot: 'hand', level: 2,
-    inputs: {Iron: 3, Wire: 2, Silicon: 1},
-    description: 'Aim at terrain and press F to launch one owned Survey Scout. Recall and recharge scouts from its field panel.',
+    name: 'Survey Controller',
+    slot: 'hand',
+    level: 2,
+    inputs: { Iron: 3, Wire: 2, Silicon: 1 },
+    description:
+      'Aim at terrain and press F to launch one owned Survey Scout. Recall and recharge scouts from its field panel.',
   },
   pickaxe: {
     name: 'Pickaxe',
     slot: 'hand',
     level: 1,
     inputs: { Iron: 2, Regolith: 2 },
-    description: 'A sturdy pickaxe. Mine up to 2 Iron or Aluminium per strike at fixed surface deposits with F.',
+    description:
+      'A sturdy pickaxe. Mine up to 2 Iron or Aluminium per strike at fixed surface deposits with F.',
   },
   auger: {
     name: 'Field Auger',
@@ -42,8 +49,7 @@ export const equipment = {
     slot: 'hand',
     level: 1,
     inputs: { Iron: 2 },
-    description:
-      'Dig and blend ground or cave floors. The target shows the soil cost.',
+    description: 'Dig and blend ground or cave floors. The target shows the soil cost.',
   },
   nutrient_can: {
     name: 'Nutrient Can',
