@@ -63,7 +63,20 @@ export default function scenario(options = {}) {
         starved.production.units[aliases.processor]
       );
       await checkpoint('missing-input');
+      // Allow earlier connection rewards to settle before measuring the transfer.
+      await page.waitForTimeout(1000);
+      const beforeLoad = await qa.state();
       await inspector.getByRole('button', { name: 'Load 2 Iron', exact: true }).click();
+      const afterLoad = await waitFor(
+        (s) => (s.inventory.find((item) => item.id === 'iron')?.quantity ?? 0) === 0
+      );
+      await page.waitForTimeout(1000);
+      const settledLoad = await qa.state();
+      check('buffer-load-does-not-award-xp', settledLoad.colony.xp === beforeLoad.colony.xp, {
+        before: beforeLoad.colony.xp,
+        after: settledLoad.colony.xp,
+        inventory: afterLoad.inventory,
+      });
       qa.log('queue-and-feed', { recipe: 'craft_wire', batches: 1, iron: 2 });
       await checkpoint('production-started');
       const before = await qa.state();

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { captureControlPointer } from '@/services/ControlPointer';
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef } from 'vue';
 import { useBuildingStore } from '@/stores/buildingStore';
 import { useProductionStore } from '@/stores/productionStore';
@@ -47,14 +48,22 @@ function stop() {
 }
 function press(e: PointerEvent, code: string) {
   if (e.button !== 0 || busy.value) return;
-  (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+  captureControlPointer(e);
   touches.set(e.pointerId, code);
   sync();
 }
 function release(e: PointerEvent) {
   if (touches.delete(e.pointerId)) sync();
 }
+function focusControl(code: string, down: boolean) {
+  if (down && busy.value) return;
+  if (down) keys.add(code);
+  else keys.delete(code);
+  sync();
+}
 function key(e: KeyboardEvent) {
+  // Focused controls own Space on both press and release (including gamepad A).
+  if (e.code === 'Space' && e.target instanceof Element && e.target.closest('button')) return;
   if (
     e.type === 'keydown' &&
     e.target instanceof Element &&
@@ -228,6 +237,10 @@ async function releaseOrder() {
           :aria-pressed="held.has(c.code)"
           :disabled="busy"
           @pointerdown.prevent="press($event, c.code)"
+          data-gamepad-hold
+          @keydown.space.stop.prevent="focusControl(c.code, true)"
+          @keyup.space.stop.prevent="focusControl(c.code, false)"
+          @blur="focusControl(c.code, false)"
           @lostpointercapture="release"
           @pointerup="release"
           @pointercancel="release"
@@ -256,6 +269,10 @@ async function releaseOrder() {
           <button
             type="button"
             @pointerdown.prevent="press($event, 'Space')"
+            data-gamepad-hold
+          @keydown.space.stop.prevent="focusControl('Space', true)"
+            @keyup.space.stop.prevent="focusControl('Space', false)"
+            @blur="focusControl('Space', false)"
             @pointerup="release"
             @pointercancel="release"
             @lostpointercapture="release"

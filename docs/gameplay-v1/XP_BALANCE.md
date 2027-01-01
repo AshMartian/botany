@@ -18,7 +18,7 @@ Colony XP is both a spendable field-upgrade currency and the basis for lifetime 
 | Expand a factory / construct a starter line | 1 | 5. A starter line earns this once per factory and also marks its installed machine types as credited, even after reload. |
 | Collect culture / manage a garden plot | 1 | 2 for eligible committed actions. Manual flower or planter work remains 1. |
 | Study flowers / splice seeds | 1 | 3 / 4, in addition to the separate Bio XP rules. Planting and harvesting individual flowers remain 1. |
-| New delivery record | 1 | 1. Withdraw and redeposit, replaying an old record, and cancelled worksite deliveries remain guarded by the existing delivery ledger. |
+| Worksite material delivery | 1 | 1 for a new construction delivery record. Buffer deposits and supply loading do not earn XP; replaying an old record and cancelled worksite deliveries remain guarded by the existing delivery ledger. |
 | Moss maturation | 10 | 10, unchanged. Resident arrivals do not directly grant XP. |
 | Quest turn-ins | Main quests 2–20; optional quests all 5 | Main quest rewards remain 2–20. Optional lessons pay 5, ore and factory milestones 8–10, complex trade and polar milestones 12, and major TBM milestones 12–20. The journal shows each reward before turn-in; receipts prevent duplicate XP. |
 

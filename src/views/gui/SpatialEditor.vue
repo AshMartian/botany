@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { captureControlPointer } from '@/services/ControlPointer';
 import type { SpatialPoint } from './SpatialPoint';
 import { computed, ref, watch, onMounted, onBeforeUnmount, toRaw } from 'vue';
 import { Vector3 } from '@babylonjs/core';
@@ -178,7 +179,7 @@ function press(e: PointerEvent, p: SpatialPoint) {
   e.stopPropagation();
   suppress = false;
   if (!props.draggable || p.disabled) return;
-  (e.currentTarget as Element).setPointerCapture(e.pointerId);
+  captureControlPointer(e);
   drag.value = {
     pointer: e.pointerId,
     from: p.id,

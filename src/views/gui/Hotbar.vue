@@ -30,6 +30,12 @@
       v-for="slotIndex in 9"
       :key="'hotbar-' + (slotIndex - 1)"
       class="hotbar-slot"
+      role="button"
+      tabindex="0"
+      :aria-label="`Slot ${slotIndex}: ${getItemAtPosition('hotbar', slotIndex - 1)?.name || 'Empty'}`"
+      :aria-pressed="slotIndex - 1 === activeSlot"
+      @keydown.enter.prevent="($event.currentTarget as HTMLElement).click()"
+      @keydown.space.prevent="($event.currentTarget as HTMLElement).click()"
       :class="{ active: slotIndex - 1 === activeSlot }"
       @pointerdown="!inInventory && touchActions.start($event, slotToken(slotIndex - 1))"
       @pointermove="!inInventory && touchActions.move($event)"
@@ -94,7 +100,7 @@
 <script lang="ts">
 import SurveyField from './SurveyField.vue';
 import { TouchActionGesture } from './TouchActionGesture';
-import { isGameplayInputBlocked } from '@/models/playerSelf/ControllerJoystick';
+import { isWorldUIBlocked } from '@/models/playerSelf/ControllerJoystick';
 import { jets, gearId, equipment } from '@/models/inventory/Equipment';
 import { defineComponent, computed, ref, onBeforeUnmount } from 'vue';
 import InventoryItem from './InventoryItem.vue';
@@ -167,7 +173,7 @@ export default defineComponent({
     const slotToken = (index: number) =>
       JSON.stringify([index, getItemAtPosition('hotbar', index)?.stackId]);
     const selectGameplaySlot = (index: number, event: MouseEvent) => {
-      if (!isGameplayInputBlocked()) void selectSlot(index, event);
+      if (!isWorldUIBlocked()) void selectSlot(index, event);
     };
     const onDropToHotbar = async (event: DragEvent, slotIndex: number) => {
       if (!event.dataTransfer || !playerId.value) return;

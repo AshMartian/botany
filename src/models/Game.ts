@@ -11,6 +11,10 @@ import { startCrew } from '@/services/CrewService';
 import { startBorerView } from '@/services/BorerView';
 import { startArrivalSequence, stopArrivalSequence } from '@/services/ArrivalSequence';
 import { getPersonalStarship, startPersonalStarship } from '@/services/PersonalStarship';
+import {
+  streamGroundPlayerTerrain,
+  playerTerrainCheckpointPosition,
+} from '@/services/PlayerTerrainStreaming';
 import { startLandings } from '@/services/LandingService';
 import {
   Color3,
@@ -62,6 +66,7 @@ import { startIrrigation } from '@/services/IrrigationService';
 import BuildingSpawnService, { removedSites } from '@/services/BuildingSpawnService';
 import PlayerInitService from '@/services/PlayerInitService';
 import { startSharedView } from '@/services/shared/SharedView';
+import { sharedStatus } from '@/services/shared/SharedClient';
 import CrosshairInitService from '@/services/CrosshairInitService';
 import TerrainInitService from '@/services/TerrainInitService';
 
@@ -185,15 +190,7 @@ export default class Game {
       if (this.disposed || this.scene?.isDisposed) return;
       this.startPositionPersistence();
 
-      this.scene!.registerBeforeRender(() => {
-        const store = usePlayerStore();
-        if (!store.selfPlayerId) return;
-
-        const playerMesh = this.scene!.getMeshByName('playerFoot_' + store.selfPlayerId);
-        if (playerMesh && window.terrainManager) {
-          window.terrainManager.updateChunks(playerMesh.position);
-        }
-      });
+      this.scene!.registerBeforeRender(() => streamGroundPlayerTerrain(this.scene!));
     });
   }
 
@@ -287,6 +284,12 @@ export default class Game {
         const buildingStore = useBuildingStore();
         const machineStore = useMachineStore();
         return {
+          multiplayer: {
+            code: sharedStatus.code,
+            name: sharedStatus.name,
+            connection: sharedStatus.connection,
+            peers: sharedStatus.peers.map((p) => ({ id: p.id, name: p.name, pose: p.pose })),
+          },
           terrainChart: WorldManager.terrainChart,
           terrainOrigin: WorldManager.getTerrainOrigin(),
           geographicOrigin: WorldManager.getSpatialOrigin(),
@@ -405,7 +408,7 @@ export default class Game {
         const targetZ = footMesh.position.z + offsetZ;
         const sampled = window.terrainManager?.sampleHeightAtEngine(targetX, targetZ);
         const targetY = sampled ? sampled.y : footMesh.position.y;
-        const id = `e2e_${blueprintId}_${Date.now()}_${Math.floor(Math.random() * 1000)}`;
+        const id = `e2e_${blueprintId}_${uuidv4()}`;
         const buildingStore = useBuildingStore();
         buildingStore.placedBuildings.push({
           id,
@@ -564,7 +567,7 @@ export default class Game {
     const avatar = this.scene?.getMeshByName('playerFoot_' + id);
     if (!avatar) throw new Error('Player is not ready');
     await this.playerSpawner.savePlayerPosition(
-      WorldManager.toGlobal(avatar.position),
+      playerTerrainCheckpointPosition(avatar.position),
       true,
       current
     );

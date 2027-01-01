@@ -67,6 +67,12 @@
               v-for="index in indices"
               :key="'inv-' + (index - 1)"
               class="inventory-slot"
+              role="button"
+              :aria-disabled="!getItemAtPosition('inventory', index - 1)"
+              :tabindex="getItemAtPosition('inventory', index - 1) ? 0 : -1"
+              :aria-label="getItemAtPosition('inventory', index - 1)?.name || 'Empty inventory slot'"
+              @keydown.enter.prevent="($event.currentTarget as HTMLElement).click()"
+              @keydown.space.prevent="($event.currentTarget as HTMLElement).click()"
               :class="{
                 worn: getItemAtPosition('inventory', index - 1)?.equipped,
                 'selected-slot':

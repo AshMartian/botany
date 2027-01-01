@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { captureControlPointer } from '@/services/ControlPointer';
 import { computed, onBeforeUnmount, onMounted, shallowRef, watch } from 'vue';
 import type { ConstructionView } from '@/services/ConstructionView';
 import { activePlacement } from '@/services/BuildingPlacementService';
@@ -123,7 +124,7 @@ function begin(event: PointerEvent) {
   event.preventDefault();
   event.stopPropagation();
   const target = event.currentTarget as SVGElement;
-  target.setPointerCapture(event.pointerId);
+  captureControlPointer(event, target);
   drag.value = {
     id: event.pointerId,
     offset: dial.value.offset,

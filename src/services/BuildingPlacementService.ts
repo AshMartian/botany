@@ -1,3 +1,4 @@
+import { flatteningBlockMessage } from '@/models/terrain/TerrainEarthworks';
 import { factoryFootprint } from '@/models/building/FactoryLayout';
 import { type RoomOwner } from '@/services/shared/SharedActions';
 import { performanceService } from '@/services/PerformanceService';
@@ -14,6 +15,7 @@ import {
   DEFAULT_FOOTPRINT_RADIUS,
   previewBoundary,
   boundaryTouchesRun,
+  siteBoundary,
   structureConflicts,
 } from '@/models/building/StructureBoundaries';
 import { requestGamePointer } from '@/models/playerSelf/PointerLook';
@@ -99,6 +101,13 @@ export const placementReach = (b: IBuildObject) => b.floorPlan ? 18
   : b.id === 'industrial_factory_01' && b.previewFactoryExpansion
     ? Math.max(MAX_PLAYER_PLACEMENT_DIST, (b.footprintRadius ?? 6.3) + 8)
     : MAX_PLAYER_PLACEMENT_DIST;
+export function placementGroundFootprint(
+  blueprint: Pick<IBuildObject, 'id' | 'foundationFootprint' | 'previewFactoryExpansion'>
+) {
+  return blueprint.id === 'industrial_factory_01'
+    ? factoryFootprint(blueprint.previewFactoryExpansion)
+    : blueprint.foundationFootprint;
+}
 const RAYCAST_THROTTLE_MS = 50; // Fallback throttle when TerrainManager is unavailable
 const CAMERA_POS_EPSILON_SQ = 1e-5;
 const CAMERA_DIR_EPSILON_SQ = 1e-6;
@@ -167,6 +176,7 @@ export default class BuildingPlacementService {
   private lastEarthworks = { regolithNeeded: 0, regolithYield: 0 };
   private earthworksDebounceTimer: number | null = null;
   private isEarthworksSettled = false;
+  private earthworksBlock = '';
   private lastScheduledEarthworksPoint: Vector3 = new Vector3(Infinity, Infinity, Infinity);
   private lastScheduledEarthworksChunkId: string | null = null;
   private cachedCanAffordEarthworks = true;
@@ -848,15 +858,17 @@ export default class BuildingPlacementService {
     }
 
     let earthworks = { regolithNeeded: 0, regolithYield: 0 };
+    this.earthworksBlock = '';
+    let loadingBorder = false;
 
     // A compact pipe fitting rests on the existing surface and never flattens it.
     const pipeFitting = this.currentBlueprint.id === 'pipe_joint_01';
-    if (this.lastHitChunkId && !pipeFitting) {
+    if (this.lastHitChunkId && !pipeFitting && !this.foundationId) {
       const innerRadius = this.currentBlueprint.footprintRadius ?? 2.2;
       const blendRadius = innerRadius + 2.5;
       const modManager = TerrainModificationManager.getInstance();
       modManager.setScene(this.scene);
-      const footprint = this.currentBlueprint.foundationFootprint;
+      const footprint = placementGroundFootprint(this.currentBlueprint);
       const chunkId = this.lastHitChunkId;
       const plan = performanceService.measure('build.earthworks', () =>
         modManager.previewFlattenAtPoint(
@@ -869,9 +881,12 @@ export default class BuildingPlacementService {
           footprint
             ? { footprint, yaw: this.currentRotationY }
             : undefined,
-          this.buildingStore.worldBuild?.moving?.id
+          this.buildingStore.worldBuild?.moving?.id,
+          this.currentBlueprint?.id === DOME
         )
       );
+      this.earthworksBlock = flatteningBlockMessage(plan.blocked);
+      loadingBorder = plan.blocked === 'loading';
       earthworks = {
         regolithNeeded: plan.regolithNeeded,
         regolithYield: plan.regolithYield,
@@ -895,6 +910,14 @@ export default class BuildingPlacementService {
     this.buildingStore.canPlan = this.lastWithinPlayerRange && this.validatePosition();
     const isValid = this.buildingStore.canPlan && this.cachedCanAffordEarthworks;
     this.syncPlacementFeedback(isValid);
+    if (loadingBorder) {
+      this.isEarthworksSettled = false;
+      this.clearEarthworksDebounce();
+      this.earthworksDebounceTimer = window.setTimeout(() => {
+        this.earthworksDebounceTimer = null;
+        this.evaluateEarthworksNow();
+      }, 500);
+    }
   }
 
   private canAffordCurrentPlacement(extraRegolith = 0): boolean {
@@ -1072,6 +1095,9 @@ export default class BuildingPlacementService {
     if (!bp) {
       return false;
     }
+
+    if (!completing && probeExclusion === undefined && target === this.targetGhostPosition && this.earthworksBlock)
+      return this.blocked(this.earthworksBlock);
 
     const candidateX = target.x;
     const candidateZ = target.z;
@@ -1304,15 +1330,17 @@ export default class BuildingPlacementService {
     const ground = window.terrainManager?.sampleHeightAtEngine(x, z);
     if (!ground || b.foundationId) return;
     if (b.blueprintId === 'pipe_joint_01')
-      return { change: undefined, yieldQty: 0, flatten: undefined };
-    const radius = workRadius(b);
+      return { change: undefined, issue: '', yieldQty: 0, flatten: undefined };
+    const boundary = siteBoundary(b, useProductionStore().data, WorldManager.getSpatialOrigin());
+    const radius = boundary.radius;
     const terrain = TerrainModificationManager.getInstance();
     terrain.setScene(this.scene);
-    const shape = b.foundationFootprint
-      ? { footprint: b.foundationFootprint, yaw: rotationYaw(b.rotation) }
-      : undefined;
+    const groundShape = b.blueprintId === 'industrial_factory_01'
+      ? factoryFootprint(useProductionStore().data.units[b.id]?.expanded)
+      : boundary.shape;
+    const shape = groundShape ? { footprint: groundShape, yaw: boundary.yaw } : undefined;
     const preview = (height: number) =>
-      terrain.previewFlattenAtPoint(ground.chunkId, x, z, height, radius, radius + 2.5, shape);
+      terrain.previewFlattenAtPoint(ground.chunkId, x, z, height, radius, radius + 2.5, shape, undefined, b.blueprintId === DOME);
     const quote = preview(y);
     const extra = quote.regolithNeeded - site.fill;
     const change: GroundChange | undefined = extra > 0 ? { extra } : undefined;
@@ -1320,6 +1348,7 @@ export default class BuildingPlacementService {
       change.levelY = ground.y;
     return {
       change,
+      issue: flatteningBlockMessage(quote.blocked),
       yieldQty: quote.regolithYield,
       flatten: (room?: RoomOwner) =>
         terrain.flattenTerrainAtPoint(ground.chunkId, x, z, y, radius, radius + 2.5, shape, room),
@@ -1380,6 +1409,7 @@ export default class BuildingPlacementService {
     }
     const plan = this.siteEarthworks(site);
     if (!plan) return 'Return to site';
+    if (plan.issue) return plan.issue;
     if (plan.change) return plan.change;
     await this.buildingStore.saveFinishedSite(b, plan.flatten, plan.yieldQty);
     return '';
@@ -1461,8 +1491,9 @@ export default class BuildingPlacementService {
       const groundPoint = this.lastHitGroundPoint.clone();
       const innerRadius = this.currentBlueprint.footprintRadius ?? 2.2;
       const blendRadius = innerRadius + 2.5;
-      const footprint = this.currentBlueprint.foundationFootprint
-        ? { footprint: this.currentBlueprint.foundationFootprint, yaw: this.currentRotationY }
+      const groundShape = placementGroundFootprint(this.currentBlueprint);
+      const footprint = groundShape
+        ? { footprint: groundShape, yaw: this.currentRotationY }
         : undefined;
       const cuts =
         this.currentBlueprint.id === 'pipe_joint_01' && !this.buildingStore.worldBuild?.moving

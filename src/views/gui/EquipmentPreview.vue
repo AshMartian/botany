@@ -12,6 +12,7 @@
   />
 </template>
 <script setup lang="ts">
+import { captureControlPointer } from '@/services/ControlPointer';
 import { ref, onMounted, onBeforeUnmount, watch } from 'vue';
 import {
   Camera,
@@ -36,7 +37,7 @@ let drag: { id: number; x: number; start: number; moved: boolean } | undefined;
 function beginTurn(e: PointerEvent) {
   if (e.button !== 0) return;
   drag = { id: e.pointerId, x: e.clientX, start: angle.value, moved: false };
-  canvas.value?.setPointerCapture(e.pointerId);
+  captureControlPointer(e, canvas.value);
 }
 function turn(e: PointerEvent) {
   if (!drag || drag.id !== e.pointerId) return;

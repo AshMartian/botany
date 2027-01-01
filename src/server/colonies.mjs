@@ -26,8 +26,14 @@ function visibleTo(patch, player) {
 }
 function workerRecord(patch, player) {
   if (!visibleTo(patch, player)) return false;
-  if (patch.db === 'game-terrain' && patch.store === 'terrain-metadata')
-    return patch.key === player.id + '/last-shovel';
+  if (patch.db === 'game-terrain' && patch.store === 'terrain-metadata') {
+    if (patch.key === player.id + '/last-shovel') return true;
+    return (
+      patch.key === player.id + '/last-pioneer-crash' &&
+      (patch.delete === true ||
+        (typeof patch.value === 'string' && /^[\w-]{1,120}$/.test(patch.value)))
+    );
+  }
   if (patch.db === 'game-inventory' && patch.store === 'game-json') {
     const key = patch.key.slice(player.id.length + 1);
     if (key === 'legacy-import-complete-v1') return !patch.delete && patch.value === 'true';
@@ -35,6 +41,7 @@ function workerRecord(patch, player) {
       patch.key === 'polar-revision-v1' ||
       [
         'terraform-personal-starship-v1',
+        'terraform-pioneer-wrecks-v1',
         'terraform-navigation-v1',
         'terraform-objectives-v1',
         'terraform-objectives-v1-active',
@@ -238,6 +245,7 @@ export function createColonies({ filename, now = Date.now, maxPeers = 32 } = {})
     return {
       code,
       name: roomRow.get(code).name,
+      playerName: peer.name,
       playerId: peer.id,
       token,
       connection,
@@ -279,6 +287,18 @@ export function createColonies({ filename, now = Date.now, maxPeers = 32 } = {})
       );
     });
     return join(code, input);
+  }
+  function rename(r, p, input) {
+    const raw = input?.name;
+    const name = typeof raw === 'string' ? raw.trim() : '';
+    if (!name || name.length > 24 || /\p{Cc}/u.test(raw))
+      throw fail('Enter 1–24 characters without line breaks or tabs.');
+    if (name !== p.name) {
+      sql('UPDATE players SET name=? WHERE room=? AND token=?').run(name, r.code, p.token);
+      p.name = name;
+      for (const other of nearby(r, p)) emit(other, { type: 'pose', peer: publicPeer(p) });
+    }
+    return { id: p.id, name: p.name };
   }
   function pulse(r, p, input) {
     if (input.pose) {
@@ -490,11 +510,11 @@ export function createColonies({ filename, now = Date.now, maxPeers = 32 } = {})
     };
     try {
       if (req.method === 'GET' && url.pathname === '/api/colonies/health') {
-        send(200, { ok: true, protocol: 1, workerSaves: 2, maxPeers, metrics });
+        send(200, { ok: true, protocol: 1, workerSaves: 2, playerNames: 1, maxPeers, metrics });
         return true;
       }
       const match =
-        /^\/api\/colonies(?:\/([A-Z2-9]{8})\/(join|state|pulse|begin|commit|release|events|leave))?$/.exec(
+        /^\/api\/colonies(?:\/([A-Z2-9]{8})\/(join|state|pulse|profile|begin|commit|release|events|leave))?$/.exec(
           url.pathname
         );
       if (!match) throw fail('Colony endpoint not found.', 404);
@@ -530,6 +550,7 @@ export function createColonies({ filename, now = Date.now, maxPeers = 32 } = {})
       if (action === 'state' && req.method === 'GET')
         send(200, changes(r, Number(url.searchParams.get('after') ?? 0), p));
       else if (action === 'pulse' && req.method === 'POST') send(200, pulse(r, p, input));
+      else if (action === 'profile' && req.method === 'POST') send(200, rename(r, p, input));
       else if (action === 'begin' && req.method === 'POST')
         send(200, await begin(r, p, input, res));
       else if (action === 'commit' && req.method === 'POST')

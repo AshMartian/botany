@@ -51,12 +51,14 @@
       >
       <span v-if="player"> · White: player</span
       ><span v-if="waypoint"> · Gold: saved waypoint</span>
+      <span v-if="wrecks.length"> · Coral: wreck</span>
       <span v-if="mapDiagnostics.unavailable"> · Dark: surface unavailable; cave floor not mapped</span>
     </p>
   </div>
 </template>
 
 <script setup lang="ts">
+import { captureControlPointer } from '@/services/ControlPointer';
 import {mapImageRect,mapTileInView,mapTilesOverlap,mapTilePriority} from '@/models/navigation/MapViewTiles';
 import { usePerformanceStore } from '@/stores/performanceStore';
 import performanceService from '@/services/PerformanceService';
@@ -95,6 +97,7 @@ const props = withDefaults(
     waypoint?: MapPoint | null;
     sites: Site[];
     entrances?: { id: string; point: MapPoint; label: string }[];
+    wrecks?: { id: string; point: MapPoint }[];
     level: number;
     water: boolean;
     patches: boolean;
@@ -115,6 +118,7 @@ const props = withDefaults(
     player: null,
     waypoint: null,
     entrances: () => [],
+    wrecks: () => [],
   }
 );
 const emit = defineEmits<{
@@ -533,6 +537,19 @@ function drawMeasured(): void {
     ctx.fillRect(p.x - 3, p.y - 3, 6, 6);
     ctx.strokeRect(p.x - 3, p.y - 3, 6, 6);
   }
+  for (const wreck of props.wrecks) {
+    const p = screen(wreck.point, width, height);
+    if (p.x < -8 || p.y < -8 || p.x > width + 8 || p.y > height + 8) continue;
+    ctx.fillStyle = '#ff8c66';
+    ctx.beginPath();
+    ctx.moveTo(p.x, p.y - 7);
+    ctx.lineTo(p.x + 7, p.y);
+    ctx.lineTo(p.x, p.y + 7);
+    ctx.lineTo(p.x - 7, p.y);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+  }
   if (props.waypoint) {
     const p = screen(props.waypoint, width, height);
     if (p.x >= -8 && p.x <= width + 8 && p.y >= -8 && p.y <= height + 8) {
@@ -852,7 +869,7 @@ function down(event: PointerEvent): void {
   stopCoast();
   lastPan = { x: event.clientX, y: event.clientY, time: performance.now() };
   pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
-  canvas.value.setPointerCapture(event.pointerId);
+  captureControlPointer(event, canvas.value);
   if (pointers.size >= 2) {
     pinch = { distance: pointerDistance(), span: span.value };
     drag = null;
@@ -956,6 +973,7 @@ watch(
     props.player,
     props.waypoint,
     props.entrances,
+    props.wrecks,
     props.level,
     props.water,
     props.patches,

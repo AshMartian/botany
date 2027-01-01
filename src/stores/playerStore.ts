@@ -8,6 +8,10 @@ import { Color3 } from '@babylonjs/core';
 import { isEqual } from 'lodash';
 import { useInventoryStore } from './inventoryStore';
 import { IInventoryItem } from '@/models/inventory/InventoryItem';
+import { PLANET_HEIGHT, PLANET_WIDTH } from '@/models/terrain/PlanetTopology';
+
+// One millimetre in geographic world units, rather than a fraction of the planet.
+const POSITION_SAVE_PRECISION = 0.001;
 
 export interface SyncData {
   position: { x: number; y: number; z: number };
@@ -433,11 +437,13 @@ export const usePlayerStore = defineStore('player', {
         z: Math.max(0, Math.min(1, position.z)),
       };
 
-      // Only update if position has changed significantly (reduces storage writes)
+      // Measure from the last committed pose so small diagonal steps accumulate.
       const hasChanged =
         !this.globalPosition ||
-        Math.abs(this.globalPosition.x - normalizedPosition.x) > 0.001 ||
-        Math.abs(this.globalPosition.z - normalizedPosition.z) > 0.001;
+        Math.hypot(
+          (this.globalPosition.x - normalizedPosition.x) * PLANET_WIDTH,
+          (this.globalPosition.z - normalizedPosition.z) * PLANET_HEIGHT
+        ) > POSITION_SAVE_PRECISION;
 
       if (hasChanged || force) {
         const client = gameSaves();

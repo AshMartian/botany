@@ -1,3 +1,5 @@
+import { flightAcceleration, cross, scale, add, type FlightEnvironment } from './PlanetFlight';
+import { fullThrottleMassFlow, vehicleMass } from './PlanetFlightConfig';
 export interface FlightVector {
   x: number;
   y: number;
@@ -6,7 +8,8 @@ export interface FlightVector {
 export interface RocketFlightState {
   position: FlightVector;
   velocity: FlightVector;
-  /** Nose tilt from local vertical, heading clockwise from +Z, and axial bank, in radians. */
+  /** Nose tilt from launch-frame +Y, heading clockwise from +Z, and axial bank.
+   * The fixed launch frame differs from radial up later in an orbit. Radians. */
   pitch: number;
   yaw: number;
   roll: number;
@@ -40,14 +43,16 @@ export function rocketThrustDirection(
   };
 }
 
-/** Local surface flight with inertia and finite attitude torque, not an orbital propagator.
- * Contact with sampled terrain and landing-site clearance belong to the scene adapter.
+/** Configured flight uses central gravity, mass, lift and drag in the fixed launch frame.
+ * Omitting environment retains the legacy constant-gravity exercise for old callers.
+ * Sampled terrain contact and landing-site clearance belong to the scene adapter.
  * Small internal steps keep fuel exhaustion and control damping independent of frame rate.
  */
 export function stepRocketFlight(
   state: RocketFlightState,
   input: RocketFlightInput,
-  dt: number
+  dt: number,
+  environment?: FlightEnvironment
 ): RocketFlightState {
   const rates: FlightVector = { x: 0, y: 0, z: 0, ...state.angularVelocity };
   const next: RocketFlightState = {
@@ -58,9 +63,13 @@ export function stepRocketFlight(
     fuel: bounded(state.fuel, 0, 1),
     throttle: bounded(input.throttle ?? state.throttle, 0, 1),
   };
+  let authorization = environment ? Math.max(0, environment.burnLimit ?? next.fuel) : Infinity;
   let remaining = bounded(dt, 0, 1);
   while (remaining > 1e-8) {
-    const h = Math.min(remaining, 1 / 120);
+    const h = Math.min(
+      remaining,
+      environment?.integrationStep ? bounded(environment.integrationStep, 1 / 120, 0.25) : 1 / 120
+    );
     remaining -= h;
     for (const [axis, field] of [
       ['x', 'pitch'],
@@ -78,11 +87,52 @@ export function stepRocketFlight(
       );
       next[field] = angle(next[field] + rates[axis] * h);
     }
-    const requested = next.throttle * ROCKET_FUEL_BURN * h;
-    const delivered = requested > 0 ? Math.min(1, next.fuel / requested) : 0;
+    const requested =
+      next.throttle *
+      (environment
+        ? fullThrottleMassFlow(environment.vehicle) / environment.vehicle.fuelMass
+        : ROCKET_FUEL_BURN) *
+      h;
+    const delivered =
+      requested > 0 ? Math.min(1, next.fuel / requested, authorization / requested) : 0;
     const acceleration = next.throttle * delivered * ROCKET_THRUST_ACCELERATION;
-    next.fuel = Math.max(0, next.fuel - requested);
     const thrust = rocketThrustDirection(next);
+    if (environment) {
+      const burned = requested * delivered;
+      const middleFuel = Math.max(0, next.fuel - burned / 2);
+      const side = { x: Math.cos(next.yaw), y: 0, z: -Math.sin(next.yaw) };
+      const dorsal = cross(side, thrust);
+      const liftUp = add(
+        scale(dorsal, Math.cos(next.roll)),
+        scale(cross(thrust, dorsal), Math.sin(next.roll))
+      );
+      const force = next.throttle * delivered * environment.vehicle.thrustN;
+      const a = flightAcceleration(
+        next.position,
+        next.velocity,
+        middleFuel,
+        thrust,
+        liftUp,
+        force,
+        environment
+      );
+      const position = add(next.position, add(scale(next.velocity, h), scale(a, 0.5 * h * h)));
+      const b = flightAcceleration(
+        position,
+        add(next.velocity, scale(a, h)),
+        middleFuel,
+        thrust,
+        liftUp,
+        force,
+        environment
+      );
+      next.position = position;
+      next.velocity = add(next.velocity, scale(add(a, b), 0.5 * h));
+      next.fuel = Math.max(0, next.fuel - burned);
+      authorization = Math.max(0, authorization - burned);
+      continue;
+    }
+    next.fuel = Math.max(0, next.fuel - requested);
     const ax = thrust.x * acceleration;
     const ay = thrust.y * acceleration - MARS_FLIGHT_GRAVITY;
     const az = thrust.z * acceleration;
@@ -99,7 +149,11 @@ export function stepRocketFlight(
 /** Damped local position hold/approach. The adapter selects a safe cruise height,
  * then lowers target.y for descent; this controller never teleports or grants fuel.
  */
-export function rocketAutopilot(state: RocketFlightState, target: FlightVector): RocketFlightInput {
+export function rocketAutopilot(
+  state: RocketFlightState,
+  target: FlightVector,
+  environment?: FlightEnvironment
+): RocketFlightInput {
   const desiredX = bounded(
     (target.x - state.position.x) * 0.045 - state.velocity.x * 0.85,
     -2.2,
@@ -129,7 +183,14 @@ export function rocketAutopilot(state: RocketFlightState, target: FlightVector):
     pitch: bounded(angle(desiredPitch - state.pitch) * 2.6 - rates.x * 2.4, -1, 1),
     yaw: bounded(angle(desiredYaw - state.yaw) * 2.6 - rates.y * 2.4, -1, 1),
     roll: bounded(angle(-state.roll) * 2.6 - rates.z * 2.4, -1, 1),
-    throttle: bounded(Math.hypot(horizontal, desiredY) / ROCKET_THRUST_ACCELERATION, 0, 1),
+    throttle: bounded(
+      Math.hypot(horizontal, desiredY) /
+        (environment
+          ? environment.vehicle.thrustN / vehicleMass(state.fuel, environment.vehicle)
+          : ROCKET_THRUST_ACCELERATION),
+      0,
+      1
+    ),
     sas: true,
   };
 }
