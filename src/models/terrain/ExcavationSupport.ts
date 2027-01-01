@@ -22,18 +22,14 @@ export function brushHitsColumn(cut: VolumeBrush, column: VolumeProtectedColumn)
   return horizontalGap ** 2 + verticalGap ** 2 <= cut.radius ** 2;
 }
 
-/** Conservative support check, independent of the mesh/WASM renderer.
- * Saved protected columns are deliberately ignored: declining an uncertain new
- * foundation is safer than assuming its load-bearing ground survived a cut. */
-export function intersectsExcavationSupport(
-  state: ExcavationState | undefined,
-  columns: readonly VolumeProtectedColumn[],
-  frame: 'raster' | 'north' | 'south' = 'raster'
-): boolean {
-  if (!state || columns.length === 0) return false;
+export function* openCuts(
+  state: ExcavationState,
+  frame: 'raster' | 'north' | 'south'
+) {
   for (const patch of Object.values(state.patches)) {
     if ((patch.frame ?? 'raster') !== frame && !patch.registration) continue;
     for (const savedCut of patch.cuts) {
+      if (savedCut.backfilled) continue;
       const angle = patch.registration
         ? frameHeadingDelta(patch.frame ?? 'raster', frame, patch.registration.geographic)
         : 0;
@@ -51,9 +47,22 @@ export function intersectsExcavationSupport(
             }
           : {}),
       };
-      if (columns.some((column) => brushHitsColumn(cut, column))) return true;
+      yield { cut, patch };
     }
   }
+}
+
+/** Conservative support check, independent of the mesh/WASM renderer.
+ * Saved protected columns are deliberately ignored: declining an uncertain new
+ * foundation is safer than assuming its load-bearing ground survived a cut. */
+export function intersectsExcavationSupport(
+  state: ExcavationState | undefined,
+  columns: readonly VolumeProtectedColumn[],
+  frame: 'raster' | 'north' | 'south' = 'raster'
+): boolean {
+  if (!state || columns.length === 0) return false;
+  for (const {cut} of openCuts(state, frame))
+    if (columns.some((column) => brushHitsColumn(cut, column))) return true;
   return false;
 }
 
@@ -71,6 +80,7 @@ export function isExcavatedSector(
   const radius = Math.max(0, margin);
   for (const patch of Object.values(state.patches)) {
     if ((patch.frame ?? 'raster') !== frame && !patch.registration) continue;
+    if (patch.cuts?.length && patch.cuts.every(c => c.backfilled)) continue;
     const b = geologyBounds(patch, frame);
     const dx = Math.max(b.minX - globalX, globalX - b.maxX, 0);
     const dz = Math.max(b.minZ - globalZ, globalZ - b.maxZ, 0);

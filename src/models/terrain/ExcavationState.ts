@@ -78,6 +78,7 @@ export function isVolumeBrush(value: unknown): value is VolumeBrush {
     !finite(value.radius, 0.001, 64)
   )
     return false;
+  if (value.backfilled !== undefined && value.backfilled !== true) return false;
   if (value.profile !== undefined && value.profile !== 'rough-v1') return false;
   if (value.axis !== undefined) {
     const v = value.axis;

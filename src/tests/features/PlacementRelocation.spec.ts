@@ -72,6 +72,25 @@ it('fits a no-earthworks pipe junction between nearby outdoor replicators withou
   buildings.placedBuildings = [site('left', 0, 6)];
   expect(validate(design, new Vector3(3.5, 0, 6))).toBe(false);
 });
+it('keeps intact ground buildable within a sector and resolves the local support footprint', () => {
+  const state = newExcavation(), production = useProductionStore();
+  const target = new Vector3(0,0,6), center = engineToOre(target);
+  const cut = { id:'pit', center:{x:center.x+6,y:center.y,z:center.z},radius:1 };
+  state.patches.test = {frame:activeOreFrame(), origin:{x:center.x-1,y:-32,z:center.z-4},
+    width:8,depth:8,cuts:[cut]} as SavedVolumePatch;
+  production.data.excavation = state;
+  const validate = (placement as any).validatePosition.bind(placement);
+  expect(validate(design,target)).toBe(true);
+  cut.center.x = center.x;
+  expect(validate(design,target)).toBe(false);
+  expect(placement.routeConflict).toMatch(/excavation/i);
+  cut.center.y = center.y-80;
+  expect(validate(design,target)).toBe(true);
+  cut.center.y = center.y;
+  Object.assign(cut, {backfilled:true});
+  expect(validate(design,target)).toBe(true);
+});
+
 it('places a pipe fitting without earthworks in an excavated sector but still protects its support', () => {
   const buildings = useBuildingStore(),
     production = useProductionStore();

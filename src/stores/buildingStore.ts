@@ -13,7 +13,14 @@ import {
   type ConstructionResult,
 } from '@/models/machines/ConstructionHistory';
 import { fabQuote, type FabCounts, type FabPricing } from '@/models/building/ResidentFabs';
-import { moveBlueprint, moveCost, moveIssue, type MoveTarget } from '@/models/machines/Relocation';
+import { movedBuildingId } from '@/models/machines/ConstructionPayment';
+import {
+  moveBlueprint,
+  moveCost,
+  moveIssue,
+  movesExcavatorHome,
+  type MoveTarget,
+} from '@/models/machines/Relocation';
 import {
   type Worksite,
   dockInUse,
@@ -353,8 +360,8 @@ export async function hasSavedConstruction(key: string, room?: RoomOwner) {
   const db = getBuildingDb(room);
   const removal = /^undo-build:[^:]+:(.+)$/.exec(key);
   if (removal) return !(await db.get(STORE_NAME, removal[1]));
-  const move = /^(?:undo-)?move:[^:]+:(.+)$/.exec(key);
-  if (move) return (await db.get(STORE_NAME, move[1]))?.moveReceipt === key;
+  const move = movedBuildingId(key);
+  if (move) return (await db.get(STORE_NAME, move))?.moveReceipt === key;
   const upgrade = /^upgrade:[^:]+:(.+)$/.exec(key);
   if (upgrade) return (await db.get(STORE_NAME, upgrade[1]))?.upgradeReceipt === key;
   const edit = /^(fab|remodel):[^:]+:(.+)$/.exec(key);
@@ -1858,6 +1865,7 @@ export const useBuildingStore = defineStore('building', {
                   playerId: resolvePlayerId(),
                   cost: moveCost(fill),
                   surveys,
+                  movesExcavatorHome: movesExcavatorHome(source, pose),
                   validate: (state) =>
                     moveIssue(
                       state,

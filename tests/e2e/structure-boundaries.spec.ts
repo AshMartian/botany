@@ -2,7 +2,7 @@ import { expect, test, type Page } from '@playwright/test';
 import { fixtureAssets, installBenchmarkNetwork } from '../../scripts/bench/browser.mjs';
 import { chooseStructure, fundDesign } from './helpers/construction';
 import { captureUi, countUiClicks } from './helpers/uiAudit';
-import { ready } from './helpers/excavatorReview';
+import { ready, seedLegacyTerrainLocation } from './helpers/excavatorReview';
 
 async function target(page: Page, x: number, z: number) {
   return page.evaluate(
@@ -46,10 +46,13 @@ for (const touch of [false, true])
       await page.route('https://ashmartian.com/mars/patch_*.raw', (r) =>
         r.fulfill({ body: raw, contentType: 'application/octet-stream' })
       );
+      await seedLegacyTerrainLocation(page);
       await page.goto('/?quality=balanced');
       await page.getByRole('button', { name: /^play/i }).first().click();
       await ready(page);
       await fundDesign(page, 'excavator_01');
+      // A prepared, persisted scoop plus enough stock for the separate repair.
+      await fundDesign(page, 'replicator_01');
       const home = await page.evaluate(async () => {
         const stores = (document.querySelector('#app') as any).__vue_app__.config.globalProperties
           .$pinia._s;
@@ -69,6 +72,19 @@ for (const touch of [false, true])
         ];
         const seedModule = '/scripts/qa/seed-sites.ts';
         await (await import(seedModule)).seedSites(b, ['rig', 'depot']);
+        const services = '/src/services/ExcavationService.ts', coordinates = '/src/models/terrain/OreCoordinates.ts';
+        const service = (await import(services)).excavationService(window.scene);
+        const { engineToOre } = await import(coordinates);
+        const floor = window.terrainManager!.sampleHeightAtEngine(x - 8, z)!;
+        const at = engineToOre({x:x - 8, y:floor.y - 0.2,z});
+        const production = stores.get('production');
+        await service.prepareCut(JSON.parse(JSON.stringify(production.data)),at,0.95,'placement-scoop');
+        if (!await production.transact((draft:any) => {
+          const result = service.cut(draft.production,at,0.95,true,'placement-scoop');
+          draft.production.excavation = result.state;
+          draft.production.ore = result.ore;
+          return 'Prepared shallow excavation';
+        })) throw Error(production.message);
         b.enterWorldBuild();
         return { x, z };
       });
@@ -117,11 +133,33 @@ for (const touch of [false, true])
       await expect(ring).toContainText('2 structures too close');
       await expect(build).toBeDisabled();
       await shot('conflict');
+      await placement.stop();
+      const fill = ui.getByTestId('fill-ground');
+      const dig = ring.locator('[data-excavation="cut"]');
+      const stock = () => page.evaluate(async () => {
+        const resource = '/src/stores/materialStore.ts';
+        return (await import(resource)).useMaterialStore().count('Regolith');
+      });
+      const before = await stock();
+      await pick(-8,0);
+      await expect(dig).toBeVisible();
+      await expect(build).toBeDisabled();
+      await fill[touch?'tap':'click']();
+      await expect(fill).toHaveText(/Fill · 1 Regolith/);
+      await expect.poll(stock).toBe(before);
+      await shot('backfill');
+      await fill[touch?'tap':'click']();
+      await expect(dig).toHaveCount(0);
+      await expect.poll(stock).toBe(before-1);
+      await expect(build).toBeEnabled();
+      await pick(0,5);
+      await expect(blockers).toHaveCount(2);
+      const repaired = await countUiClicks(page, touch);
       await pick(-8, 0);
       await expect(blockers).toHaveCount(0);
       await expect(build).toBeEnabled();
       await shot('clear');
-      expect(await placement.count()).toBe(2);
+      expect(await repaired.count()).toBe(1);
       await ui.getByTestId('construction-undo')[touch ? 'tap' : 'click']();
       await expect(blockers).toHaveCount(2);
       await expect(build).toBeDisabled();
@@ -141,8 +179,17 @@ for (const touch of [false, true])
       if (touch) await build.tap();
       else await build.click();
       await expect(page.locator('[data-pin]')).toHaveCount(3);
-      expect(await placement.count()).toBe(6);
-      await placement.stop();
+      expect(await repaired.count()).toBe(5);
+      await repaired.stop();
+      await page.reload();
+      await page.getByRole('button',{name:/^play/i}).first().click();
+      await ready(page);
+      await expect.poll(()=>page.evaluate(() => {
+        const stores=(document.querySelector('#app') as any).__vue_app__.config.globalProperties.$pinia._s;
+        const patches=stores.get('production').data.excavation?.patches ?? {};
+        const cuts=Object.values(patches).flatMap((p:any)=>p.cuts).filter(c=>c.id==='placement-scoop');
+        return cuts.length>0 && cuts.every(c=>c.backfilled) && stores.get('building').placedBuildings.length===3;
+      })).toBe(true);
       expect(errors).toEqual([]);
     });
   });

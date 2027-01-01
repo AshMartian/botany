@@ -259,7 +259,7 @@ export class ExcavationService {
           ) {
             const frame = activeOreFrame();
             const key = `${frame === 'raster' ? '' : `cap-aeqd-v1:${frame}:`}${cx}:${cz}:${gx}:${gz}`;
-            if (state.patches[key]) {
+            if (state.patches[key]?.cuts.some(c => !c.backfilled) || state.patches[key]?.settlements?.length) {
               const saved = state.patches[key];
               const floor = brush.quarryColumn
                 ? Math.min(saved.origin.y, p.y - Math.abs(brush.axis?.y ?? 0) - r * 2 - 8)
@@ -302,7 +302,10 @@ export class ExcavationService {
               nx,
               nz,
               heights,
-              cuts: [],
+              // A fully restored sector can be graded. Re-sample the native top
+              // but retain the mineral-removal history when digging again.
+              cuts: state.patches[key]?.cuts ?? [],
+              registration: state.patches[key]?.registration,
             });
           }
         }
@@ -388,7 +391,7 @@ export class ExcavationService {
       result = new Map<string, SavedVolumePatch>();
     const origin = engineToOre({ x: 0, y: 0, z: 0 });
     for (const source of Object.values(state?.patches ?? {})) {
-      if (!source.cuts.length && !source.settlements?.length) continue;
+      if (!source.cuts.some(c => !c.backfilled) && !source.settlements?.length) continue;
       const bounds = geologyBounds(source, chart);
       if (chart === 'raster') {
         const copy =
@@ -1557,7 +1560,7 @@ export class ExcavationService {
         // One brush can appear in several sectors on either side of a seam.
         const cuts = new Map<string, VolumeBrush>();
         for (const patch of patches)
-          if (!nativeTops.has(patch.key)) for (const cut of patch.cuts) cuts.set(cut.id, cut);
+          if (!nativeTops.has(patch.key)) for (const cut of patch.cuts) if (!cut.backfilled) cuts.set(cut.id, cut);
         const previous: readonly VolumeBrush[] | undefined = base.metadata?.screeCuts;
         if ((previous?.length ?? 0) !== cuts.size || previous?.some((c) => !cuts.has(c.id))) {
           base.metadata ??= {};

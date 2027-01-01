@@ -14,6 +14,8 @@ export interface VolumeProtectedColumn {
 
 /** Persisted brush coordinates and protected supports are in world space. */
 export interface VolumeBrush {
+  /** Compacted spoil restores the surface, never the original ore body. */
+  backfilled?: true;
   id: string;
   center: VolumePoint;
   radius: number;

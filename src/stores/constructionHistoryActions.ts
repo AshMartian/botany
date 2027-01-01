@@ -7,7 +7,7 @@ import { useColonyStore } from './colonyStore';
 import { useMaterialStore } from './materialStore';
 import { useInventoryStore } from './inventoryStore';
 import type { ProductionState } from '@/models/machines/Production';
-import { moveIssue } from '@/models/machines/Relocation';
+import { moveIssue, movesExcavatorHome } from '@/models/machines/Relocation';
 import { dependsOn, moveOrder } from '@/models/machines/Worksite';
 import { localPosition } from '@/models/machines/Spatial';
 import WorldManager from '@/models/terrain/WorldManager';
@@ -282,6 +282,7 @@ export async function replayConstruction(
         id: key,
         playerId,
         surveys,
+        movesExcavatorHome: movesExcavatorHome(source, target),
         cost: {},
         replay: {
           undo: !redo,

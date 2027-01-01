@@ -7,6 +7,8 @@ import {
   newExcavation,
   type SavedVolumePatch,
 } from '@/models/terrain/ExcavationState';
+import { planBackfill, quoteBackfill } from '@/models/terrain/ExcavationFill';
+import { isExcavatedSector, intersectsExcavationSupport } from '@/models/terrain/ExcavationSupport';
 import { applyExcavation } from '@/models/terrain/ExcavationOperations';
 import { buildVolumePatch, initVolumeKernel } from '@/models/terrain/VolumeKernel';
 import type { VolumeBrush } from '@/models/terrain/VolumeTypes';
@@ -37,6 +39,44 @@ const brush = (x = 4, radius = 2): VolumeBrush => ({
 describe('persisted excavation accounting', () => {
   beforeAll(async () => {
     await initVolumeKernel(new Uint8Array(readFileSync('node_modules/manifold-3d/manifold.wasm')));
+  });
+
+  it('quotes actual missing volume across a seam and restores soil without respawning ore', () => {
+    const hole = {...brush(8,1.2),center:{x:8,y:-0.3,z:4}};
+    const ore = [{id:'deposit',center:hole.center,radius:0.9}];
+    const first = applyExcavation(newExcavation(),[sector(),sector(8)],hole,true,ore);
+    expect(first.removedRegions.deposit).toBeGreaterThan(0);
+    const plan = planBackfill(first.state,[hole.id],'raster')!;
+    expect(plan.patches).toHaveLength(2);
+    expect(quoteBackfill(plan).cost).toBe(Math.ceil(first.removedVolume/4));
+    expect(isExcavatedSector(first.state,7,4)).toBe(true);
+    const restored = JSON.parse(JSON.stringify(first.state));
+    for (const patch of plan.patches) {
+      restored.patches[patch.key]=patch;
+      expect(buildVolumePatch(patch).volume).toBeCloseTo(640,6);
+    }
+    expect(isExcavation(restored)).toBe(true);
+    expect(isExcavatedSector(restored,7,4)).toBe(false);
+    expect(intersectsExcavationSupport(restored,[{x:8,z:4,radius:2,top:0,bottom:-40}])).toBe(false);
+    expect(planBackfill(restored,[hole.id],'raster')).toBeUndefined();
+    const second = applyExcavation(restored,[sector(),sector(8)],{...hole,id:'reopen'},true,ore);
+    expect(second.removedVolume).toBeCloseTo(first.removedVolume,6);
+    expect(second.removedRegions.deposit ?? 0).toBeCloseTo(0,6);
+    expect(second.state.removedVolume).toBeCloseTo(first.removedVolume*2,6);
+  });
+
+  it('keeps deep cuts, other scoops and the deposit history intact after a local fill', () => {
+    const deep = brush(2,1);
+    const shallow = {...brush(6,1),center:{x:6,y:0,z:4}};
+    const a=applyExcavation(newExcavation(),[sector()],deep,true);
+    const b=applyExcavation(a.state,[sector()],shallow,true);
+    expect(planBackfill(b.state,[deep.id,shallow.id],'raster')).toBeUndefined();
+    expect(planBackfill(b.state,[shallow.id],'south')).toBeUndefined();
+    const plan=planBackfill(b.state,[shallow.id],'raster')!;
+    expect(buildVolumePatch(plan.patches[0]).volume).toBeCloseTo(640-a.removedVolume,6);
+    expect(plan.patches[0].cuts[0]).toEqual(deep);
+    expect(isExcavation({...b.state,patches:{[plan.patches[0].key]:plan.patches[0]}})).toBe(true);
+    expect(()=>applyExcavation(newExcavation(),[sector()],{...shallow,backfilled:true},true)).toThrow();
   });
 
   it('persists exact cut geometry and manual remainder through JSON reload', () => {

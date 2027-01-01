@@ -58,6 +58,7 @@ export function applyExcavation(
     patches.length > MAX_EXCAVATION_PATCHES ||
     !patches.every(isSavedVolumePatch) ||
     !isVolumeBrush(brush) ||
+    brush.backfilled ||
     typeof manual !== 'boolean'
   )
     throw new Error('Invalid excavation operation.');
@@ -85,7 +86,11 @@ export function applyExcavation(
       (sectors.has(sectorId(candidate)) && sectors.get(sectorId(candidate)) !== candidate.key)
     )
       throw new Error('Conflicting excavation sector.');
-    const originalSource = existing ?? candidate;
+    // Native leveling resumes after the last void closes. Reuse the live
+    // grid on the next dig while retaining all previously removed mineral.
+    const originalSource = existing?.cuts.length && existing.cuts.every(c => c.backfilled)
+      ? {...existing, heights: candidate.heights}
+      : existing ?? candidate;
     const source =
       candidate.origin.y < originalSource.origin.y
         ? { ...originalSource, origin: { ...originalSource.origin, y: candidate.origin.y } }

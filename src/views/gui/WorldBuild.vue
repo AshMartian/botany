@@ -2042,7 +2042,13 @@ const footprint = computed(() => {
     return;
   const placement = activePlacement()?.placementBoundaries();
   if (!placement) return;
-  const { candidate, blockers } = placement;
+  const { candidate, blockers, zones } = placement;
+  const digs = zones.flatMap(zone => {
+    const rim = projectBoundary({...candidate, contours:[zone.points]}, point => view?.screenPoint(point, 0.22));
+    return rim ? [{id:zone.id, kind:zone.kind,d:rim.d}] : [];
+  });
+  const fillKey = zones.length && zones.every(zone => zone.kind === 'cut') && !blockers.length
+    ? JSON.stringify(zones.map(zone => zone.id)) : '';
   const {
     radius: r,
     yaw,
@@ -2102,6 +2108,8 @@ const footprint = computed(() => {
     path,
     d,
     conflicts,
+    digs,
+    fillKey,
     relocation: start && { start, center },
     heading: { center, direction, pivot: p, height: y, yaw, radius: r },
     label: 'translate(' + x + ',' + yLabel + ')',
@@ -2646,6 +2654,30 @@ const ice = computed(() =>
     : undefined
 );
 const { rows: placementCosts } = useMaterialQuote(() => cost.value);
+const fillPrice = ref(0);
+const filling = ref(false);
+const fillError = ref('');
+watch(() => footprint.value?.fillKey, () => {
+  fillPrice.value = 0;
+  fillError.value = '';
+});
+async function prepareGround() {
+  const placement = activePlacement();
+  if (!placement || locked.value || filling.value) return;
+  filling.value = true;
+  fillError.value = '';
+  try {
+    if (fillPrice.value) {
+      await placement.fillGround();
+      fillPrice.value = 0;
+    } else fillPrice.value = placement.fillQuote();
+  } catch (e) {
+    fillPrice.value = 0;
+    fillError.value = e instanceof Error ? e.message : 'Check the ground again';
+  } finally {
+    filling.value = false;
+  }
+}
 const placementHint = computed(() => {
   if (mode.value !== 'structure' || drawing.value) return;
   if (busy.value || historyPending.value) return { label: 'Working…', reason: 'Saving changes…' };
@@ -3827,6 +3859,18 @@ onBeforeUnmount(() => {
             fill="#102431"
           />
         </g>
+        <path
+          v-for="dig in footprint.digs"
+          :key="dig.kind + dig.id"
+          :data-excavation="dig.kind"
+          :d="dig.d"
+          fill="#ffad39"
+          fill-opacity=".19"
+          stroke="#ffcc73"
+          stroke-width="2.5"
+          stroke-linejoin="round"
+          :stroke-dasharray="dig.kind === 'opening' ? '9 4' : undefined"
+        />
         <defs v-if="footprint.conflicts.length">
           <pattern id="occupied-ground" width="12" height="12" patternUnits="userSpaceOnUse">
             <path
@@ -5154,7 +5198,22 @@ onBeforeUnmount(() => {
           data-testid="placement-reason"
           role="status"
         >
-          <WorldBuildIcon name="warning" />{{ placementHint.reason }}
+          <WorldBuildIcon name="warning" />
+          <template v-if="footprint?.fillKey && buildings.placementBlock.startsWith('Excavation')">
+            <span>{{ fillError || (fillPrice ? 'Shallow excavation' : 'Excavation') }}</span>
+            <button
+              v-if="!fillError"
+              data-testid="fill-ground"
+              :disabled="locked || filling || materials.count('Regolith') < fillPrice"
+              @click="prepareGround"
+            >
+              <WorldBuildIcon name="terrain" />
+              {{ filling ? 'Checking…' : !fillPrice ? 'Check fill' :
+                materials.count('Regolith') < fillPrice ? 'Need ' + (fillPrice - materials.count('Regolith')) + ' Regolith' :
+                'Fill · ' + fillPrice + ' Regolith' }}
+            </button>
+          </template>
+          <template v-else>{{ placementHint.reason }}</template>
         </div>
         <strong v-if="stackTarget">{{ stackCount }} installed · {{ stackCount * POWERPACK.capacityKwh }} kWh</strong>
         <PlacementTurn
@@ -5731,6 +5790,11 @@ footer :deep(.row + .row),
 }
 .command-panel > :deep(.station) {
   margin-top: 0;
+}
+#placement-reason button {
+  margin-left: auto;
+  flex-shrink: 0;
+  min-height: 44px;
 }
 #placement-reason {
   display: flex;

@@ -4,6 +4,8 @@ export const CONSTRUCTION_PAYMENTS_KEY = 'terraform-construction-payments-v1';
 export interface ConstructionPaymentReceipt {
   /** Apply only after the matching move pose is durable, including after a crash. */
   surveys?: Record<string, { before: string; length: number }>;
+  /** The world-space opening left behind by a Terr-C home relocation. */
+  quarryPlanId?: string;
   id: string;
   buildingId: string;
   playerId: string;
@@ -11,6 +13,10 @@ export interface ConstructionPaymentReceipt {
   storage: Array<{ source: string; itemId: string; quantity: number }>;
 }
 export type ConstructionPayments = Record<string, ConstructionPaymentReceipt>;
+
+export function movedBuildingId(key: string) {
+  return /^(?:undo-)?move:[^:]+:(.+)$/.exec(key)?.[1];
+}
 
 /** Unfinished receipts survive reloads independently of transient placement UI. */
 export function restoreConstructionPayments(value: unknown): ConstructionPayments {
@@ -42,6 +48,14 @@ export function restoreConstructionPayments(value: unknown): ConstructionPayment
         ))
     )
       throw Error('Invalid conveyor movement survey.');
+    if (
+      receipt.quarryPlanId !== undefined &&
+      (!movedBuildingId(id) ||
+        typeof receipt.quarryPlanId !== 'string' ||
+        !receipt.quarryPlanId ||
+        receipt.quarryPlanId.length > 80)
+    )
+      throw Error('Invalid quarry movement receipt.');
     for (const item of receipt.personal)
       if (
         typeof item.stackId !== 'string' ||
