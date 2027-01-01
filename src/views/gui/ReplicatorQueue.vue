@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { captureControlPointer } from '@/services/ControlPointer';
 import { onBeforeUnmount, ref, watch } from 'vue';
 import { cycleSeconds, type QueueEdit } from '@/models/machines/ProcessorQueue';
 import { useProductionStore } from '@/stores/productionStore';
@@ -92,7 +93,7 @@ function scroll() {
 function start(event: PointerEvent, index: number) {
   if (saving.value || !event.isPrimary || event.button !== 0 || !list.value || drag.value) return;
   const handle = event.currentTarget as HTMLElement;
-  handle.setPointerCapture(event.pointerId);
+  captureControlPointer(event, handle);
   const top = list.value.children[index].getBoundingClientRect().top;
   confirming.value = -1;
   drag.value = {

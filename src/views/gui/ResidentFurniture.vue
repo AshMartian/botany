@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { captureControlPointer } from '@/services/ControlPointer';
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, toRaw, watch } from 'vue';
 import { Vector3, type Scene, type TransformNode } from '@babylonjs/core';
 import {
@@ -261,7 +262,7 @@ function press(e: PointerEvent) {
   e.stopPropagation();
   e.preventDefault();
   pressing = { id: e.pointerId, x: e.clientX, y: e.clientY, selecting };
-  props.surface.setPointerCapture(e.pointerId);
+  captureControlPointer(e, props.surface);
 }
 function move(e: PointerEvent) {
   if (

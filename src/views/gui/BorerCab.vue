@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { captureControlPointer } from '@/services/ControlPointer';
 import { computed, onMounted, onBeforeUnmount, reactive, ref } from 'vue';
 import { useBorerStore } from '@/stores/borerStore';
 import { useProductionStore } from '@/stores/productionStore';
@@ -156,7 +157,7 @@ function up(e: KeyboardEvent) {
 }
 function hold(e: PointerEvent, key: Key) {
   if (e.button !== 0) return;
-  (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+  captureControlPointer(e);
   take(key, String(e.pointerId));
 }
 function tap(e: MouseEvent, key: Key) {
@@ -292,6 +293,10 @@ onBeforeUnmount(() => {
           :class="[k[0], { pressed: held(k[0]) }]"
           :data-testid="'borer-' + k[0]"
           @pointerdown.prevent="hold($event, k)"
+          data-gamepad-hold
+          @keydown.space.stop.prevent="!$event.repeat && take(k, 'focus:' + k[0])"
+          @keyup.space.stop.prevent="release('focus:' + k[0])"
+          @blur="release('focus:' + k[0], true)"
           @pointerup="release(String($event.pointerId))"
           @pointercancel="release(String($event.pointerId), true)"
           @lostpointercapture="release(String($event.pointerId), true)"
