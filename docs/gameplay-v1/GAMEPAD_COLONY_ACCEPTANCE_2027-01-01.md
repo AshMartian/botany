@@ -182,9 +182,29 @@ include an overview, oblique view, ground view and action mappings.
   endpoint placement and first-person aiming are declared setup assistance.
   Native Enter/Space activation retains its selection/hold role in world menus.
 
-The verified controls milestone passes type checking, 83 UI/input tests in eleven
-files, 27 runner/storage/cache checks and six browser cases. The final-source
-full05 campaign passes sustained-colony acceptance within the funded SIM scope.
+After full05, the final remapping audit found B could take generic Back before
+its close action, and mapped bumpers/triggers could also navigate or drag after
+closing. The router now prioritizes and consumes every allowed close binding.
+`gamepad-bindings-12` passed all 14 browser cases on `0e169241`: all eight
+bindings (A/B/X/Y/LB/RB/LT/RT) opened and closed a real paid connection on desktop,
+with A/B repeated at 390 px. A-owned mission footers show RT/R2 Select, and an
+LT-owned pointer footer omits unavailable Drag. Each close invokes Done once,
+with no Escape, Jump, physical input or page error. Shared footer rendering also
+omits a fictitious dedicated close when its binding is Off.
+
+Type checking, 100 affected UI/input tests in twelve files and 27 runner checks
+passed on that source. The publisher's earlier full unit run found one stale
+`getByText('F')` assertion (4,237 passed, two skipped); the field-prompt regression
+now checks the CSS-rendered keycap and retains accessible-name, uniqueness and
+click-once checks. The final publisher must pass its complete suite before
+integration. Latest local main was merged as `6a35ac17`; the UI/input runtime is
+identical to `0e169241`, with only server/social and QA storage changes inherited.
+
+The verified controls milestone passes type checking, 100 UI/input tests in twelve
+files, 27 runner/storage/cache checks and 14 browser cases. Full05 passes sustained-colony acceptance on its exact clean `842340f5` source.
+The later close-priority/footer follow-up is verified separately by the mapping
+matrix; it changes no economy, placement, service or reload path. Independent
+review judged these affected checks sufficient without another full economy replay.
 The resource-blocked full04 remains distinct from that successful replay.
 
 Independent rendered review found the right-side Build glyphs readable without
@@ -254,3 +274,11 @@ settings add no Save/Apply step. Same-action close reuses Done and its lock;
 B/Escape remains hierarchical. Continuous alternate-RT holds are unit-covered,
 not a cab-driving browser acceptance claim. No optimized navigation-total or
 exhaustive spatial/cab-editor coverage is asserted.
+
+
+The independent reviewer returned Pass for the final follow-up on `0e169241`
+after inspecting the bindings12 captures/inventories and all eight close mappings.
+The 390 px R2 Select footer is unclipped; the LT-owned pointer footer omits Drag.
+Existing Atlas/Quest mission-row density is unrelated debt, not introduced by
+these footer changes. Full05's runtime identity remains separate from the later
+mapping repair; no claim implies that the long campaign ran unexecuted source.

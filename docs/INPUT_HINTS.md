@@ -52,3 +52,12 @@ Tool settings shows the actual D-pad Right entry only in its field context;
 scoped controls keep their normal Select binding. `ToolPanel.controllerHint`
 retains neutral range/capability information while `keyboardHint` marks copy
 whose literal keyboard shortcuts should not appear for controller input.
+
+Every allowed console binding (A/B/X/Y/LB/RB/LT/RT) owns its contextual close
+before generic Back, bumper traversal or pointer dragging. The consumed press
+cannot also move focus or start a drag. A covering dialog still dismisses before
+the underlying world Done action, and pending-operation locks remain in force.
+`gamepadCloseBinding()` describes that ownership to pointer help; LT Drag hides
+while LT owns dismissal and returns when the binding is free. An unbound console
+close does not invent a B Close shortcut; B retains Back. All Select legends,
+including mission/pointer footers, use the shared `ActionBindingHint` resolver.
