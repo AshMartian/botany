@@ -103,7 +103,7 @@ export default {
     });
     if (!building) await qa.activate(fitting.getByRole('button', { name: 'Back', exact: true }));
     await ui.task('factory6', 'orders');
-    const stationPower = ui.panel.getByLabel('Station power');
+    const stationPower = ui.panel.locator('[aria-label="Station power"]:visible');
     await stationPower.scrollIntoViewIfNeeded();
     qa.log('read-power-section', { scroll: 'control revealed within inspector' });
     await ui.capture('underpowered-station-power-capacity');

@@ -4,7 +4,7 @@ export default {
   mode: 'fixture',
   timeout: 360000,
   hypothesis:
-    'A Replicator crafts manually from its own buffer with an empty pack and no depot; queued and repeat work use its buffer but never pull from the player pack.',
+    'A Replicator crafts manually from its own buffer with no carried Iron and no depot; queued and repeat work use its buffer but never pull from the player pack.',
   location: { latitude: 16.875, longitude: -106.875 },
   layout: [
     { name: 'wind', blueprint: 'wind_turbine_01', x: -10, z: -8 },
@@ -191,7 +191,7 @@ export default {
     });
     await qa.checkpoint('recovered-world-control');
     await ui.task('replicator', 'orders');
-    await ui.panel.getByLabel('Station power').scrollIntoViewIfNeeded();
+    await ui.panel.locator('[aria-label="Station power"]:visible').scrollIntoViewIfNeeded();
     await ui.capture('wired-station-power-capacity');
     await qa.activate(ui.panel.getByRole('button', { name: 'Repeat when idle', exact: true }));
     await ui.task('replicator', 'craft');

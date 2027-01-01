@@ -5236,7 +5236,7 @@ onBeforeUnmount(() => {
       :hovered="!haulOrder && cameraMode === 'pick' ? litSite : undefined"
       @light="lightSite"
       :revision="revision"
-      :sites="sites"
+      :sites="visibleSites"
       :selected="selected"
       :project="project"
       @frame="frame"

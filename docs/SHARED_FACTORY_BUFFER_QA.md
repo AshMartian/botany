@@ -116,10 +116,72 @@ route choice; selecting the current route preserves the batch draft. The solo
 trial measures one Resume activation through processing and separately records
 return to movement control on desktop and touch.
 
+The Flow view now includes the existing local conveyor-junction endpoints when
+listing routes. Transit nodes remain route endpoints rather than machine cards,
+using the registered capability pattern. A physically full storage buffer reports
+**Storage full** and returns to **Storage ready** after space is freed. Neither
+change modifies transport demand or resource movement.
+
+The standard prepared-save pack also contains its seed/soil starter kit. The
+solo trial's funding claim is **no carried Iron**, rather than a literally empty
+pack. The starter kit cannot fund Wire. Raw reports and failures are retained.
+
 ## Verification record
 
-Initial guarded simulation/crafting check: 61 of 63 assertions passed. The two
-new component assertions observed asynchronous publication/popover rendering too
-early; they were corrected to await the complete committed state and rendered
-controls. All eight shared-factory stress cases passed in that run. Final live
-and release evidence is recorded after the admitted verification completes.
+TypeScript passes. The core run covers 447 assertions across crafting, atomic
+inventory, inspector controls, processor queues, demand, routing and automation.
+The diagnostics follow-up passes 122 assertions across production, storage
+presentation, shared factory stress, demand, flow and utility pickers. These
+suites overlap; their counts must not be added. All 14 prepared-fixture contract
+checks pass. Custom transit-capability coverage verifies the Flow implementation
+without relying on a particular junction blueprint.
+
+Evidence is retained on Ashbox under
+`/mnt/TeeBee/agent-sandboxes/shared-factory-4alxwhdu/playtest-results/colony/`.
+Each directory contains its actual source hashes, declared setup, action log,
+checks, state/save captures, trace and video. The large trace remains on disk.
+
+| Trial | Result | What it establishes |
+| --- | --- | --- |
+| `shared-desktop-02` | Pass, 18 checks, reload, no page errors | Eight shared factories complete mixed queues while one peer is paused; the replaced recipe accepts one old loaded Iron without further obsolete intake; full storage preserves inputs and recovers after unloading; the isolated order stays unfunded until its paid belt. Both material ledgers include recipes, finite generator combustion and belt cost. The final network has 36 structures, 19 junctions and 73 connections. |
+| `solo-desktop-06`, `solo-touch-03` | 12 checks each before a retained driver failure | Main and ingredient-guide crafting spend the station buffer once, automation ignores carried Iron, one Resume starts processing, and Close/Done returns to actual keyboard or joystick movement. The driver then matched a hidden and visible power section; this selector was corrected. |
+| `reservation-desktop-01`, `reservation-touch-01` | Pass, 11 checks each, reload, no page errors | Exact-save continuations show real grid supply, the final 2 Iron held by a running batch, disabled manual Craft with `0 available · 2 in use`, five total automatic batches producing 15 buffered Wire, six manually crafted Wire retained in the pack, and persisted repeat mode. The reservation hint disappears when the batch finishes. |
+| `storage-flow-01` | Pass, 19 checks, reload, no page errors | The full depot header is truthful, the junction-to-depot route is selectable through Flow with its actual full-receiver reason and remedy, inspection keeps its route locked and unchanged, and one normal withdrawal restores the ready header while conserving goods. |
+| `power-diagnostic-02` | Pass, 6 checks, reload, no page errors | The original wind-only save shows a moving parcel and a live branch rate; the station distinguishes inactive auxiliary capacity from actual partial grid supply. No power repair or stock grant is used. |
+| `factory-inspection-02` | Pass, 11 checks, reload, no page errors | Corrected navigation to the generator's Manage power readout, wide lower-row geometry and finite fuel inspection. |
+| `storage-flow-touch-03` | Pass, 19 checks, reload, no page errors | The same full-to-ready and route-finder path on 390 × 844 touch, opening the locked route through the Flow action. |
+
+The older `solo-desktop-05` and `solo-touch-02` passing records retain the complete
+manual-craft/repeat/reload baseline before the last UI cleanups. Other failures
+remain intact, including the wind-limited large trial, early dependency/setup
+failures, corrected assertion timing, the hidden power-section selector, and
+`factory-inspection-01`, whose driver incorrectly expected the shared power
+section in the generator's custom Operate fuel interface. The latter screenshot
+already shows generation; its corrected continuation uses Manage. Failed records
+are not renamed or rewritten as passing cases.
+
+From an open Craft panel, direct crafting takes two activations on first use
+(recipe details, then Craft), and one activation for another batch while details
+remain open. The ingredient-guide paid path takes three taps from Craft entry;
+removing its redundant single-route choice removes one 44 px row and the touch
+scroll previously needed, rather than changing the required tap count. From an
+open paused Queue, Resume takes one activation to Processing. Including Close
+and Done takes three pointer activations before returning to normal play, then
+one W-key input on desktop or one real joystick drag on touch. No material-source
+picker, Save or Apply step was added.
+
+These are prepared, finite-stock feature trials and headless simulations. They
+establish the listed behavior and recovery paths, rather than fresh-save
+construction economics, physical-device performance or exhaustive acceptance of
+all layouts. The wider layout remains available but has not passed this live
+sequence. Ordinary shared-line travel and remaining-span reservations still
+limit throughput; the tests distinguish that delay from a permanent jam.
+
+The final touch Flow path is measured from Manage open with the inspector closed:
+Flow, picker, route selection take three trusted taps; Edit line is the fourth.
+There are no keyboard events in that interval. The installed readout opens with
+route shape editing locked. This follows the earlier framing and locator
+calibrations, whose failed attempts remain in the evidence directories.
+
+The [independent UI review](SHARED_FACTORY_BUFFER_UI_AUDIT.md) records the final
+Pass verdict, all six visual-inventory rows, measured input counts and scope.
