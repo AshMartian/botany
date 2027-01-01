@@ -75,6 +75,9 @@ it('shows loading instead of a fabricated balanced state, then reveals saved sto
   const ui = render(ColonyResourceSummary);
   expect(ui.getByTestId('factory-grid')).toHaveAttribute('aria-busy', 'true');
   expect(ui.getByRole('button', { name: /^Oxygen balance/ })).toHaveTextContent('—');
+  expect(ui.getByRole('button', { name: /^Oxygen balance/ })).toHaveAccessibleName(
+    'Oxygen balance; loading'
+  );
   production.ready = true;
   await nextTick();
   expect(ui.getByTestId('factory-grid')).toHaveAttribute('aria-busy', 'false');

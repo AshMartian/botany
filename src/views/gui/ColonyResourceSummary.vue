@@ -145,11 +145,13 @@ function contributors(items: BalanceContribution[]) {
       :data-net="row.net"
       :label="
         labels[row.id] +
-        ' balance; ' +
-        exact.format(row.stored) +
-        ' stored; net ' +
-        signed(row.net) +
-        (row.id === 'power' ? ' kilowatts' : ' per minute')
+        (production.ready
+          ? ' balance; ' +
+            exact.format(row.stored) +
+            ' stored; net ' +
+            signed(row.net) +
+            (row.id === 'power' ? ' kilowatts' : ' per minute')
+          : ' balance; loading')
       "
       text=""
     >
@@ -222,6 +224,7 @@ function contributors(items: BalanceContribution[]) {
                 {{ exact.format(batteries.max) }} kWh; local motor use only.
               </p>
               <GridOutlook :inline-help="false" />
+              <p v-if="reserve.max">Backup assumes no generation and full grow lights.</p>
             </template>
             <template v-else>
               <p v-if="row.producers.length">↑ {{ contributors(row.producers) }}</p>

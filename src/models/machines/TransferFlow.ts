@@ -21,7 +21,7 @@ import { ingredientId } from './FactoryBays';
 export function productionPower(
   disabled: Readonly<Record<string, boolean>>,
   grid: number,
-  energy?: FactoryAllocation
+  energy?: Pick<FactoryAllocation, 'siteEfficiency'>
 ) {
   return (site: ProductionSite) => {
     if (disabled[site.id]) return 0;

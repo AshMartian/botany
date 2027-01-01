@@ -1,28 +1,81 @@
 import { expect } from '@playwright/test';
+import { uiAuditHelper } from '../ui-audit-helper.mjs';
 
 async function inspectSite(q, name) {
-  try {
-    return await q.inspect(name);
-  } catch (error) {
-    // Portrait inspectors occupy the full width below the world preview. The
-    // normal pin tap has already selected the site; only the helper's optional
-    // post-open camera pan is unavailable. Never suppress a failed selection.
-    const selected = q.page.locator('[data-pin=' + JSON.stringify(q.aliases[name]) + '].chosen');
-    if (
-      error.message !== 'Inspection camera pan is covered by another control' ||
-      !q.touch ||
-      q.page.viewportSize().width > 600 ||
-      !(await q.page.getByTestId('building-inspector').isVisible()) ||
-      !(await selected.count())
-    )
-      throw error;
-    q.log('portrait-inspection', {
-      name,
-      id: q.aliases[name],
-      cameraPan: 'Full-width portrait inspector; model checked separately in world views',
-    });
-    return q.world();
+  if (q.touch) {
+    const world = await q.world(),
+      inspector = q.page.getByTestId('building-inspector');
+    if (await inspector.isVisible())
+      await q.activate(
+        inspector.getByRole('button', { name: 'Close building inspector', exact: true })
+      );
+    await q.activate(world.getByRole('button', { name: 'Manage', exact: true }));
+    for (let step = 0; step < 8; step++) {
+      const pan = await q.page.evaluate((id) => {
+        const site = window
+            .__colonyStores()
+            .get('building')
+            .placedBuildings.find((s) => s.id === id),
+          c = window.scene.activeCamera,
+          V = c.position.constructor,
+          M = window.scene.getTransformMatrix().constructor,
+          point = V.Project(
+            new V(site.position.x, site.position.y + 1, site.position.z),
+            M.Identity(),
+            c.getTransformationMatrix(),
+            c.viewport.toGlobal(innerWidth, innerHeight)
+          ),
+          toolbar = document.querySelector('.primary-toolbar').getBoundingClientRect(),
+          panel = document.querySelector('.colony-overview').getBoundingClientRect(),
+          portrait = panel.width > innerWidth * 0.7,
+          x = portrait ? innerWidth / 2 : panel.left / 2,
+          y = portrait ? (toolbar.bottom + panel.top) / 2 : innerHeight * 0.55;
+        return {
+          x,
+          y,
+          dx: Math.max(-140, Math.min(140, x - point.x)),
+          dy: Math.max(-140, Math.min(140, y - point.y)),
+          error: Math.hypot(x - point.x, y - point.y),
+          clear: !!document.elementFromPoint(x, y)?.closest('[data-testid="world-ground"]'),
+        };
+      }, q.aliases[name]);
+      if (pan.error < 35) break;
+      if (!pan.clear) throw Error('Touch site approach has no clear ground gesture');
+      await q.drag(pan.x, pan.y, pan.dx, pan.dy, true);
+    }
+    const point = await q.page.evaluate((id) => {
+      const site = window
+          .__colonyStores()
+          .get('building')
+          .placedBuildings.find((s) => s.id === id),
+        c = window.scene.activeCamera,
+        V = c.position.constructor,
+        M = window.scene.getTransformMatrix().constructor,
+        p = V.Project(
+          new V(site.position.x, site.position.y + 0.7, site.position.z),
+          M.Identity(),
+          c.getTransformationMatrix(),
+          c.viewport.toGlobal(innerWidth, innerHeight)
+        ),
+        hit = document.elementFromPoint(p.x, p.y);
+      return {
+        x: p.x,
+        y: p.y,
+        clear:
+          !!hit?.closest('[data-testid="world-ground"]') ||
+          hit?.closest('[data-pin]')?.getAttribute('data-pin') === id,
+      };
+    }, q.aliases[name]);
+    if (!point.clear) throw Error('Touch model tap is covered or outside the viewport');
+    await q.page.touchscreen.tap(point.x, point.y);
+    await expect(inspector).toBeVisible();
+    await expect(
+      world.locator('[data-pin=' + JSON.stringify(q.aliases[name]) + '].chosen')
+    ).toHaveCount(1);
+    q.log('touch-inspection', { name, input: 'two-finger pan then trusted model tap' });
+    return world;
   }
+  return q.inspect(name);
 }
 
 // Prepared UI/production trial, not an earned-resource or optimal-layout claim.
@@ -71,6 +124,7 @@ export default function scenario(options = {}) {
     async run(q) {
       const { page, aliases: id, activate: act, check, waitFor, checkpoint } = q;
       page.setDefaultTimeout(15000);
+      const { countUiClicks } = await uiAuditHelper();
       const inspector = page.getByTestId('building-inspector');
       const button = (name) => act(inspector.getByRole('button', { name, exact: true }));
       const close = () => button('Close building inspector');
@@ -100,8 +154,15 @@ export default function scenario(options = {}) {
         await close();
       };
       const detailAudit = async (resource, label) => {
-        const trigger = row(resource).getByRole('button');
+        const trigger =
+          resource === 'help'
+            ? page.getByRole('button', { name: 'How to read colony balances', exact: true })
+            : row(resource).getByRole('button');
+        const opening = await countUiClicks(page, q.touch);
         await act(trigger);
+        const openInputs = await opening.count();
+        await opening.stop();
+        check(label + '-one-open-input', openInputs === 1, openInputs);
         const tooltip = page.getByRole('tooltip');
         await expect(tooltip).toBeVisible();
         const bounds = await tooltip.boundingBox(),
@@ -164,21 +225,90 @@ export default function scenario(options = {}) {
           );
         }
         await checkpoint(label);
+        const closing = await countUiClicks(page, q.touch);
         await act(trigger);
+        const closeInputs = await closing.count();
+        await closing.stop();
+        check(label + '-one-close-input', closeInputs === 1, closeInputs);
         await expect(tooltip).toHaveCount(0);
         q.log('detail-input-count', {
           resource,
-          open: 1,
-          close: 1,
+          open: openInputs,
+          close: closeInputs,
           scroll: scroll.content > scroll.height + 1 ? 1 : 0,
           mode: options.profile === 'desktop' ? 'mouse' : 'trusted-touch',
         });
+      };
+      const rowGeometry = async () => {
+        const dimensions = await page.getByTestId('factory-grid').evaluate((el) => ({
+          viewport: { width: innerWidth, height: innerHeight },
+          panel: el.getBoundingClientRect().toJSON(),
+          rows: [...el.querySelectorAll('[data-resource]')].map((r) => {
+            const button = r.querySelector('button'),
+              b = button.getBoundingClientRect(),
+              hit = document.elementFromPoint(b.x + b.width / 2, b.y + b.height / 2);
+            return {
+              id: r.dataset.resource,
+              ...b.toJSON(),
+              overflow: button.scrollWidth - button.clientWidth,
+              hit: button.contains(hit),
+              net: r.dataset.net,
+            };
+          }),
+        }));
+        check(
+          'five-single-visible-touch-rows',
+          dimensions.rows.length === 5 &&
+            dimensions.rows.every(
+              (r) =>
+                r.height >= 44 &&
+                r.height <= 46 &&
+                r.overflow < 2 &&
+                r.hit &&
+                r.top >= 0 &&
+                r.bottom <= dimensions.viewport.height
+            ),
+          dimensions
+        );
       };
       await q.view('overview');
       await checkpoint('empty-overview');
       await q.view('orbit');
       await checkpoint('oblique-layout');
       await q.view('overview');
+      if (options['details-only'] === 'true') {
+        if (!q.resumed) throw Error('Details-only trial requires a retained colony');
+        await overview();
+        const before = await q.state();
+        const sizes =
+          q.touch && options.profile === 'touch'
+            ? [
+                { width: 390, height: 844 },
+                { width: 320, height: 568 },
+              ]
+            : [page.viewportSize()];
+        const original = page.viewportSize();
+        for (const size of sizes) {
+          await page.setViewportSize(size);
+          await rowGeometry();
+          await detailAudit('help', 'balance-help-' + size.width);
+          await detailAudit('power', 'power-reserve-' + size.width);
+          await detailAudit('oxygen', 'oxygen-detail-' + size.width);
+        }
+        await page.setViewportSize(original);
+        const after = await q.state();
+        check(
+          'details-preserve-enable-state',
+          JSON.stringify(before.colony.disabled) === JSON.stringify(after.colony.disabled),
+          after.colony.disabled
+        );
+        q.note(
+          'Retained charged colony from the completed desktop trial; this continuation verifies touch details, bounds, dismissals and reload, not fresh production funding.'
+        );
+        await q.view('ground');
+        await checkpoint('touch-details-ground');
+        return;
+      }
       await inspectSite(q, 'digester');
       for (let n = 0; n < 3; n++) await button('Load 1 water');
       for (let n = 0; n < 3; n++) await button('Load 1 biomass');
@@ -217,38 +347,6 @@ export default function scenario(options = {}) {
       await overview();
       await expect.poll(() => net('food')).toBeGreaterThan(0);
       await expect.poll(() => net('oxygen')).toBeCloseTo(1, 4);
-      const rowGeometry = async () => {
-        const dimensions = await page.getByTestId('factory-grid').evaluate((el) => ({
-          viewport: { width: innerWidth, height: innerHeight },
-          panel: el.getBoundingClientRect().toJSON(),
-          rows: [...el.querySelectorAll('[data-resource]')].map((r) => {
-            const button = r.querySelector('button'),
-              b = button.getBoundingClientRect(),
-              hit = document.elementFromPoint(b.x + b.width / 2, b.y + b.height / 2);
-            return {
-              id: r.dataset.resource,
-              ...b.toJSON(),
-              overflow: button.scrollWidth - button.clientWidth,
-              hit: button.contains(hit),
-              net: r.dataset.net,
-            };
-          }),
-        }));
-        check(
-          'five-single-visible-touch-rows',
-          dimensions.rows.length === 5 &&
-            dimensions.rows.every(
-              (r) =>
-                r.height >= 44 &&
-                r.height <= 46 &&
-                r.overflow < 2 &&
-                r.hit &&
-                r.top >= 0 &&
-                r.bottom <= dimensions.viewport.height
-            ),
-          dimensions
-        );
-      };
       await rowGeometry();
       await checkpoint('running-balance');
       const originalViewport = page.viewportSize();
@@ -262,6 +360,7 @@ export default function scenario(options = {}) {
       for (const size of sizes) {
         await page.setViewportSize(size);
         await rowGeometry();
+        await detailAudit('help', 'balance-help-' + size.width);
         await detailAudit('power', 'power-reserve-' + size.width);
         await detailAudit('oxygen', 'oxygen-detail-' + size.width);
       }
@@ -401,6 +500,65 @@ export default function scenario(options = {}) {
       );
     },
     async afterReload(q, before, after) {
+      if (options['details-only'] === 'true') {
+        q.check(
+          'touch-detail-enable-state-reloads',
+          JSON.stringify(before.colony.disabled) === JSON.stringify(after.colony.disabled),
+          { before: before.colony.disabled, after: after.colony.disabled }
+        );
+        const world = await q.world(),
+          inspector = q.page.getByTestId('building-inspector');
+        await q.activate(world.getByRole('button', { name: 'Manage', exact: true }));
+        await expect(q.page.getByTestId('factory-grid').locator('[data-resource]')).toHaveCount(5);
+        await q.checkpoint('touch-reloaded-overview');
+        await inspectSite(q, 'moxie');
+        await q.activate(inspector.getByRole('button', { name: 'Pause building', exact: true }));
+        await q.waitFor((s) => !!s.colony.disabled[q.aliases.moxie]);
+        await q.checkpoint('touch-paused-after-reload');
+        await q.activate(
+          inspector.getByRole('button', { name: 'Close building inspector', exact: true })
+        );
+        await q.activate(world.getByRole('button', { name: 'Manage', exact: true }));
+        await expect
+          .poll(async () =>
+            Number(await q.page.locator('[data-resource=oxygen]').getAttribute('data-net'))
+          )
+          .toBeCloseTo(0, 4);
+        await q.checkpoint('touch-zero-after-reload');
+        await inspectSite(q, 'sabatier');
+        await q.activate(inspector.getByRole('button', { name: 'Pause building', exact: true }));
+        await q.waitFor((s) => !!s.colony.disabled[q.aliases.sabatier]);
+        await q.activate(
+          inspector.getByRole('button', { name: 'Close building inspector', exact: true })
+        );
+        await q.activate(world.getByRole('button', { name: 'Manage', exact: true }));
+        await expect
+          .poll(async () =>
+            Number(await q.page.locator('[data-resource=oxygen]').getAttribute('data-net'))
+          )
+          .toBeLessThan(0);
+        await q.checkpoint('touch-deficit-after-reload');
+        for (const name of ['moxie', 'sabatier']) {
+          await inspectSite(q, name);
+          await q.activate(inspector.getByRole('button', { name: 'Resume building', exact: true }));
+          await q.waitFor(
+            (s) =>
+              !s.colony.disabled[q.aliases[name]] &&
+              s.production.units[q.aliases[name]].progress > 0
+          );
+          await q.activate(
+            inspector.getByRole('button', { name: 'Close building inspector', exact: true })
+          );
+        }
+        await q.activate(world.getByRole('button', { name: 'Manage', exact: true }));
+        await expect
+          .poll(async () =>
+            Number(await q.page.locator('[data-resource=oxygen]').getAttribute('data-net'))
+          )
+          .toBeGreaterThan(0);
+        await q.checkpoint('touch-positive-after-reload');
+        return;
+      }
       const gas = (s) =>
         Object.fromEntries(
           ['moxie', 'sabatier', 'generator'].map((key) => [

@@ -140,4 +140,36 @@ describe('colony cycle balances', () => {
     expect(result.food).toMatchObject({ supply: 1, demand: 2.4 });
     expect(result.biomass.demand).toBe(0);
   });
+
+  it('uses internal processor power, delivered factory power and wear for running output estimates', () => {
+    const input = fixture(),
+      replicator = site('replicator', 'replicator_01'),
+      factory = { ...site('factory', 'industrial_factory_01'), factoryLayout: 1 as const };
+    input.sites = [replicator, factory];
+    input.efficiency = 0;
+    input.readings = new Map([
+      ['replicator', { state: 'running', label: '', detail: '' }],
+      ['factory', { state: 'running', label: '', detail: '' }],
+    ]);
+    const processor = unitFor(input.production, replicator.id),
+      bays = unitFor(input.production, factory.id);
+    Object.assign(processor, { recipeId: 'synthesize_methane', batches: 2, condition: 0 });
+    bays.condition = 0;
+    const bay = {
+      kind: 'mill' as const,
+      recipeId: 'digest_crop_residue',
+      batches: 2,
+      progress: 0,
+      status: 'Processing',
+    };
+    bays.bays = [bay];
+    expect(rows(input).methane.supply).toBeCloseTo(4.5);
+    expect(rows(input).biomass.demand).toBe(3);
+    input.siteEfficiency = new Map([['factory', 0.5]]);
+    expect(rows(input).methane.supply).toBeCloseTo(3.375);
+    expect(rows(input).biomass.demand).toBe(3);
+    input.readings = new Map([['replicator', { state: 'paused', label: '', detail: '' }]]);
+    bay.status = 'Power deficit';
+    expect(rows(input).methane.supply).toBe(0);
+  });
 });

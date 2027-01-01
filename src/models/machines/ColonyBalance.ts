@@ -15,6 +15,8 @@ import { FARM, RATION_SECONDS, pantryCapacity, type Circuit } from './Irrigation
 import { METHANE_GENERATOR } from './MethaneGenerator';
 import { cycleSeconds } from './ProcessorQueue';
 import { recipeInputs, type ProductionSite, type ProductionState } from './Production';
+import { conditionFactor } from './ServiceJobs';
+import { productionPower } from './TransferFlow';
 
 export const BALANCE_RESOURCES = ['food', 'oxygen', 'methane', 'biomass'] as const;
 export type BalanceResource = (typeof BALANCE_RESOURCES)[number];
@@ -49,6 +51,9 @@ export interface ColonyBalanceInput {
  */
 export function colonyMaterialBalances(input: ColonyBalanceInput): MaterialBalance[] {
   const { sites, production, colony, disabled, readings, circuits } = input;
+  const power = productionPower(disabled, input.efficiency, {
+    siteEfficiency: input.siteEfficiency,
+  });
   const rows = new Map<BalanceResource, MaterialBalance>(
     BALANCE_RESOURCES.map((id) => [
       id,
@@ -88,7 +93,7 @@ export function colonyMaterialBalances(input: ColonyBalanceInput): MaterialBalan
     const picked = bed?.garden?.produce ?? production.biology?.planterProduce?.[id] ?? 0;
     stock('food', picked - (colony.gardenReceipts[id] ?? 0));
     if (disabled[id] || readings.get(id)?.state === 'paused') continue;
-    const efficiency = Math.max(0, Math.min(1, input.siteEfficiency?.get(id) ?? input.efficiency));
+    const efficiency = Math.max(0, Math.min(1, power(site))) * conditionFactor(unit?.condition);
     const running = readings.get(id)?.state === 'running';
 
     if (type === FARM && tray?.planted && tray.soil) {
@@ -138,7 +143,7 @@ export function colonyMaterialBalances(input: ColonyBalanceInput): MaterialBalan
       const working = unit?.bays ? order.status === 'Processing' : running;
       if (working)
         for (const [item, quantity] of Object.entries(recipeOutputs(recipe)))
-          flow('supply', item, quantity * cycles * (unit?.bays ? 1 : efficiency), id);
+          flow('supply', item, quantity * cycles * efficiency, id);
     }
   }
   for (const row of rows.values()) row.net = row.supply - row.demand;
