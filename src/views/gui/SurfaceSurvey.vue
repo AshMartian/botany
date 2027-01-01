@@ -51,6 +51,7 @@
       >
       <span v-if="player"> · White: player</span
       ><span v-if="waypoint"> · Gold: saved waypoint</span>
+      <span v-if="wrecks.length"> · Coral: wreck</span>
       <span v-if="mapDiagnostics.unavailable"> · Dark: surface unavailable; cave floor not mapped</span>
     </p>
   </div>
@@ -96,6 +97,7 @@ const props = withDefaults(
     waypoint?: MapPoint | null;
     sites: Site[];
     entrances?: { id: string; point: MapPoint; label: string }[];
+    wrecks?: { id: string; point: MapPoint }[];
     level: number;
     water: boolean;
     patches: boolean;
@@ -116,6 +118,7 @@ const props = withDefaults(
     player: null,
     waypoint: null,
     entrances: () => [],
+    wrecks: () => [],
   }
 );
 const emit = defineEmits<{
@@ -533,6 +536,19 @@ function drawMeasured(): void {
     ctx.fillStyle = '#84ebff';
     ctx.fillRect(p.x - 3, p.y - 3, 6, 6);
     ctx.strokeRect(p.x - 3, p.y - 3, 6, 6);
+  }
+  for (const wreck of props.wrecks) {
+    const p = screen(wreck.point, width, height);
+    if (p.x < -8 || p.y < -8 || p.x > width + 8 || p.y > height + 8) continue;
+    ctx.fillStyle = '#ff8c66';
+    ctx.beginPath();
+    ctx.moveTo(p.x, p.y - 7);
+    ctx.lineTo(p.x + 7, p.y);
+    ctx.lineTo(p.x, p.y + 7);
+    ctx.lineTo(p.x - 7, p.y);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
   }
   if (props.waypoint) {
     const p = screen(props.waypoint, width, height);
@@ -957,6 +973,7 @@ watch(
     props.player,
     props.waypoint,
     props.entrances,
+    props.wrecks,
     props.level,
     props.water,
     props.patches,

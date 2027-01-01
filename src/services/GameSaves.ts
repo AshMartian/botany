@@ -8,6 +8,11 @@ export type RecordTerrainChange = (tx: SaveTransaction) => Promise<void>;
 let client: SaveClient | undefined;
 let device: SaveClient | undefined;
 let checkpoints = 0;
+let clientGeneration = 0;
+/** Increases on every explicit client replacement, including reused objects. */
+export const saveClientGeneration = () => clientGeneration;
+/** Fired before replacing the active save clients, so personal UI can clear. */
+export const SAVE_CLIENT_CHANGING = 'terraform-save-client-changing';
 export const checkpointActive = () => checkpoints > 0;
 export function pausePeriodicWrites() {
   checkpoints++;
@@ -40,6 +45,8 @@ export async function flushSaves(clients = saveClients()) {
 }
 
 export function setGameSaveClient(replacement: SaveClient | undefined, preferences?: SaveClient) {
+  if (typeof window !== 'undefined') window.dispatchEvent(new Event(SAVE_CLIENT_CHANGING));
+  clientGeneration++;
   client?.close();
   device?.close();
   client = replacement;

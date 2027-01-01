@@ -34,6 +34,11 @@ declare global {
   }
 }
 
+export interface TerrainUpdateOptions {
+  /** Load neighbours in the current chart, without rebasing a live inertial ship. */
+  fixedTangentFrame?: boolean;
+}
+
 export interface TerrainChunkDTO {
   x: number;
   y: number;
@@ -167,10 +172,10 @@ export default class TerrainManager {
   /**
    * Update chunks based on player position - call this frequently!
    */
-  public updateChunks(playerEnginePosition: Vector3): void {
+  public updateChunks(playerEnginePosition: Vector3, options: TerrainUpdateOptions = {}): void {
     const start = performanceService.begin();
     try {
-      this.updateChunksMeasured(playerEnginePosition);
+      this.updateChunksMeasured(playerEnginePosition, options);
     } finally {
       performanceService.end('terrain.update', start);
     }
@@ -182,7 +187,7 @@ export default class TerrainManager {
     chunk.updateScree(player, range, this.rockExclusions.value);
   }
 
-  private updateChunksMeasured(playerEnginePosition: Vector3): void {
+  private updateChunksMeasured(playerEnginePosition: Vector3, options: TerrainUpdateOptions): void {
     if (!this.initialized || this._isTeleporting) return;
 
     // Rate limit updates to prevent overloading
@@ -203,7 +208,7 @@ export default class TerrainManager {
     const enter = chart === 'raster' && (geographic.z < 1024 || geographic.z > 9216 - 1024);
     const leave =
       chart === 'north' ? geographic.z > 1792 : chart === 'south' && geographic.z < 9216 - 1792;
-    if ((enter || leave) && window.game) {
+    if (!options.fixedTangentFrame && (enter || leave) && window.game) {
       const nextChart = chartAt(geographic);
       if (nextChart !== chart) {
         const turn = frameHeadingDelta(chart, nextChart, geographic);

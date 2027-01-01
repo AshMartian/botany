@@ -1,4 +1,5 @@
 import { STARSHIP_STORAGE_KEY } from '@/models/starship/ShipState';
+import { WRECKS_STORAGE_KEY } from '@/models/starship/WreckInventory';
 // Only this allowlist belongs to gameplay. Browser preferences, unrelated
 // applications and internal inventory metadata never enter the importer.
 export const COLONY_KEY = 'terraform-colony-v1';
@@ -17,6 +18,7 @@ export const deviceKeys = new Set([
 const keys: Record<string, string> = {
   [COLONY_KEY]: 'colony',
   [STARSHIP_STORAGE_KEY]: 'starship',
+  [WRECKS_STORAGE_KEY]: 'pioneerWrecks',
   'terraform-performance-v1': 'quality',
   'terraform-supersample-v1': 'flag',
   'terraform-player-camera-v1': 'flag',

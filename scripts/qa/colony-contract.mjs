@@ -25,6 +25,11 @@ export function validateScenario(scenario) {
       Object.keys(scenario.inventory ?? {}).length)
   )
     throw Error('Fresh runs cannot seed a location, structures or inventory; use player UI');
+  if (scenario.startingFuel !== undefined) {
+    const fuel = scenario.startingFuel;
+    if (scenario.mode !== 'fixture' || !Number.isFinite(fuel) || fuel < 0 || fuel > 1)
+      throw Error('Use startingFuel only in fixtures, as a fraction from 0 to 1');
+  }
   if (scenario.terrain !== undefined && scenario.terrain !== 'flat')
     throw Error('Fixture terrain must be flat or omitted for natural terrain');
   if (scenario.location) {

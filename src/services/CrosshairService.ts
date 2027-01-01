@@ -16,6 +16,7 @@ import {
   type ReportResourceChange,
 } from './ActionFeedback';
 import { useInventoryStore } from '@/stores/inventoryStore';
+import { useStarshipStore } from '@/stores/starshipStore';
 import { collectionReach } from '@/models/common/character/ToolMotion';
 import { collectionMotion } from '@/models/common/character/ActionMotion';
 import { useMachineGlanceStore } from '@/stores/machineGlanceStore';
@@ -256,11 +257,16 @@ class CrosshairService {
     const ray = centerViewRay(camera, Math.max(range, inspectionReach(tool)));
     const arm = new PickingInfo();
     const targetPredicate = (mesh: AbstractMesh) => {
+      if (mesh.metadata?.personalStarship) {
+        const ship = useStarshipStore();
+        if (ship.pendingCrash || ship.replacementPending) return false;
+      }
       if (isPlayerViewMesh(mesh, playerStore.selfPlayerId)) return false;
       // These meshes are visible to the reticle only. Keep ordinary geometry
       // in the same depth comparison so a wall still obscures the controls.
       if (
         mesh.metadata?.personalStarship ||
+        mesh.metadata?.pioneerWreckId ||
         mesh.metadata?.station ||
         mesh.metadata?.spanTarget ||
         mesh.metadata?.siteLineId ||
