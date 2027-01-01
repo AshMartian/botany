@@ -2,6 +2,7 @@ import { pioneerTargetGlance } from './PioneerTarget';
 import { actionMotionPending } from '@/models/common/character/ToolMotion';
 import { useSurveyToolStore } from '@/stores/surveyToolStore';
 import { inspectionReach, resourceInspection, showResourceInspection } from './ResourceInspection';
+import { interiorTarget } from './InteriorTarget';
 import { connectionTarget } from './ConnectionTarget';
 import { MachinePad, useMachineControlsStore } from '@/stores/machineControlsStore';
 import { hideBrush } from './ToolPreview';
@@ -335,11 +336,20 @@ class CrosshairService {
 
     // Never replace a nearer surface or an in-range interaction.
     if (arm.hit && (!hit?.hit || (hit.distance > range && hit.distance > arm.distance))) hit = arm;
+    hit = interiorTarget(
+      hit,
+      (continuation) => pickWorldRay(this.scene!, continuation, targetPredicate),
+      glance.near ? glance.target : undefined,
+      ray
+    );
     showResourceInspection(inspectedFlag ?? hit, tool === 'scanner');
     const meta = hit?.hit && hit.pickedMesh?.metadata;
     const link = hit?.hit ? connectionTarget(hit) : undefined;
     const focus = hit?.pickedPoint ?? undefined;
-    if (meta?.personalStarship && hit)
+    // A distant readout must not relabel or remap the scanner's primary action.
+    const remoteSurvey = hit && hit.distance > this.maxDistance && this.surveyHandler.canInteract(null);
+    if (remoteSurvey) glance.aim();
+    else if (meta?.personalStarship && hit)
       glance.aimWorldTarget(pioneerTargetGlance(), hit.distance <= this.maxDistance, focus);
     else if (link && hit)
       glance.aim(link.id, hit.distance <= this.maxDistance, true, false, link.run, focus);
@@ -398,7 +408,7 @@ class CrosshairService {
       this.publishPrompts(prompts);
     } else {
       const offered: Prompts = [];
-      if (this.surveyHandler.canInteract(null)) provide(offered, this.surveyHandler, null);
+      if (remoteSurvey || this.surveyHandler.canInteract(null)) provide(offered, this.surveyHandler, null);
       // No valid hit for non-placement interactions, or placement handler is active
       this.currentHit = null; // Clear current hit if no valid non-placement interaction target
       this.publishPrompts(offered);

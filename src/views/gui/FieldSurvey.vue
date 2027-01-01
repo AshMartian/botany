@@ -26,7 +26,7 @@
       <div class="track"><i :style="{ left: 100 * bore.progress + '%' }"></i></div>
       <span>{{ colony.data.names[bore.b] || 'Lift B' }} · {{ bore.right }} m</span>
     </div>
-    <div class="lift" v-if="lift">
+    <div class="lift" :class="{ touch: app.isMobile && app.touchControls }" v-if="lift">
       <strong>Lift</strong>
       <button
         v-for="(stop, i) in lift.stops"
@@ -640,6 +640,29 @@ onUnmounted(() => {
   border-radius: 8px;
   cursor: pointer;
 }
+/* Keep the lift above the movement pad and out of the right-hand action dock.
+   A tower with many stops scrolls sideways instead of hiding the reticle. */
+@media (orientation: portrait) {
+  .lift.touch {
+    left: max(12px, env(safe-area-inset-left));
+    bottom: calc(220px + env(safe-area-inset-bottom));
+    transform: none;
+    box-sizing: border-box;
+    max-width: calc(100vw - clamp(118px, 40vw, 220px) - 34px - env(safe-area-inset-left) - env(safe-area-inset-right));
+    padding: 4px 6px;
+    flex-wrap: nowrap;
+    justify-content: flex-start;
+    overflow-x: auto;
+    overscroll-behavior-x: contain;
+  }
+  .lift.touch button {
+    flex: none;
+    min-width: 44px;
+    min-height: 44px;
+    padding: 4px 6px;
+    white-space: nowrap;
+  }
+}
 .lift button:disabled {
   color: #08202c;
   background: #84dceb;
@@ -648,6 +671,8 @@ onUnmounted(() => {
   color: #b2c9d8;
 }
 
+/* The full-screen look gesture sits at 99. Only interactive children accept taps. */
+.field:has(.lift.touch),
 .field:has(.sky-monitor),
 .field:has(.travel-waypoint) {
   z-index: 100;
