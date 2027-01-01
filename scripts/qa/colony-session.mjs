@@ -786,7 +786,7 @@ export async function runColonyScenario(scenario, options = {}) {
     report.aliases = aliases;
     phase = 'play';
     anchor = (await state()).geographicPlayer;
-    report.capabilities = await installTelemetry(page, { allowAtlasTravel: true });
+    report.capabilities = await installTelemetry(page, { allowAtlasTravel: true, allowSourceImports: !publicUrl });
     const baseline = await checkpoint('ready-to-play');
     report.setupDistances = measureLayout(
       baseline.sites.map((s) => ({
@@ -858,7 +858,7 @@ export async function runColonyScenario(scenario, options = {}) {
       }
     );
     if (scenario.afterReload) {
-      await installTelemetry(page, { allowAtlasTravel: true });
+      await installTelemetry(page, { allowAtlasTravel: true, allowSourceImports: !publicUrl });
       await scenario.afterReload(qa, before, after);
       await checkpoint('reload-verified');
       const forbidden = await page.evaluate(() => window.__lateForbiddenCalls ?? []);
