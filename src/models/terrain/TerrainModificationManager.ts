@@ -1,14 +1,16 @@
+import { factoryFootprint } from '@/models/building/FactoryLayout';
 import { type RoomOwner } from '@/services/shared/SharedActions';
 import type { RecordTerrainChange } from '@/services/GameSaves';
 import { structureUpgrade } from '@/models/building/StructureUpgrades';
 import { planRadius } from '@/models/building/FloorPlan';
 import { DOME } from '@/models/biology/Biosphere';
 import { domeProfile } from '@/models/biology/DomeProfile';
+import { minDomeSpacing, maxDomeSpacing } from '@/models/biology/DomeSpacing';
 import { activeOreFrame, engineToOre } from './OreCoordinates';
 import { isExcavatedSector } from './ExcavationSupport';
 import { useProductionStore } from '@/stores/productionStore';
 import { brushRadius, shovelPlan, type EarthSample, type ShovelMode } from './ShovelBrush';
-import { foundationContains, rotationYaw } from '../building/FoundationFootprint';
+import { foundationContains, foundationRadius, rotationYaw } from '../building/FoundationFootprint';
 import type { FlattenFootprint } from './TerrainEarthworks';
 import { Mesh, VertexBuffer, Scene as BabylonScene } from '@babylonjs/core';
 import { useBuildingStore } from '@/stores/buildingStore';
@@ -72,23 +74,30 @@ export default class TerrainModificationManager {
    * scoops and placement blend skirts cannot undermine their foundations.
    */
   private protectedSurface(
-    ignoreCenter?: { x: number; z: number; relocating?: string },
+    ignoreCenter?: { x: number; z: number; relocating?: string; joinedDomeHeight?: number },
     dig = false
   ): (x: number, z: number) => false | 'excavation' | 'foundation' {
     const margin = this.chunkSize / (this.resolution - 1);
-    const excavation = useProductionStore().data.excavation;
+    const state = useProductionStore().data;
+    const excavation = state.excavation;
     const origin = engineToOre({ x: 0, y: 0, z: 0 });
     const footprints = useBuildingStore()
       .placedBuildings.filter(
         (site) =>
           site.blueprintId !== 'hauler_01' &&
           site.id !== ignoreCenter?.relocating &&
+          !(site.blueprintId === DOME && ignoreCenter?.joinedDomeHeight !== undefined &&
+            Math.abs(site.position.y - ignoreCenter.joinedDomeHeight) <= 0.18 + 1e-8 &&
+            Math.hypot(site.position.x - ignoreCenter.x, site.position.z - ignoreCenter.z) >= minDomeSpacing &&
+            Math.hypot(site.position.x - ignoreCenter.x, site.position.z - ignoreCenter.z) <= maxDomeSpacing) &&
           (!ignoreCenter ||
             Math.hypot(site.position.x - ignoreCenter.x, site.position.z - ignoreCenter.z) > 0.001)
       )
       .map((site) => ({
         ...site.position,
-        footprint: site.foundationFootprint,
+        footprint: site.blueprintId === 'industrial_factory_01'
+          ? factoryFootprint(state.units[site.id]?.expanded)
+          : site.foundationFootprint,
         yaw: rotationYaw(site.rotation),
         radius:
           (dig && site.blueprintId === DOME
@@ -400,7 +409,8 @@ export default class TerrainModificationManager {
     innerRadius: number,
     blendRadius: number,
     footprint?: FlattenFootprint,
-    relocating?: string
+    relocating?: string,
+    preserveJoinedDomeSupport = false
   ): EarthworksPlan {
     return this.buildMultiChunkFlattenPlan(
       chunkId,
@@ -410,7 +420,8 @@ export default class TerrainModificationManager {
       innerRadius,
       blendRadius,
       footprint,
-      relocating
+      relocating,
+      preserveJoinedDomeSupport
     ).combinedPlan;
   }
 
@@ -454,7 +465,8 @@ export default class TerrainModificationManager {
           currentDelta[2] += d.delta;
           chunkUpdates.set(d.vertexIndex, currentDelta);
         }
-        if (room) this.processBatchUpdate(targetChunkId, 0.05, room);
+        // A support plane must retain even sub-centimetre corrections.
+        this.processBatchUpdate(targetChunkId, 1e-6, room);
       }
 
       if (innerRadius > 0 && targetMesh.metadata?.terrainChunk?.paintSplatAtLocal) {
@@ -508,7 +520,8 @@ export default class TerrainModificationManager {
     innerRadius: number,
     blendRadius: number,
     footprint?: FlattenFootprint,
-    relocating?: string
+    relocating?: string,
+    preserveJoinedDomeSupport = false
   ): {
     combinedPlan: EarthworksPlan;
     chunkPlans: Array<{ chunkId: string; mesh: Mesh; plan: EarthworksPlan }>;
@@ -527,14 +540,15 @@ export default class TerrainModificationManager {
       this.scene = globalThis.scene;
     }
 
+    let blocked: EarthworksPlan['blocked'];
     const primaryMesh = this.findChunkMesh(chunkId);
     if (!primaryMesh) {
-      return { combinedPlan: emptyPlan, chunkPlans: [] };
+      return { combinedPlan: { ...emptyPlan, blocked: 'loading' }, chunkPlans: [] };
     }
 
     const [chunkX, chunkY] = chunkId.split('_').map(Number);
     if (isNaN(chunkX) || isNaN(chunkY)) {
-      return { combinedPlan: emptyPlan, chunkPlans: [] };
+      return { combinedPlan: { ...emptyPlan, blocked: 'loading' }, chunkPlans: [] };
     }
 
     const localX = engineX - primaryMesh.position.x;
@@ -542,7 +556,11 @@ export default class TerrainModificationManager {
     const spacing = this.chunkSize / (this.resolution - 1);
     const vertexX = Math.round(localX / spacing);
     const vertexZ = Math.round(localZ / spacing);
-    const radiusVertices = Math.max(1, Math.ceil(blendRadius / spacing));
+    const boundsRadius = Math.max(
+      blendRadius,
+      footprint ? foundationRadius(footprint.footprint) + Math.max(0, blendRadius - innerRadius) : 0
+    ) + spacing * Math.SQRT2;
+    const radiusVertices = Math.max(1, Math.ceil(boundsRadius / spacing));
 
     const candidates: Array<{ chunkId: string; chunkX: number; chunkY: number; mesh: Mesh }> = [
       { chunkId, chunkX, chunkY, mesh: primaryMesh },
@@ -566,12 +584,17 @@ export default class TerrainModificationManager {
           chunkY: neighbor.chunkY,
           mesh: neighborMesh,
         });
-      }
+      } else blocked = 'loading';
     }
 
     // While quoting a move the original structure still occupies its old footprint.
     // At commit it has vacated that ground. Charge for the same vertices in both passes.
     const protectedSurface = this.protectedSurface({ x: engineX, z: engineZ, relocating });
+    // Living domes intentionally share existing support; preserve its vertices.
+    // Position validation separately checks health, airlocks, grade and seam angles.
+    const blockingSurface = preserveJoinedDomeSupport
+      ? this.protectedSurface({ x: engineX, z: engineZ, relocating, joinedDomeHeight: targetHeight })
+      : protectedSurface;
     const maxIdx = this.resolution - 1;
     const seenGlobalVertices = new Set<string>();
     const combinedVertexDeltas: FlattenVertexDelta[] = [];
@@ -581,7 +604,10 @@ export default class TerrainModificationManager {
 
     for (const candidate of candidates) {
       const positions = candidate.mesh.getVerticesData(VertexBuffer.PositionKind);
-      if (!positions) continue;
+      if (!positions || candidate.mesh.metadata?.terrainChunk?.isFullyReady?.() === false) {
+        blocked = 'loading';
+        continue;
+      }
 
       const plan = computeFlattenPlan({
         positions,
@@ -589,19 +615,26 @@ export default class TerrainModificationManager {
         chunkSize: this.chunkSize,
         centerLocalX: engineX - candidate.mesh.position.x,
         centerLocalZ: engineZ - candidate.mesh.position.z,
-        targetHeight,
+        targetHeight: targetHeight - candidate.mesh.position.y,
         innerRadius,
         blendRadius,
         footprint,
+        // Include the diagonal corners of the surrounding grid-cell ring.
+        supportMargin: spacing * Math.SQRT2,
       });
 
-      plan.vertexDeltas = plan.vertexDeltas.filter(
-        (delta) =>
-          !protectedSurface(
-            positions[delta.vertexIndex * 3] + candidate.mesh.position.x,
-            positions[delta.vertexIndex * 3 + 2] + candidate.mesh.position.z
-          )
-      );
+      plan.vertexDeltas = plan.vertexDeltas.filter((delta) => {
+        const x = positions[delta.vertexIndex * 3] + candidate.mesh.position.x;
+        const z = positions[delta.vertexIndex * 3 + 2] + candidate.mesh.position.z;
+        const protectedAt = protectedSurface(x, z);
+        if (!protectedAt) return true;
+        const inSupport = footprint
+          ? foundationContains(footprint.footprint, x - engineX, z - engineZ, footprint.yaw, spacing * Math.SQRT2)
+          : Math.hypot(x - engineX, z - engineZ) <= innerRadius + spacing * Math.SQRT2;
+        const blockingAt = blockingSurface(x, z);
+        if (inSupport && Math.abs(delta.delta) > 1e-6 && blockingAt) blocked ??= blockingAt;
+        return false;
+      });
       plan.fillVolume = plan.vertexDeltas.reduce((n, d) => n + Math.max(0, d.delta), 0);
       plan.cutVolume = plan.vertexDeltas.reduce((n, d) => n + Math.max(0, -d.delta), 0);
       Object.assign(plan, computeRegolithBalance(plan.fillVolume, plan.cutVolume));
@@ -629,6 +662,7 @@ export default class TerrainModificationManager {
     return {
       combinedPlan: {
         targetHeight,
+        blocked,
         fillVolume: totalFill,
         cutVolume: totalCut,
         netVolume,

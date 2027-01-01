@@ -1,4 +1,4 @@
-import { foundationDistance, type FoundationFootprint } from '../building/FoundationFootprint';
+import { foundationDistance, foundationRadius, type FoundationFootprint } from '../building/FoundationFootprint';
 export interface FlattenFootprint {
   footprint: FoundationFootprint;
   yaw: number;
@@ -12,12 +12,20 @@ export interface FlattenVertexDelta {
 
 export interface EarthworksPlan {
   targetHeight: number;
+  blocked?: 'loading' | 'foundation' | 'excavation';
   fillVolume: number;
   cutVolume: number;
   netVolume: number;
   regolithNeeded: number;
   regolithYield: number;
   vertexDeltas: FlattenVertexDelta[];
+}
+
+export function flatteningBlockMessage(blocked: EarthworksPlan['blocked']): string {
+  if (blocked === 'loading') return 'Ground loading · wait for the floor border.';
+  if (blocked === 'foundation') return 'Leave clear ground around the structure before leveling its border.';
+  if (blocked === 'excavation') return 'Existing excavation reaches the floor border. Move the structure.';
+  return '';
 }
 
 export interface ComputeFlattenPlanParams {
@@ -32,6 +40,8 @@ export interface ComputeFlattenPlanParams {
   unitsPerRegolith?: number;
   minDeltaThreshold?: number;
   footprint?: FlattenFootprint;
+  /** Flat support beyond the physical outline, in metres. */
+  supportMargin?: number;
 }
 
 export const DEFAULT_UNITS_PER_REGOLITH = 4.0;
@@ -75,6 +85,7 @@ export function computeFlattenPlan(params: ComputeFlattenPlanParams): Earthworks
     blendRadius,
     unitsPerRegolith = DEFAULT_UNITS_PER_REGOLITH,
     minDeltaThreshold = DEFAULT_MIN_DELTA_THRESHOLD,
+    supportMargin = 0,
   } = params;
 
   if (resolution <= 1 || chunkSize <= 0 || blendRadius <= 0) {
@@ -90,10 +101,16 @@ export function computeFlattenPlan(params: ComputeFlattenPlanParams): Earthworks
   }
 
   const spacing = chunkSize / (resolution - 1);
-  const minX = Math.max(0, Math.floor((centerLocalX - blendRadius) / spacing));
-  const maxX = Math.min(resolution - 1, Math.ceil((centerLocalX + blendRadius) / spacing));
-  const minZ = Math.max(0, Math.floor((centerLocalZ - blendRadius) / spacing));
-  const maxZ = Math.min(resolution - 1, Math.ceil((centerLocalZ + blendRadius) / spacing));
+  const flatRadius = innerRadius + supportMargin;
+  const outerRadius = blendRadius + supportMargin;
+  const boundsRadius = Math.max(
+    outerRadius,
+    params.footprint ? foundationRadius(params.footprint.footprint) + supportMargin + Math.max(0, blendRadius - innerRadius) : 0
+  );
+  const minX = Math.max(0, Math.floor((centerLocalX - boundsRadius) / spacing));
+  const maxX = Math.min(resolution - 1, Math.ceil((centerLocalX + boundsRadius) / spacing));
+  const minZ = Math.max(0, Math.floor((centerLocalZ - boundsRadius) / spacing));
+  const maxZ = Math.min(resolution - 1, Math.ceil((centerLocalZ + boundsRadius) / spacing));
 
   const blendSpan = Math.max(0.001, blendRadius - innerRadius);
   const vertexDeltas: FlattenVertexDelta[] = [];
@@ -108,13 +125,13 @@ export function computeFlattenPlan(params: ComputeFlattenPlanParams): Earthworks
         ? foundationDistance(params.footprint.footprint, dx, dz, params.footprint.yaw)
         : undefined;
       const dist = shapeDistance === undefined ? Math.hypot(dx, dz) : innerRadius + shapeDistance;
-      if (dist > blendRadius) continue;
+      if (dist > outerRadius) continue;
 
       let weight: number;
-      if (dist <= innerRadius) {
+      if (dist <= flatRadius) {
         weight = 1;
       } else {
-        const t = Math.max(0, Math.min(1, 1 - (dist - innerRadius) / blendSpan));
+        const t = Math.max(0, Math.min(1, 1 - (dist - flatRadius) / blendSpan));
         weight = t * t * (3 - 2 * t);
       }
 
@@ -124,7 +141,7 @@ export function computeFlattenPlan(params: ComputeFlattenPlanParams): Earthworks
 
       const currentY = positions[posIndex];
       const delta = (targetHeight - currentY) * weight;
-      if (Math.abs(delta) < minDeltaThreshold) continue;
+      if (delta === 0 || (weight < 1 && Math.abs(delta) < minDeltaThreshold)) continue;
 
       if (delta > 0) {
         fillVolume += delta;

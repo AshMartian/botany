@@ -475,17 +475,13 @@ export async function runColonyScenario(scenario, options = {}) {
       );
     const button = ui.getByTestId('world-place');
     await button.waitFor({ state: 'visible' });
-    // The terrain/clearance quote may finish after the ground tap returns.
-    await page
-      .waitForFunction(
-        () => document.querySelector('[data-testid="world-place"]')?.matches(':enabled'),
-        null,
-        { timeout: 10000 }
-      )
-      .catch(() => {});
-    if (!(await button.isEnabled()))
-      throw Error('Placement rejected; inspect preview costs, terrain and clearance');
-    await activate(button);
+    // Wait for the normal priced/validated affordance, including streamed borders.
+    // Locator input remains the only confirmation and cannot click a disabled build.
+    try {
+      await activate(button, { timeout: 10000 });
+    } catch (error) {
+      throw Error('Placement rejected; inspect preview costs, terrain and clearance', { cause: error });
+    }
     const next = await waitFor((s) => s.sites.length > prior.sites.length);
     const placed = next.sites.find((s) => !prior.sites.some((old) => old.id === s.id));
     if (placed.blueprintId !== blueprint) throw Error('Unexpected blueprint placed');
@@ -742,6 +738,8 @@ export async function runColonyScenario(scenario, options = {}) {
                 placed.position.z
               );
               if (!ground) throw Error('Terrain not loaded for ' + site.name);
+              // Explicit prepared-fixture support deficit; never applied during paid play.
+              placed.position.y += site.supportOffset ?? 0;
               const angle = ((site.yaw ?? 0) * Math.PI) / 360;
               placed.rotation = { x: 0, y: Math.sin(angle), z: 0, w: Math.cos(angle) };
               const v = window.scene.activeCamera.position
