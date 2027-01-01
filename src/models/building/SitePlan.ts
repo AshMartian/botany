@@ -1,3 +1,5 @@
+import { rotationYaw } from './FoundationFootprint';
+import { previewBoundary, boundaryTouchesRun } from './StructureBoundaries';
 import { METHANE_GENERATOR, generatorFuel } from '@/models/machines/MethaneGenerator';
 import { POWERPACK } from '../machines/Powerpack';
 import { AutomationRegistry } from '@/models/machines/AutomationSDK';
@@ -376,13 +378,22 @@ export function quoteLine(
         continue;
       }
       if (
-        intersectsRun(
+        bp &&
+        boundaryTouchesRun(
+          previewBoundary(
+            {
+              ...bp,
+              placementFactoryLayout: s.factoryLayout ?? 0,
+              floorPlan: s.floorPlan,
+              previewScale: structureUpgrade(s)
+                ? { width: structureUpgrade(s)!.width, height: 1 }
+                : undefined,
+            },
+            s.position,
+            rotationYaw(s.rotation)
+          ),
           path,
-          line.kind,
-          s.position,
-          s.floorPlan
-            ? planRadius(s.floorPlan)
-            : (bp?.footprintRadius ?? 2) * (structureUpgrade(s)?.width ?? 1)
+          runClearance[line.kind]
         )
       )
         return 'Add a bend around ' + (bp?.name ?? 'the structure') + '.';

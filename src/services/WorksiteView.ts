@@ -1,3 +1,5 @@
+import { siteBoundary, boundaryOutline } from '@/models/building/StructureBoundaries';
+import type { ProductionState } from '@/models/machines/Production';
 import { plannedRuns } from './PlannedRuns';
 import { useBuildingStore } from '@/stores/buildingStore';
 import {
@@ -16,7 +18,6 @@ import {
 import { toRaw } from 'vue';
 import { BuildRegistry } from '@/models/building/BuildRegistry';
 import { createBuildingModel } from '@/models/building/BuildingModel';
-import { footprintPolygon } from '@/models/building/FoundationFootprint';
 import { localBuilding, progressOf, workRadius, type Worksite } from '@/models/machines/Worksite';
 import WorldManager from '@/models/terrain/WorldManager';
 import { useProductionStore } from '@/stores/productionStore';
@@ -157,22 +158,26 @@ export async function showWorksite(scene: Scene, site: Worksite) {
     parts.push({ mesh, bottom: Math.min(...points), top, material: mesh.material });
     mesh.material = slice;
   }
-  const vertices = b.foundationFootprint
-    ? footprintPolygon(b.foundationFootprint, 0, 0, 0)
-    : Array.from({ length: 56 }, (_, i) => {
-        const angle = (i * Math.PI) / 28;
-        return { x: Math.cos(angle) * radius, z: Math.sin(angle) * radius };
-      });
-  const rim = MeshBuilder.CreateDashedLines(
-    'site-outline',
-    {
-      points: [...vertices, vertices[0]].map((p) => new Vector3(p.x, 0.13, p.z)),
-      dashNb: 56,
-      dashSize: 5,
-      gapSize: 2,
-    },
-    scene
+  const boundary = siteBoundary(
+    { ...b, position: { x: 0, y: 0, z: 0 }, rotation: { x: 0, y: 0, z: 0, w: 1 } },
+    { units: {} } as ProductionState,
+    { x: 0, z: 0 }
   );
+  const contours = boundary.contours ?? [boundaryOutline(boundary)];
+  const rims = contours.map((vertices) =>
+    MeshBuilder.CreateDashedLines(
+      'site-outline',
+      {
+        points: [...vertices, vertices[0]].map((p) => new Vector3(p.x, 0.13, p.z)),
+        dashNb: 56,
+        dashSize: 5,
+        gapSize: 2,
+      },
+      scene
+    )
+  );
+  const rim = rims[0];
+  for (const part of rims.slice(1)) part.parent = rim;
   // Bridge the air beneath the tilted solar rack. This pick-only mesh shares the
   // worksite transform and lifetime and never participates in physics or drawing.
   if (b.blueprintId === 'solar_array_01') {
@@ -186,7 +191,10 @@ export async function showWorksite(scene: Scene, site: Worksite) {
     aim.isVisible = aim.isPickable = aim.checkCollisions = false;
     aim.metadata = { buildingId: b.id, worksite: true, surveyAim: true };
   }
-  rim.color = new Color3(0.33, 0.97, 1);
+  for (const part of rims) {
+    part.color = new Color3(0.33, 0.97, 1);
+    part.isPickable = false;
+  }
   rim.parent = root;
   rim.isPickable = false;
   root.onDisposeObservable.addOnce(() => {

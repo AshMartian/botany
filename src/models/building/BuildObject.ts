@@ -81,6 +81,8 @@ export interface BuildObjectOptions {
   tags?: string[];
   proceduralPreset?: ProceduralBuildingPreset;
   footprintRadius?: number;
+  placementFactoryLayout?: 0 | 1;
+  placementFootprint?: FoundationFootprint;
   foundationFootprint?: FoundationFootprint;
   onPlacedEffect?: PlacedBuildingEffect;
   powerOutputKw?: number;
@@ -105,6 +107,8 @@ export interface IBuildObject {
   tags: string[];
   proceduralPreset?: ProceduralBuildingPreset;
   footprintRadius?: number;
+  placementFactoryLayout?: 0 | 1;
+  placementFootprint?: FoundationFootprint;
   foundationFootprint?: FoundationFootprint;
   onPlacedEffect?: PlacedBuildingEffect;
   powerOutputKw?: number;
@@ -124,6 +128,8 @@ export class BuildObject implements IBuildObject {
   public tags: string[];
   public proceduralPreset?: ProceduralBuildingPreset;
   public footprintRadius?: number;
+  public placementFactoryLayout?: 0 | 1;
+  public placementFootprint?: FoundationFootprint;
   public foundationFootprint?: FoundationFootprint;
   public onPlacedEffect?: PlacedBuildingEffect;
   public powerOutputKw?: number;
@@ -150,6 +156,7 @@ export class BuildObject implements IBuildObject {
     this.tags = options.tags ? [...options.tags] : [];
     this.proceduralPreset = options.proceduralPreset;
     this.footprintRadius = options.footprintRadius;
+    this.placementFootprint = options.placementFootprint;
     this.foundationFootprint = options.foundationFootprint;
     this.onPlacedEffect = options.onPlacedEffect;
     this.powerOutputKw = options.powerOutputKw;

@@ -11,6 +11,7 @@ import {
 import {
   DEFAULT_FOOTPRINT_RADIUS,
   previewBoundary,
+  boundaryTouchesRun,
   structureConflicts,
 } from '@/models/building/StructureBoundaries';
 import { requestGamePointer } from '@/models/playerSelf/PointerLook';
@@ -32,15 +33,13 @@ import { DOME } from '@/models/biology/Biosphere';
 import { isExcavatedSector, intersectsExcavationSupport } from '@/models/terrain/ExcavationSupport';
 import { activeOreFrame, engineToOre } from '@/models/terrain/OreCoordinates';
 import { isGameplayInputBlocked } from '@/models/playerSelf/ControllerJoystick';
-import { intersectsRun, linePath, lineTools } from '@/models/building/SitePlan';
-import { touchesOutline } from '@/models/building/PadPolygon';
+import { linePath, lineTools } from '@/models/building/SitePlan';
 import {
   foundationDistance,
   foundationContains,
   foundationFootings,
   foundationSnap,
   rotationYaw,
-  footprintPolygon,
   type FoundationFootprint,
 } from '@/models/building/FoundationFootprint';
 import { useMaterialStore } from '@/stores/materialStore';
@@ -1162,14 +1161,8 @@ export default class BuildingPlacementService {
                   conveyorIntersects(deck.path, box) ||
                   deck.feet?.some((p) => conveyorIntersects([p, { ...p, y: p.ground }], box))
               )
-            : polygon
-              ? touchesOutline(
-                  footprintPolygon(polygon, candidateX, candidateZ, yaw),
-                  path,
-                  runClearance[line.kind],
-                  false
-                )
-              : intersectsRun(path, line.kind, target, candidateRadius)
+            : boundaryTouchesRun(
+                previewBoundary(bp, target, yaw, foundationId), path, runClearance[line.kind])
         ) {
           this.routeConflict =
             cuts.length && line.kind === 'belt'

@@ -3,6 +3,7 @@ import { DOME } from '@/models/biology/Biosphere';
 import { BuildRegistry } from '@/models/building/BuildRegistry';
 import {
   previewBoundary,
+  boundaryTouchesRun,
   projectBoundary,
   siteBoundary,
   structureConflicts,
@@ -21,7 +22,7 @@ const site = (id: string, x: number, z = 0, blueprintId = rig.id) => ({
 });
 
 it('reports each clearance conflict in validation order, including unfinished sites', () => {
-  const sites = [site('a', -4.5), site('b', 4.5), site('outside', 0, 5)];
+  const sites = [site('a', -3.3), site('b', 3.3), site('outside', 0, 5)];
   const state = newProduction();
   state.worksites = {
     b: {
@@ -33,7 +34,7 @@ it('reports each clearance conflict in validation order, including unfinished si
   };
   const hits = Array.from(structureConflicts(candidate, sites, state, origin, 1));
   expect(hits.map((h) => h.boundary.id)).toEqual(['a', 'b']);
-  expect(hits[0].issue).toContain('move 0.5 m away');
+  expect(hits[0].issue).toContain('Too close');
   expect(hits[1].issue).toContain('blueprint');
   const supported = { ...candidate, foundationId: 'pad' };
   expect(
@@ -125,4 +126,85 @@ it('follows rover motion and the paid size of upgraded tanks', () => {
   expect(siteBoundary({ ...tank, upgradeLevel: 2 }, state, origin).radius).toBeCloseTo(
     1.2 * siteBoundary(tank, state, origin).radius
   );
+});
+
+it('lets narrow machines share space while protecting rotated corners and authored overhangs', () => {
+  const storage = BuildRegistry.getById('storage_depot_01')!;
+  const p = { x: 0, y: 0, z: 0 };
+  const sites = [{ id: 'box', blueprintId: storage.id, position: { x: 0, y: 0, z: 3.4 } }];
+  const check = (yaw: number) =>
+    Array.from(
+      structureConflicts(previewBoundary(storage, p, yaw), sites, newProduction(), origin, 1)
+    );
+  expect(check(0)).toHaveLength(0);
+  expect(check(Math.PI / 2)).toHaveLength(1);
+  const wind = previewBoundary(BuildRegistry.getById('wind_turbine_01')!, p, 0);
+  expect(wind.radius).toBeGreaterThan(2.55);
+  expect(wind.contours?.[0]).toHaveLength(4);
+  const found = previewBoundary(
+    { id: 'terrain_pad_01', foundationFootprint: { shape: 'rectangle', width: 18, depth: 4 } },
+    p,
+    0
+  );
+  expect(found.radius).toBeCloseTo(Math.hypot(9, 2));
+});
+
+it('allows an asset to supply a concave polygon without normalizing it as a paid pad', () => {
+  const custom = {
+    ...BuildRegistry.getById('storage_depot_01')!,
+    placementFootprint: {
+      shape: 'polygon' as const,
+      width: 3,
+      depth: 3,
+      points: [
+        { x: 0, z: 0 },
+        { x: 3, z: 0 },
+        { x: 3, z: 1 },
+        { x: 1, z: 1 },
+        { x: 1, z: 3 },
+        { x: 0, z: 3 },
+      ],
+    },
+  };
+  const b = previewBoundary(custom, { x: 0, y: 0, z: 0 }, 0);
+  expect(b.contours?.[0]).toEqual(custom.placementFootprint.points);
+  expect(b.shape).toBeUndefined();
+  expect(projectBoundary(b, (p) => ({ x: p.x, y: p.z }))!.d).toContain(' Z');
+});
+
+it('keeps preview contours identical to saved-site contours at the same yaw', () => {
+  for (const id of ['storage_depot_01', 'refinery_01', 'excavator_01', 'wind_turbine_01']) {
+    const bp = BuildRegistry.getById(id)!;
+    expect(bp).toBeDefined();
+    const yaw = Math.PI / 3;
+    const saved = {
+      ...site('saved', 0, 0, id),
+      rotation: { x: 0, y: Math.sin(yaw / 2), z: 0, w: Math.cos(yaw / 2) },
+    };
+    expect(previewBoundary(bp, saved.position, yaw).contours).toEqual(
+      siteBoundary(saved, newProduction(), origin).contours
+    );
+  }
+});
+
+it('uses the same narrow rotated boundary to protect connection routes', () => {
+  const bp = BuildRegistry.getById('storage_depot_01')!;
+  const path = [
+    { x: -5, z: 1.6 },
+    { x: 5, z: 1.6 },
+  ];
+  expect(boundaryTouchesRun(previewBoundary(bp, { x: 0, y: 0, z: 0 }, 0), path, 0.1)).toBe(false);
+  expect(
+    boundaryTouchesRun(previewBoundary(bp, { x: 0, y: 0, z: 0 }, Math.PI / 2), path, 0.1)
+  ).toBe(true);
+});
+
+it('matches the expanded factory saved by construction, and preserves legacy move bounds', () => {
+  const bp=BuildRegistry.getById('industrial_factory_01')!;
+  const p={x:0,y:0,z:0};
+  const modern={id:'factory',blueprintId:bp.id,position:p,factoryLayout:1 as const};
+  const legacy={...modern,factoryLayout:undefined};
+  expect(previewBoundary(bp,p,0).contours).toEqual(siteBoundary(modern,newProduction(),origin).contours);
+  expect(previewBoundary({...bp,placementFactoryLayout:0},p,0).contours)
+    .toEqual(siteBoundary(legacy,newProduction(),origin).contours);
 });

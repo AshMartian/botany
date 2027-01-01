@@ -124,10 +124,20 @@ for (const touch of [false, true])
       await ui.getByTestId('construction-redo')[touch ? 'tap' : 'click']();
       await expect(blockers).toHaveCount(0);
       await expect(build).toBeEnabled();
+      const previousOutline = await ring.locator('path[stroke-dasharray="10 4"]').getAttribute('d');
+      await ui
+        .getByRole('button', { name: 'Rotate right', exact: true })
+        [touch ? 'tap' : 'click']();
+      await expect(ring.locator('path[stroke-dasharray="10 4"]')).not.toHaveAttribute(
+        'd',
+        previousOutline!
+      );
+      await expect(build).toBeEnabled();
+      await shot('rotated-clear');
       if (touch) await build.tap();
       else await build.click();
       await expect(page.locator('[data-pin]')).toHaveCount(3);
-      expect(await placement.count()).toBe(5);
+      expect(await placement.count()).toBe(6);
       await placement.stop();
       expect(errors).toEqual([]);
     });

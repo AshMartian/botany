@@ -1975,7 +1975,7 @@ const highlightedBoundary = computed(() => {
   const site = focusId.value && find(focusId.value);
   if (!site) return;
   const ring = projectBoundary(siteBoundary(site, production.data, origin), boundaryPoint);
-  return ring && { id: site.id, path: ring.path };
+  return ring && { id: site.id, path: ring.path, d: ring.d };
 });
 // Use the snapped ground position and yaw from the placement service, even on a raised pad.
 const renewable = computed(() => {
@@ -2014,10 +2014,10 @@ const footprint = computed(() => {
   } = candidate;
   const ring = projectBoundary(candidate, boundaryPoint);
   if (!ring) return;
-  const { path, top, bottom } = ring;
+  const { path, d, top, bottom } = ring;
   const conflicts = blockers.flatMap((boundary) => {
     const rim = projectBoundary(boundary, boundaryPoint);
-    return rim ? [{ id: boundary.id, path: rim.path }] : [];
+    return rim ? [{ id: boundary.id, path: rim.path, d: rim.d }] : [];
   });
   const center = view.screenPoint(p, 0.15, y);
   const direction = view.screenPoint(
@@ -2064,6 +2064,7 @@ const footprint = computed(() => {
   const start = old && view.screenPoint(old, 0.2, old.y);
   return {
     path,
+    d,
     conflicts,
     relocation: start && { start, center },
     heading: { center, direction, pivot: p, height: y, yaw, radius: r },
@@ -3740,9 +3741,9 @@ onBeforeUnmount(() => {
         aria-hidden="true"
         :style="{ width: trailWidth }"
       >
-        <polygon
+        <path
           :data-site-boundary="highlightedBoundary.id"
-          :points="highlightedBoundary.path"
+          :d="highlightedBoundary.d"
           fill="none"
           stroke="#89f7ff"
           stroke-opacity="0.68"
@@ -3788,19 +3789,19 @@ onBeforeUnmount(() => {
           </pattern>
         </defs>
         <g v-if="footprint.conflicts.length">
-          <polygon
+          <path
             v-for="conflict in footprint.conflicts"
             :key="conflict.id"
             :data-blocking-site="conflict.id"
-            :points="conflict.path"
+            :d="conflict.d"
             fill="url(#occupied-ground)"
             stroke="#ff7863"
             stroke-width="3"
             stroke-linejoin="round"
           />
         </g>
-        <polygon
-          :points="footprint.path"
+        <path
+          :d="footprint.d"
           fill="currentColor"
           fill-opacity="0.08"
           stroke="currentColor"
