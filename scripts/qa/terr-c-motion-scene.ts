@@ -367,6 +367,7 @@ function measure() {
     bucketStage: time < 10 ? motion.stage : null,
     tool: rig.root.metadata,
     root: { position: root.position.asArray(), yaw: root.rotation.y },
+    joints: { turntableYaw: rig.root.rotation.y, boomPitch: rig.boom.rotation.x, stickPitch: rig.stick.rotation.x, bucketPitch: rig.bucket.rotation.x },
     teeth: {
       vertexCount: teeth.length,
       centroid: centroid.asArray(),

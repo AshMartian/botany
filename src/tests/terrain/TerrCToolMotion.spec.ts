@@ -13,6 +13,30 @@ import { buildBackhoe, poseBackhoeContact } from '@/models/building/BackhoeRig';
 import { TerrCToolMotion, TERR_C_TRAVEL_CONTACT } from '@/services/TerrCToolMotion';
 import { MINE_WIDTH } from '@/models/terrain/MinePath';
 import { QUARRY_WORK_CLEARANCE } from '@/models/terrain/QuarryPlan';
+import { BACKHOE_HOPPER } from '@/models/terrain/BackhoeMotion';
+it.each([false, true])('folds around the mast without a near-axis swivel, loaded=%s', loaded => {
+  const e = new NullEngine(), s = new Scene(e), r = new TransformNode('C', s),
+    m = new StandardMaterial('metal', s);
+  try {
+    const rig = buildBackhoe(r, 'C', m, m), drive = new TransformNode('drive', s);
+    poseBackhoeContact(rig, new Vector3(BACKHOE_HOPPER.x, BACKHOE_HOPPER.y, BACKHOE_HOPPER.z), 1);
+    const tool = new TerrCToolMotion(rig, drive, 'bucket', 0);
+    if (loaded) tool.acceptReceipt('held-cut', .7);
+    let yaw = rig.root.rotation.y, peak = 0, radius = Infinity;
+    for (let i = 1; i <= 190; i++) {
+      tool.update('drill', false, true, 1, i / 60, 1 / 60);
+      const next = rig.root.rotation.y;
+      peak = Math.max(peak, Math.abs(Math.atan2(Math.sin(next-yaw), Math.cos(next-yaw))) * 60);
+      yaw = next;
+      if (tool.motion?.stage === 'return') radius = Math.min(radius,
+        Math.hypot(tool.motion.contact.x-rig.root.position.x,
+          tool.motion.contact.z-rig.root.position.z));
+    }
+    expect(peak).toBeLessThan(3.6);
+    expect(radius).toBeGreaterThan(.65);
+    expect(tool.active).toBe('drill');
+  } finally { s.dispose(); e.dispose(); }
+});
 it('finishes an accepted load, stows, then exchanges hardware; pause cannot advance the exchange', () => {
   const e = new NullEngine(),
     s = new Scene(e),

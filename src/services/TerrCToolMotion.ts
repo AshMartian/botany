@@ -3,6 +3,23 @@ import { ensureAuger, poseBackhoeContact, type BackhoeRig } from '@/models/build
 import { BACKHOE_HOPPER, type BucketMotion } from '@/models/terrain/BackhoeMotion';
 import { retractOreRig } from '@/models/building/OreRig';
 export const TERR_C_TRAVEL_CONTACT = new Vector3(-0.8, 1.7, 0.45);
+/** Fold around the side instead of crossing the turntable axis. A straight
+ * contact lerp can hide an almost instantaneous half-turn of the long boom. */
+function sideFold(pivot: Vector3, from: Vector3, to: Vector3, fraction: number) {
+  if (fraction <= 0) return from.clone();
+  if (fraction >= 1) return to.clone();
+  const t = fraction * fraction * (3 - 2 * fraction);
+  const a = Math.atan2(from.x - pivot.x, from.z - pivot.z);
+  const b = Math.atan2(to.x - pivot.x, to.z - pivot.z);
+  // Keep this rear-to-front fold on its chosen side of the mast, including
+  // the nearly antipodal hopper/travel headings.
+  const yaw = a + (b - a) * t;
+  const r0 = Math.hypot(from.x - pivot.x, from.z - pivot.z);
+  const r1 = Math.hypot(to.x - pivot.x, to.z - pivot.z);
+  const radius = r0 + (r1 - r0) * t;
+  return new Vector3(pivot.x + Math.sin(yaw) * radius,
+    from.y + (to.y - from.y) * t, pivot.z + Math.cos(yaw) * radius);
+}
 type Tool = 'bucket' | 'drill';
 /** Presentation only: requests never replace extended hardware. */
 export class TerrCToolMotion {
@@ -125,7 +142,7 @@ export class TerrCToolMotion {
           contact =
             !this.loaded && t < 0.35
               ? Vector3.Lerp(start, raised, t / 0.35)
-              : Vector3.Lerp(source, TERR_C_TRAVEL_CONTACT, u);
+              : sideFold(this.rig.root.position, source, TERR_C_TRAVEL_CONTACT, u);
           curl = this.loaded ? Math.max(0, u) : this.curl + (1 - this.curl) * t;
           this.motion = { contact, curl, load: 0, unload: 0, stage: 'return' };
         }

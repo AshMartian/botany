@@ -164,6 +164,14 @@ async function main() {
         result: secured && secured.amount === 0 && secured.gate < 0.01 ? 'pass' : 'fail',
       }
     );
+    const fold = playback.samples.filter(s => s.timeSeconds >= 10 && s.timeSeconds <= 13);
+    const peakFoldSlew = Math.max(0, ...fold.slice(1).map((sample, i) => {
+      const previous = fold[i], delta = sample.joints.turntableYaw - previous.joints.turntableYaw;
+      return Math.abs(Math.atan2(Math.sin(delta), Math.cos(delta))) /
+        (sample.timeSeconds - previous.timeSeconds);
+    }));
+    checks.push({ name: 'stow-turntable-slew-below-3.6-radians-per-second',
+      result: peakFoldSlew < 3.6 ? 'pass' : 'fail', measuredRadiansPerSecond: peakFoldSlew });
     const directionSamples = [];
     for (const yawDegrees of [0, 90]) {
       for (const reversed of [false, true]) {
