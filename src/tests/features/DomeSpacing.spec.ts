@@ -94,6 +94,10 @@ it('previews and pays for a joined dome, preserving the parent, blocked paths an
     terrain.setScene(scene);
     const height = (i: number) => surface.getVerticesData('position')?.[(64 * 128 + i) * 3 + 1];
     const original = height(70);
+    const radius = buildings.availableBlueprints.find((b) => b.id === DOME)?.footprintRadius ?? 2.2;
+    buildings.placedBuildings = [anchor];
+    expect(terrain.previewFlattenAtPoint('0_0', x, center, 10, radius, radius + 2.5).blocked).toBe('foundation');
+    expect(terrain.previewFlattenAtPoint('0_0', x, center, 10, radius, radius + 2.5, undefined, undefined, true).blocked).toBeUndefined();
     window.terrainManager = {
       sampleHeightAtEngine: () => ({ y: 10, chunkId: '0_0' }),
     } as unknown as typeof manager;
@@ -127,6 +131,7 @@ it('previews and pays for a joined dome, preserving the parent, blocked paths an
       ...site('tank', x + 7, center),
       blueprintId: 'water_tank_01',
     });
+    expect(terrain.previewFlattenAtPoint('0_0', x, center, 10, radius, radius + 2.5, undefined, undefined, true).blocked).toBe('foundation');
     expect(aim()).toBe(false);
     buildings.placedBuildings.pop();
     buildings.placedBuildings.push({
