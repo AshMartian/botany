@@ -112,11 +112,11 @@ it('changes a controller binding only after selection, preserving shortcut swaps
     const triggers = view.getAllByRole('combobox');
     expect(triggers.map((el) => el.querySelector('b')?.textContent)).toEqual([
       'E',
-      'A',
+      'RT',
       'F',
       'X',
       'Q',
-      'Off',
+      'Y',
     ]);
     expect(view.container.textContent?.match(/Saving…/g) ?? []).toHaveLength(1);
     expect(document.activeElement).toBe(control);

@@ -24,10 +24,7 @@ defineEmits<{ (event: 'back'): void }>();
 <template>
   <section class="bindings">
     <h2 id="mission-menu-title">Machine controls</h2>
-    <p>
-      Move with the left stick; look with the right. RT uses the aimed action and closes its
-      console.
-    </p>
+    <p>Left stick moves. Right stick looks. RT acts on a target and closes its console.</p>
     <details>
       <summary>Controller navigation</summary>
       <p>
@@ -58,10 +55,7 @@ defineEmits<{ (event: 'back'): void }>();
         @change="controls.assign(device, id, String($event))"
       />
     </div>
-    <p>
-      Choosing an occupied shortcut swaps the two. Quick action can load one batch, collect output
-      or enable a machine.
-    </p>
+    <p>Occupied shortcuts swap. Quick action loads, collects or enables the aimed machine.</p>
     <p role="status">
       {{ controls.connected ? 'Gamepad connected' : 'Press a controller button to connect' }} ·
       {{
@@ -82,6 +76,12 @@ defineEmits<{ (event: 'back'): void }>();
 .bindings {
   color: #e1f4ff;
   font: 14px/1.45 system-ui;
+}
+summary {
+  min-height: 44px;
+  display: list-item;
+  align-content: center;
+  cursor: pointer;
 }
 h2 {
   margin: 0;

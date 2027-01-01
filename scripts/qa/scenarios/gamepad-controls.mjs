@@ -4,6 +4,8 @@ async function connect(page) {
   await page.evaluate(() => {
     window.__controlPad = {
       index: 0,
+      id: 'QA standard controller',
+      timestamp: 0,
       connected: true,
       mapping: 'standard',
       axes: [0, 0, 0, 0],
@@ -106,6 +108,56 @@ export default {
         .getAttribute('aria-selected')) === 'true'
     );
     await checkpoint('controller-inspector');
+    // Real construction gesture through the production controller pointer.
+    await tap(page, 11);
+    const terrain = await page.getByTestId('world-ground').boundingBox();
+    if (!terrain) throw Error('Missing construction surface');
+    const target = { x: terrain.x + terrain.width * 0.25, y: terrain.y + terrain.height * 0.55 };
+    for (let i = 0; i < 50; i++) {
+      const box = await page.locator('.gamepad-pointer').boundingBox();
+      const dx = target.x - box.x - box.width / 2,
+        dy = target.y - box.y - box.height / 2;
+      if (Math.hypot(dx, dy) < 4) break;
+      await page.evaluate(
+        ({ dx, dy }) => {
+          window.__controlPad.axes[0] =
+            Math.sign(dx) * (0.22 + Math.min(1, Math.abs(dx) / 80) * 0.78);
+          window.__controlPad.axes[1] =
+            Math.sign(dy) * (0.22 + Math.min(1, Math.abs(dy) / 80) * 0.78);
+        },
+        { dx, dy }
+      );
+      await page.waitForTimeout(80);
+    }
+    await page.evaluate(() => {
+      window.__controlPad.axes[0] = 0;
+      window.__controlPad.axes[1] = 0;
+    });
+    const beforeDrag = await qa.state();
+    await page.evaluate(() => {
+      window.__controlPad.buttons[6].pressed = true;
+    });
+    await page.waitForTimeout(90);
+    await page.evaluate(() => {
+      window.__controlPad.axes[0] = 1;
+    });
+    await page.waitForTimeout(180);
+    await page.evaluate(() => {
+      window.__controlPad.axes[0] = 0;
+      window.__controlPad.buttons[6].pressed = false;
+    });
+    await page.waitForTimeout(90);
+    const afterDrag = await qa.state();
+    check(
+      'controller-pointer-drags-construction-camera',
+      Math.hypot(
+        afterDrag.camera.position.x - beforeDrag.camera.position.x,
+        afterDrag.camera.position.z - beforeDrag.camera.position.z
+      ) > 0.1,
+      { before: beforeDrag.camera, after: afterDrag.camera }
+    );
+    await checkpoint('controller-pointer-drag');
+    await tap(page, 1);
     await qa.walk();
     await checkpoint('controller-ground');
     qa.note(

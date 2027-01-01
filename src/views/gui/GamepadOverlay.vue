@@ -1,31 +1,28 @@
 <script setup lang="ts">
-import { nextTick, watch, ref, computed } from 'vue';
+import { ref, computed } from 'vue';
 import { gamepadUI as pad, finishGamepadText } from '@/services/GamepadInput';
 import { useMachineStore } from '@/stores/machineStore';
 import { useMachineControlsStore } from '@/stores/machineControlsStore';
-const alternateConfirm = computed(
-  () => useMachineStore().isOpen && useMachineControlsStore().bindings.pad.F === 'A'
+const consoleButton = computed(() => useMachineControlsStore().bindings.pad.F);
+const consoleOpen = computed(() => useMachineStore().isOpen);
+import { useDialogFocus } from './useDialogFocus';
+const keyboard = ref<HTMLElement | null>(null);
+const trap = useDialogFocus(
+  computed(() => !!pad.editing),
+  keyboard
 );
-const keyboard = ref<HTMLElement>();
 const upper = ref(false);
 const letters = '1234567890abcdefghijklmnopqrstuvwxyz.,-_/:@!?';
-watch(
-  () => pad.editing,
-  async (field) => {
-    if (field) {
-      pad.pointer = false;
-      await nextTick();
-      keyboard.value?.querySelector('button')?.focus();
-    }
-  }
-);
 function append(letter: string) {
   pad.draft += upper.value ? letter.toUpperCase() : letter;
 }
 </script>
 <template>
   <div v-if="pad.active" class="gamepad-hint" aria-label="Controller shortcuts">
-    <template v-if="alternateConfirm">RT Select · A Close console · D-pad Browse · B Back</template>
+    <template v-if="consoleOpen && !pad.editing"
+      >{{ consoleButton === 'A' ? 'RT' : 'A' }} Select · {{ consoleButton || 'B' }} Close console ·
+      D-pad Browse · B Back</template
+    >
     <template v-else-if="pad.pointer"
       >L stick Pointer · A Select · LT Drag · R stick Scroll · B Back</template
     >
@@ -47,6 +44,7 @@ function append(letter: string) {
     role="dialog"
     aria-modal="true"
     aria-label="Controller text entry"
+    @keydown="trap"
     @keydown.esc.stop.prevent="finishGamepadText(false)"
   >
     <output>{{ pad.draft || 'Enter text' }}</output>
@@ -86,7 +84,7 @@ html:has(.gamepad-hint) :focus {
 }
 .gamepad-pointer {
   position: fixed;
-  z-index: 2100;
+  z-index: 2147483647;
   width: 16px;
   height: 16px;
   border: 2px solid white;
@@ -97,7 +95,7 @@ html:has(.gamepad-hint) :focus {
 }
 .gamepad-keyboard {
   position: fixed;
-  z-index: 2000;
+  z-index: 2147483646;
   bottom: 20px;
   left: 50%;
   transform: translateX(-50%);
@@ -109,6 +107,8 @@ html:has(.gamepad-hint) :focus {
   width: min(560px, calc(100vw - 32px));
   box-sizing: border-box;
   font: 14px/1.4 system-ui;
+  max-height: calc(100dvh - 48px);
+  overflow-y: auto;
 }
 .gamepad-keyboard output {
   display: block;
@@ -143,6 +143,14 @@ html:has(.gamepad-hint) :focus {
 @media (max-width: 480px) {
   .gamepad-keyboard .letters {
     grid-template-columns: repeat(6, minmax(0, 1fr));
+  }
+}
+</style>
+
+<style scoped>
+@media (max-width: 359px) {
+  .gamepad-keyboard .letters {
+    grid-template-columns: repeat(5, minmax(0, 1fr));
   }
 }
 </style>

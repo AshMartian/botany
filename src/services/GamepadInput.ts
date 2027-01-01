@@ -1,4 +1,6 @@
-import { reactive } from 'vue';
+import { nextTick } from 'vue';
+import { gamepadUI } from './GamepadState';
+export { gamepadUI } from './GamepadState';
 import { GAMEPAD_POINTER_ID } from './ControlPointer';
 import { useAppStore } from '@/stores/appStore';
 import { useInventoryStore } from '@/stores/inventoryStore';
@@ -14,14 +16,6 @@ import { isMovementBlocked } from '@/models/playerSelf/ControllerJoystick';
 import { acceptsShortcut, gameplayCode } from '@/models/playerSelf/GameplayKeyboard';
 import { crosshairService } from './CrosshairService';
 
-export const gamepadUI = reactive({
-  active: false,
-  pointer: false,
-  x: 0,
-  y: 0,
-  editing: null as HTMLInputElement | HTMLTextAreaElement | null,
-  draft: '',
-});
 const names = [
   'A',
   'B',
@@ -64,6 +58,10 @@ function layer(el: Element): number {
   return z;
 }
 export function menuRoot(): HTMLElement {
+  if (gamepadUI.editing) {
+    const keyboard = document.querySelector<HTMLElement>('.gamepad-keyboard');
+    if (keyboard) return keyboard;
+  }
   const layers = Array.from(
     document.querySelectorAll<HTMLElement>(
       '[role=dialog],[role=listbox],[role=menu],.catalog-popover,.inventory-panel,.building-drawer,.mission-menu,#settings_page'
@@ -71,7 +69,7 @@ export function menuRoot(): HTMLElement {
   )
     .filter(visibleControl)
     .sort((a, b) => layer(a) - layer(b));
-  return layers.at(-1) ?? document.body;
+  return layers.at(-1) ?? (gamepadUI.scope?.isConnected ? gamepadUI.scope : document.body);
 }
 function key(target: EventTarget, code: string, name = code, down = true): boolean {
   return !target.dispatchEvent(
@@ -83,7 +81,24 @@ function key(target: EventTarget, code: string, name = code, down = true): boole
     })
   );
 }
-export function navigateMenu(direction: string): void {
+const fieldCommits = new WeakMap<HTMLElement, number>();
+async function commitField(field: HTMLInputElement | HTMLTextAreaElement, blur = false) {
+  const revision = (fieldCommits.get(field) ?? 0) + 1;
+  fieldCommits.set(field, revision);
+  const value = field.value;
+  field.dispatchEvent(new Event('input', { bubbles: true }));
+  // Shared Vue controls normalize props on change. Let v-model reach the child
+  // before committing, and discard a stale completion after another edit.
+  await nextTick();
+  if (!field.isConnected || fieldCommits.get(field) !== revision || field.value !== value) return;
+  field.dispatchEvent(new Event('change', { bubbles: true }));
+  if (blur) {
+    await nextTick();
+    if (field.isConnected && fieldCommits.get(field) === revision)
+      field.dispatchEvent(new FocusEvent('blur'));
+  }
+}
+export async function navigateMenu(direction: string): Promise<void> {
   const root = menuRoot(),
     active = document.activeElement as HTMLElement | null;
   if (
@@ -93,13 +108,15 @@ export function navigateMenu(direction: string): void {
     ['Left', 'Right'].includes(direction)
   ) {
     const field = active as HTMLInputElement;
+    const before = field.value;
     try {
       direction === 'Right' ? field.stepUp() : field.stepDown();
     } catch {
       return;
     }
-    field.dispatchEvent(new Event('input', { bubbles: true }));
-    field.dispatchEvent(new Event('change', { bubbles: true }));
+    if (field.value !== before) {
+      await commitField(field);
+    }
     return;
   }
   // Let the shared picker/tab implementations own their active descendant and drafts.
@@ -154,6 +171,8 @@ export function activateMenu(target = document.activeElement as HTMLElement | nu
       'input:not([type=range]):not([type=checkbox]):not([type=radio]):not([type=button]):not([type=submit]),textarea'
     )
   ) {
+    target.focus({ preventScroll: true });
+    gamepadUI.pointer = false;
     gamepadUI.editing = target as HTMLInputElement;
     gamepadUI.draft = gamepadUI.editing.value;
     return;
@@ -170,22 +189,21 @@ export function activateMenu(target = document.activeElement as HTMLElement | nu
     target.dispatchEvent(new Event('change', { bubbles: true }));
   } else target.click();
 }
-export function finishGamepadText(save: boolean) {
+export async function finishGamepadText(save: boolean) {
   const field = gamepadUI.editing;
   gamepadUI.editing = null;
   if (!field?.isConnected) return;
-  if (save) {
+  if (save && field.value !== gamepadUI.draft) {
     field.value =
       field.maxLength >= 0 ? gamepadUI.draft.slice(0, field.maxLength) : gamepadUI.draft;
-    field.dispatchEvent(new Event('input', { bubbles: true }));
-    field.dispatchEvent(new Event('change', { bubbles: true }));
-    field.dispatchEvent(new FocusEvent('blur'));
+    await commitField(field, true);
   }
   field.focus({ preventScroll: true });
 }
 export class GamepadInput {
   private frame = 0;
   private previous: boolean[] | null = null;
+  private suppressed = new Set<number>();
   private index: number | null = null;
   private last = 0;
   private repeat = '';
@@ -196,21 +214,67 @@ export class GamepadInput {
   private heldMenu: HTMLElement | null = null;
   private flightKeys = new Set<string>();
   private started = false;
+  private opener: { menu: object | string; key?: string; pad?: number } | null = null;
+  private worldMenu(): object | string | null {
+    const buildings = useBuildingStore();
+    if (buildings.isPlacing) return null;
+    return buildings.worldBuild ?? (buildings.isBuildModeActive ? 'catalog' : null);
+  }
   start() {
     if (this.started) return;
     this.started = true;
     window.addEventListener('keydown', this.menuToggle, true);
     window.addEventListener('blur', this.reset);
+    window.addEventListener('pointerdown', this.physicalInput, true);
     document.addEventListener('visibilitychange', this.hidden);
     this.frame = requestAnimationFrame(this.tick);
   }
+  private physicalInput = (event: Event) => {
+    if (!event.isTrusted || gamepadUI.editing) return;
+    gamepadUI.active = false;
+    gamepadUI.scope = null;
+    if (gamepadUI.pointer) {
+      this.release();
+      gamepadUI.pointer = false;
+    }
+  };
   private menuToggle = (event: KeyboardEvent) => {
-    if (!useMachineStore().isOpen || !acceptsShortcut(event)) return;
-    const binding = useMachineControlsStore().bindings.key.F;
-    if (!binding || gameplayCode(event) !== 'Key' + binding) return;
-    event.preventDefault();
-    event.stopImmediatePropagation();
-    if (!event.repeat) this.closeConsole();
+    this.physicalInput(event);
+    if (gamepadUI.editing) return;
+    const closedPicker =
+      event.target instanceof Element &&
+      event.target.matches('button[role=combobox][aria-expanded=false]');
+    if (
+      !acceptsShortcut(event) &&
+      !(
+        closedPicker &&
+        !event.defaultPrevented &&
+        !event.isComposing &&
+        !event.altKey &&
+        !event.metaKey &&
+        !event.ctrlKey
+      )
+    )
+      return;
+    const code = gameplayCode(event),
+      binding = useMachineControlsStore().bindings.key.F;
+    const before = this.worldMenu();
+    if (
+      (useMachineStore().isOpen && binding && code === 'Key' + binding) ||
+      (before && this.opener?.menu === before && this.opener.key === code)
+    ) {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      if (!event.repeat) this.closeConsole();
+      return;
+    }
+    if (event.repeat) return;
+    // Record the actual opening input after the existing shortcut/interaction
+    // handlers run. A later placement command owns F again, never this toggle.
+    queueMicrotask(() => {
+      const after = this.worldMenu();
+      if (after && after !== before) this.opener = { menu: after, key: code };
+    });
   };
   private closeConsole() {
     // Use the normal dialog dismissal path, including draft capture and focus return.
@@ -228,8 +292,10 @@ export class GamepadInput {
     this.previous = null;
     this.index = null;
     this.repeat = '';
+    this.opener = null;
     gamepadUI.active = false;
     gamepadUI.pointer = false;
+    gamepadUI.scope = null;
     useMachineControlsStore().connected = false;
     if (gamepadUI.editing) finishGamepadText(false);
   };
@@ -260,7 +326,7 @@ export class GamepadInput {
     for (const code of this.flightKeys) key(window, code, code, false);
     this.flightKeys.clear();
     if (pointer && this.drag) {
-      this.point('pointerup', this.drag, 0);
+      this.point('pointercancel', this.drag, 0);
       this.drag = null;
     }
   }
@@ -286,14 +352,20 @@ export class GamepadInput {
   };
   // Public sampler also permits deterministic standard-Gamepad tests without a browser device.
   sample(pad: Gamepad, now: number) {
-    const down = names.map((_, i) => !!pad.buttons[i]?.pressed);
+    const raw = names.map((_, i) => !!pad.buttons[i]?.pressed);
     if (this.index !== pad.index || !this.previous) {
       this.release();
-      this.previous = down;
+      this.suppressed = new Set(raw.flatMap((held, i) => (held ? [i] : [])));
+      this.previous = raw.map(() => false);
       this.index = pad.index;
       this.last = now;
       return;
     }
+    const down = raw.map((held, i) => {
+      if (!this.suppressed.has(i)) return held;
+      if (!held) this.suppressed.delete(i);
+      return false;
+    });
     const pressed = (i: number) => down[i] && !this.previous?.[i];
     if (!down[0] && this.heldMenu) {
       key(this.heldMenu, 'Space', ' ', false);
@@ -341,12 +413,28 @@ export class GamepadInput {
     if (menu) {
       this.release(false);
       if (document.pointerLockElement) document.exitPointerLock?.();
-      if (pressed(9) && app.currentPage === 'LevelPage') app.setMenuOpen(!app.menuOpen);
-      else if (pressed(8) && useInventoryStore().isOpen) {
-        if (!key(document.activeElement ?? window, 'KeyI', 'i'))
+      if (pressed(9) && app.currentPage === 'LevelPage' && !gamepadUI.editing)
+        app.setMenuOpen(!app.menuOpen);
+      else if (pressed(8) && useInventoryStore().isOpen && !gamepadUI.editing) {
+        if (!key(document.activeElement ?? window, 'Escape', 'Escape'))
           useInventoryStore().toggleInventory();
-      } else if (pressed(1)) this.back();
-      else if (machine.isOpen && pressed(names.indexOf(useMachineControlsStore().bindings.pad.F)))
+      } else if (
+        pressed(1) ||
+        (pressed(15) &&
+          document.activeElement?.matches('.tool-overlay .tool-title') &&
+          !!gamepadUI.scope)
+      )
+        this.back();
+      else if (
+        (this.worldMenu() &&
+          !gamepadUI.editing &&
+          this.opener?.menu === this.worldMenu() &&
+          this.opener.pad !== undefined &&
+          pressed(this.opener.pad)) ||
+        (machine.isOpen &&
+          !gamepadUI.editing &&
+          pressed(names.indexOf(useMachineControlsStore().bindings.pad.F)))
+      )
         this.closeConsole();
       else if (
         pressed(0) ||
@@ -355,7 +443,13 @@ export class GamepadInput {
         const target = gamepadUI.pointer
           ? (document.elementFromPoint(gamepadUI.x, gamepadUI.y) as HTMLElement)
           : (document.activeElement as HTMLElement);
-        if (gamepadUI.pointer && target && !target.closest(candidates)) {
+        if (
+          gamepadUI.pointer &&
+          target &&
+          !target.closest(
+            'button,input,select,textarea,a[href],summary,[role=button],[role=option],[role=tab],[role=combobox]'
+          )
+        ) {
           this.point('pointerdown', target, 1);
           this.point('pointerup', target, 0);
           target.dispatchEvent(
@@ -478,7 +572,15 @@ export class GamepadInput {
         if (pressed(12)) buildings.openConstruction();
         if (pressed(13)) useGuidanceStore().openJournal();
         if (pressed(14)) app.setMapOpen(true);
-        if (pressed(15)) key(window, 'KeyQ', 'q');
+        if (pressed(15)) {
+          const title = document.querySelector<HTMLElement>('.tool-overlay .tool-title');
+          if (title) {
+            if (title.getAttribute('aria-expanded') !== 'true') title.click();
+            gamepadUI.scope = title.closest<HTMLElement>('.tool-overlay');
+            title.focus({ preventScroll: true });
+            this.release();
+          }
+        }
         // One held path for tools and contextual actions. Release on menu entry,
         // lost focus, device loss and target changes through CrosshairService.
         for (const i of [0, 1, 2, 3, 4, 5, 6, 7]) {
@@ -493,8 +595,11 @@ export class GamepadInput {
             ? useMachineControlsStore().lookup('pad', names[i])
             : ({ 2: 'E', 3: 'Q', 6: 'R', 7: 'F' } as Record<number, string>)[i];
           if (action) {
+            const before = this.worldMenu();
             crosshairService.beginHold(owner, action);
             this.heldActions.add(owner);
+            const after = this.worldMenu();
+            if (after && after !== before) this.opener = { menu: after, pad: i };
           }
         }
       }
@@ -527,6 +632,13 @@ export class GamepadInput {
       gamepadUI.pointer = false;
       return;
     }
+    if (gamepadUI.scope && menuRoot() === gamepadUI.scope) {
+      const title = gamepadUI.scope.querySelector<HTMLElement>('.tool-title[aria-expanded=true]');
+      title?.click();
+      gamepadUI.scope = null;
+      document.getElementById('canvas')?.focus({ preventScroll: true });
+      return;
+    }
     if (key(document.activeElement ?? window, 'Escape', 'Escape')) return;
     if (app.mapOpen) app.setMapOpen(false);
     else if (useMachineStore().isOpen) useMachineStore().closeMachine();
@@ -546,6 +658,7 @@ export class GamepadInput {
     this.started = false;
     window.removeEventListener('keydown', this.menuToggle, true);
     window.removeEventListener('blur', this.reset);
+    window.removeEventListener('pointerdown', this.physicalInput, true);
     document.removeEventListener('visibilitychange', this.hidden);
   }
 }

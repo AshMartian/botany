@@ -40,6 +40,8 @@ for (const viewport of [
     await page.addInitScript(() => {
       const pad = {
         index: 0,
+        id: 'QA standard controller',
+        timestamp: 0,
         connected: true,
         mapping: 'standard',
         axes: [0, 0, 0, 0],
@@ -57,6 +59,32 @@ for (const viewport of [
     await focusWithPad(page, 'Machine controls');
     await tap(page, 0);
     await captureUi(page, info, `gamepad-settings-${viewport.width}.png`);
+    await focusWithPad(page, 'Open console gamepad');
+    await tap(page, 0);
+    await expect(page.getByRole('searchbox', { name: 'Search Gamepad' })).toBeFocused();
+    await tap(page, 0);
+    const keyboard = page.getByRole('dialog', { name: 'Controller text entry' });
+    await expect(keyboard).toBeVisible();
+    await page.keyboard.press('Tab');
+    expect(await keyboard.evaluate((e) => e.contains(document.activeElement))).toBe(true);
+    await page.keyboard.press('Shift+Tab');
+    expect(await keyboard.evaluate((e) => e.contains(document.activeElement))).toBe(true);
+    await focusWithPad(page, 'r');
+    await tap(page, 0);
+    await captureUi(page, info, `gamepad-search-${viewport.width}.png`);
+    if (viewport.width === 390) {
+      await page.setViewportSize({ width: 320, height: 640 });
+      await captureUi(page, info, 'gamepad-keyboard-compact.png');
+      await page.setViewportSize(viewport);
+    }
+    await focusWithPad(page, 'Done');
+    await tap(page, 0);
+    await expect(page.getByRole('searchbox', { name: 'Search Gamepad' })).toHaveValue('r');
+    await tap(page, 1);
+    await expect(page.getByRole('combobox', { name: 'Open console gamepad' })).toHaveAttribute(
+      'data-value',
+      'RT'
+    );
     await tap(page, 1);
     await tap(page, 1);
     await expect(page.locator('.mission-home')).toBeVisible();
@@ -100,6 +128,27 @@ for (const viewport of [
     await expect(page.locator('.inventory-panel')).toBeVisible();
     await tap(page, 8);
     await expect(page.locator('.inventory-panel')).toBeHidden();
+    // Prepared tool isolates controller adjustment from crafting progression.
+    await page.evaluate(async () => {
+      const path = '/src/stores/inventoryStore.ts',
+        inv = (await import(path)).useInventoryStore();
+      await inv.addItem(inv.currentPlayerId, inv.createItemFromId('auger'));
+      const tool = inv.items.find((i: any) => i.id === 'auger');
+      await inv.moveItem(inv.currentPlayerId, tool.stackId, { type: 'hotbar', index: 0 });
+      inv.setActiveHotbarSlot(0);
+    });
+    await tap(page, 15);
+    await focusWithPad(page, 'Dig radius');
+    const radius = page.getByRole('slider', { name: 'Dig radius' }),
+      oldRadius = await radius.inputValue();
+    await tap(page, 15);
+    expect(await radius.inputValue()).not.toBe(oldRadius);
+    await captureUi(page, info, `gamepad-tool-${viewport.width}.png`);
+    await tap(page, 1);
+    await expect(page.locator('.tool-title')).toHaveAttribute('aria-expanded', 'false');
+    await tap(page, 15);
+    await tap(page, 15);
+    await expect(page.locator('.tool-title')).toHaveAttribute('aria-expanded', 'false');
     await tap(page, 9);
     await expect(page.locator('.mission-menu')).toBeVisible();
     await focusWithPad(page, 'Settings');
@@ -130,6 +179,94 @@ for (const viewport of [
     });
     await tap(page, 7);
     await expect(page.getByTestId('machine-building-inspector')).toBeHidden();
+    if (viewport.width === 1280) {
+      // Distinct unfinished-site fixture. Position/aim assistance prepares the
+      // target; F and RT exercise the real worksite interaction and inspector.
+      await page.evaluate(async () => {
+        const bp = '/src/stores/buildingStore.ts',
+          pp = '/src/stores/productionStore.ts',
+          rp = '/src/models/building/BuildRegistry.ts';
+        const b = (await import(bp)).useBuildingStore(),
+          p = (await import(pp)).useProductionStore();
+        const source = b.placedBuildings[0],
+          design = (await import(rp)).BuildRegistry.getById('storage_depot_01');
+        const foot = window.scene.meshes.find((m) => m.name.startsWith('playerFoot_'))!;
+        const position = { x: foot.position.x - 0.4, y: foot.position.y, z: foot.position.z + 4 };
+        position.y = window.terrainManager!.sampleHeightAtEngine(position.x, position.z)!.y;
+        const id = 'site_storage_depot_01_' + Date.now();
+        (window as any).__worksiteId = id;
+        const building = {
+          ...source,
+          id,
+          blueprintId: 'storage_depot_01',
+          position,
+          paidMaterials: { ...design.resourceCost },
+          globalPosition: {
+            x: source.globalPosition.x - source.position.x + position.x,
+            y: position.y,
+            z: source.globalPosition.z - source.position.z + position.z,
+          },
+        };
+        await p.load();
+        if (
+          !(await p.transact(({ production }: any) => {
+            production.worksites ??= {};
+            production.worksites[id] = {
+              building,
+              required: { ...design.resourceCost },
+              delivered: {},
+              fill: 0,
+            };
+            return '';
+          }))
+        )
+          throw Error(p.message);
+      });
+      const aimWorksite = async () =>
+        page.waitForFunction(
+          () => {
+            const w = window as any,
+              id = w.__worksiteId;
+            const mesh = w.scene.meshes
+              .filter(
+                (m: any) =>
+                  m.metadata?.worksite &&
+                  m.metadata.buildingId === id &&
+                  m.isEnabled() &&
+                  m.getTotalVertices() > 0 &&
+                  !m.name.startsWith('installed_')
+              )
+              .sort((a: any, b: any) => b.getTotalVertices() - a.getTotalVertices())[0];
+            if (!mesh) return false;
+            const stores = (document.querySelector('#app') as any).__vue_app__.config
+              .globalProperties.$pinia._s;
+            if (stores.get('player').interactions.some((a: any) => a.text === 'Open build menu'))
+              return true;
+            const cam = w.scene.activeCamera,
+              d = mesh.getBoundingInfo().boundingSphere.centerWorld.subtract(cam.position);
+            const yaw = Math.atan2(d.x, d.z) - cam.rotation.y,
+              pitch = -Math.atan2(d.y, Math.hypot(d.x, d.z)) - cam.rotation.x;
+            w.scene.meshes.find((m: any) => m.name.startsWith('playerFoot_')).rotation.y =
+              cam.rotation.y + yaw * 1.6;
+            w.scene.meshes.find((m: any) => m.name.startsWith('playerHead_')).rotation.x =
+              cam.rotation.x + pitch * 1.65;
+            return false;
+          },
+          null,
+          { timeout: 15000 }
+        );
+      await aimWorksite();
+      await page.keyboard.press('f');
+      await expect(page.getByTestId('world-build-view')).toBeVisible();
+      await page.keyboard.press('f');
+      await expect(page.getByTestId('world-build-view')).toBeHidden();
+      await page.waitForTimeout(650);
+      await aimWorksite();
+      await tap(page, 7);
+      await expect(page.getByTestId('world-build-view')).toBeVisible();
+      await tap(page, 7);
+      await expect(page.getByTestId('world-build-view')).toBeHidden();
+    }
     expect(
       await page.evaluate(async () => {
         const p = '/src/stores/playerStore.ts';

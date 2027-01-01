@@ -100,7 +100,7 @@
 <script lang="ts">
 import SurveyField from './SurveyField.vue';
 import { TouchActionGesture } from './TouchActionGesture';
-import { isGameplayInputBlocked } from '@/models/playerSelf/ControllerJoystick';
+import { isWorldUIBlocked } from '@/models/playerSelf/ControllerJoystick';
 import { jets, gearId, equipment } from '@/models/inventory/Equipment';
 import { defineComponent, computed, ref, onBeforeUnmount } from 'vue';
 import InventoryItem from './InventoryItem.vue';
@@ -173,7 +173,7 @@ export default defineComponent({
     const slotToken = (index: number) =>
       JSON.stringify([index, getItemAtPosition('hotbar', index)?.stackId]);
     const selectGameplaySlot = (index: number, event: MouseEvent) => {
-      if (!isGameplayInputBlocked()) void selectSlot(index, event);
+      if (!isWorldUIBlocked()) void selectSlot(index, event);
     };
     const onDropToHotbar = async (event: DragEvent, slotIndex: number) => {
       if (!event.dataTransfer || !playerId.value) return;
