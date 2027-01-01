@@ -30,7 +30,14 @@ The raster dimensions are geographic addresses, not planet circumference in metr
 
 ## Deterministic numerical comparison
 
-Run `npx vitest run src/tests/starship/FlightProbe.spec.ts --minWorkers=1 --maxWorkers=1`. These are prepared integrations, not player-input flights or funded strategies. The same launch guidance stops burning at the conservative reserve, then coasts. Distance is accumulated ground track within 600 simulated seconds; it is not a maximum-fuel range. A stable vacuum orbit can continue without engine fuel.
+From the task worktree with matching dependencies:
+
+```sh
+node /mnt/sammy/code/Terraform-Together/scripts/qa/host-resources.mjs run --kind=test -- \
+  node_modules/.bin/vitest run src/tests/starship/FlightProbe.spec.ts --minWorkers=1 --maxWorkers=1
+```
+
+These are prepared integrations, not player-input flights or funded strategies. The same launch guidance stops burning at the conservative reserve, then coasts. Distance is accumulated ground track within 600 simulated seconds; it is not a maximum-fuel range. A stable vacuum orbit can continue without engine fuel.
 
 | Starting tank | Observed result | Time | Ground track | Peak altitude | Tank left |
 | ---: | --- | ---: | ---: | ---: | ---: |
@@ -56,3 +63,5 @@ The first ready candidate encountered three durable-workflow timeouts under host
 The current canonical publisher uses the shared host-resource guard, a 60-minute aggregate validation budget and a 65-minute status wait. `TERRAFORM_RELEASE_WAIT_SECONDS` accepts 1 to 86,400 seconds. Submission-specific stall checks and individual test deadlines remain in place. These settings supersede the earlier 45-minute incident override; the worktree does not install an older publisher over the canonical tools.
 
 After merging guarded main `bd2e2727`, the combined draft passed guarded TypeScript, 20 QA contract tests, the focused starship/map checks and the local release shell fixtures. Recording review exposed a fractional full-tank presentation bug. Draft `a0be05db` shares the transaction's full threshold with the common card and actions, normalizes a completed fill to exactly 100%, and distinguishes a tiny valid top-up from zero gain. TypeScript and 95 focused service, save, action and HUD tests passed, including seven paid refills, refusal of an eighth payment, legacy near-full saves and inventory conservation after reload.
+
+The pre-release merge of served main `d81645e4` passed TypeScript, 20 QA contract tests, 185 flight/map/action tests across 22 files and the local release shell fixtures under one guarded, bounded job. The merge retains the publisher's 15-minute FIFO admission waits and 60/65-minute release/status budgets. Pioneer runtime files remain identical to the successful `a0be05db` recording; the measurement reproduction command above also uses host admission.

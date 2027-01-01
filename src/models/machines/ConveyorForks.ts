@@ -7,16 +7,19 @@ export interface ConveyorChoice {
   source: ProductionSite;
   destination: ProductionSite;
   item: string;
+  urgency?: number;
 }
 
 type Shares = Record<string, number>;
 
 const outlet = (line: SiteLine) => JSON.stringify(['outlet', forkKey(line), line.id]);
 const family = (line: SiteLine) => JSON.stringify(['fork', forkKey(line)]);
+const clock = (line: SiteLine) =>
+  JSON.stringify(['clock', forkKey(line), line.split?.priority ?? 1]);
 const source = (choice: ConveyorChoice) => JSON.stringify(['source', choice.source.id]);
 const cargo = (choice: ConveyorChoice) => JSON.stringify(['cargo', choice.source.id, choice.item]);
 const finish = (shares: Shares, line: SiteLine) =>
-  (shares[outlet(line)] ?? 0) + 100 / (line.split?.weight ?? 100);
+  Math.max(shares[outlet(line)] ?? 0, shares[clock(line)] ?? 0) + 100 / (line.split?.weight ?? 100);
 
 export function recordTurn(shares: Shares, choice: ConveyorChoice) {
   for (const line of choice.path) shares[outlet(line)] = finish(shares, line);
@@ -27,10 +30,16 @@ export function recordTurn(shares: Shares, choice: ConveyorChoice) {
 const compare = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 
 /** Compare siblings only. Manual filters and Auto at a site own distinct budgets. */
-export function compareOutlets(shares: Shares, a: SiteLine, b: SiteLine) {
+export function compareOutlets(
+  shares: Shares,
+  a: SiteLine,
+  b: SiteLine,
+  urgency?: ReadonlyMap<string, number>
+) {
   return (
     compare(forkKey(a), forkKey(b)) ||
     (b.split?.priority ?? 1) - (a.split?.priority ?? 1) ||
+    (urgency?.get(b.id) ?? 0) - (urgency?.get(a.id) ?? 0) ||
     finish(shares, a) - finish(shares, b) ||
     compare(a.id, b.id)
   );
@@ -40,7 +49,34 @@ export function compareOutlets(shares: Shares, a: SiteLine, b: SiteLine) {
  * single vote at its parent, even if it has many items, sources or sinks.
  * Losing paths may still compete for the next independent slot this tick. */
 export function nextTurn(choices: ConveyorChoice[], shares: Shares) {
+  // Start newly active outlets at the fork's current virtual time. Idle
+  // history is not a delivery debt. Numeric clocks remain plain saved data.
+  const active = new Map<string, { urgency: number; lines: SiteLine[] }>();
+  for (const choice of choices)
+    for (const line of choice.path) {
+      const key = clock(line),
+        urgency = choice.urgency ?? 0;
+      const group = active.get(key);
+      if (!group || urgency > group.urgency) active.set(key, { urgency, lines: [line] });
+      else if (urgency === group.urgency && !group.lines.some((other) => other.id === line.id))
+        group.lines.push(line);
+    }
+  for (const [key, { lines }] of active) {
+    const served = lines.flatMap((line) =>
+      shares[outlet(line)] === undefined ? [] : [shares[outlet(line)]]
+    );
+    const previous = Math.max(shares[key] ?? 0, served.length ? Math.min(...served) : 0);
+    for (const line of lines) shares[outlet(line)] ??= previous;
+    shares[key] = Math.max(
+      previous,
+      Math.min(...lines.map((line) => Math.max(previous, shares[outlet(line)] ?? 0)))
+    );
+  }
   if (choices.length === 1) return choices[0];
+  const urgency = new Map<string, number>();
+  for (const choice of choices)
+    for (const line of choice.path)
+      urgency.set(line.id, Math.max(urgency.get(line.id) ?? 0, choice.urgency ?? 0));
   const forks = new Map<string, Set<string>>();
   for (const { path } of choices) {
     for (const line of path) {
@@ -74,7 +110,7 @@ export function nextTurn(choices: ConveyorChoice[], shares: Shares) {
     const eligible = remaining.map((c) => c.path.find((l) => outlets.has(l.id)));
     const winner = eligible
       .filter((l): l is SiteLine => !!l)
-      .sort((a, b) => compareOutlets(shares, a, b))[0];
+      .sort((a, b) => compareOutlets(shares, a, b, urgency))[0];
     remaining = remaining.filter((_, i) => !eligible[i] || eligible[i]?.id === winner?.id);
   }
   // Fair turns at merges and between mixed items use independent counters.

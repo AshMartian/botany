@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { getCurrentInstance, nextTick, onBeforeUnmount, ref } from 'vue';
+import { getCurrentInstance, nextTick, onBeforeUnmount, ref, watch } from 'vue';
 import WorldBuildIcon from './WorldBuildIcon.vue';
 const props = defineProps<{ label: string; text: string; action?: boolean }>();
 const emit = defineEmits<{ activate: [] }>();
@@ -7,7 +7,7 @@ const id = `command-info-${getCurrentInstance()?.uid ?? 'tip'}`;
 const button = ref<HTMLButtonElement>(),
   panel = ref<HTMLElement>();
 const shown = ref(false),
-  position = ref({ left: '12px', top: '12px' });
+  position = ref({ left: '12px', top: '12px', maxHeight: 'calc(100dvh - 24px)' });
 let pinned = false,
   timer: ReturnType<typeof setTimeout> | undefined;
 function close() {
@@ -22,17 +22,66 @@ function close() {
 async function place() {
   await nextTick();
   if (!shown.value || !button.value || !panel.value) return;
-  const anchor = button.value.getBoundingClientRect(),
+  const trigger = button.value,
+    anchor = trigger.getBoundingClientRect(),
     tip = panel.value.getBoundingClientRect();
+  const height = Math.min(
+    panel.value.scrollHeight + panel.value.offsetHeight - panel.value.clientHeight,
+    innerHeight - 24
+  );
+  const world = trigger.closest<HTMLElement>('.world');
+  const band = (left: number) => {
+    let top = 12,
+      bottom = innerHeight - 12;
+    // Leave global world commands and camera controls usable in the popup's column.
+    for (const [node, edge] of [
+      [world?.querySelector<HTMLElement>('.primary-toolbar'), 'top'],
+      [world?.querySelector<HTMLElement>(':scope > .navigation'), 'bottom'],
+    ] as const) {
+      if (!node || node.contains(trigger)) continue;
+      const rect = node.getBoundingClientRect(),
+        style = getComputedStyle(node);
+      if (
+        !rect.width ||
+        !rect.height ||
+        style.visibility === 'hidden' ||
+        style.display === 'none' ||
+        rect.left >= left + tip.width ||
+        rect.right <= left
+      )
+        continue;
+      if (edge === 'top') top = Math.max(top, rect.bottom + 8);
+      else bottom = Math.min(bottom, rect.top - 8);
+    }
+    return { top, bottom };
+  };
+  let left = Math.max(12, Math.min(anchor.right - tip.width, innerWidth - tip.width - 12));
+  let limits = band(left);
+  const below = limits.bottom - anchor.bottom - 8,
+    above = anchor.top - limits.top - 8;
+  let top: number,
+    maxHeight = limits.bottom - limits.top;
+  if (height <= below) top = anchor.bottom + 8;
+  else if (height <= above) top = anchor.top - height - 8;
+  else if (anchor.left - tip.width - 8 >= 12 || anchor.right + tip.width + 8 <= innerWidth - 12) {
+    // Keep the triggering row available for a second tap on a short, wide screen.
+    left = anchor.left - tip.width - 8 >= 12 ? anchor.left - tip.width - 8 : anchor.right + 8;
+    limits = band(left);
+    maxHeight = limits.bottom - limits.top;
+    const visibleHeight = Math.min(height, maxHeight);
+    top = Math.max(
+      limits.top,
+      Math.min(anchor.top - visibleHeight / 2, limits.bottom - visibleHeight)
+    );
+  } else {
+    // Narrow screens can scroll a long detail instead of covering its own trigger.
+    maxHeight = Math.max(44, Math.max(below, above));
+    top = below >= above ? anchor.bottom + 8 : anchor.top - maxHeight - 8;
+  }
   position.value = {
-    left: Math.max(12, Math.min(anchor.right - tip.width, innerWidth - tip.width - 12)) + 'px',
-    top:
-      Math.max(
-        12,
-        anchor.bottom + tip.height + 8 < innerHeight - 12
-          ? anchor.bottom + 8
-          : anchor.top - tip.height - 8
-      ) + 'px',
+    left: left + 'px',
+    top: Math.max(12, top) + 'px',
+    maxHeight: maxHeight + 'px',
   };
 }
 function outside(event: PointerEvent) {
@@ -40,7 +89,18 @@ function outside(event: PointerEvent) {
   if (!button.value?.contains(target) && !panel.value?.contains(target)) close();
 }
 function escape(event: KeyboardEvent) {
-  if (!shown.value || event.key !== 'Escape') return;
+  if (!shown.value) return;
+  if (
+    ['PageUp', 'PageDown'].includes(event.key) &&
+    panel.value &&
+    panel.value.scrollHeight > panel.value.clientHeight
+  ) {
+    event.stopImmediatePropagation();
+    event.preventDefault();
+    panel.value.scrollTop += (event.key === 'PageDown' ? 1 : -1) * panel.value.clientHeight * 0.8;
+    return;
+  }
+  if (event.key !== 'Escape') return;
   event.stopPropagation();
   event.stopImmediatePropagation();
   event.preventDefault();
@@ -85,6 +145,13 @@ onBeforeUnmount(() => {
   window.removeEventListener('resize', close);
   window.removeEventListener('scroll', place, true);
 });
+watch(
+  [() => props.label, () => props.text],
+  () => {
+    if (shown.value) void place();
+  },
+  { flush: 'post' }
+);
 </script>
 <template>
   <span class="info-tooltip">
@@ -114,7 +181,7 @@ onBeforeUnmount(() => {
         @mouseenter="stay"
         @mouseleave="leave"
       >
-        {{ props.text }}
+        <slot name="content">{{ props.text }}</slot>
       </div>
     </Teleport>
   </span>
@@ -164,6 +231,9 @@ onBeforeUnmount(() => {
   text-transform: none;
   white-space: normal;
   overflow-wrap: anywhere;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  touch-action: pan-y;
 }
 @media (pointer: coarse) {
   .info-tooltip-trigger {
