@@ -65,7 +65,7 @@ async function act(id: string) {
 <template>
   <section class="building-sdk" data-testid="building-sdk-panel">
     <template v-if="mode !== 'actions'">
-      <p v-if="mode === 'overview'">
+      <p v-if="mode === 'overview' && site.blueprintId !== FLOODLIGHT.id">
         {{
           site.blueprintId === 'water_tank_01'
             ? `Stores up to ${tankCapacity(site)} L of utility water. Upgrade for more capacity, or bottle water for crafting.`

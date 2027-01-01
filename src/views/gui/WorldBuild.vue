@@ -3397,7 +3397,7 @@ const inspectorSession = computed(() =>
 );
 const aimingLamp = computed(() =>
   sharedInspector.value && station.value?.blueprintId === FLOODLIGHT.id &&
-  inspectorSession.value?.tab === 'manage' && !inspectorSession.value.collapsed && !inspectorSession.value.expanded
+  inspectorSession.value?.tab === 'operate' && !inspectorSession.value.collapsed && !inspectorSession.value.expanded
 );
 function expandInspector(expanded: boolean) {
   dockExpanded.value = expanded;

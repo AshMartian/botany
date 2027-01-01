@@ -242,6 +242,7 @@ test.describe('native touch audit', () => {
     page,
   }, info) => {
     test.setTimeout(240000);
+    await seedLegacyTerrainLocation(page);
     await page.goto('/?quality=low');
     await page.locator('.play .button').first().tap();
     await page.waitForFunction(
@@ -453,6 +454,7 @@ for (const profile of [
       page.on('pageerror', (e) => errors.push(e.message));
       const press = async (button: import('@playwright/test').Locator) =>
         profile.touch ? button.tap() : button.click();
+      await seedLegacyTerrainLocation(page);
       await page.goto('/?quality=low');
       await press(page.locator('.play .button').first());
       await page.waitForFunction(
@@ -592,6 +594,7 @@ test('rename a paid building and review dismantling without spending or losing t
     isMobile: true,
   });
   try {
+    await seedLegacyTerrainLocation(page);
     async function play() {
       await page.goto('/?quality=low');
       await page.locator('.play .button').first().tap();
