@@ -237,6 +237,9 @@ export class GamepadDriver {
     await this.pointer(false);
   }
   async choose(control, value) {
+    await control.waitFor({ state: 'visible' });
+    // A fixed endpoint or an already selected value needs no activation.
+    if ((await control.getAttribute('data-value')) === String(value)) return;
     await this.activate(control);
     // data-value belongs to the shared IconSelect; selecting it still uses RB/A.
     await this.activate(
