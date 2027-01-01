@@ -1011,18 +1011,7 @@ export function startPersonalStarship(scene: Scene): PersonalStarship {
     return beginDescent(candidate);
   }
   function poweredLandingCommand(): RocketFlightInput {
-    const command = landingDescentCommand(state.flight!, environment(), autoTarget!);
-    if (state.flight && Math.abs(state.flight.pitch) < 0.15 && length(state.flight.velocity) < 3) {
-      const error = Math.atan2(
-        Math.sin(targetYaw - state.flight.yaw),
-        Math.cos(targetYaw - state.flight.yaw)
-      );
-      command.yaw = Math.max(
-        -1,
-        Math.min(1, error * 2.6 - (state.flight.angularVelocity?.y ?? 0) * 2.4)
-      );
-    }
-    return command;
+    return landingDescentCommand(state.flight!, environment(), autoTarget!, targetYaw);
   }
   async function chooseBrakedLandingSite() {
     if (!current() || !state.flight || state.landingPhase === 'loading') return false;

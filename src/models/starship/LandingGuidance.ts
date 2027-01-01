@@ -132,7 +132,8 @@ export function landingBrakeCommand(s: RocketFlightState, e: FlightEnvironment):
 export function landingDescentCommand(
   s: RocketFlightState,
   e: FlightEnvironment,
-  target: FlightVector
+  target: FlightVector,
+  targetYaw = 0
 ): RocketFlightInput {
   const t = flightTelemetry(s, e),
     maxA = e.vehicle.thrustN / vehicleMass(s.fuel, e.vehicle),
@@ -181,5 +182,33 @@ export function landingDescentCommand(
     t.gravity + (verticalTarget - s.velocity.y) * PIONEER_LANDING.velocityGain
   );
   if (ay < 0.05) return { ...aim(s, { x: 0, y: 1, z: 0 }, e), throttle: 0 };
-  return aim(s, { x: ax, y: ay, z: az }, e);
+  const command = aim(s, { x: ax, y: ay, z: az }, e);
+  if (
+    h > PIONEER_LANDING.maximumAlignmentHeight ||
+    Math.abs(s.pitch) > PIONEER_LANDING.controlledContactTilt
+  )
+    return command;
+
+  // During the upright flare, a yaw slew can misalign the requested lateral
+  // acceleration. Keep braking with the actual vertical thrust component.
+  const up = Math.cos(s.pitch);
+  command.throttle = Math.min(1, ay / (maxA * up));
+
+  // A signed tilt can only deliver the part of the correction in the current
+  // yaw plane. Project it until the finite-rate steering catches up.
+  const rates = s.angularVelocity ?? { x: 0, y: 0, z: 0 };
+  const along = ax * Math.sin(s.yaw) + az * Math.cos(s.yaw);
+  const pitch = clamp(Math.atan2(along, ay), PIONEER_LANDING.controlledContactTilt);
+  command.pitch = clamp((pitch - s.pitch) * 2.6 - rates.x * 2.4, 1);
+
+  // Leave yaw free for lateral steering. For this Y-X-Y body rotation the
+  // dorsal heading is yaw + atan2(sin(roll), cos(roll) * cos(pitch)).
+  // Track the selected feet/stair heading with bounded counter-roll.
+  const heading = targetYaw - s.yaw;
+  const roll = Math.atan2(Math.sin(heading) * up, Math.cos(heading));
+  command.roll = clamp(
+    angle(roll - s.roll) * 2.6 - (rates.y + rates.z) * 2.4 - (command.yaw ?? 0),
+    1
+  );
+  return command;
 }

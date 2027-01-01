@@ -69,6 +69,16 @@ withdrawn without admission, gameplay or compiler execution; its ticket, helpers
 port were confirmed clear. This is not a gameplay or resource-admission failure.
 The corrected candidate must return to the FIFO tail and pass fresh verification.
 
+## Guarded run 17
+
+After merging local main `c18c7859`, draft `350daa23` passed type checking and 538 of 541 affected tests across 54 files. Two older local landing fixtures entered the real impact/replacement path; their fuel reset and missing flight object exposed failures rather than successful landings. A third trial reached the correct supported pad, but its root-height assertion was tighter than the existing 0.015 native contact tolerance. Fresh diagnostics retain pre-contact attitude, velocity and actual contact response while preserving the physical limits. No browser or new journey recording ran. All owned helpers, admission ticket and port were cleared before diagnostic edits.
+
+The corrected Chase heading and saved chart regressions passed. The historical black-polygon event was located in the raw recording at 276.120 seconds, between clear neighbouring frames. It remains an unexplained recorded defect; the sky-opacity correction does not establish its cause or removal. Independent visual acceptance and production publication remain pending.
+
+## Focused diagnostic run 18
+
+Draft `aebca625` ran only the three landing cases. The corrected uncrewed pad-support test passed. Both older local trials exposed actual impacts on valid, ready support. In the legacy-scale trial, repeated zero-throttle intervals preceded contact at 3.051 m/s total speed; the leg solver was stable but the service correctly rejected the speed. In the profile-scale pad trial, contact occurred at 3.530 m/s total and 3.449 m/s inward speed, correctly entering the impact path. Fuel was available in both cases. Astra is correcting the terminal control interaction; physical speed and support limits remain unchanged. This was a diagnostic failure, with no browser run or completed journey claim. Owned helpers and ticket were confirmed clear before further edits.
+
 ## Known coordinate limit
 
 [The explicit scene/physics metric](PIONEER_FLIGHT_TERRAIN_METRIC.md) preserves existing colonies and old flight snapshots. The legacy raster chart still differs from a spherical tangent metric away from the equator. Exact high-latitude globe-to-fine alignment remains unresolved and must not be described as fully seamless. Native height values also have no verified real-Mars metre datum.

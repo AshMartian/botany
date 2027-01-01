@@ -30,6 +30,7 @@ import {
 } from '@/models/starship/PlanetFlight';
 import * as nativeFlight from '@/models/starship/FlightNativeFrame';
 import { FLIGHT_CONTACT } from '@/models/starship/FlightContactStep';
+import { PIONEER_LANDING } from '@/models/starship/LandingGuidance';
 import { landingFeetOnPad, LANDING_PAD_SUPPORT } from '@/models/starship/LandingPads';
 import { LANDING_CONTACT_LIMITS } from '@/models/starship/LandingContacts';
 import { usePlayerStore } from '@/stores/playerStore';
@@ -578,6 +579,7 @@ it('flies local autopilot to its actual support marker and settles without endle
       })
     ).toBe(true);
     expect(r.state.landingOutcome, diagnostic()).toBe('controlled');
+    expect(r.state.contactSpeed).toBeLessThan(PIONEER_LANDING.controlledContactSpeed);
     expect(r.state.replacementPending).toBeFalsy();
     expect(Math.hypot(r.state.anchor!.x - target.x, r.state.anchor!.z - target.z)).toBeLessThan(2);
     expect(r.state.fuel).toBeGreaterThan(0);
@@ -2839,6 +2841,7 @@ it('retains pad deck support and landed pose through route cleanup and reboardin
     expect(lifted).toBe(true);
     expect(r.state.landed, JSON.stringify({ f: r.state.flight, error: r.state.error })).toBe(true);
     expect(r.state.landingOutcome, diagnostic()).toBe('controlled');
+    expect(r.state.contactSpeed).toBeLessThan(PIONEER_LANDING.controlledContactSpeed);
     expect(r.state.replacementPending).toBeFalsy();
     const deck = 20.3;
     for (let i = 0; i < 30; i++) r.scene.onBeforeRenderObservable.notifyObservers(r.scene);
@@ -2852,6 +2855,9 @@ it('retains pad deck support and landed pose through route cleanup and reboardin
     const pose = { ...r.state.landingPose! };
     expect(pose.padId).toBe(pad.id);
     expect(pose.outcome).toBe('controlled');
+    const heading = dorsalHeading(flightAttitudeQuaternion(pose));
+    const landed = localPosition(r.state.anchor!, WorldManager.getSpatialOrigin());
+    expect(landingFeetOnPad(landed, pad.position, heading)).toBe(true);
     const savedAnchor = { ...r.state.anchor! };
     r.dispose();
     await reload();
