@@ -670,7 +670,8 @@ it('does not persist or bill sub-display saturated backfill, even on repeated co
   const first = applyExcavation(newExcavation(), [p], tiny, true);
   expect(first.removedVolume).toBeGreaterThan(0);
   expect(first.removedVolume).toBeLessThan(0.005);
-  const state = first.state, before = JSON.stringify(state);
+  const state = first.state,
+    before = JSON.stringify(state);
   for (let i = 0; i < 8; i++) {
     clearVolumeKernelCache();
     const request = target(state.patches[p.key], 4, -0.02);
@@ -681,23 +682,28 @@ it('does not persist or bill sub-display saturated backfill, even on repeated co
     expect(result.addedVolume).toBe(0);
     expect(result.state).toBe(state);
     expect(backfillPayment(state.manualRemainder, result.addedVolume)).toEqual({
-      regolith: 0, remainder: state.manualRemainder,
+      regolith: 0,
+      remainder: state.manualRemainder,
     });
     expect(JSON.stringify(state)).toBe(before);
   }
 });
 
 it('persists bounded reconstruction metadata and rejects corrupted metadata before kernel replay', () => {
-  const p = sector(), first = applyExcavation(newExcavation(), [p], cut(), true);
+  const p = sector(),
+    first = applyExcavation(newExcavation(), [p], cut(), true);
   const filled = prepareExcavationFill(first.state, [target(first.state.patches[p.key])]);
   const material = filled.state.patches[p.key].fills![0].material!;
   expect(material.tolerance).toBeGreaterThanOrEqual(0);
   expect(material.tolerance).toBeLessThanOrEqual(0.001);
   const volume = buildVolumePatch(filled.state.patches[p.key]).volume;
   clearVolumeKernelCache();
-  expect(buildVolumePatch(JSON.parse(JSON.stringify(filled.state.patches[p.key]))).volume).toBeCloseTo(volume, 6);
+  expect(
+    buildVolumePatch(JSON.parse(JSON.stringify(filled.state.patches[p.key]))).volume
+  ).toBeCloseTo(volume, 6);
   for (const bad of [
-    { tolerance: Number.NaN }, { tolerance: 1 },
+    { tolerance: Number.NaN },
+    { tolerance: 1 },
     { mergeFromVert: [0], mergeToVert: [] },
     { mergeFromVert: [0], mergeToVert: [100000] },
   ]) {
@@ -709,44 +715,105 @@ it('persists bounded reconstruction metadata and rejects corrupted metadata befo
 });
 
 it('keeps small sector corners when their combined stroke is meaningful', () => {
-  const patches = [[0, 0], [8, 0], [0, 8], [8, 8]].map(([x,z]) => {
-    const p = sector(x); p.origin.z = z; p.key = `${x}:${z}`; return p;
+  const patches = [
+    [0, 0],
+    [8, 0],
+    [0, 8],
+    [8, 8],
+  ].map(([x, z]) => {
+    const p = sector(x);
+    p.origin.z = z;
+    p.chunkZ = z / 8;
+    p.key = `${x}:${z}`;
+    return p;
   });
-  const first = applyExcavation(newExcavation(), patches,
-    {id:'tiny-shared-crown',center:{x:8,y:-0.02,z:8},radius:0.17},true);
+  const first = applyExcavation(
+    newExcavation(),
+    patches,
+    { id: 'tiny-shared-crown', center: { x: 8, y: -0.02, z: 8 }, radius: 0.17 },
+    true
+  );
   expect(first.removedVolume).toBeGreaterThan(0.005);
   expect(first.removedVolume).toBeLessThan(0.02);
-  const targets = patches.map(p => {
+  const targets = patches.map((p) => {
     const request = target(first.state.patches[p.key], 8, -0.02);
-    request.fill.brush.center.z = 8; return request;
+    request.fill.brush.center.z = 8;
+    return request;
   });
   const result = prepareExcavationFill(first.state, targets);
   expect(result.addedVolume).toBeGreaterThan(0.005);
-  expect(Object.values(result.state.patches).every(p => p.fills?.length === 1)).toBe(true);
+  expect(Object.values(result.state.patches).every((p) => p.fills?.length === 1)).toBe(true);
 });
 
 it('refuses fragmented support before constructing its many shells, without truncation or payment', () => {
-  const p = sector(), first = applyExcavation(newExcavation(), [p], cut(), true);
-  const positions: number[] = [], indices: number[] = [];
+  const p = sector(),
+    first = applyExcavation(newExcavation(), [p], cut(), true);
+  const positions: number[] = [],
+    indices: number[] = [];
   //65 small, grounded soil columns have disconnected upward decks. Their
   //vertical sides must not become a bridge or one expensive union per island.
   for (let i = 0; i < 65; i++) {
-    const x = 3.15 + (i % 9) * 0.2, z = 3.25 + Math.floor(i / 9) * 0.2, n = positions.length / 3;
-    positions.push(x,7.8,z, x+0.06,7.8,z, x,7.8,z+0.06, x+0.06,7.8,z+0.06,
-      x,6.9,z, x+0.06,6.9,z, x,6.9,z+0.06, x+0.06,6.9,z+0.06);
-    indices.push(...[0,2,3,0,3,1, 4,5,7,4,7,6].map(v=>v+n));
-    for (const [a,b] of [[0,1],[1,3],[3,2],[2,0]]) indices.push(n+a,n+b,n+a+4,n+b,n+b+4,n+a+4);
+    const x = 3.15 + (i % 9) * 0.2,
+      z = 3.25 + Math.floor(i / 9) * 0.2,
+      n = positions.length / 3;
+    positions.push(
+      x,
+      7.8,
+      z,
+      x + 0.06,
+      7.8,
+      z,
+      x,
+      7.8,
+      z + 0.06,
+      x + 0.06,
+      7.8,
+      z + 0.06,
+      x,
+      6.9,
+      z,
+      x + 0.06,
+      6.9,
+      z,
+      x,
+      6.9,
+      z + 0.06,
+      x + 0.06,
+      6.9,
+      z + 0.06
+    );
+    indices.push(...[0, 2, 3, 0, 3, 1, 4, 5, 7, 4, 7, 6].map((v) => v + n));
+    for (const [a, b] of [
+      [0, 1],
+      [1, 3],
+      [3, 2],
+      [2, 0],
+    ])
+      indices.push(n + a, n + b, n + a + 4, n + b, n + b + 4, n + a + 4);
   }
   const old = first.state.patches[p.key];
-  const patch: SavedVolumePatch = {...old,fills:[{id:'grounded-fragments',afterCut:old.cuts.length,afterFall:0,
-    brush:{id:'old-soil',center:{x:4,y:-2.6,z:4},radius:1.65},verticalScale:0.35/1.65,
-    material:{origin:{...p.origin},positions,indices}}]};
-  const state = {...first.state,patches:{[p.key]:patch}};
+  const patch: SavedVolumePatch = {
+    ...old,
+    fills: [
+      {
+        id: 'grounded-fragments',
+        afterCut: old.cuts.length,
+        afterFall: 0,
+        brush: { id: 'old-soil', center: { x: 4, y: -2.6, z: 4 }, radius: 1.65 },
+        verticalScale: 0.35 / 1.65,
+        material: { origin: { ...p.origin }, positions, indices },
+      },
+    ],
+  };
+  const state = { ...first.state, patches: { [p.key]: patch } };
   expect(isExcavation(state)).toBe(true);
   const before = JSON.stringify(state);
   const work = captureTerrainWork(() => {
-    try { prepareExcavationFill(state,[target(patch,4,-2.25)]); }
-    catch(error) { return error; }
+    try {
+      prepareExcavationFill(state, [target(patch, 4, -2.25)]);
+    } catch (error) {
+      return error;
+    }
   });
   expect(work.value).toBeInstanceOf(Error);
   expect(String(work.value)).toMatch(/Soil support is too detailed/);

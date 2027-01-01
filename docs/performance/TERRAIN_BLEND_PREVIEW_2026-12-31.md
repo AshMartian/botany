@@ -1,9 +1,23 @@
 # Auger preview and hybrid shovel editing
 
-Status: implementation draft, not a released or visually accepted feature.
-January 1 continuation uses the canonical shared-host admission lane. The original
-latency release's two desktop public failures remain open; original failed
-captures are retained separately from future reruns.
+Status: implementation draft, not released. Final rendered acceptance is pending.
+All January 1 browser, compiler and model work uses the canonical shared-host
+admission lane. No preview or draft commit is claimed as a production release.
+
+The current artifact adds a reused 72-segment auger envelope and hybrid native/CSG
+shovel editing, with worker preparation overlapping rendered tool contact. It
+also bounds nearly saturated backfill before support-shell construction. Matched
+source checks establish 498 active terrain/input cases and two existing skips;
+the retained-state API reproduction below demonstrates bounded fault prevention.
+Rendered auger and continuous native-to-CSG input pass on desktop, tablet touch
+and phone touch. Completed blending, bag payment, broader seams and final reload
+still require acceptance. These are prepared engineering fixtures, not funded
+fresh-save playthroughs or physical iPad performance measurements.
+
+The remaining sections retain the audit chronology, including rejected trials.
+An earlier pass does not supersede a later failure, and a later fixture repair
+does not relabel an earlier failed report. The original latency release's two
+desktop public failures remain retained for final actual-host follow-up.
 
 ## Player task and design
 
@@ -216,7 +230,7 @@ Compiled-06 passed all three auger and all three held native→CSG/reload cases.
 Its three blend cases failed while trying to force a bag debit by repeatedly
 raising an almost restored cavity. That premise was wrong: all manually removed
 soil remained available fractionally, and backfill stops at the native envelope.
-The corrected declared fixture starts with 3.4 m³ recovered soil, records the
+The corrected declared fixture starts with 3.5 m³ recovered soil, records the
 first Bore's threshold grant, and requires a later meaningful quoted bag debit.
 
 Repeated nearly saturated fills also exposed a real numerical/kernel edge:
@@ -255,3 +269,88 @@ complexity refusal, not selective simplification: it never drops islands or
 charges a partial stroke. A real-kernel fixture with65 grounded small columns
 requires atomic refusal with zero shell-construction calls. Qualification is
 still queued; no native-crash cure or device speedup is claimed.
+
+## Retained-state saturation reproduction (January 1)
+
+Compiled-09 types, build and all25 fill cases passed. Its986 production source
+files exactly match the497 passing cases from compiled-08; the remaining new
+four-sector fixture address was corrected and passed. This establishes498 unique
+terrain/input cases, with two existing skips, across the matched-source checks.
+
+The full API diagnostic now reproduces the old native memory-access fault.
+Targets are constructed from each retained patch's last saved fill with a new
+ID; this is a retained-state API reproduction, not a byte-identical replay of
+the last UI click. Both processes use the same retained states and binary.
+All24 cold/warm historical replay rows retain exactly equal volume and triangle
+counts. No old soil record was simplified, deleted or rewritten.
+
+| Retained state | Old next-fill API | New next-fill API |
+| --- | --- | --- |
+| Desktop |467.44ms,342 shells, WASM memory-access fault |15.99ms, atomic invalid-space refusal, zero shells |
+| Phone |568.99ms,337 shells, late detail refusal |41.32ms, unchanged no-op, zero shells |
+| Tablet |76.46ms,18 shells, unchanged no-op |14.71ms, unchanged no-op, zero shells |
+
+These are bounded Node CPU measurements, not calibrated gameplay/FPS results.
+The measured prevention is the global space preflight. The desktop bound is
+numerically invalid at−0.0000068754m³ and is refused rather than used for support
+construction. The64-group cap is separately exercised by the65-grounded-deck
+fixture: zero shell allocations, atomic refusal and unchanged input JSON. This
+bounds one expensive stage; initial replay and other Boolean work still cost
+CPU, and the internal native-library defect is not identified.
+
+Compiled-09's six auger/held browser cases passed on the built artifact. Its
+three blending cases reached actual changes but failed a QA signed-zero
+assertion (`0` versus `−0`); those failed reports remain unchanged. The corrected
+assertion requires exact debit for negative quotes and no debit for a zero
+quote, while allowing legitimate cut collection and retaining exact physical
+conservation. Run10 uses the byte-identical artifact and is pending.
+
+Independent UI review of artifact09 accepted the phone2×2 repair, measured
+69.5×44px mode targets and the visible−1 regolith/0.47m³ quote, and found no new
+UI blocker. Overall acceptance remains Unverified until complete blending,
+payment and reload checks finish. The prepared quest toast obscures part of
+one phone cave capture; final views must also expose the target clearly.
+
+Run10 subsequently passed types but failed before gameplay: Chromium's Unix
+socket path exceeded its limit beneath the long disk-backed temporary root.
+All launch failures and helpers were retained/closed. The retry uses a short,
+owned disk-backed temporary root through the same admission lane; it does not
+move the browser to another admission path or change terrain code.
+
+Run11 reached real edits but did not qualify payment/reload. Desktop still had
+recovered fractional soil, while touch aiming eventually reached safe precision
+or no-supported-space refusals. The independent review found no missing texture
+or demonstrated new geometry corruption. Thirty assisted aim probes are not a
+reasonable player interaction budget; distant aiming does not explain all of
+the touch refusals. Those reports remain failed.
+
+Run12 restored the bore before re-digging and used floor-first views. Tablet and
+phone passed all four modes, exact soil accounting, actual quoted bag debit,
+visible textures and exact reload. The independent bounded touch UI verdict is
+Pass: mode targets are at least44px tall, costs remain readable and no new
+control is needed. Recorded pointer actions were12 and14, including the
+same-mode probe but excluding fixture setup and reload navigation. View/facing
+assistance is declared; these are not manual-aim usability measurements.
+Desktop performed all four modes with conserved soil, but its remaining loose
+balance still covered every deposit, so its required bag-payment claim failed.
+The successful touch samples measured400.5–410.3ms from input to a rendered Dig
+or Raise result, including approximately367–371ms to physical contact/commit.
+Publication after commit was31.5–38.9ms and maximum captured frame gaps were
+21.2–24.1ms. These RTX3060 observations are uncalibrated diagnostics, not a
+before/after speedup claim or a physical-device guarantee.
+
+The independent broad run12 passed desktop deep-cave traversal/reload and real
+powered backhoe cycles/reload. Two seam fixtures sampled zero cave meshes before
+the asynchronous first publication. Their correction waits for the required
+surfaces before applying the unchanged normal/AO continuity limits. The unseeded
+inside-patch hand fixture waited on native-ground contact at the new raised
+arrival site; that blocked setup was gracefully interrupted and retained. It
+now explicitly selects the same declared legacy ground fixture as the other
+terrain cases. Eleven later broad cases did not run in that interrupted batch.
+
+Run13 remains pending. Its pre-input fixture declares3.44m³ recovered soil,
+rather than3.5, so the first meaningful restoration can require an actual bag
+after the bore's collection threshold. No balance is consumed or rewritten
+during play. It retains all-mode, exact-debit, conservation, texture and reload
+requirements, and dismisses notices through their ordinary controls only for
+the final unobstructed geometry capture.

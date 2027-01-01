@@ -1,4 +1,8 @@
-import { backfillSpaceVolume, measureFilledChange, prepareVolumeFillMaterial } from './VolumeKernel';
+import {
+  backfillSpaceVolume,
+  measureFilledChange,
+  prepareVolumeFillMaterial,
+} from './VolumeKernel';
 import {
   isExcavation,
   isSavedVolumePatch,

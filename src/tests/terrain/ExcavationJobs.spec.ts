@@ -188,13 +188,22 @@ it('retains a deterministic worker refusal until its geometry input changes', ()
 it('retires a trapped WASM worker without retrying the failed input or accepting queued terrain', async () => {
   vi.useFakeTimers();
   const workers: FakeWorker[] = [];
-  const jobs = new ExcavationJobs(() => { const w = new FakeWorker(); workers.push(w); return w; });
-  const input = job('trap'), queued = job('queued');
-  const first = jobs.prepare(input), second = jobs.prepare(queued);
+  const jobs = new ExcavationJobs(() => {
+    const w = new FakeWorker();
+    workers.push(w);
+    return w;
+  });
+  const input = job('trap'),
+    queued = job('queued');
+  const first = jobs.prepare(input),
+    second = jobs.prepare(queued);
   const refusedFirst = expect(first).rejects.toThrow(ExcavationRefused);
   const refusedSecond = expect(second).rejects.toThrow('Terrain worker restarted');
-  workers[0].onmessage?.({data:{id:workers[0].posts[0].id,error:'memory access out of bounds',fatal:true}} as MessageEvent);
-  await refusedFirst; await refusedSecond;
+  workers[0].onmessage?.({
+    data: { id: workers[0].posts[0].id, error: 'memory access out of bounds', fatal: true },
+  } as MessageEvent);
+  await refusedFirst;
+  await refusedSecond;
   expect(workers[0].terminate).toHaveBeenCalledTimes(1);
   expect(jobs.diagnostics.pendingJobs).toBe(0);
   expect(() => jobs.read(input)).toThrow(ExcavationRefused);

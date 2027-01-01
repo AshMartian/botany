@@ -17,8 +17,9 @@ scope.onmessage = ({ data: { id, job } }) => {
       if (poisoned) return;
       const start = performance.now();
       const run = () => {
-        try { return captureTerrainWork(() => computeExcavation(job)); }
-        catch (error) {
+        try {
+          return captureTerrainWork(() => computeExcavation(job));
+        } catch (error) {
           // Ready may release several queued promise callbacks at once. Latch
           // synchronously, before the next callback can enter this WASM instance.
           poisoned ||= error instanceof WebAssembly.RuntimeError;

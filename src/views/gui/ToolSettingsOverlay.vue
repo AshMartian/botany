@@ -121,7 +121,9 @@
       <small v-if="!glance.card">{{ panel.hint }}</small>
       <div v-if="id !== 'scanner' && panel.status" role="status">{{ panel.status }}</div>
     </div>
-    <small v-if="locked" class="unlock">{{ machineKeyInUse('Q') ? 'Esc' : 'Q' }} · Show cursor</small>
+    <small v-if="locked" class="unlock"
+      >{{ machineKeyInUse('Q') ? 'Esc' : 'Q' }} · Show cursor</small
+    >
   </aside>
 </template>
 <script setup lang="ts">
@@ -144,9 +146,7 @@ const inventory = useInventoryStore();
 const buildings = useBuildingStore();
 const id = computed(() => gearId(inventory.loadout.hand?.id));
 const panel = computed(() =>
-  id.value && !isWorldUIBlocked() && !buildings.isPlacing
-    ? toolSettings[id.value]?.()
-    : undefined
+  id.value && !isWorldUIBlocked() && !buildings.isPlacing ? toolSettings[id.value]?.() : undefined
 );
 // Keep the finding visible when a long completion message adds guidance.
 // The full message remains available in More.

@@ -109,7 +109,9 @@ export class ExcavationJobs {
           // Latch this failed geometry, retire the damaged worker and reject
           // queued requests atomically. Other work may retry on a fresh instance.
           entry.failedAt = Date.now();
-          entry.error = new ExcavationRefused('Terrain geometry refused · existing terrain retained.');
+          entry.error = new ExcavationRefused(
+            'Terrain geometry refused · existing terrain retained.'
+          );
           this.diagnostics.failed++;
           entry.reject(entry.error);
           this.fail(new Error('Terrain worker restarted · existing terrain retained.'));
@@ -139,10 +141,12 @@ export class ExcavationJobs {
         }
       };
       owner.onerror = () => {
-        if (this.worker === owner) this.fail(new Error('Terrain worker failed · existing terrain retained.'));
+        if (this.worker === owner)
+          this.fail(new Error('Terrain worker failed · existing terrain retained.'));
       };
       owner.onmessageerror = () => {
-        if (this.worker === owner) this.fail(new Error('Terrain worker response unreadable · existing terrain retained.'));
+        if (this.worker === owner)
+          this.fail(new Error('Terrain worker response unreadable · existing terrain retained.'));
       };
     }
     let resolve!: Entry['resolve'], reject!: Entry['reject'];

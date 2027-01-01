@@ -2,7 +2,7 @@ import { countUiClicks } from './helpers/uiAudit';
 import { collectionMotion } from '../../src/models/common/character/ActionMotion';
 import { test, expect, type Page } from '@playwright/test';
 import fs from 'node:fs';
-import { ready, failureState } from './helpers/excavatorReview';
+import { ready, failureState, seedLegacyTerrainLocation } from './helpers/excavatorReview';
 
 test.afterEach(async ({ page }, info) => failureState(page, info));
 
@@ -81,6 +81,7 @@ for (const scenario of [
     await page.route('https://ashmartian.com/mars/patch_*.raw', (r) =>
       r.fulfill({ body: raw, contentType: 'application/octet-stream' })
     );
+    if (!boundary && !pole) await seedLegacyTerrainLocation(page);
     if (boundary || pole)
       await page.addInitScript((pole) => {
         if (!localStorage.getItem('playerGlobalPosition'))

@@ -528,11 +528,16 @@ function applyFill(
     if (!m.indices.length) return solid.translate([0, 0, 0]);
     if (
       m.positions.length % 3 ||
-      (m.tolerance !== undefined && (!Number.isFinite(m.tolerance) || m.tolerance < 0 || m.tolerance > 0.001)) ||
+      (m.tolerance !== undefined &&
+        (!Number.isFinite(m.tolerance) || m.tolerance < 0 || m.tolerance > 0.001)) ||
       ((m.mergeFromVert !== undefined || m.mergeToVert !== undefined) &&
-        (!m.mergeFromVert || !m.mergeToVert || m.mergeFromVert.length !== m.mergeToVert.length ||
+        (!m.mergeFromVert ||
+          !m.mergeToVert ||
+          m.mergeFromVert.length !== m.mergeToVert.length ||
           m.mergeFromVert.length > m.positions.length / 3 ||
-          ![...m.mergeFromVert, ...m.mergeToVert].every(i => Number.isInteger(i) && i >= 0 && i < m.positions.length / 3))) ||
+          ![...m.mergeFromVert, ...m.mergeToVert].every(
+            (i) => Number.isInteger(i) && i >= 0 && i < m.positions.length / 3
+          ))) ||
       m.positions.length > 12288 ||
       m.indices.length % 3 ||
       m.indices.length > 24576 ||
@@ -648,7 +653,11 @@ function applyFill(
 
 /** Upper bound on NEW soil before support extrusion. Summing active-sector
  * bounds can cheaply refuse a saturated stroke without hundreds of tiny skins. */
-export function backfillSpaceVolume(patch: VolumePatch, fill: VolumeFill, voids: readonly VolumeVoid[] = []) {
+export function backfillSpaceVolume(
+  patch: VolumePatch,
+  fill: VolumeFill,
+  voids: readonly VolumeVoid[] = []
+) {
   const before = solidWithVoids(patch, voids);
   let space: Manifold | undefined;
   try {
@@ -656,7 +665,12 @@ export function backfillSpaceVolume(patch: VolumePatch, fill: VolumeFill, voids:
     assertSolidStatus(space);
     const available = space.volume();
     if (!Number.isFinite(available) || available < -1e-6)
-      throw new Error('Invalid backfill space.');
+      throw Object.assign(
+        new Error('Soil support is too detailed here · aim at a simpler floor.'),
+        {
+          availableVolume: String(available),
+        }
+      );
     return Math.max(0, available);
   } finally {
     space?.delete();
@@ -692,10 +706,12 @@ export function prepareVolumeFillMaterial(
       positions: Array.from(mesh.vertProperties),
       indices: Array.from(mesh.triVerts),
       tolerance,
-      ...(mesh.mergeFromVert?.length ? {
-        mergeFromVert: Array.from(mesh.mergeFromVert),
-        mergeToVert: Array.from(mesh.mergeToVert),
-      } : {}),
+      ...(mesh.mergeFromVert?.length
+        ? {
+            mergeFromVert: Array.from(mesh.mergeFromVert),
+            mergeToVert: Array.from(mesh.mergeToVert),
+          }
+        : {}),
     };
   } finally {
     deposit?.delete();
