@@ -3,7 +3,8 @@
 // production ticks, clock changes, teleports or post-setup grants are permitted.
 export default function (options = {}) {
   const catalogOnly = options.until === 'catalog';
-  const fromHaul = options.from === 'haul';
+  const fromServices = options.from === 'services';
+  const fromHaul = options.from === 'haul' || fromServices;
   return {
     mode: 'fixture',
     input: 'gamepad',
@@ -32,7 +33,7 @@ export default function (options = {}) {
     async run(qa) {
       const { page, pad } = qa;
       if (fromHaul && !qa.resumed)
-        throw Error('Hauling continuation requires an exact saved colony');
+        throw Error('Operational continuation requires an exact saved colony');
       const ui = page.getByTestId('world-build-view');
       const inspector = page.getByTestId('building-inspector');
       const arrival = (await qa.state()).game.playerPosition;
@@ -108,7 +109,7 @@ export default function (options = {}) {
             saved.inventory.some((i) => i.id === 'shovel' && i.quantity >= 1)
         );
         qa.note(
-          'Exact-save diagnostic continuation after verified crafting, digging and refining. Earlier paid work and finite stocks are retained; the clean full replay still runs every phase.'
+          'Exact-save diagnostic continuation. Earlier operational phases are skipped; consult the prior report for verified coverage. Paid work and finite stocks are retained; the clean full replay still runs every phase.'
         );
       } else {
         await qa.inspect('replicator');
@@ -249,28 +250,37 @@ export default function (options = {}) {
           !(await qa.state()).production.units[qa.aliases.refinery].stock.iron
         );
       }
-      await qa.inspect('hauler');
-      await pad.activate(inspector.getByRole('button', { name: /^(Set|Edit) route$/ }));
-      const haul = ui.locator('.haul-editor');
-      await pad.choose(
-        haul.getByRole('combobox', { name: 'Pickup', exact: true }),
-        qa.aliases.excavator
-      );
-      await pad.choose(
-        haul.getByRole('combobox', { name: 'Delivery', exact: true }),
-        qa.aliases.storage
-      );
-      await pad.choose(
-        haul.getByRole('combobox', { name: 'Rover cargo', exact: true }),
-        'regolith'
-      );
-      await pad.activate(haul.getByRole('button', { name: 'Save route', exact: true }));
-      await qa.waitFor(
-        (s) => (s.production.units[qa.aliases.storage]?.stock.regolith ?? 0) > 0,
-        120_000
-      );
-      qa.check('physical-extraction-and-hauling', (await qa.state()).production.hauled > 0);
-      await qa.checkpoint('working-production-and-logistics');
+      if (fromServices) {
+        const saved = await qa.state();
+        qa.check(
+          'logistics-continuation-prerequisites',
+          saved.production.hauled > 0 &&
+            saved.production.units[qa.aliases.storage]?.stock.regolith > 0
+        );
+      } else {
+        await qa.inspect('hauler');
+        await pad.activate(inspector.getByRole('button', { name: /^(Set|Edit) route$/ }));
+        const haul = ui.locator('.haul-editor');
+        await pad.choose(
+          haul.getByRole('combobox', { name: 'Pickup', exact: true }),
+          qa.aliases.excavator
+        );
+        await pad.choose(
+          haul.getByRole('combobox', { name: 'Delivery', exact: true }),
+          qa.aliases.storage
+        );
+        await pad.choose(
+          haul.getByRole('combobox', { name: 'Rover cargo', exact: true }),
+          'regolith'
+        );
+        await pad.activate(haul.getByRole('button', { name: 'Save route', exact: true }));
+        await qa.waitFor(
+          (s) => (s.production.units[qa.aliases.storage]?.stock.regolith ?? 0) > 0,
+          120_000
+        );
+        qa.check('physical-extraction-and-hauling', (await qa.state()).production.hauled > 0);
+        await qa.checkpoint('working-production-and-logistics');
+      }
       // Natural ice is observed only; picking, payment and connections remain pad inputs.
       const pump = (await qa.state()).sites.find((s) => s.id === qa.aliases.pump);
       const ice = pump
@@ -279,7 +289,7 @@ export default function (options = {}) {
             const c = window.__colonyStores().get('colony'),
               found = [];
             for (let x = 4; x <= 32; x += 8)
-              for (let z = 24; z <= 48; z += 8) {
+              for (let z = 40; z <= 64; z += 8) {
                 const s = c.surveyWater({ x: origin.x + x, z: origin.z + z });
                 if (s.left >= 36) found.push({ x, z, left: s.left });
               }

@@ -347,6 +347,7 @@ export async function runColonyScenario(scenario, options = {}) {
     for (let i = 0; i < 12; i++) {
       try {
         if (pad) {
+          if (!(await pin.isVisible())) throw Error('Pin outside view');
           await pad.focus(pin);
           const visible = await pin.evaluate((e) => {
             const r = e.getBoundingClientRect();
