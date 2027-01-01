@@ -16,6 +16,7 @@ test('fresh strategy trials reject each kind of setup assistance', () => {
     { layout: [{ name: 'depot', blueprint: 'storage_depot_01', x: 0, z: 8 }] },
     { inventory: { iron: 1 } },
     { terrain: 'flat' },
+    { clock: 0 },
   ])
     assert.throws(() => validateScenario({ ...fresh(), ...setup }), /Fresh runs cannot seed/);
   assert.equal(validateScenario(fresh()).mode, 'fresh');
@@ -98,4 +99,11 @@ test('declared gas fixtures use the crafting registry and unknown grants fail be
     fixtureItems({ methane: 1 }, store, async () => ({ createCraftedItem: () => null })),
     /Unknown fixture inventory item: methane/
   );
+});
+
+test('only fixtures may declare an initial durable clock', () => {
+  const base = scenario();
+  assert.equal(validateScenario({ ...base, clock: 840 }).clock, 840);
+  for (const clock of [-1, NaN, Infinity])
+    assert.throws(() => validateScenario({ ...base, clock }), /Fixture clock/);
 });

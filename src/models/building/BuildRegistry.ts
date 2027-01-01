@@ -326,7 +326,7 @@ function createStarterBlueprints(): IBuildObject[] {
     new BuildObject(
       'solar_array_01',
       'Solar Array',
-      'Up to 12 kW in clear daylight. Dust reduces output and generation stops at night.',
+      'Sun-tracking petals supply up to 12 kW. Closes during dust storms and cleans inside its night shelter.',
       { 'Photovoltaic Cell': 2, Wire: 2, Iron: 1 },
       '',
       Vector3.Zero(),

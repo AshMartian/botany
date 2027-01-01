@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { solarOperation } from '@/models/machines/SolarArray';
 import { floorExtension } from '@/models/building/FactoryLayout';
 import FloodlightAim from './FloodlightAim.vue';
 import { useFloodlightStore } from '@/stores/floodlightStore';
@@ -2021,10 +2022,10 @@ const renewable = computed(() => {
   const sample = climateAt(
     worldPosition({ position: { ...colony.aim, y: 0 } }, WorldManager.getSpatialOrigin())
   );
-  const kw = (design.value?.powerOutputKw ?? 0) * (wind ? sample.windFactor : sample.solarFactor);
+  const kw = (design.value?.powerOutputKw ?? 0) * (wind ? sample.windFactor : solarOperation(sample).powerFactor);
   const condition = wind
     ? (sample.valleyWind ? 'Valley wind · ' : '') + sample.windMps.toFixed(1) + ' m/s'
-    : sample.daylight ? Math.round(100 * sample.dust) + '% dust' : 'Night';
+    : solarOperation(sample).label + ' · ' + Math.round(100 * sample.dust) + '% dust';
   return condition + ' · ' + kw.toFixed(1) + ' kW';
 });
 const footprint = computed(() => {
