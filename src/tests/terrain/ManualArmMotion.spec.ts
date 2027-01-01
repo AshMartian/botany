@@ -35,13 +35,13 @@ vi.mock('@/models/scene/SurfaceMaterials', async () => {
   const { PBRMaterial } = await import('@babylonjs/core');
   return {
     coatedMetal: (scene: Scene, name: string) => new PBRMaterial(name, scene),
-    detailSurface: () => {},
+    detailSurface: vi.fn(),
     projectDetailUVs: (positions: number[]) =>
       positions.flatMap((v, i) => (i % 3 === 0 ? [v, positions[i + 2]] : [])),
   };
 });
 vi.mock('@/models/scene/ObjectShadows', () => ({
-  registerObjectShadow: () => {},
+  registerObjectShadow: vi.fn(),
 }));
 import {
   advanceManualArm,
@@ -294,7 +294,7 @@ it.each(['bucket', 'drill'] as const)(
       'C',
       { x: 0, y: 0, z: 0 },
       () => data,
-      () => {}
+      vi.fn()
     );
     try {
       for (let i = 0; i < 6; i++) tick();
@@ -332,7 +332,7 @@ it.each(['bucket', 'drill'] as const)(
           'C',
           { x: 0, y: 0, z: 0 },
           () => data,
-          () => {}
+          vi.fn()
         )
       ).toThrow(/securing/);
       detachedState.clock += 10;
@@ -376,9 +376,9 @@ it('consumes one-second frames equivalently to small substeps without losing sim
   expect(a.contact.z).toBeCloseTo(b.contact.z);
 });
 
-
 it('never displays held soil or pouring for empty, rejected or malformed accepted volume', () => {
-  const engine = new NullEngine(), scene = new Scene(engine);
+  const engine = new NullEngine(),
+    scene = new Scene(engine);
   const root = new TransformNode('no-credit', scene);
   const mat = new StandardMaterial('steel', scene);
   const rig = buildBackhoe(root, 'empty', mat, mat);
@@ -390,13 +390,17 @@ it('never displays held soil or pouring for empty, rejected or malformed accepte
     for (let i = 0; i < positions.length; i += 3)
       if (positions[i + 1] > 0.6) expect(normals[i + 1]).toBeGreaterThan(0);
     for (const volume of [0, -1, NaN, Infinity]) {
-      view.update({ contact: { x: 0, y: 3, z: -1 }, curl: 0.5, load: 0.5,
-        unload: 0.5, stage: 'unload' }, volume);
+      view.update(
+        { contact: { x: 0, y: 3, z: -1 }, curl: 0.5, load: 0.5, unload: 0.5, stage: 'unload' },
+        volume
+      );
       expect(scene.getMeshByName('empty_backhoe_soil_load')!.isEnabled()).toBe(false);
       expect(scene.getMeshByName('empty_backhoe_soil_grains')!.isEnabled()).toBe(false);
     }
-    view.update({ contact: { x: 0, y: 3, z: -1 }, curl: 0.5, load: 0.5,
-      unload: 0.5, stage: 'unload' }, 0.7);
+    view.update(
+      { contact: { x: 0, y: 3, z: -1 }, curl: 0.5, load: 0.5, unload: 0.5, stage: 'unload' },
+      0.7
+    );
     expect(scene.getMeshByName('empty_backhoe_soil_load')!.isEnabled()).toBe(true);
     expect(scene.getMeshByName('empty_backhoe_soil_grains')!.isEnabled()).toBe(true);
     view.pause();
@@ -404,5 +408,8 @@ it('never displays held soil or pouring for empty, rejected or malformed accepte
     expect(scene.getMeshByName('empty_backhoe_soil_grains')!.isEnabled()).toBe(false);
     view.dispose();
     expect(scene.getMeshByName('empty_backhoe_soil_load')).toBeNull();
-  } finally { scene.dispose(); engine.dispose(); }
+  } finally {
+    scene.dispose();
+    engine.dispose();
+  }
 });

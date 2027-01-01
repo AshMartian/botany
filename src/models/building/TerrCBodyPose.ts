@@ -10,7 +10,7 @@ export function poseTerrCBody(
   enabled: boolean,
   holding: boolean
 ) {
-  let sample = clocks.get(root);
+  const sample = clocks.get(root);
   const desired = rotation.clone().normalize();
   if (!sample || clock < sample.time) {
     root.position.copyFrom(position);

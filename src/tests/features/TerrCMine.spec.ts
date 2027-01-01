@@ -217,7 +217,7 @@ describe('mine movement and custody', () => {
     const restored = restoreProduction(JSON.parse(JSON.stringify(f.state))),
       u = restored.units.mine;
     u.stock.regolith = 0;
-    let trip;
+    let trip: ReturnType<typeof advanceTerrCLocal> | undefined;
     for (let n = 0; n < 4; n++) trip = advanceTerrCLocal(home, restored, u, f.nav, f.live, 1, 32);
     expect(trip!.unloadedItems).toEqual({ regolith: 7 });
     expect(hopperSize(u)).toBe(0);
@@ -302,7 +302,7 @@ describe('mine movement and custody', () => {
     expect(replanned.unloadedItems).toBeUndefined();
     expect(f.unit.terrC!.unloading).toEqual({ elapsed: 0, amount: 1, destination: 'home' });
     expect(hopperSize(f.unit)).toBe(8);
-    let accepted;
+    let accepted: ReturnType<typeof advanceTerrCLocal> | undefined;
     for (let n = 0; n < 3; n++)
       accepted = advanceTerrCLocal(home, f.state, f.unit, f.nav, f.live, 1, 32);
     expect(accepted!.unloadedItems).toEqual({ regolith: 1 });

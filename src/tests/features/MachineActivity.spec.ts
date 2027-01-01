@@ -1,4 +1,5 @@
 import { ensureAuger } from '@/models/building/BackhoeRig';
+import { TERR_C_TRAVEL_CONTACT } from '@/services/TerrCToolMotion';
 import '@/stores/terrainStore';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createPinia, setActivePinia } from 'pinia';
@@ -231,7 +232,13 @@ it('drives the authored ore auger over depleted regolith and idles on full reser
   expect(drive.rotation.y).toBeGreaterThan(0);
   expect(drive.isEnabled()).toBe(true);
   expect(drive.getChildMeshes().filter((m) => m.name.includes('cutting_tooth'))).toHaveLength(4);
-  expect(scene.getTransformNodeByName('placed_collector_backhoe')?.isEnabled()).toBe(false);
+  const parkedArm = scene.getTransformNodeByName('placed_collector_backhoe');
+  expect(parkedArm?.isEnabled()).toBe(true);
+  expect(parkedArm?.metadata.contact).toEqual({
+    x: TERR_C_TRAVEL_CONTACT.x,
+    y: TERR_C_TRAVEL_CONTACT.y,
+    z: TERR_C_TRAVEL_CONTACT.z,
+  });
   expect(JSON.stringify(production.data)).toBe(before);
   expect(production.data.units.collector.produced).toBeUndefined();
   let phase = drive.rotation.y;

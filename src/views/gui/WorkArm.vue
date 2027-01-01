@@ -327,7 +327,12 @@ function key(e: KeyboardEvent) {
           /></label>
           <label v-if="aim.tool === 'bore'"
             >Down angle <kbd>W / S</kbd><strong>{{ aim.pitch }}°</strong>
-            <input type="range" v-model.number="aim.pitch" min="0" max="60" :disabled="pending || parking"
+            <input
+              type="range"
+              v-model.number="aim.pitch"
+              min="0"
+              max="60"
+              :disabled="pending || parking"
           /></label>
           <label v-else
             >Reach <kbd>W / S</kbd><strong>{{ aim.reach.toFixed(2) }} m</strong>

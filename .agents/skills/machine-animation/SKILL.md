@@ -31,15 +31,15 @@ Use a small explicit phase controller with entry, update and exit responsibiliti
 
 Distinguish readiness to work from acknowledgement that an attachment is compact enough for travel. Acquire a shared rig only after its previous owner finishes stowing; keep that ownership until a real compact acknowledgement. Back-navigation may release camera/input while a powered-down mechanism retains its lease. Capture newly committed receipts before destroying a UI callback, and use fresh simulation time/power when recovering from an invalid target. Test immediate exit before the first frame and a haul → return while controls remain open. Only one owner may draw carried soil at a time.
 
-| Phase | Visible requirement | Authority and interruption check |
-| --- | --- | --- |
-| Approach/deploy | Grounded chassis; tool clears storage mount and reaches the workface | A valid target permits approach, not an inventory award. Cancel keeps unaccepted stock. |
-| Cut/drill | Teeth enter and pull/curl, or auger aligns, rotates and feeds along its axis | Accepted work controls removed material and output. Never multiply condition or powered cadence again in presentation. |
-| Lift/carry | Loaded bucket retains soil and clears intact terrain before slewing | Retain accepted payload through power loss, pause and retargeting. |
-| Bucket to hopper | Lip faces hopper; soil falls into its actual opening; bucket load diminishes | Distinguish this internal transfer from hopper-to-depot unloading. Match each to its own custody record. |
-| Stow/travel | Compact boom/bucket and retracted drill before departure; bounded heading change | Coordinate departure with a safe stow gate. Drive tracks from actual displacement and preserve ground support. |
-| Hopper to receiver | Quantitative fill, gate/chute motion and a stream toward the receiving port | Remove only accepted units. Partial/full/absent receivers preserve the remainder; no empty or blocked phantom spill. |
-| Recover/idle | Return to a useful safe pose without snapping or cycling forever | Reconstruct from saved task, progress and custody. Do not replay a completed grant after reload. |
+| Phase              | Visible requirement                                                              | Authority and interruption check                                                                                       |
+| ------------------ | -------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| Approach/deploy    | Grounded chassis; tool clears storage mount and reaches the workface             | A valid target permits approach, not an inventory award. Cancel keeps unaccepted stock.                                |
+| Cut/drill          | Teeth enter and pull/curl, or auger aligns, rotates and feeds along its axis     | Accepted work controls removed material and output. Never multiply condition or powered cadence again in presentation. |
+| Lift/carry         | Loaded bucket retains soil and clears intact terrain before slewing              | Retain accepted payload through power loss, pause and retargeting.                                                     |
+| Bucket to hopper   | Lip faces hopper; soil falls into its actual opening; bucket load diminishes     | Distinguish this internal transfer from hopper-to-depot unloading. Match each to its own custody record.               |
+| Stow/travel        | Compact boom/bucket and retracted drill before departure; bounded heading change | Coordinate departure with a safe stow gate. Drive tracks from actual displacement and preserve ground support.         |
+| Hopper to receiver | Quantitative fill, gate/chute motion and a stream toward the receiving port      | Remove only accepted units. Partial/full/absent receivers preserve the remainder; no empty or blocked phantom spill.   |
+| Recover/idle       | Return to a useful safe pose without snapping or cycling forever                 | Reconstruct from saved task, progress and custody. Do not replay a completed grant after reload.                       |
 
 Use simulation time/progress for work and effects. Stop new contact dust, drill spin and pouring when work stops; retain held material. Bound smoothing and angular velocity, including heading wraparound. Define whether reload restores a persisted phase or a safe reconstructed pose and test that actual contract. Never claim sub-frame continuity from a static reload screenshot.
 

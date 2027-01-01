@@ -39,7 +39,7 @@ vi.mock('@/models/machines/ToolControl', async () => {
     toolTarget: () => ({ center: { x: 0, y: -0.4, z: 5 }, radius: 1.25 }),
   };
 });
-vi.mock('@/views/gui/useDialogFocus', () => ({ useDialogFocus: () => () => {} }));
+vi.mock('@/views/gui/useDialogFocus', () => ({ useDialogFocus: () => vi.fn() }));
 vi.mock('@/views/gui/WorldBuildIcon.vue', () => ({ default: { render: () => null } }));
 vi.mock('@/services/WorkArm', () => ({
   workArmReady: shared.ready,

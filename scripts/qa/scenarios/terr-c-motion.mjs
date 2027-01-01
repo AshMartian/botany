@@ -109,7 +109,11 @@ export default function scenario() {
       await captureUi(page, info, 'manual-drill-fired.png');
       const parkingSamples = [];
       const recordParking = setInterval(async () => {
-        try { parkingSamples.push((await observe()).metadata); } catch { /* runner retains page errors */ }
+        try {
+          parkingSamples.push((await observe()).metadata);
+        } catch {
+          /* runner retains page errors */
+        }
       }, 100);
       try {
         await activate(controls.getByRole('tab', { name: 'Tracks', exact: true }));
@@ -119,8 +123,10 @@ export default function scenario() {
         clearInterval(recordParking);
       }
       qa.log('fired-drill-parking', parkingSamples);
-      check('fired-drill-parked-before-mode-switch',
-        (await observe()).metadata?.toolStage === 'travel');
+      check(
+        'fired-drill-parked-before-mode-switch',
+        (await observe()).metadata?.toolStage === 'travel'
+      );
       await captureUi(page, info, 'fired-drill-stowed-for-tracks.png');
       await activate(controls.getByRole('tab', { name: 'Dig', exact: true }));
       await fire.waitFor();

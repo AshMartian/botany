@@ -532,7 +532,8 @@ export function soyCanopy(root: TransformNode) {
     }
     mesh.isVisible = true;
     const p = new Parts(false);
-    for (const { x, y, z } of soySockets) p.drum([x, y + 0.057, z], 0.232, 0.014, '#70442d', 'leaf', 10);
+    for (const { x, y, z } of soySockets)
+      p.drum([x, y + 0.057, z], 0.232, 0.014, '#70442d', 'leaf', 10);
     const [base, ...others] = p.batches.get('leaf')!;
     for (const i of planted) others.push(cropShape(second, i));
     base.merge(others).applyToMesh(mesh);

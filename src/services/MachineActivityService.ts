@@ -398,8 +398,7 @@ export function startMachineActivity(scene: Scene) {
               }
               clock.elapsed = Math.min(
                 1,
-                clock.elapsed +
-                  Math.min(4, scene.getEngine().getDeltaTime() / 1000) * activity.rate
+                clock.elapsed + Math.min(4, scene.getEngine().getDeltaTime() / 1000) * activity.rate
               );
               const phase = Math.min(
                 0.999,

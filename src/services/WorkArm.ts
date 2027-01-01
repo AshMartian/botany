@@ -201,7 +201,6 @@ export function mountWorkArm(
     entryRemaining = 3;
   pivot.setEnabled(false);
   let visualTime: number | undefined;
-  let disposeSubscriptions: (() => void) | undefined;
   let acquired = false,
     parking = false,
     parked = false,
@@ -449,14 +448,7 @@ export function mountWorkArm(
             while (remaining > 1e-8) {
               const step = Math.min(0.04, remaining);
               travelClock += step;
-              travelController.update(
-                'bucket',
-                true,
-                true,
-                rate,
-                travelClock,
-                step
-              );
+              travelController.update('bucket', true, true, rate, travelClock, step);
               remaining -= step;
             }
             if (poweredDt > 0) {
@@ -641,7 +633,7 @@ export function mountWorkArm(
   actors.set(root, handle);
   const sceneDisposal = scene.onDisposeObservable.addOnce(retire);
   const rootDisposal = root.onDisposeObservable.addOnce(retire);
-  disposeSubscriptions = () => {
+  const disposeSubscriptions = () => {
     scene.onDisposeObservable.remove(sceneDisposal);
     root.onDisposeObservable.remove(rootDisposal);
   };
