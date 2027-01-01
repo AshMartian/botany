@@ -442,6 +442,11 @@ function supportedFill(solid: Manifold, shape: Manifold): Manifold {
       if (!groups.has(k)) groups.set(k, []);
       groups.get(k)!.push(f);
     });
+    // Normal repeated-fill fixtures use at most eight connected skins. The
+    // retained saturated-phone case expanded to306 and spent ~0.5s in union.
+    // Refuse that complexity BEFORE constructing shells; never drop islands.
+    if (groups.size > 64)
+      throw new Error('Soil support is too detailed here · aim at a simpler floor.');
     for (const group of groups.values()) {
       const local = new Map<number, number>(),
         vertices: number[] = [],

@@ -247,3 +247,11 @@ persisted geometry still determines support and payment. A trapped worker is
 retired, queued work is rejected without publication, and later safe requests use
 a fresh instance. Retired handlers/timers are owner-guarded and the worker itself
 latches the trap before processing another queued request.
+
+A further prospective bound refuses more than64 disconnected upward support
+skins before constructing any shell. Normal repeated-fill fixtures previously
+used at most eight; the retained pathological phone case used306. This is a
+complexity refusal, not selective simplification: it never drops islands or
+charges a partial stroke. A real-kernel fixture with65 grounded small columns
+requires atomic refusal with zero shell-construction calls. Qualification is
+still queued; no native-crash cure or device speedup is claimed.

@@ -724,3 +724,32 @@ it('keeps small sector corners when their combined stroke is meaningful', () => 
   expect(result.addedVolume).toBeGreaterThan(0.005);
   expect(Object.values(result.state.patches).every(p => p.fills?.length === 1)).toBe(true);
 });
+
+it('refuses fragmented support before constructing its many shells, without truncation or payment', () => {
+  const p = sector(), first = applyExcavation(newExcavation(), [p], cut(), true);
+  const positions: number[] = [], indices: number[] = [];
+  //65 small, grounded soil columns have disconnected upward decks. Their
+  //vertical sides must not become a bridge or one expensive union per island.
+  for (let i = 0; i < 65; i++) {
+    const x = 3.15 + (i % 9) * 0.2, z = 3.25 + Math.floor(i / 9) * 0.2, n = positions.length / 3;
+    positions.push(x,7.8,z, x+0.06,7.8,z, x,7.8,z+0.06, x+0.06,7.8,z+0.06,
+      x,6.9,z, x+0.06,6.9,z, x,6.9,z+0.06, x+0.06,6.9,z+0.06);
+    indices.push(...[0,2,3,0,3,1, 4,5,7,4,7,6].map(v=>v+n));
+    for (const [a,b] of [[0,1],[1,3],[3,2],[2,0]]) indices.push(n+a,n+b,n+a+4,n+b,n+b+4,n+a+4);
+  }
+  const old = first.state.patches[p.key];
+  const patch: SavedVolumePatch = {...old,fills:[{id:'grounded-fragments',afterCut:old.cuts.length,afterFall:0,
+    brush:{id:'old-soil',center:{x:4,y:-2.6,z:4},radius:1.65},verticalScale:0.35/1.65,
+    material:{origin:{...p.origin},positions,indices}}]};
+  const state = {...first.state,patches:{[p.key]:patch}};
+  expect(isExcavation(state)).toBe(true);
+  const before = JSON.stringify(state);
+  const work = captureTerrainWork(() => {
+    try { prepareExcavationFill(state,[target(patch,4,-2.25)]); }
+    catch(error) { return error; }
+  });
+  expect(work.value).toBeInstanceOf(Error);
+  expect(String(work.value)).toMatch(/Soil support is too detailed/);
+  expect(work.timings['fill.support.shell']).toBeUndefined();
+  expect(JSON.stringify(state)).toBe(before);
+});
