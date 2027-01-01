@@ -138,6 +138,25 @@ describe('safe landing sites and pad ownership', () => {
     expect(obstructed.selected).toBeNull();
     expect(obstructed.rejected.obstacle).toBeGreaterThan(0);
   });
+  it('exempts the chosen deck but never its wreck, preferring another clear pad over terrain', () => {
+    const pad = { id: 'deck', x: 0, y: 20.3, z: 0, available: true };
+    const next = { ...pad, id: 'clear', x: 34 };
+    const request = {
+      waypoint: { x: 0, z: 0 },
+      height: flat,
+      obstacles: [
+        { ...pad, radius: 4 },
+        { ...next, radius: 4 },
+        { x: 0, z: 0, radius: 6.1 },
+      ],
+    };
+    const diverted = resolveLandingSite({ ...request, pads: [pad] });
+    expect(diverted.rejected.obstacle).toBeGreaterThanOrEqual(4);
+    expect(diverted.selected?.padId).toBeUndefined();
+    expect(diverted.selected?.distance).toBeCloseTo(8);
+    expect(diverted.selected?.contacts.safe).toBe(true);
+    expect(resolveLandingSite({ ...request, pads: [pad, next] }).selected?.padId).toBe('clear');
+  });
   it('does not ignore anonymous obstacles and diverts to the nearest search ring', () => {
     const result = resolveLandingSite({
       waypoint: { x: 0, z: 0 },

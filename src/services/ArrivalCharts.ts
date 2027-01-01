@@ -2,8 +2,10 @@ import {
   Color3, Constants, DynamicTexture, FresnelParameters, MeshBuilder,
   PBRMaterial, type Scene, StandardMaterial, Texture, TransformNode, Vector3,
 } from '@babylonjs/core';
-import { ARRIVAL_ORBIT, marsOrbitAt, transferAt, transferPosition } from '@/models/starship/ArrivalOrbit';
-import type { ArrivalFrame } from '@/models/starship/ArrivalTimeline';
+import { ARRIVAL_ORBIT, ascentAt, earthOrbitAt, marsOrbitAt, transferAt, transferPosition,
+  type ArrivalLocalPose } from '@/models/starship/ArrivalOrbit';
+import { ARRIVAL_TIMES as t, arrivalFrameAt, arrivalProgress,
+  type ArrivalFrame } from '@/models/starship/ArrivalTimeline';
 import { CHART } from './ArrivalVehicle';
 
 const tau = 2 * Math.PI;
@@ -130,11 +132,50 @@ export function createArrivalCharts(scene: Scene, high: boolean) {
     circle(1 + ARRIVAL_ORBIT.parkingAltitudeM / ARRIVAL_ORBIT.earthRadiusM), '#78c4df');
   const captured = orbitLine(mars.root, 'Capture orbit', ellipse(false), '#d6b494');
   const descending = orbitLine(mars.root, 'Entry corridor', ellipse(true), '#89e3e7', true);
+  // Use the same mission clock and SI conics as the orbit marker. The bright
+  // trail advances through equal *time* samples, never equal angle samples.
+  const mission = (time: number) => arrivalFrameAt(time).missionSeconds;
+  const insertion = mission(t.parking);
+  const injection = mission((t.tmi + t.escape) / 2);
+  const capture = mission((t.insertion + t.captured) / 2);
+  function trace(name: string, body: typeof earth, start: number, end: number,
+    sample: (time: number) => ArrivalLocalPose, radius: number) {
+    const root = new TransformNode(name, scene);
+    root.parent = body.root;
+    const points = Array.from({ length: 97 }, (_, i) => {
+      const { ship } = sample(start + (end - start) * i / 96);
+      return new Vector3(ship.x, ship.y, -0.03);
+    });
+    orbitLine(root, name + ' forecast', points, '#d6b494', true);
+    const path = MeshBuilder.CreateTube(name + ' flown', { path: points, radius, tessellation: 6 }, scene);
+    path.material = paint;
+    path.parent = root;
+    const stride = path.getTotalIndices() / 96;
+    return (seconds?: number) => {
+      root.setEnabled(seconds !== undefined);
+      if (seconds === undefined) return;
+      const count = Math.floor(arrivalProgress(seconds, start, end) * 96);
+      path.setEnabled(count > 0);
+      path.subMeshes[0].indexCount = count * stride;
+    };
+  }
+  const traces = {
+    ascent: trace('Ascent', earth, 0, insertion, (s) => ascentAt(s, insertion, injection), 0.0013),
+    outbound: trace('Escape', earth, injection, mission(t.departure),
+      (s) => earthOrbitAt(s, injection), 0.0075),
+    inbound: trace('Approach', mars, mission(t.approach), capture,
+      (s) => marsOrbitAt(s - capture), 0.008),
+  };
   const dot = MeshBuilder.CreateDisc('Orbit position', { radius: 1.05, tessellation: 20 }, scene);
   dot.material = paint;
   const pointer = orbitLine(dot, 'Craft pointer', [Vector3.Zero(), Vector3.Right()], '#77ebe4');
+  const heading = orbitLine(dot, 'Velocity heading', [
+    Vector3.Right(), new Vector3(4.5, 0, 0), new Vector3(3.2, 0.92, 0),
+    new Vector3(4.5, 0, 0), new Vector3(3.2, -0.92, 0),
+  ], '#77ebe4');
   function reset() {
     dot.setEnabled(false);
+    for (const hide of Object.values(traces)) hide();
     earth.root.setEnabled(false);
     mars.root.setEnabled(false);
     solar.setEnabled(false);
@@ -154,6 +195,18 @@ export function createArrivalCharts(scene: Scene, high: boolean) {
     dot.setEnabled(true);
     dot.position.set(orbit.ship.x * radius, orbit.ship.y * radius, -2);
     dot.rotation.z = Math.atan2(orbit.ship.y, orbit.ship.x);
+    const id = frame.phase.id;
+    const tracing = id === 'ascent' || id === 'outbound' || id === 'inbound';
+    pointer.setEnabled(!tracing);
+    heading.setEnabled(tracing);
+    dot.scaling.setAll(id === 'ascent' ? 0.44 : id === 'outbound' ? 2.45 : id === 'inbound' ? 1.3 : 1);
+    if (tracing) {
+      dot.position.z = -5;
+      dot.rotation.z = orbit.headingRad;
+      traces[id](frame.missionSeconds);
+      parking.setEnabled(id === 'outbound');
+      return;
+    }
     pointer.scaling.x = CHART.pointer[orbit.body];
     parking.setEnabled(isEarth);
     captured.setEnabled(!isEarth);

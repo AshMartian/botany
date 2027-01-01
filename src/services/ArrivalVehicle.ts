@@ -25,7 +25,7 @@ const au = 100;
 export const SHOTS = {
   ascent: 4.6,
   second: 12,
-  shroud: 16.6,
+  shroud: t.ascentChart,
   parking: 19.65,
   restart: t.tmi,
   solar: t.departure,
@@ -140,7 +140,7 @@ export function createArrivalVehicle(scene: Scene) {
     },
   });
   events.push({
-    time: t.shipRelease, until: t.departure, nodes: [stack],
+    time: t.shipRelease, until: t.escapeChart, nodes: [stack],
     release: () => {
       rocket.releaseShip();
       return [drift(stack, up(-7, stack.rotationQuaternion!), 0.04, 84)];
@@ -193,13 +193,19 @@ export function createArrivalVehicle(scene: Scene) {
     else if (burn === 'sii') rocket.setThrust(smooth(time, t.secondStart, t.secondStart + 0.15), 1, time, centreOn);
     else if (burn === 'sivb' || burn === 'tmi') rocket.setThrust(1, 2, time);
     else rocket.setThrust(0);
-    ship.setWingFold(1 - smooth(time, t.shipRelease + 0.55, t.departure - 0.28));
+    ship.setWingFold(1 - smooth(time, t.shipRelease + 0.48, t.escapeChart - 0.35));
     ship.setLanding(smooth(time, t.landing + 1.5, t.end - 0.35));
     ship.setThrust(burn === 'insertion' ? 1 : burn === 'deorbit' ? 0.2 :
       burn === 'landing' ? 0.85 - 0.35 * frame.progress : 0, time);
-    if (time < t.shipRelease) return;
+    // These three charts use a true-position marker alone. Keeping a single dot
+    // also lets the magnified ascent show the thin gap above Earth's surface.
+    if (time < t.shipRelease) {
+      stack.setEnabled(frame.phase.id !== 'ascent');
+      return;
+    }
+    pioneer.setEnabled(frame.phase.id !== 'outbound' && frame.phase.id !== 'inbound');
     if (time < t.departure) {
-      pioneer.rotationQuaternion = roll(-0.86).multiply(yaw(0.38 * smooth(time, t.shipRelease, t.departure)));
+      pioneer.rotationQuaternion = roll(-0.86).multiply(yaw(0.38 * smooth(time, t.shipRelease, t.escapeChart)));
       pioneer.position.setAll(0);
     } else if (time < t.approach) {
       pioneer.scaling.setAll(2.1);

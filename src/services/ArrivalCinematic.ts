@@ -117,7 +117,12 @@ export function createArrivalStage(scene: Scene, quality: QualityLevel = 'low') 
       charts.place(body, pos, 1400 * Math.sin(angle), spin);
     }
 
-    if (launch) {
+    if (frame.phase.id === 'ascent' || frame.phase.id === 'outbound' || frame.phase.id === 'inbound') {
+      if (frame.phase.id === 'ascent') chart(16, -100, 46, 67);
+      else if (frame.phase.id === 'outbound') chart(50, 5, 389, 375);
+      else chart(14, -6, 164, 148);
+      charts.local(frame);
+    } else if (launch) {
       const rise = padRise(time);
       track(6, 51 + rise * 0.84, 188, 83, -0.25, -0.13 - rise * 0.002);
     } else if (time < SHOTS.second) {
@@ -136,16 +141,16 @@ export function createArrivalStage(scene: Scene, quality: QualityLevel = 'low') 
       chart(0, -12, 356, 285);
       charts.local(frame);
     } else if (time < SHOTS.solar) {
-      const reveal = smooth(time, t.escape, t.departure - 0.4);
+      const reveal = smooth(time, t.escape, t.escapeChart - 0.4);
       track(-6 + 8 * reveal, -9 + 10 * reveal, 58 - 37 * reveal, 66 - 37 * reveal, -0.34, -0.12);
-      const recede = smooth(time, t.escape, t.departure);
+      const recede = smooth(time, t.escape, t.escapeChart);
       limb(charts.earth, -0.13 - 0.05 * recede, 1.2 - 0.92 * recede, -0.56, frame.local!.spinRad);
     } else if (time < SHOTS.approach) {
       chart(0, 12, 496, 415);
       const pixels = engine.getRenderingCanvas()?.clientHeight || engine.getRenderHeight();
       charts.transfer(frame, Math.min(1.8, Math.max(1, 1.6 * height / pixels)));
     } else if (time < SHOTS.capture) {
-      const approach = smooth(time, t.approach, t.insertion);
+      const approach = smooth(time, t.busRelease, t.insertion);
       track(0, -0.8, 21 - 3 * approach, 25, 0.3, -0.15);
       limb(charts.mars, -0.18 + 0.1 * approach, 0.64 + 0.8 * approach, 1.15 - 0.56 * approach, frame.local!.spinRad);
     } else if (time < SHOTS.entry) {

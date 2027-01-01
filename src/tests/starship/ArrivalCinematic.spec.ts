@@ -181,3 +181,54 @@ it('plots true orbital positions and keeps the entire enlarged symbol outside ea
   stage.show(t.entry, 'entry');
   expect(dot.isEnabled()).toBe(false);
 });
+
+it('traces ascent, escape and arrival at their true orbital positions and velocity headings', () => {
+  const scene = new Scene(engine);
+  const stage = createArrivalStage(scene);
+  const dot = scene.getMeshByName('Orbit position')!;
+  const heading = scene.getMeshByName('Velocity heading')!;
+  const { rocket, ship } = stage.vehicle;
+  for (const [name, start, end] of [
+    ['Ascent', t.ascentChart, t.parking],
+    ['Escape', t.escapeChart, t.departure],
+    ['Approach', t.approach, t.busRelease],
+  ] as const) {
+    const trail = scene.getMeshByName(name + ' flown')!;
+    const forecast = scene.getMeshByName(name + ' forecast')!;
+    let previous = 0;
+    for (const f of [0.05, 0.5, 0.995]) {
+      const { local } = stage.show(start + f * (end - start), 'launch');
+      const orbit = local!;
+      const radius = scene.getTransformNodeByName('arrival-' + orbit.body)!.scaling.x;
+      const limb = radius * (orbit.body === 'earth' ? 1.011 : 1.006);
+      expect(dot.isEnabled() && heading.isEnabled()).toBe(true);
+      expect(rocket.root.isEnabled() || ship.root.isEnabled()).toBe(false);
+      expect(dot.position.x).toBeCloseTo(orbit.ship.x * radius);
+      expect(dot.position.y).toBeCloseTo(orbit.ship.y * radius);
+      const axis = Vector3.TransformNormal(Vector3.Right(), heading.computeWorldMatrix(true)).normalize();
+      expect(axis.x).toBeCloseTo(Math.cos(orbit.headingRad));
+      expect(axis.y).toBeCloseTo(Math.sin(orbit.headingRad));
+      for (const mesh of [dot, heading]) {
+        const points = mesh.getVerticesData(VertexBuffer.PositionKind)!;
+        const world = mesh.computeWorldMatrix(true);
+        let closest = Infinity;
+        for (let i = 0; i < points.length; i += 3) {
+          const p = Vector3.TransformCoordinates(Vector3.FromArray(points, i), world);
+          closest = Math.min(closest, Math.hypot(p.x, p.y));
+        }
+        expect(closest).toBeGreaterThan(limb);
+      }
+      expect(forecast.isEnabled() && trail.isEnabled()).toBe(true);
+      const count = trail.subMeshes[0].indexCount;
+      expect(count).toBeGreaterThan(previous);
+      expect(count).toBeLessThan(trail.getTotalIndices());
+      previous = count;
+    }
+    stage.show(end, 'launch');
+    expect(forecast.isEnabled() || trail.isEnabled() || heading.isEnabled()).toBe(false);
+    expect(ship.root.isEnabled()).toBe(true);
+  }
+  stage.show(t.escapeChart - 0.3, 'launch');
+  expect(scene.getTransformNodeByName('pioneer-wing-hinge-1')!.rotation.y).toBeCloseTo(0);
+  expect(rocket.cruiseBus.parent).toBe(ship.root);
+});

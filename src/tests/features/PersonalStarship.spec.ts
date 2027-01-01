@@ -11,6 +11,9 @@ import 'fake-indexeddb/auto';
 import { NullEngine, Scene, MeshBuilder, TransformNode, Vector3, Color3 } from '@babylonjs/core';
 import WorldManager from '@/models/terrain/WorldManager';
 import { chartAt } from '@/models/terrain/PlanetTopology';
+import { localPosition } from '@/models/machines/Spatial';
+import { WRECKS_STORAGE_KEY } from '@/models/starship/WreckInventory';
+import { PIONEER_WRECK_LOAD_ERROR } from '@/models/starship/WreckEvents';
 import { flightPositionToScene, flightPositionFromScene } from '@/models/starship/FlightSceneFrame';
 import {
   flightTerrainRadius,
@@ -2138,6 +2141,65 @@ it('starts a distant destination flight continuously and aborts at its actual po
     expect(r.state.anchor).toEqual(anchor);
     expect(r.state.piloting).toBe(true);
     expect(window.game!.teleportToVirtualPosition).not.toHaveBeenCalled();
+  } finally {
+    r.dispose();
+  }
+});
+
+it.each([
+  { site: 'local', waypoint: { x: 3789, z: 3744 }, wreckX: 3789 },
+  // These geographic longitudes are only 0.14 native units apart on the north cap.
+  { site: 'staged polar', waypoint: { x: 1, z: 200 }, wreckX: 18431 },
+])('diverts from a salvaged wreck on a free $site pad without moving the waypoint', async ({
+  site,
+  waypoint,
+  wreckX,
+}) => {
+  const { useBuildingStore } = await import('@/stores/buildingStore');
+  const owner = 'wreck-landing-pilot';
+  const anchor = { ...waypoint, x: wreckX, y: 20 };
+  await gameSaves().database(inventorySchema).saveJSON(
+    WRECKS_STORAGE_KEY,
+    { version: 1, wrecks: [{ id: 'old-wreck', owner, anchor, speed: 18, items: [] }] },
+    'pioneerWrecks'
+  );
+  const r = await runtimeShip(owner);
+  try {
+    const origin = WorldManager.getSpatialOrigin();
+    const globalPosition = { ...waypoint, y: 20 };
+    useBuildingStore().placedBuildings.push({
+      id: 'otherwise-free-pad',
+      blueprintId: 'landing_pad_01',
+      globalPosition,
+      position: localPosition(globalPosition, origin),
+      rotation: { x: 0, y: 0, z: 0, w: 1 },
+    } as never);
+    if (site === 'staged polar') {
+      expect(r.scene.getTransformNodeByName('pioneer-wreck-old-wreck')).toBeNull();
+      vi.spyOn(window.terrainManager!, 'sampleHeightAtEngine').mockReturnValue(null);
+    }
+    expect(await r.handle.previewLanding(waypoint)).toBe(true);
+    expect(r.state.routePlan?.requestedWaypoint).toEqual(waypoint);
+    expect(r.state.landingTargetKind).toBe('terrain');
+    const target = localPosition(r.state.landingTarget!, { ...waypoint, chart: chartAt(waypoint) });
+    expect(Math.hypot(target.x, target.z)).toBeCloseTo(8, 5);
+    expect(target.y).toBeCloseTo(20.16);
+    expect(window.terrainManager!.prepareFlightRegion).toHaveBeenCalledTimes(
+      site === 'staged polar' ? 1 : 0
+    );
+    expect(WorldManager.getSpatialOrigin()).toEqual(origin);
+  } finally {
+    r.dispose();
+  }
+});
+
+it('does not certify an apparently flat site while the wreck index is unavailable', async () => {
+  vi.spyOn(useInventoryStore(), 'loadWrecks').mockRejectedValueOnce(Error('offline'));
+  const r = await runtimeShip();
+  try {
+    expect(await r.handle.previewLanding({ x: 3789, z: 3744 })).toBe(false);
+    expect(r.state.landingTarget).toBeNull();
+    expect(r.state.landingTargetStatus).toBe(PIONEER_WRECK_LOAD_ERROR);
   } finally {
     r.dispose();
   }

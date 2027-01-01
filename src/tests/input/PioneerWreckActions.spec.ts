@@ -165,6 +165,7 @@ it('bounds nearby wreck meshes and replaces a stale owner view in the same scene
   vi.mocked(useInventoryStore().loadWrecks).mockResolvedValue({ version: 1, wrecks: many });
   const view = startPioneerWreckView(scene);
   await view.refresh();
+  expect(view.landingAnchors()).toHaveLength(many.length);
   const transforms = vi.spyOn(WorldManager, 'toEngine');
   scene.render();
   expect(
@@ -180,6 +181,8 @@ it('bounds nearby wreck meshes and replaces a stale owner view in the same scene
   usePlayerStore().selfPlayerId = 'other-pilot';
   const replacement = startPioneerWreckView(scene);
   expect(replacement).not.toBe(view);
+  expect(view.landingAnchors()).toBeNull();
+  expect(replacement.landingAnchors()).toBeNull();
   expect(scene.meshes.filter((mesh) => mesh.name === 'pioneer-wreck-belongings')).toHaveLength(0);
 });
 
@@ -192,6 +195,29 @@ it('hides old wrecks immediately when the save client changes', async () => {
   setGameSaveClient(createTestGameClient());
   expect(box?.isEnabled()).toBe(false);
   expect(view.current()).toBe(false);
+});
+
+it('discards a late landing index after an in-place save change and on disposal', async () => {
+  let release!: (records: PioneerWrecks) => void;
+  const late = new Promise<PioneerWrecks>((resolve) => {
+    release = resolve;
+  });
+  vi.mocked(useInventoryStore().loadWrecks)
+    .mockResolvedValueOnce(structuredClone(wrecks))
+    .mockReturnValueOnce(late)
+    .mockResolvedValueOnce({ version: 1, wrecks: [] });
+  const view = startPioneerWreckView(scene);
+  await view.refresh();
+  expect(view.landingAnchors()).toEqual([wrecks.wrecks[0].anchor]);
+  const pending = view.refresh();
+  setGameSaveClient(createTestGameClient());
+  expect(view.landingAnchors()).toBeNull();
+  await vi.waitFor(() => expect(view.landingAnchors()).toEqual([]));
+  release(structuredClone(wrecks));
+  await pending;
+  expect(view.landingAnchors()).toEqual([]);
+  view.dispose();
+  expect(view.landingAnchors()).toBeNull();
 });
 
 it('restores a failed view load from the atlas without another read and rejects stale generations', async () => {

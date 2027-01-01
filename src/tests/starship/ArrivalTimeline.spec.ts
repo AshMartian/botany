@@ -150,3 +150,21 @@ describe('Pioneer arrival chronology', () => {
     expect(arrivalEase(0.99)).toBeGreaterThan(0.999);
   });
 });
+
+it('holds each transfer trace for at least 1.5 seconds without moving the staging or survey gates', () => {
+  for (const [start, end, id] of [
+    [t.ascentChart, t.parking, 'ascent'],
+    [t.escapeChart, t.departure, 'outbound'],
+    [t.approach, t.busRelease, 'inbound'],
+  ] as const) {
+    expect(end - start).toBeGreaterThanOrEqual(1.5);
+    const a = arrivalFrameAt(start);
+    const b = arrivalFrameAt(end - 0.001);
+    expect(a.phase.id).toBe(id);
+    expect(b.phase.id).toBe(id);
+    expect(a.local!.ship).not.toEqual(b.local!.ship);
+    expect(a.missionSeconds).toBeLessThan(b.missionSeconds);
+  }
+  expect([t.firstSeparation, t.secondSeparation, t.shipRelease, t.busRelease]).toEqual([9, 14, 29.4, 51]);
+  expect([t.insertion, t.survey, t.end]).toEqual([53, 57, 70]);
+});

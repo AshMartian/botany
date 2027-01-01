@@ -345,8 +345,18 @@ export function startPersonalStarship(scene: Scene): PersonalStarship {
   function position(anchor: StarshipAnchor) {
     return WorldManager.toEngine(new Vector3(anchor.x, anchor.y, anchor.z));
   }
+  // The 9-unit hull is laid sideways from x − 4. Even the eighth displaced
+  // crate fits inside 1.5 + 1.2 + sqrt(7) + hypot(0.55, 0.4) < 6.1 units.
+  function wreckObstacles(origin = WorldManager.getSpatialOrigin()) {
+    return wreckView.landingAnchors()?.map((anchor) => {
+      const { x, z } = localPosition(anchor, origin);
+      // Anonymous solids are never exempted by the selected pad's id.
+      return { x, z, radius: 6.1 };
+    });
+  }
   function landing(at = foot()?.position) {
-    if (!at) return null;
+    const wrecks = wreckObstacles();
+    if (!at || !wrecks) return null;
     const occupied = buildings.placedBuildings.map((b) => ({
       x: b.position.x,
       z: b.position.z,
@@ -355,7 +365,7 @@ export function startPersonalStarship(scene: Scene): PersonalStarship {
     return findStarshipLanding(
       at,
       (x, z) => window.terrainManager?.sampleHeightAtEngine(x, z)?.y ?? null,
-      occupied,
+      [...occupied, ...wrecks],
       (x, z, y) =>
         scene.meshes.some((m) => {
           if (
@@ -542,12 +552,36 @@ export function startPersonalStarship(scene: Scene): PersonalStarship {
       );
     });
   }
+  // Per-frame pylon contacts need bearing support only. Project wrecks once
+  // per landing survey, never for each physics step.
+  function landingSupport(origin = WorldManager.getSpatialOrigin()) {
+    return (p: { x: number; y: number; z: number }, radius: number, depth: number) => {
+      const base = projectTerrain(origin, origin.chart),
+        x = base.x + p.x,
+        z = base.z + p.z;
+      return !intersectsExcavationSupport(
+        production.data.excavation,
+        [
+          {
+            x: origin.chart === 'raster' ? ((x % 18432) + 18432) % 18432 : x,
+            z,
+            radius,
+            top: p.y,
+            bottom: p.y - depth,
+          },
+        ],
+        origin.chart
+      );
+    };
+  }
   function landingRequest(
     point: MapPoint,
     height: (x: number, z: number) => number | null,
     origin = WorldManager.getSpatialOrigin()
   ) {
     const colony = useColonyStore();
+    const wrecks = wreckObstacles(origin);
+    if (!wrecks) return null;
     const sites = buildings.placedBuildings.map((b) => ({
       b,
       p: localPosition(worldPosition(b, WorldManager.getSpatialOrigin()), origin),
@@ -555,12 +589,15 @@ export function startPersonalStarship(scene: Scene): PersonalStarship {
     return {
       waypoint: localPosition({ x: point.x, z: point.z, y: 0 }, origin),
       height,
-      obstacles: sites.map(({ b, p }) => ({
-        id: b.id,
-        x: p.x,
-        z: p.z,
-        radius: BuildRegistry.getById(b.blueprintId)?.footprintRadius ?? 5,
-      })),
+      obstacles: [
+        ...sites.map(({ b, p }) => ({
+          id: b.id,
+          x: p.x,
+          z: p.z,
+          radius: BuildRegistry.getById(b.blueprintId)?.footprintRadius ?? 5,
+        })),
+        ...wrecks,
+      ],
       pads: sites
         .filter(({ b }) => b.blueprintId === 'landing_pad_01')
         .map(({ b, p }) => ({
@@ -585,24 +622,7 @@ export function startPersonalStarship(scene: Scene): PersonalStarship {
       owner: padOwner,
       now: Date.now(),
       submerged: (x: number, z: number, y: number) => waterAt(x, z, y, origin),
-      support: (p: { x: number; y: number; z: number }, radius: number, depth: number) => {
-        const base = projectTerrain(origin, origin.chart),
-          x = base.x + p.x,
-          z = base.z + p.z;
-        return !intersectsExcavationSupport(
-          production.data.excavation,
-          [
-            {
-              x: origin.chart === 'raster' ? ((x % 18432) + 18432) % 18432 : x,
-              z,
-              radius,
-              top: p.y,
-              bottom: p.y - depth,
-            },
-          ],
-          origin.chart
-        );
-      },
+      support: landingSupport(origin),
     };
   }
   async function surveySite(point: MapPoint, signal?: AbortSignal) {
@@ -610,9 +630,9 @@ export function startPersonalStarship(scene: Scene): PersonalStarship {
     if (!manager) throw Error('Landing terrain is not available yet.');
     const local = WorldManager.toEngine(new Vector3(point.x, 0, point.z));
     if (manager.sampleHeightAtEngine(local.x, local.z)) {
-      const candidate = resolveLandingSite(
-        landingRequest(point, (x, z) => manager.sampleHeightAtEngine(x, z)?.y ?? null)
-      ).selected;
+      const request = landingRequest(point, (x, z) => manager.sampleHeightAtEngine(x, z)?.y ?? null);
+      if (!request) throw Error(PIONEER_WRECK_LOAD_ERROR);
+      const candidate = resolveLandingSite(request).selected;
       return (
         candidate && {
           candidate,
@@ -628,13 +648,13 @@ export function startPersonalStarship(scene: Scene): PersonalStarship {
     });
     try {
       if (signal?.aborted) return null;
-      const candidate = resolveLandingSite(
-        landingRequest(point, (x, z) => region.heightAtOffset(x, z), {
-          x: point.x,
-          z: point.z,
-          chart: region.chart,
-        })
-      ).selected;
+      const request = landingRequest(point, (x, z) => region.heightAtOffset(x, z), {
+        x: point.x,
+        z: point.z,
+        chart: region.chart,
+      });
+      if (!request) throw Error(PIONEER_WRECK_LOAD_ERROR);
+      const candidate = resolveLandingSite(request).selected;
       if (!candidate) return null;
       const base = projectTerrain(point, region.chart),
         global = unprojectTerrain(
@@ -871,6 +891,10 @@ export function startPersonalStarship(scene: Scene): PersonalStarship {
     const here = scenePoint(state.flight.position),
       wanted = activeLanding ?? WorldManager.toGlobal(here);
     const request = landingRequest(wanted, (x, z) => flightHeight(x, z));
+    if (!request) {
+      abortAutopilot(PIONEER_WRECK_LOAD_ERROR);
+      return false;
+    }
     let candidate = resolveLandingSite(request).selected;
     if (!candidate) {
       abortAutopilot(
@@ -900,7 +924,8 @@ export function startPersonalStarship(scene: Scene): PersonalStarship {
         return false;
       }
       candidate = resolveLandingSite({
-        ...landingRequest(WorldManager.toGlobal(here), request.height),
+        ...request,
+        waypoint: { x: here.x, z: here.z },
         padRadius: 0,
         searchRadius: SURFACE.emergencySearchRadiusScene,
       }).selected;
@@ -977,9 +1002,12 @@ export function startPersonalStarship(scene: Scene): PersonalStarship {
       return false;
     const here = scenePoint(state.flight.position),
       point = WorldManager.toGlobal(here);
-    const candidate = resolveLandingSite(
-      landingRequest(point, (x, z) => flightHeight(x, z))
-    ).selected;
+    const request = landingRequest(point, flightHeight);
+    if (!request) {
+      abortAutopilot(PIONEER_WRECK_LOAD_ERROR);
+      return false;
+    }
+    const candidate = resolveLandingSite(request).selected;
     if (!candidate) {
       abortAutopilot(
         'No supported landing area nearby. Steer toward open ground and retry Autoland.'
@@ -987,7 +1015,7 @@ export function startPersonalStarship(scene: Scene): PersonalStarship {
       return false;
     }
     if (candidate.padId) {
-      const pad = landingRequest(point, flightHeight).pads.find((p) => p.id === candidate.padId);
+      const pad = request.pads.find((p) => p.id === candidate.padId);
       if (!pad || !padReservations.acquire(pad, padOwner, Date.now())) {
         abortAutopilot('Landing pad became occupied. Retry Autoland for another site.');
         return false;
@@ -1648,7 +1676,7 @@ export function startPersonalStarship(scene: Scene): PersonalStarship {
               z: p.z,
               yaw: f.yaw,
               height: (x, z) => flightHeight(x, z),
-              support: landingRequest(address, (x, z) => flightHeight(x, z)).support,
+              support: landingSupport(),
               ...(actualPadSupport(p, f.yaw) && selectedPadDeck !== null
                 ? { deckY: selectedPadDeck }
                 : {}),
@@ -2371,9 +2399,9 @@ export function startPersonalStarship(scene: Scene): PersonalStarship {
       const destination = point ?? WorldManager.toGlobal(foot()?.position ?? Vector3.Zero());
       let plan = state.routePlan;
       if (!point) {
-        const candidate = resolveLandingSite(
-          landingRequest(destination, (x, z) => flightHeight(x, z))
-        ).selected;
+        const request = landingRequest(destination, flightHeight);
+        if (!request) return 2;
+        const candidate = resolveLandingSite(request).selected;
         if (!candidate) return 2;
         const target = WorldManager.toGlobal(
           new Vector3(candidate.position.x, candidate.position.y, candidate.position.z)
@@ -2432,9 +2460,12 @@ export function startPersonalStarship(scene: Scene): PersonalStarship {
           try {
             if (!current() || signal?.aborted) return false;
             const origin = { x: point.x, z: point.z, chart: region.chart };
-            const candidate = resolveLandingSite(
-              landingRequest(point, (x, z) => region.heightAtOffset(x, z), origin)
-            ).selected;
+            const request = landingRequest(point, (x, z) => region.heightAtOffset(x, z), origin);
+            if (!request) {
+              state.error = PIONEER_WRECK_LOAD_ERROR;
+              return false;
+            }
+            const candidate = resolveLandingSite(request).selected;
             if (!candidate) {
               state.error = 'No supported landing footprint here. Choose another site.';
               return false;
@@ -2976,7 +3007,7 @@ export function startPersonalStarship(scene: Scene): PersonalStarship {
       if (!state.anchor) {
         const target = landing();
         if (target) await saveLanding(target);
-        else
+        else if (state.error !== PIONEER_WRECK_LOAD_ERROR)
           state.error =
             'No clear landing site nearby. Move onto open, level ground and summon the ship.';
       } else if (state.airborne && state.flightSnapshot) {
