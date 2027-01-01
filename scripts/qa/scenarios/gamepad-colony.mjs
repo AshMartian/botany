@@ -511,6 +511,11 @@ export default function (options = {}) {
             after.production.soy[qa.aliases[name]].planted === 14
         );
       await qa.inspect('tank');
+      await qa.pad.activate(
+        qa.page
+          .getByTestId('building-inspector')
+          .getByRole('tab', { name: 'Inventory', exact: true })
+      );
       await qa.waitFor((s) => s.colony.stored[qa.aliases.tank] >= 1);
       const carriedWater = (s) =>
         s.inventory.filter((i) => i.id === 'water').reduce((n, i) => n + i.quantity, 0);
