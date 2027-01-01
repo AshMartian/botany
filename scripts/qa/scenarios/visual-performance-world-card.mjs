@@ -1,9 +1,37 @@
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import { createHash } from 'node:crypto';
 import {
   actualEntry,
   nativeReady,
   requireContinuation,
   settlePlayerSave,
 } from './conveyor-common.mjs';
+
+export async function recordWorldCardIdentity(qa, options, label) {
+  if (options.url) return actualEntry(qa, label);
+  const provenancePath = path.join(qa.out, 'provenance.json'),
+    bytes = await fs.readFile(provenancePath),
+    provenance = JSON.parse(bytes),
+    moduleScripts = await qa.page
+      .locator('script[type="module"][src]')
+      .evaluateAll((els) => els.map((el) => el.getAttribute('src')));
+  qa.log(label, {
+    mode: 'private-vite-source',
+    compiledAppIdentity: false,
+    documentUrl: qa.page.url(),
+    moduleScripts,
+    sourceRevision: provenance.revision,
+    sourceRoot: provenance.root,
+    sourceHashCount: Object.keys(provenance.sourceHashes).length,
+    provenancePath,
+    provenanceSha256: createHash('sha256').update(bytes).digest('hex'),
+    sourceHashesSha256: createHash('sha256')
+      .update(JSON.stringify(provenance.sourceHashes))
+      .digest('hex'),
+    actualViewport: qa.page.viewportSize(),
+  });
+}
 
 async function nativeZoom(qa, origin) {
   const { page } = qa;
@@ -385,7 +413,7 @@ export default function scenario(options = {}) {
       'Native walking and look can reach retained Terr-C and reveal its rich machine card clear of expanded auger/HUD in each declared viewport, preserving resources/orders/anchors and a settled-pose reload.',
     async run(qa) {
       await nativeReady(qa);
-      await actualEntry(qa, 'world-card-public-entry-before');
+      await recordWorldCardIdentity(qa, options, 'world-card-entry-before');
       const initial = await qa.state(),
         targetId = qa.aliases.miner;
       qa.check(
@@ -451,7 +479,7 @@ export default function scenario(options = {}) {
     },
     async afterReload(qa, before) {
       await nativeReady(qa);
-      await actualEntry(qa, 'world-card-public-entry-after-reload');
+      await recordWorldCardIdentity(qa, options, 'world-card-entry-after-reload');
       const after = await qa.state();
       qa.check(
         'world-card-full-custody-reloads',

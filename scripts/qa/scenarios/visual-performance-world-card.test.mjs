@@ -69,3 +69,41 @@ test('alternate evidence disk preserves default and refuses existing labels befo
   }
   await fs.rmdir(root);
 });
+test('private Vite identity uses complete source provenance and never requests a compiled asset', async () => {
+  const fs = await import('node:fs/promises'),
+    path = await import('node:path'),
+    { recordWorldCardIdentity } = await import('./visual-performance-world-card.mjs'),
+    out = await fs.mkdtemp('/dev/shm/tt-world-card-identity-'),
+    records = [];
+  try {
+    await fs.writeFile(
+      path.join(out, 'provenance.json'),
+      JSON.stringify({
+        root: '/declared/owned/source',
+        revision: 'fixed-head',
+        sourceHashes: { 'src/main.ts': 'main-hash', 'src/stores/playerStore.ts': 'pose-hash' },
+      })
+    );
+    const qa = {
+      out,
+      log: (label, detail) => records.push({ label, ...detail }),
+      page: {
+        url: () => 'http://127.0.0.1:4897/?quality=low',
+        viewportSize: () => ({ width: 1280, height: 820 }),
+        locator: () => ({ evaluateAll: async () => ['/@vite/client', '/src/main.ts'] }),
+        context: () => {
+          throw Error('Private source identity must not download a compiled entry');
+        },
+      },
+    };
+    await recordWorldCardIdentity(qa, {}, 'identity-test');
+    assert.equal(records[0].mode, 'private-vite-source');
+    assert.equal(records[0].compiledAppIdentity, false);
+    assert.equal(records[0].sourceRevision, 'fixed-head');
+    assert.equal(records[0].sourceHashCount, 2);
+    assert.equal(records[0].provenanceSha256.length, 64);
+    assert.deepEqual(records[0].moduleScripts, ['/@vite/client', '/src/main.ts']);
+  } finally {
+    await fs.rm(out, { recursive: true });
+  }
+});

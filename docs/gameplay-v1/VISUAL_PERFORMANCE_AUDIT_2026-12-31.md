@@ -22,7 +22,7 @@ The old compact ingredient card required fourteen native swipes. Long ingredient
 
 Desktop is 1280 × 820. Chromium touch uses 844 × 390, then ordinary 390 × 844 and 320 × 568 resizes. Graphics are explicitly **low**. The renderer is ANGLE AMD Ryzen 9 7900X integrated Radeon/radeonsi, HeadlessChrome 158—not SwiftShader, the previous RTX setup or a physical iPad.
 
-Desktop lifecycle 03 passes 11 checks; touch 02 passes 12. These establish their control sequence and exact reload, not blanket visual/performance approval. No new material/mining/crafting, grants or clock/pose writes occur. Three inspector → Connections → Flow → Craft → ingredient → atlas → ground cycles produce 15 desktop and 17 touch/responsive passive phases. Each retains chronological RAF, Long Task start/duration, time origin, visibility and surface/DOM boundaries, with at least six seconds after input. Screenshots/exports occur outside those intervals.
+Desktop lifecycle 03 passes 11 checks; touch 02 passes 12. These establish their control sequence and exact reload, not blanket visual/performance approval. No new material/mining/crafting, grants or direct/developer clock/pose writes occur. Three inspector → Connections → Flow → Craft → ingredient → atlas → ground cycles produce 15 desktop and 17 touch/responsive passive phases. Each retains chronological RAF, Long Task start/duration, time origin, visibility and surface/DOM boundaries, with at least six seconds after input. Screenshots/exports occur outside those intervals.
 
 Desktop textures stay 59 and before-render observers 32; touch textures stay 57 and observers 32 across the cycles. This is bounded surface-scene plateau evidence, not proof about every gallery/globe GPU allocation. Source review finds active preview scenes/RAF/observers and popover/map work cleaned up; one idle shared preview engine is intentional.
 
@@ -40,7 +40,7 @@ A different 579.45 ms startup task contains ~550 ms of `V8.InvokeApiInterruptCal
 
 ## Failure ledger and scope
 
-- Initial desktop worker aiming reaches a conveyor instead. Its actual floating line card stays separate from the tool dock; current worker-specific rich statistics remain unverified.
+- Initial desktop worker aiming reaches a conveyor instead. Its actual floating line card stays separate from the tool dock; worker-specific rich statistics remain unverified at that stage on desktop.
 - Lifecycle 01 queries Connections as a button instead of a tab; 02 tries Done while Craft stays open. Corrected runs use native tab/Close build menu. Failed artifacts remain failed.
 - Touch 01 is interrupted in setup after detecting prior cleanup still active. No paid work occurs; accepted fixed samples precede that brief overlap. Later accepted runs are sequential.
 - Private-preview setup failures (unmapped origin and a `/tmp` user quota) and a stale building selector are retained separately from product findings. Origin-only mapping preserves all inventory/database payloads.
@@ -72,3 +72,37 @@ The first combined publisher attempt rejects the branch: 3,729 tests pass, two s
 That trial executes 2,150 simulation steps, each with two staged durable commands. In jsdom, absent Web Locks select the connection-lifetime IndexedDB ownership fallback: at least six ownership acquisitions per step, or 12,900 across the trial before setup/reload. Its elapsed-time share is not measured. The fixture now explicitly selects the preferred HTTPS ownership path through a scoped named FIFO adapter. Twelve adapter contracts cover contention, independent names, results/errors, release and the actual save acquire/release wrapper; unsupported overloads reject. Production locking, save transport, native game-database commits and dedicated fallback tests are unchanged. The original navigator property is restored after each test.
 
 A diagnostic with the original gameplay assertions finishes all 2,150 steps, mid-tour reload, depletion and recovery in 330.692 seconds for the long case under heavy shared-host load. All four cases pass. Collection takes a further 163.22 seconds; neither duration is a controlled benchmark. Temporary progress instrumentation is removed and `ForestColony.ts` returns to its exact preimage. Only this whole-trial integration deadline broadens to 600 seconds. Its clock-stall guard, acknowledgment deadlines, numerical assertions, ordering and native commits remain intact. This is a test execution budget, not a performance repair or relaxed player-facing latency requirement. Independent read-only review accepts that distinction; final exact-code publisher validation remains required.
+
+
+## Compiled public audit and recovery finding
+
+The first audit milestone publishes through the official local publisher as `feb3a120ccddb80e3b7e1056ea45593d6bab5987`, from Ready tip `0a32136a821fc2acabb780313cf1b851c25e9500`. Its downloaded compiled entry is `index-vpC75Uuk.js`, SHA-256 `38b1f38974c55c77c81ce386f49b33cdf82c1a5f25891d0c4a55617db59ddc8c`. The publisher validates 503 test files / 3,742 tests with two existing skips, types, the production build and compiled touch/PWA checks. Later local-main releases remain separate qualified identities; this evidence is not silently relabeled as their validation.
+
+| Public prepared-colony run | Result and exact scope |
+| --- | --- |
+| `visual-performance-public-desktop-01` | 33/33 checks: catalogs, ingredient navigation, Connections/Flow, atlas, world return and exact reload. |
+| `visual-performance-public-touch-01` | 75/75 checks: 844 × 390, 390 × 844 and 320 × 568; real taps, ingredient paths, controls and exact reload. |
+| `visual-performance-public-reading-compact-01` | 21/21 checks: four native swipes to the final Water prerequisite, Back and retained quantity. |
+| `visual-performance-public-trace-01` | 11/11 functional checks, with a separate diagnostic Craft trace. Atlas opens after trace safety termination and has no captured marker. |
+
+Counts overlap and must not be summed. Production records, pack contents, planetary anchors and the sampled saved position remain exact in these accepted reloads. The raw desktop note describing “Nighttime” is stale for its naturally bright capture; a correction sidecar retains the original report. No clock is forced.
+
+The settled low-quality atlas has one fresh elevation-colored RGBA overview, coverage 663,552 and 2,654,208 retained height/RGBA bytes, with `pending=false`, `stale=false` and no error. Its `source='procedural-elevation'` is a constant implementation label, not proof of fallback. The low-quality global overview is 1,152 × 576; the separate 288 × 144 relief layer can appear before it. This establishes loaded elevation imagery, not satellite RGB, maximum-detail quality or a device performance result.
+
+A supplemental worker-card test reaches the real Terr-C instrument and displays Buffer, This vein, Condition and Demand at portrait 390 × 844 and landscape 844 × 390. The card and its Hide/Show controls remain inside the viewport, separate from the Field Auger and hotbar, and open the same worker inspector. Two earlier desktop aiming failures remain failed: body hits can correctly show a basic card without station-only statistics. The corrected driver aims at a rendered station base/pole through ordinary camera and movement input; no targeting range or game access rule changes.
+
+That supplemental touch run fails its final natural-save check. A real short walk of about 5.423 geographic world units leaves the durable checkpoint at the earlier location after 60 observations over 15 seconds. Resources, orders, buffers and building anchors remain unchanged. `setPlayerGlobalPosition` compares normalized planetary X/Z against `0.001`, which suppresses movement below approximately 18.432 X / 9.216 Z world units. The existing five-second sampler is running; the old threshold prevents its write. Reload cannot restore the unsaved movement. The failed export and observed live pose stay distinct, with no repaired save or forced checkpoint.
+
+The repair measures combined X/Z displacement from the last successful committed pose in geographic world units, using a named 0.001-unit threshold. The five-second cadence, force behavior, validation/clamping, epoch/client fencing, schema and successful-commit cache update remain unchanged. Seven new native persistence cases cover the actual short walk and cold hydration, sub-threshold/diagonal accumulation, force, stale epoch, replaced client, invalid input and failed-write retry. Three fail before the fix; all seven plus six periodic-save cases pass afterward. Private and public walking/reload continuations are pending and must qualify recovery separately from the earlier UI passes; original failed attempts are never rewritten.
+
+## Remaining performance gaps
+
+Independent parsing of the post-fix Craft-only CDP trace finds main tasks of 772.900 ms (material/readiness sampled ancestry), 585.864 ms (including an actual 393.313 ms Major GC), and 474.684 ms (WebGL uniform-block lookup ancestry). These are diagnostic stalls still requiring causal isolation, not a proven regression or normal gameplay cost. A roughly 1,092 ms API-interrupt task is unattributed. Specific mesh, material and allocation causes remain unverified; no blind shader prewarming, material freezing or graphics downgrade is introduced.
+
+Registry work still occurs in the later trace. The material-name repair proves a deterministic reduction from 51 full ID-list scans to one fresh snapshot for its tested lookup; it does not remove every catalog or registry cost. Sampled ancestry overlaps and is not added as invocation timing. The parser retains negative CPU-profile timestamp deltas and handles chronology explicitly; worker/GPU tracks are not summed into the main thread. Host workloads, lighting and capture context differ, so old and new tasks are not a matched speed comparison.
+
+Accordingly, the bounded visual surfaces can pass while performance remains an open follow-up. This audit makes no stall-free, calibrated FPS, physical iPad/Safari, whole-engine leak or mature-colony stress certification.
+
+## Publisher execution budget
+
+The final first-milestone publisher succeeds under a new owned Ashbox-only systemd drop-in, `80-visual-performance-audit-budget.conf`, setting `TimeoutStartSec=45min`. It is loaded without restarting or killing an active publication; identity checks preserve the active PID/invocation/start time and existing storage settings. The installed source release scripts and their default budget remain unchanged. This administrative validation budget is not a gameplay latency relaxation. The isolated release harness passes in an owner-correct `/dev/shm` temporary root; earlier mapped-filesystem ownership refusals remain retained and no safety checks are removed.
