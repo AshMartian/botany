@@ -2,7 +2,12 @@ import { NullEngine, Scene, Vector3, VertexBuffer } from '@babylonjs/core';
 import { createPinia, setActivePinia } from 'pinia';
 import { expect, it, vi } from 'vitest';
 import { FlightGlobeSurface } from '@/models/starship/FlightGlobeSurface';
-import { flightMetresPerSceneUnit } from '@/models/starship/FlightSceneFrame';
+import { geographicPlanetPoint, nativeToFlightPosition } from '@/models/starship/FlightNativeFrame';
+import { planetPositionToLocal } from '@/models/starship/PlanetFlight';
+import {
+  flightMetresPerSceneUnit,
+  flightPositionToScene,
+} from '@/models/starship/FlightSceneFrame';
 import { DEFAULT_FLIGHT_PROFILE } from '@/models/starship/PlanetFlightConfig';
 import WorldManager from '@/models/terrain/WorldManager';
 import { startPersonalStarship } from '@/services/PersonalStarship';
@@ -120,6 +125,84 @@ it.each([
     } finally {
       ship.dispose();
       globe.dispose();
+      scene.dispose();
+      engine.dispose();
+      WorldManager.setGlobalPlayerPosition(previous, chart);
+      vi.unstubAllGlobals();
+    }
+  }
+);
+
+it.each([208, 3744, 9008])(
+  'blends the ship and a nearby marker together over native row %i',
+  async (z) => {
+    setActivePinia(createPinia());
+    const previous = WorldManager.getGlobalPlayerPosition(),
+      chart = WorldManager.terrainChart;
+    const engine = new NullEngine(),
+      scene = new Scene(engine);
+    vi.stubGlobal('scene', scene);
+    const doc = document;
+    vi.stubGlobal('document', undefined);
+    const ship = startPersonalStarship(scene);
+    vi.stubGlobal('document', doc);
+    try {
+      await ship.ready;
+      WorldManager.initialize(new Vector3(2816, 0, z));
+      const geo = { x: 2816, z };
+      const e = {
+        ...DEFAULT_FLIGHT_PROFILE,
+        metresPerSceneUnit: profileScale,
+        anchor: { x: 0, y: 0, z: 0 },
+        frameRadius: planet.radius,
+      };
+      const state = useStarshipStore();
+      state.busy = true;
+      state.piloting = true;
+      state.landed = false;
+      state.flightGeographicAnchor = geo;
+      state.flightEnvironment = e;
+      const native = new Vector3(-24, 0, -76);
+      const target = WorldManager.toGlobal(native);
+      state.landingTarget = { x: target.x, y: target.y, z: target.z };
+      const marker = scene.getMeshByName('Pioneer landing target')!;
+      const body = scene.getTransformNodeByName('pioneer-shuttle')!;
+      const far = flightPositionToScene(
+        planetPositionToLocal(geographicPlanetPoint(target, e, geo), e),
+        e
+      );
+      for (const [y, blend] of [
+        [80, 1],
+        [140, 0.5],
+        [200, 0],
+      ]) {
+        const here = new Vector3(native.x, y, native.z);
+        const position = nativeToFlightPosition(here, e, geo);
+        state.flight = {
+          position,
+          velocity: { x: 0, y: 0, z: 0 },
+          yaw: 0,
+          pitch: 0,
+          roll: 0,
+          fuel: 0.3,
+          throttle: 0,
+        };
+        scene.onBeforeRenderObservable.notifyObservers(scene);
+        const raw = flightPositionToScene(position, e);
+        const expectedBody = Vector3.Lerp(new Vector3(raw.x, raw.y, raw.z), here, blend);
+        const expectedGround = Vector3.Lerp(new Vector3(far.x, far.y, far.z), native, blend);
+        const up = Vector3.TransformNormal(
+          Vector3.Up(),
+          marker.computeWorldMatrix(true)
+        ).normalize();
+        expect(Vector3.Distance(body.position, expectedBody)).toBeLessThan(1e-6);
+        expect(Vector3.Distance(marker.position, expectedGround.add(up.scale(0.45)))).toBeLessThan(
+          1e-6
+        );
+        if (blend === 1) expect(up.y).toBeCloseTo(1, 8);
+      }
+    } finally {
+      ship.dispose();
       scene.dispose();
       engine.dispose();
       WorldManager.setGlobalPlayerPosition(previous, chart);

@@ -7,10 +7,11 @@ the profile may override this through `sceneMetresPerUnit`. Legacy airborne envi
 without the field retain their original 1:1 mapping.
 
 For a new frame, a native anchor `a` becomes physical `a × k`, and
-`frameRadius = planet.radius + k × a.y`. Babylon positions and velocities are physical local
-values divided by `k`. A native height `h` has physical radius `R + k × h` and render radius
-`R/k + h`. These conversions are uniform, including Y; no altitude-dependent scale or
-geographic warp is applied. Reframing must preserve planet-centred position and velocity.
+`frameRadius = planet.radius + k × a.y`. Far-flight Babylon positions use physical local
+values divided by `k`; physical velocity remains in SI. Native presentation uses the bridge
+below. A native height `h` has physical radius `R + k × h` and render radius
+`R/k + h`. The inertial conversion is uniform, including Y. Reframing must preserve
+planet-centred position and velocity.
 The shuttle model retains its native gameplay size, so its model dimensions are not an
 assertion of a real spacecraft's physical dimensions. Saved colonies are not rescaled.
 
@@ -37,3 +38,29 @@ explicitly projecting native terrain vertices and anchored site locations into o
 geographic tangent frame, while carefully retaining construction footprints, foundations
 and edited terrain support. The present implementation does not provide that projection;
 high-latitude coarse/fine alignment must not be described as exact or fully seamless.
+
+## Explicit native contact bridge
+
+`FlightNativeFrame` separates native map coordinates from the physical tangent frame.
+It converts the planet-centred subpoint through the active raster or polar chart and
+uses the saved terrain datum for native height. Its inverse maps a native candidate
+through its geographic address into physical space. Dividing a physical tangent point
+by `k` is valid for distant orbital presentation, not for terrain queries or pad contact.
+
+Terrain and stair candidates use their explicit support origin. An autonomous staged
+region can have a different chart from the robot's visible world; it must not change
+the robot's origin. Contact runs in a temporary radial, chart-aligned orthonormal frame.
+Only actual contact changes velocity or applies a normal penetration correction back
+to the physical state. A passive landing-frame change preserves inertial position,
+velocity and orientation.
+
+Near the loaded surface, body, camera and nearby target presentation blend from the
+orbital frame into native coordinates over the shared 80–200 native-unit fade. This
+is a render transform; it does not interpolate the physical state toward a destination.
+Native terrain and existing colony footprints retain their geometry. An uncommitted
+remote Watch keeps the globe presentation when visible native support is absent.
+
+This point bridge and radial contact handling do not reproject every native terrain vertex or
+remove the chart distortion described above. They also do not establish a real-Mars
+height datum. The current candidate requires regression and live verification before
+these changes can be described as accepted.

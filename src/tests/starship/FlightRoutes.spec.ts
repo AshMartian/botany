@@ -1,6 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import { Vector3 } from '@babylonjs/core';
-import { createFlightRoute, flightRouteGuidance } from '@/models/starship/FlightRoutes';
+import {
+  canBrakeForRouteReserve,
+  createFlightRoute,
+  flightRouteGuidance,
+  routeStartsInApproach,
+} from '@/models/starship/FlightRoutes';
+import { landingBrakeCommand, landingBraked } from '@/models/starship/LandingGuidance';
 import { stepRocketFlight, type RocketFlightState } from '@/models/starship/FlightDynamics';
 import {
   COMPRESSED_MARS,
@@ -131,6 +137,152 @@ describe('airborne hop handover', () => {
       travelSeconds: 19.75,
     });
     expect(route.fuelRequired).toBeCloseTo(0.06168107, 7);
+  });
+});
+
+describe('terminal flight handoff', () => {
+  // Recorded states expressed in the current tangent basis, SI metres. The
+  // planet-centred target includes the contact height, not the heightmap datum.
+  const env: FlightEnvironment = {
+    planet: COMPRESSED_MARS,
+    vehicle: PIONEER_VEHICLE,
+    metresPerSceneUnit: 10.226538585904274,
+  };
+  const pole = {
+    requestedWaypoint: { x: 3791, z: 152 },
+    landingTarget: { x: 548.78102267, y: 32467.08053775, z: -713.80452342 },
+  };
+  // Journey 03, 385.8978 s. The wrong chart distance repeatedly rearmed a 0 s route.
+  const approach: RocketFlightState = {
+    position: { x: 538.58143667, y: 2503.23044854, z: -700.66284395 },
+    velocity: { x: 1.63376868, y: -0.89151066, z: -2.10109021 },
+    angularVelocity: { x: -0.00904548, y: -0.00102085, z: -0.00000096 },
+    pitch: 0.09502953,
+    yaw: -0.66348453,
+    roll: 0.00000504,
+    fuel: 0.118550425,
+    throttle: 0,
+  };
+  // Journey 03, 389.3809 s. Now moving too fast to hand off normally.
+  const lowFuel: RocketFlightState = {
+    position: { x: 543.48094184, y: 2489.60564334, z: -706.96291558 },
+    velocity: { x: 1.07711278, y: -4.8663606, z: -1.38565779 },
+    angularVelocity: { x: -0.00337087, y: -0.00002051, z: -0.00000041 },
+    pitch: 0.07859256,
+    yaw: -0.66441785,
+    roll: 0.00000317,
+    fuel: 0.114954646,
+    throttle: 0,
+  };
+
+  it('finishes an admitted approach without requiring another transit margin', () => {
+    const route = createFlightRoute(approach, env, pole);
+    expect(route).toMatchObject({ feasible: true, travelSeconds: 0, fuelRequired: 0 });
+    expect(routeStartsInApproach(route)).toBe(true);
+    const current = { ...approach, fuel: lowFuel.fuel };
+    const handoff = flightRouteGuidance(current, env, route);
+    expect(handoff.groundDistance).toBeCloseTo(17.6117, 3);
+    expect(handoff.heightAboveTarget).toBeCloseTo(35.6796, 3);
+    expect(handoff).toMatchObject({
+      phase: 'approach',
+      remainingFuel: 0,
+      reservedLandingFuel: 0.1,
+      abortReason: null,
+    });
+    // A new command must still pass the full preflight budget, even here.
+    const rejected = createFlightRoute(current, env, pole);
+    expect(rejected).toMatchObject({ feasible: false, abortReason: 'insufficient-fuel' });
+    expect(flightRouteGuidance(current, env, rejected).phase).toBe('aborted');
+    expect(routeStartsInApproach(rejected)).toBe(true);
+    const empty = { ...approach, fuel: 0.099 };
+    expect(routeStartsInApproach(createFlightRoute(empty, env, pole))).toBe(false);
+    expect(flightRouteGuidance(empty, env, route).phase).toBe('aborted');
+  });
+
+  it('offers local braking only for an affordable, stoppable transit reserve rejection', () => {
+    const route = createFlightRoute(approach, env, pole);
+    const rejected = flightRouteGuidance(lowFuel, env, route);
+    expect(rejected).toMatchObject({
+      phase: 'aborted',
+      abortReason: 'insufficient-fuel',
+      command: { throttle: 0 },
+    });
+    const ground = env.planet.radius + 237.36830835 * env.metresPerSceneUnit!;
+    expect(canBrakeForRouteReserve(lowFuel, env, rejected, ground)).toBe(true);
+    expect(landingBrakeCommand(lowFuel, env).throttle).toBeGreaterThan(0);
+    const radius = length(localPositionToPlanet(lowFuel.position, env));
+    expect(canBrakeForRouteReserve(lowFuel, env, rejected, radius - 5)).toBe(false);
+    expect(canBrakeForRouteReserve(lowFuel, env, rejected, NaN)).toBe(false);
+    expect(canBrakeForRouteReserve({ ...lowFuel, fuel: 0.09 }, env, rejected, ground)).toBe(false);
+    expect(
+      canBrakeForRouteReserve(
+        lowFuel,
+        env,
+        { ...rejected, abortReason: 'surface-intersection' },
+        ground
+      )
+    ).toBe(false);
+  });
+
+  it.each([4, 15, 30, 60])('brakes the Journey 03 reserve abort above terrain at %i Hz', (hz) => {
+    const ground = env.planet.radius + 237.36830835 * env.metresPerSceneUnit!;
+    let live = lowFuel;
+    let minimum = Infinity;
+    for (let i = 0; i < 8 * hz && !landingBraked(live, env); i++) {
+      live = stepRocketFlight(live, landingBrakeCommand(live, env), 1 / hz, env);
+      minimum = Math.min(minimum, length(localPositionToPlanet(live.position, env)) - ground);
+    }
+    expect(landingBraked(live, env)).toBe(true);
+    expect(minimum).toBeGreaterThan(0);
+    expect(live.fuel).toBeLessThan(lowFuel.fuel);
+    expect(live.fuel).toBeGreaterThan(0);
+  });
+
+  it.each([4, 15, 30, 60])('recovers the measured Summon overshoot at %i Hz', (hz) => {
+    const pad = {
+      requestedWaypoint: { x: 3744, z: 3744 },
+      landingTarget: { x: 834.93262058, y: 32807.6510368, z: -3.22235321 },
+    };
+    const route = createFlightRoute(
+      {
+        ...start,
+        position: { x: 149.75746229, y: 2791.80242779, z: -0.10373346 },
+        fuel: 0.56,
+      },
+      env,
+      pad
+    );
+    expect(route.feasible).toBe(true);
+    expect(routeStartsInApproach(route)).toBe(false);
+    // Uncrewed 01, 25.3326 s. The original collision used tangent Y. Keep
+    // the measured velocity and evaluate clearance above the radial target.
+    let live: RocketFlightState = {
+      position: { x: 869.21960652, y: 2822.93040583, z: -2.18157949 },
+      velocity: { x: -3.02263343, y: -2.76405014, z: -0.18179327 },
+      angularVelocity: { x: -0.18285067, y: 0.02608369, z: 0 },
+      pitch: 0.25041251,
+      yaw: -1.55070914,
+      roll: 0,
+      fuel: 0.42627746,
+      throttle: 0.22869074,
+    };
+    let g = flightRouteGuidance(live, env, route, 25.3326);
+    expect(g.phase).toBe('ascent');
+    expect(g.heightAboveTarget).toBeCloseTo(16.1641, 3);
+    expect(g.groundDistance).toBeCloseTo(33.8865, 3);
+    let clearance = g.heightAboveTarget;
+    for (let i = 1; i <= 20 * hz && g.phase !== 'approach' && !g.abortReason; i++) {
+      live = stepRocketFlight(live, g.command, 1 / hz, env);
+      g = flightRouteGuidance(live, env, route, 25.3326 + i / hz);
+      clearance = Math.min(clearance, g.heightAboveTarget);
+    }
+    expect(clearance).toBeGreaterThan(0);
+    expect(g.abortReason).toBeNull();
+    expect(g.phase).toBe('approach');
+    expect(g.groundDistance).toBeLessThanOrEqual(route.options.approachDistance);
+    expect(length(live.velocity)).toBeLessThanOrEqual(route.options.approachSpeed);
+    expect(live.fuel).toBeLessThan(0.42627746);
+    expect(live.fuel).toBeGreaterThanOrEqual(g.reservedLandingFuel);
   });
 });
 

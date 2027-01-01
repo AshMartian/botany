@@ -67,7 +67,8 @@ function surfaceHeightTick(
   adapter: ReturnType<typeof createPioneerPlanetScene>,
   camera: FreeCamera,
   height: number,
-  k = 1
+  k = 1,
+  globeOnly = false
 ) {
   adapter.update(
     {
@@ -87,7 +88,8 @@ function surfaceHeightTick(
       frameRadius: COMPRESSED_MARS.radius + 20 * k,
     },
     camera,
-    { x: 0, z: 4608 }
+    { x: 0, z: 4608 },
+    globeOnly
   );
 }
 
@@ -328,6 +330,33 @@ it('keeps a continuously climbing shuttle in the helper camera aim instead of re
   } finally {
     adapter.dispose();
     helper.dispose();
+    scene.dispose();
+    engine.dispose();
+  }
+});
+
+it('keeps a globe beneath low remote Watch until visible terrain is available', () => {
+  const engine = new NullEngine(),
+    scene = new Scene(engine),
+    camera = new FreeCamera('watch', Vector3.Zero(), scene),
+    terrain = MeshBuilder.CreateGround('terrain_chunk_0_0', {}, scene),
+    staged = MeshBuilder.CreateGround('flight_staged_terrain', {}, scene);
+  staged.setEnabled(false);
+  terrain.visibility = 0.75;
+  const adapter = createPioneerPlanetScene(scene);
+  const globe = scene.getMeshByName('Pioneer curved Mars')!;
+  const k = flightMetresPerSceneUnit(COMPRESSED_MARS);
+  try {
+    surfaceHeightTick(adapter, camera, 2, k, true);
+    expect(globe.isEnabled()).toBe(true);
+    expect(terrain.visibility).toBe(0);
+    expect(staged.isEnabled()).toBe(false);
+    surfaceHeightTick(adapter, camera, 2, k, false);
+    expect(globe.isEnabled()).toBe(false);
+    expect(terrain.visibility).toBe(0.75);
+    expect(staged.isEnabled()).toBe(false);
+  } finally {
+    adapter.dispose();
     scene.dispose();
     engine.dispose();
   }

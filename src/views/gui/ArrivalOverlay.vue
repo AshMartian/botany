@@ -14,7 +14,9 @@
     @click.stop
   >
     <header>
-      <span v-if="!ship.cameraAvailable">TERRA / PIONEER PROGRAM</span>
+      <span v-if="!ship.cameraAvailable">
+        {{ replacementLaunch ? 'Replacement launch' : 'TERRA / PIONEER PROGRAM' }}
+      </span>
       <button v-if="ship.cameraAvailable" @click="getPersonalStarship()?.cycleCamera()">
         Camera: {{ ship.cameraMode }}<kbd v-if="!app.isMobile">C</kbd>
       </button>
@@ -24,8 +26,8 @@
       </button>
     </header>
     <div class="caption">
-      <h1 aria-live="polite">{{ ship.title }}</h1>
-      <p>{{ ship.detail }}</p>
+      <h1 aria-live="polite">{{ replacementIntro ? 'Shuttle lost' : ship.title }}</h1>
+      <p>{{ replacementIntro ? 'Choose a landing site for the new shuttle.' : ship.detail }}</p>
     </div>
   </section>
 </template>
@@ -38,6 +40,9 @@ import { getPersonalStarship } from '@/services/PersonalStarship';
 import { useDialogFocus } from './useDialogFocus';
 const ship = useStarshipStore();
 const app = useAppStore();
+const replacementLaunch = computed(() => ship.replacementPending && arrivalSegment.value === 'launch');
+// Replace both 1986 title cards while preserving later flight-stage captions.
+const replacementIntro = computed(() => replacementLaunch.value && ship.title.includes('1986'));
 const root = ref<HTMLElement | null>(null);
 const trap = useDialogFocus(
   computed(() => ship.cinematic),

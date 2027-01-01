@@ -23,14 +23,14 @@ import { getLiveMapTileAdapter } from '@/models/navigation/LiveMapTileAdapter';
 import WorldManager from '@/models/terrain/WorldManager';
 import { Vector3 } from '@babylonjs/core/Maths/math.vector';
 import { flightMetresPerSceneUnit } from '@/models/starship/FlightSceneFrame';
+import { NATIVE_FLIGHT_FADE } from '@/models/starship/FlightNativeFrame';
 
 /** Far-flight reference sphere. Fine, edited terrain remains the landing authority.
  * The launch tangent basis stays fixed during an orbit; only a supported terrain
  * handover may rebase it. This layer never constrains horizontal velocity. */
 export const PIONEER_PLANET_VIEW = {
   curvedSurfaceAltitude: 70,
-  terrainFadeStart: 80,
-  terrainFadeRange: 120,
+  ...NATIVE_FLIGHT_FADE,
   skyFadeStart: 500,
   skyFadeAtmosphereFraction: 0.8,
   fogExitAltitude: 1000,
@@ -182,7 +182,8 @@ export function createPioneerPlanetScene(scene: Scene, view = PIONEER_PLANET_VIE
       s: RocketFlightState,
       e: FlightEnvironment,
       camera: FreeCamera,
-      geographicAnchor?: { x: number; z: number }
+      geographicAnchor?: { x: number; z: number },
+      globeOnly = false
     ) {
       const h = flightAltitude(s, e),
         k = flightMetresPerSceneUnit(e);
@@ -199,7 +200,8 @@ export function createPioneerPlanetScene(scene: Scene, view = PIONEER_PLANET_VIE
         sceneHeight = clearance / k;
       const skyStart = Math.max(view.skyFadeStart, groundAltitude + 500);
       const skyRange = Math.max(500, e.planet.atmosphere.top - skyStart);
-      if (sceneHeight > view.curvedSurfaceAltitude && !connected) {
+      const showGlobe = globeOnly || sceneHeight > view.curvedSurfaceAltitude;
+      if (showGlobe && !connected) {
         connectOverview();
       }
       anchorScratch.set((e.anchor?.x ?? 0) / k, (e.anchor?.y ?? 0) / k, (e.anchor?.z ?? 0) / k);
@@ -212,11 +214,10 @@ export function createPioneerPlanetScene(scene: Scene, view = PIONEER_PLANET_VIE
       const airTop = edge + band;
       const t = Math.min(1, Math.max(0, (airTop - sceneHeight) / band));
       const haze = t * t * (3 - 2 * t);
-      globe.update(s, e, geographic, sceneHeight > view.curvedSurfaceAltitude, h, haze);
-      const fade = Math.min(
-        1,
-        Math.max(0, (sceneHeight - view.terrainFadeStart) / view.terrainFadeRange)
-      );
+      globe.update(s, e, geographic, showGlobe, h, haze);
+      const fade = globeOnly
+        ? 1
+        : Math.min(1, Math.max(0, (sceneHeight - view.terrainFadeStart) / view.terrainFadeRange));
       const now = performance.now();
       if (now >= nextDiscovery) {
         nextDiscovery = now + 100;

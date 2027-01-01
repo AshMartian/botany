@@ -14,7 +14,12 @@ import { chartAt } from '@/models/terrain/PlanetTopology';
 import { localPosition } from '@/models/machines/Spatial';
 import { WRECKS_STORAGE_KEY } from '@/models/starship/WreckInventory';
 import { PIONEER_WRECK_LOAD_ERROR } from '@/models/starship/WreckEvents';
-import { flightPositionToScene, flightPositionFromScene } from '@/models/starship/FlightSceneFrame';
+import {
+  dorsalHeading,
+  nativeScenePosition,
+  nativeToFlightPosition,
+} from '@/models/starship/FlightNativeFrame';
+import { flightPositionToScene } from '@/models/starship/FlightSceneFrame';
 import {
   flightTerrainRadius,
   localPositionToPlanet,
@@ -427,9 +432,10 @@ it('keeps the walking player and pack in place through a remote impact and resum
     expect(await r.handle.summon(), r.state.error).toBe(true);
     await r.handle.setAutopilot(false);
     r.state.landed = false;
-    r.state.flight!.position = flightPositionFromScene(
+    r.state.flight!.position = nativeToFlightPosition(
       { x: 26, y: 20.1, z: 12 },
-      r.state.flightEnvironment!
+      r.state.flightEnvironment!,
+      r.state.flightGeographicAnchor!
     );
     r.state.flight!.velocity = { x: 0, y: -8, z: 0 };
     vi.spyOn(r.engine, 'getDeltaTime').mockReturnValue(20);
@@ -2414,6 +2420,7 @@ it('keeps the Journey 02 orbit and destination when a foot crosses an unloaded c
     e.anchor = { x: 0, y: ground * e.metresPerSceneUnit!, z: 0 };
     e.frameRadius = e.planet.radius + e.anchor.y;
     r.state.flightGeographicAnchor = frame;
+    WorldManager.initialize(new Vector3(frame.x, 0, frame.z));
     Object.assign(r.state.flight!, {
       position: { x: -85.36427700379318, y: 7183.943944204926, z: 1242.1083225900638 },
       velocity: { x: -20.478098102879322, y: -8.174597625832055, z: 297.9702631730866 },
@@ -2437,8 +2444,8 @@ it('keeps the Journey 02 orbit and destination when a foot crosses an unloaded c
     terrain.prepare.mockClear();
     let missing = 0;
     vi.mocked(window.terrainManager!.sampleHeightAtEngine).mockImplementation((x, z) => {
-      const p = flightPositionToScene(r.state.flight!.position, e);
-      if (p.z > 155 && Math.hypot(x - p.x, z - p.z) > 0.2) {
+      const p = nativeScenePosition(r.state.flight!.position, e, frame);
+      if (r.state.flightElapsedSeconds > 1.2 && Math.hypot(x - p.x, z - p.z) > 0.2) {
         missing++;
         return null;
       }
@@ -2485,7 +2492,7 @@ it('preserves a commanded descent over partial support through a real terrain re
     expect(await r.handle.setAutopilot(true, destination), r.state.error).toBe(true);
     const commanded = r.state.commandedLandingTarget;
     const terrain = holdLandingTerrain(destination);
-    const p = flightPositionToScene(r.state.flight!.position, e);
+    const p = nativeScenePosition(r.state.flight!.position, e, frame);
     vi.mocked(window.terrainManager!.sampleHeightAtEngine).mockImplementation((x, z) =>
       Math.hypot(x - p.x, z - p.z) < 0.2 ? { y: 20, chunkId: '29_30' } : null
     );
@@ -2587,7 +2594,11 @@ it.each(['centre', 'footprint'] as const)(
       const e = r.state.flightEnvironment!,
         k = e.metresPerSceneUnit!;
       expect(k).toBeGreaterThan(10);
-      const start = flightPositionToScene(r.state.flight!.position, e);
+      const start = nativeScenePosition(
+        r.state.flight!.position,
+        e,
+        r.state.flightGeographicAnchor!
+      );
       r.state.flight!.position.y += 0.4 * k;
       r.state.flight!.velocity.y = -1;
       r.state.landed = false;
@@ -2759,9 +2770,14 @@ it('retains pad deck support and landed pose through route cleanup and reboardin
     const deck = 20.3;
     for (let i = 0; i < 30; i++) r.scene.onBeforeRenderObservable.notifyObservers(r.scene);
     expect(
-      flightPositionToScene(r.state.flight!.position, r.state.flightEnvironment!).y
+      nativeScenePosition(
+        r.state.flight!.position,
+        r.state.flightEnvironment!,
+        r.state.flightGeographicAnchor!
+      ).y
     ).toBeGreaterThan(deck + 0.1);
     const pose = { ...r.state.landingPose! };
+    expect(pose.padId).toBe(pad.id);
     expect(pose.outcome).toBe('controlled');
     const savedAnchor = { ...r.state.anchor! };
     r.dispose();
@@ -2777,7 +2793,11 @@ it('retains pad deck support and landed pose through route cleanup and reboardin
     vi.spyOn(r.engine, 'getDeltaTime').mockReturnValue(50);
     for (let i = 0; i < 30; i++) r.scene.onBeforeRenderObservable.notifyObservers(r.scene);
     expect(
-      flightPositionToScene(r.state.flight!.position, r.state.flightEnvironment!).y
+      nativeScenePosition(
+        r.state.flight!.position,
+        r.state.flightEnvironment!,
+        r.state.flightGeographicAnchor!
+      ).y
     ).toBeGreaterThan(deck + 0.1);
     expect(r.state.landed).toBe(true);
     // Prepared manual contact beside the pad: every foot is outside its usable
@@ -2785,15 +2805,20 @@ it('retains pad deck support and landed pose through route cleanup and reboardin
     await r.handle.setAutopilot(false);
     r.handle.setThrottle(0);
     const actualPad = useBuildingStore().placedBuildings.find((site) => site.id === pad.id)!;
-    r.state.flight!.position = flightPositionFromScene(
+    r.state.flight!.position = nativeToFlightPosition(
       { x: actualPad.position.x + 6.5, y: 20.18, z: actualPad.position.z },
-      r.state.flightEnvironment!
+      r.state.flightEnvironment!,
+      r.state.flightGeographicAnchor!
     );
     r.state.flight!.velocity = { x: 0, y: -0.1, z: 0 };
     r.state.landed = false;
     await advanceUntil(r, () => r.state.landed, 300);
     expect(r.state.landed).toBe(true);
-    const beside = flightPositionToScene(r.state.flight!.position, r.state.flightEnvironment!);
+    const beside = nativeScenePosition(
+      r.state.flight!.position,
+      r.state.flightEnvironment!,
+      r.state.flightGeographicAnchor!
+    );
     expect(beside.y).toBeCloseTo(20.16, 2);
     expect(beside.x - actualPad.position.x).toBeGreaterThan(6);
     expect(r.state.landingPose?.padId).toBeUndefined();
@@ -2854,6 +2879,235 @@ it('retries an autonomous touchdown save through Summon without relaunching or m
     expect(
       Math.hypot(r.state.anchor!.x - original.x, r.state.anchor!.z - original.z)
     ).toBeGreaterThan(1);
+    expect(window.game!.teleportToVirtualPosition).not.toHaveBeenCalled();
+  } finally {
+    r.dispose();
+  }
+});
+
+it('hands Journey 03 to native polar descent once and spends the protected reserve on touchdown', async () => {
+  const r = await runtimeShip(undefined, undefined, 'profile');
+  const previousHeight = overview.height;
+  try {
+    vi.spyOn(r.engine, 'getDeltaTime').mockReturnValue(50);
+    const fuel = 0.1185504249668261;
+    await r.state.write((s) => {
+      s.fuel = fuel;
+    });
+    r.handle.pilot();
+    const geo = { x: 2816.1268249047644, z: 208.18249333858944 };
+    const target = { x: 3791, z: 152 };
+    WorldManager.initialize(new Vector3(geo.x, 0, geo.z));
+    r.state.flightGeographicAnchor = geo;
+    const e = r.state.flightEnvironment!;
+    e.anchor = { x: 0, y: 2405.8629025835567, z: 0 };
+    e.frameRadius = 32405.862902583554;
+    // Prepared first final-approach sample. Keep the target elevation while
+    // isolating the native coupling from slope selection and streaming.
+    overview.height = 242.4635398275944 - LANDING_CONTACT_LIMITS.hullClearance;
+    vi.spyOn(window.terrainManager!, 'sampleHeightAtEngine').mockReturnValue({
+      y: overview.height,
+      chunkId: 'cap-aeqd-v1:north:1_0',
+    });
+    Object.assign(r.state.flight!, {
+      position: { x: 538.581436669, y: 2503.230448538, z: -700.662843949 },
+      velocity: { x: 1.633768685, y: -0.89151066, z: -2.101090213 },
+      yaw: -0.66348452988046,
+      pitch: 0.09502952953803694,
+      roll: 0.000005037758225504101,
+      angularVelocity: {
+        x: -0.009045477415013067,
+        y: -0.0010208465995987393,
+        z: -9.57913885149813e-7,
+      },
+      fuel,
+      throttle: 0,
+    });
+    r.state.landed = false;
+    const origin = WorldManager.getSpatialOrigin();
+    expect(await r.handle.setAutopilot(true, target), r.state.error).toBe(true);
+    const accepted = r.state.activeRoutePlan;
+    expect(accepted?.travelSeconds).toBe(0);
+    r.scene.onBeforeRenderObservable.notifyObservers(r.scene);
+    expect(r.state.landingPhase).toBe('descent');
+    expect(r.state.flightGeographicAnchor!.x).toBeCloseTo(target.x, 6);
+    expect(r.state.flightGeographicAnchor!.z).toBeCloseTo(target.z, 6);
+    const descent = r.state.flightEnvironment;
+    expect(descent).not.toBe(e);
+    await advanceUntil(r, () => r.state.flightElapsedSeconds > 2, 80);
+    expect(r.state.flightEnvironment).toBe(descent);
+    expect(r.state.activeRoutePlan).toBe(accepted);
+    expect(r.state.landingPhase).toBe('descent');
+    await advanceUntil(r, () => r.state.landed || r.state.mode === 'manual', 1200);
+    await gameSaves().flush();
+    await vi.waitFor(() => expect(r.state.landed, r.state.error).toBe(true));
+    expect(r.state.landingOutcome).toBe('controlled');
+    expect(r.state.contactSpeed).toBeLessThan(3);
+    expect(r.state.fuel).toBeLessThan(fuel);
+    expect(r.state.fuel).toBeGreaterThan(0);
+    const at = localPosition(r.state.anchor!, origin);
+    const wanted = localPosition({ ...target, y: 242.4635398275944 }, origin);
+    expect(Math.hypot(at.x - wanted.x, at.z - wanted.z)).toBeLessThan(1);
+    expect(WorldManager.getSpatialOrigin()).toEqual(origin);
+    expect(window.game!.teleportToVirtualPosition).not.toHaveBeenCalled();
+  } finally {
+    overview.height = previousHeight;
+    r.dispose();
+  }
+});
+
+it('keeps Uncrewed 01 airborne over the tangent intersection and saves a supported pad without moving the robot', async () => {
+  const { useBuildingStore } = await import('@/stores/buildingStore');
+  const r = await runtimeShip(undefined, undefined, 'profile');
+  const previousHeight = overview.height;
+  try {
+    const actor = r.scene.getMeshByName('playerFoot_' + r.player.selfPlayerId)!;
+    const before = actor.position.clone(),
+      origin = WorldManager.getSpatialOrigin();
+    const pad = {
+      id: 'uncrewed-01-pad',
+      blueprintId: 'landing_pad_01',
+      position: { x: 78, y: 275.1243228912354, z: 0 },
+      globalPosition: { x: 3822, y: 275.1243228912354, z: 3744 },
+      rotation: { x: 0, y: 0, z: 0, w: 1 },
+    };
+    useBuildingStore().placedBuildings.push(pad as never);
+    overview.height = 273;
+    await r.state.write((s) => {
+      s.fuel = 0.56;
+      s.anchor = { x: 3758, z: 3744, y: 273.02927258491513 };
+    });
+    vi.spyOn(window.terrainManager!, 'sampleHeightAtEngine').mockImplementation((x) => ({
+      y: x > 50 ? pad.position.y : 273,
+      chunkId: '29_29',
+    }));
+    expect(await r.handle.summon(), r.state.error).toBe(true);
+    expect(r.state.landingTargetKind).toBe('pad');
+    r.handle.watch(true);
+    // Prepared recorded approach before the old tangent-frame collision.
+    const fuel = 0.42627745815499274;
+    await r.state.write((s) => {
+      s.fuel = fuel;
+    });
+    Object.assign(r.state.flight!, {
+      position: { x: 869.219606524, y: 2822.930405835, z: -2.181579489 },
+      velocity: { x: -3.022633435, y: -2.764050143, z: -0.181793272 },
+      fuel,
+      yaw: -1.5507091351388,
+      pitch: 0.25041250541806503,
+      roll: 0,
+      throttle: 0.22869073590695388,
+      angularVelocity: { x: -0.18285067083273107, y: 0.026083687973962835, z: 0 },
+    });
+    r.state.landed = false;
+    r.state.flightElapsedSeconds = 25.332599999994077;
+    vi.spyOn(r.engine, 'getDeltaTime').mockReturnValue(20);
+    r.scene.onBeforeRenderObservable.notifyObservers(r.scene);
+    expect(r.state.landingOutcome).toBeNull();
+    expect(r.state.mode).toBe('autopilot');
+    const body = r.scene.getTransformNodeByName('test-starship')!;
+    expect(body.position.x).toBeCloseTo(81.16, 1);
+    expect(body.position.y).toBeGreaterThan(277);
+    await advanceUntil(r, () => r.state.landed || !!r.state.pendingCrash, 2200);
+    expect(r.state.landed, r.state.error).toBe(true);
+    expect(r.state.landingPose?.outcome).toBe('controlled');
+    expect(r.state.landingPose?.padId).toBe(pad.id);
+    expect(r.state.anchor!.y).toBeCloseTo(275.5843228912354, 2);
+    expect(r.state.fuel).toBeLessThan(fuel);
+    expect(actor.position.equals(before)).toBe(true);
+    expect(WorldManager.getSpatialOrigin()).toEqual(origin);
+    expect(window.game!.teleportToVirtualPosition).not.toHaveBeenCalled();
+    const saved = { ...r.state.anchor! };
+    r.dispose();
+    await reload();
+    expect(useStarshipStore().anchor).toEqual(saved);
+    expect(useStarshipStore().landingPose?.padId).toBe(pad.id);
+  } finally {
+    overview.height = previousHeight;
+    r.dispose();
+  }
+});
+
+it('brakes on the same frame as an airborne transit reserve rejection without deleting the pin', async () => {
+  const r = await runtimeShip(undefined, undefined, 'profile');
+  try {
+    vi.spyOn(r.engine, 'getDeltaTime').mockReturnValue(50);
+    r.handle.pilot();
+    const pin = { x: 3804, z: 3744 },
+      navigation = useNavigationStore();
+    await navigation.setWaypoint(pin);
+    await vi.waitFor(() => expect(r.state.routePlan?.requestedWaypoint).toEqual(pin));
+    expect(await r.handle.setAutopilot(true, pin), r.state.error).toBe(true);
+    // Prepared in-flight fuel shortfall. The initial plan was admitted strictly.
+    await r.state.write((s) => {
+      s.fuel = 0.11;
+    });
+    const f = r.state.flight!;
+    f.position.y += 90;
+    f.velocity.y = -1;
+    f.fuel = r.state.fuel;
+    r.state.landed = false;
+    r.scene.onBeforeRenderObservable.notifyObservers(r.scene);
+    expect(r.state.error).toMatch(/Low fuel.*nearby landing site/);
+    expect(r.state.mode).toBe('autopilot');
+    expect(r.state.landingPhase).toBe('braking');
+    expect(r.state.flight!.throttle).toBeGreaterThan(0);
+    expect(r.state.activeRoutePlan).toBeNull();
+    expect(r.state.activeRouteEnvironment).toBeNull();
+    expect(r.state.activeRouteGeographicAnchor).toBeNull();
+    expect(r.state.commandedLandingTarget).toBeNull();
+    expect(navigation.waypoint).toEqual(pin);
+    expect(r.state.fuel).toBeLessThanOrEqual(0.11);
+    await gameSaves().flush();
+  } finally {
+    r.dispose();
+  }
+});
+
+it('keeps private polar Watch on the globe and saves the touchdown pose in the support chart', async () => {
+  const r = await runtimeShip(undefined, undefined, 'profile');
+  try {
+    vi.spyOn(r.engine, 'getDeltaTime').mockReturnValue(20);
+    const actor = r.scene.getMeshByName('playerFoot_' + r.player.selfPlayerId)!;
+    const before = actor.position.clone(), origin = WorldManager.getSpatialOrigin();
+    expect(await r.handle.summon(), r.state.error).toBe(true);
+    await r.handle.setAutopilot(false);
+    r.handle.watch(true);
+    const cap = { x: 4608, z: 208, chart: 'north' as const };
+    const terrain = holdLandingTerrain(cap);
+    // Prepared remote coast. The site is on the north cap and the walking
+    // robot's active surface is still raster, with no visible ship terrain.
+    r.state.landed = false;
+    r.state.flight!.position = nativeToFlightPosition(
+      { x: 0, y: 21, z: 0 }, r.state.flightEnvironment!, r.state.flightGeographicAnchor!, cap
+    );
+    r.scene.onBeforeRenderObservable.notifyObservers(r.scene);
+    terrain.release();
+    await vi.waitFor(() => expect(r.state.flightGeographicAnchor!.z).toBeCloseTo(cap.z, 6));
+    const e = r.state.flightEnvironment!, geo = r.state.flightGeographicAnchor!;
+    Object.assign(r.state.flight!, {
+      position: nativeToFlightPosition({ x: 0, y: 20.22, z: 8 }, e, geo, cap),
+      velocity: { x: 0, y: -0.1, z: 0 },
+      pitch: 0, yaw: 0, roll: 0,
+      angularVelocity: { x: 0, y: 0, z: 0 },
+    });
+    r.scene.onBeforeRenderObservable.notifyObservers(r.scene);
+    const body = r.scene.getTransformNodeByName('test-starship')!;
+    const raw = flightPositionToScene(r.state.flight!.position, e);
+    const visible = nativeScenePosition(r.state.flight!.position, e, geo);
+    expect(Math.abs(raw.x - visible.x)).toBeGreaterThan(40);
+    expect(body.position.x).toBeCloseTo(raw.x, 6);
+    r.handle.watch(false);
+    r.scene.onBeforeRenderObservable.notifyObservers(r.scene);
+    expect(body.position.x).toBeCloseTo(nativeScenePosition(r.state.flight!.position, e, geo).x, 6);
+    await advanceUntil(r, () => r.state.landed, 180);
+    expect(r.state.landingPose?.outcome).toBe('controlled');
+    const saved = flightAttitudeQuaternion(r.state.landingPose!);
+    expect(dorsalHeading(saved)).toBeCloseTo(Math.PI / 2, 2);
+    expect(terrain.region.commit).not.toHaveBeenCalled();
+    expect(terrain.region.dispose).toHaveBeenCalledOnce();
+    expect(actor.position.equals(before)).toBe(true);
+    expect(WorldManager.getSpatialOrigin()).toEqual(origin);
     expect(window.game!.teleportToVirtualPosition).not.toHaveBeenCalled();
   } finally {
     r.dispose();

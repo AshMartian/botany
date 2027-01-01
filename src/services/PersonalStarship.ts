@@ -1,4 +1,15 @@
-import { applyFlightContact } from '@/models/starship/FlightContactStep';
+import {
+  applyNativeFlightContact,
+  dorsalHeading,
+  flightNativeWeight,
+  flightSceneMarker,
+  flightScenePose,
+  geographicPlanetPoint,
+  nativeFlightFrame,
+  nativeScenePosition,
+  nativeToFlightPosition,
+  reframeFlight,
+} from '@/models/starship/FlightNativeFrame';
 import {
   Color3,
   Quaternion,
@@ -22,10 +33,17 @@ import { rotationYaw } from '@/models/building/FoundationFootprint';
 import { useColonyStore } from '@/stores/colonyStore';
 import { worldPosition, localPosition } from '@/models/machines/Spatial';
 import { intersectsExcavationSupport } from '@/models/terrain/ExcavationSupport';
-import { projectTerrain, unprojectTerrain } from '@/models/terrain/PlanetTopology';
+import {
+  chartAt,
+  frameHeadingDelta,
+  projectTerrain,
+  unprojectTerrain,
+} from '@/models/terrain/PlanetTopology';
 import { preparePioneerFlightTerrain, type PreparedFlightTerrain } from './PioneerFlightTerrain';
 import {
+  canBrakeForRouteReserve,
   createFlightRoute,
+  routeStartsInApproach,
   flightRouteGuidance,
   type FlightRoutePlan,
 } from '@/models/starship/FlightRoutes';
@@ -43,8 +61,6 @@ import {
 import {
   flightMetresPerSceneUnit,
   flightPositionFromScene,
-  flightPositionToScene,
-  flightVelocityToScene,
 } from '@/models/starship/FlightSceneFrame';
 import { BuildRegistry } from '@/models/building/BuildRegistry';
 import { registerObjectShadow } from '@/models/scene/ObjectShadows';
@@ -54,9 +70,9 @@ import { useAppStore } from '@/stores/appStore';
 import { useStarshipStore, type StarshipAnchor } from '@/stores/starshipStore';
 import {
   stepRocketFlight,
-  rocketThrustDirection,
   rocketAutopilot,
   type RocketFlightInput,
+  type RocketFlightState,
 } from '@/models/starship/FlightDynamics';
 import { useNavigationStore } from '@/stores/navigationStore';
 import { useInventoryStore } from '@/stores/inventoryStore';
@@ -78,17 +94,17 @@ import {
   DEFAULT_FLIGHT_PROFILE,
   PIONEER_SURFACE_FLIGHT as SURFACE,
   fullThrottleMassFlow,
-  vehicleMass,
 } from '@/models/starship/PlanetFlightConfig';
 import {
-  flightFrameRadius,
   flightTerrainRadius,
   localPositionToPlanet,
   planetPositionToLocal,
   planetVectorToAddress,
-  planetVectorToGlobe,
+  add,
   dot,
   length,
+  scale,
+  unit,
   type FlightEnvironment,
 } from '@/models/starship/PlanetFlight';
 import {
@@ -97,7 +113,6 @@ import {
   maneuverGuidance,
   maneuverComplete,
   landingReserve,
-  planBurn,
   type ManeuverPlan,
 } from '@/models/starship/FlightPlanning';
 import {
@@ -286,7 +301,6 @@ export function startPersonalStarship(scene: Scene): PersonalStarship {
     | undefined;
   let nextSurfaceAttempt = 0;
   let surfaceBlocked = false;
-  let fineFrameValid = true;
   let landingGeneration = 0;
   const keys = new Set<string>();
   let entryArmed = false,
@@ -432,8 +446,8 @@ export function startPersonalStarship(scene: Scene): PersonalStarship {
           WorldManager.getSpatialOrigin()
         )
       : null;
-    const fitsPad =
-      padPosition && landingFeetOnPad(ship.root.position, padPosition, state.landingPose?.yaw ?? 0);
+    const heading = ship.root.rotationQuaternion ? dorsalHeading(ship.root.rotationQuaternion) : 0;
+    const fitsPad = padPosition && landingFeetOnPad(ship.root.position, padPosition, heading);
     selectedPadDeck = fitsPad ? padPosition.y + 0.3 : null;
     if (!fitsPad) selectedPadId = undefined;
     if (pad && padPosition && fitsPad)
@@ -446,7 +460,7 @@ export function startPersonalStarship(scene: Scene): PersonalStarship {
     selectedContact = assessLandingContacts({
       x: p.x,
       z: p.z,
-      yaw: state.landingPose?.yaw ?? 0,
+      yaw: heading,
       height: (x, z) => flightHeight(x, z),
       ...(selectedPadDeck !== null ? { deckY: selectedPadDeck } : {}),
     });
@@ -475,49 +489,44 @@ export function startPersonalStarship(scene: Scene): PersonalStarship {
   function environment(): FlightEnvironment {
     return state.flightEnvironment ?? newEnvironment();
   }
-  function scenePoint(p: { x: number; y: number; z: number }, e = environment()) {
-    const q = flightPositionToScene(p, e);
-    return new Vector3(q.x, q.y, q.z);
-  }
-  function physicalPoint(p: { x: number; y: number; z: number }, e = environment()) {
-    const q = flightPositionFromScene(p, e);
-    return new Vector3(q.x, q.y, q.z);
-  }
-  function vectorInFrame(
-    v: { x: number; y: number; z: number },
-    address: MapPoint,
-    e: FlightEnvironment
-  ) {
-    const basis = (axis: { x: number; y: number; z: number }) =>
-      planetVectorToGlobe(axis, address, e.planet);
-    return {
-      x: dot(v, basis({ x: 1, y: 0, z: 0 })),
-      y: dot(v, basis({ x: 0, y: 1, z: 0 })),
-      z: dot(v, basis({ x: 0, y: 0, z: 1 })),
-    };
-  }
-  function geographicPlanetPoint(
-    point: StarshipAnchor,
-    e = environment(),
-    geo = state.flightGeographicAnchor ?? WorldManager.getSpatialOrigin()
-  ) {
-    const globe = planetVectorToGlobe(
-      { x: 0, y: flightTerrainRadius(e, point.y), z: 0 },
-      point,
-      e.planet
-    );
-    return vectorInFrame(globe, geo, e);
+  // A remote autonomous survey owns a private sampler. Its offsets must never
+  // be passed to the robot's visible terrain or committed to WorldManager.
+  function supportOrigin() {
+    if (!autonomousTerrain) return WorldManager.getSpatialOrigin();
+    const { address, chart } = autonomousTerrain;
+    return { x: address.x, z: address.z, chart };
   }
   function flightHeight(x: number, z: number): number | null {
-    const native = window.terrainManager?.sampleHeightAtEngine(x, z)?.y;
-    if (native !== undefined) return native;
-    if (!autonomousTerrain) return null;
-    const address = WorldManager.toGlobal(new Vector3(x, 0, z));
-    const offset = localPosition(
-      { x: address.x, y: 0, z: address.z },
-      { ...autonomousTerrain.address, chart: autonomousTerrain.chart }
+    if (autonomousTerrain) return autonomousTerrain.heightAtOffset(x, z);
+    return window.terrainManager?.sampleHeightAtEngine(x, z)?.y ?? null;
+  }
+  function surfaceAt(f: RocketFlightState, e: FlightEnvironment) {
+    const frame = nativeFlightFrame(f.position, e, state.flightGeographicAnchor!, supportOrigin());
+    const { point } = frame;
+    const floor =
+      frame.patchDistance < SURFACE.fineRadiusScene ? flightHeight(point.x, point.z) : null;
+    return { frame, floor, height: floor ?? planetScene.coarseHeightAt(frame.address) };
+  }
+  function launchAttitude() {
+    const site = WorldManager.toGlobal(ship.root.position);
+    const theta = frameHeadingDelta('raster', WorldManager.terrainChart, site);
+    return {
+      yaw: (state.landingPose?.yaw ?? ship.root.rotation.y) - theta,
+      pitch: state.landingPose?.pitch ?? 0,
+      roll: state.landingPose?.roll ?? 0,
+    };
+  }
+  function landingPose(f: RocketFlightState) {
+    // Persist the heading in the landing site's chart. The walking robot
+    // can be on another chart when an uncrewed landing is saved.
+    const frame = nativeFlightFrame(
+      f.position,
+      environment(),
+      state.flightGeographicAnchor!,
+      supportOrigin()
     );
-    return autonomousTerrain.heightAtOffset(offset.x, offset.z);
+    const { pitch, yaw, roll } = reframeFlightAttitude(f, frame.toNative);
+    return { pitch, yaw, roll };
   }
   function actualPadSupport(p: { x: number; z: number }, yaw: number) {
     const pad =
@@ -526,10 +535,7 @@ export function startPersonalStarship(scene: Scene): PersonalStarship {
         (b) => b.id === selectedPadId && b.blueprintId === 'landing_pad_01'
       );
     const at = pad
-      ? localPosition(
-          worldPosition(pad, WorldManager.getSpatialOrigin()),
-          WorldManager.getSpatialOrigin()
-        )
+      ? localPosition(worldPosition(pad, WorldManager.getSpatialOrigin()), supportOrigin())
       : null;
     return pad &&
       at &&
@@ -783,34 +789,15 @@ export function startPersonalStarship(scene: Scene): PersonalStarship {
         if (Math.hypot(delta.x, delta.z) > SURFACE.stagingRelevanceScene) return false;
         const ground = region.heightAtOffset(0, 0);
         if (ground === null) throw Error('Fine landing terrain is unavailable.');
-        const globePosition = planetVectorToGlobe(
-          localPositionToPlanet(f.position, e),
-          oldGeo,
-          e.planet
-        );
-        const rotate = (v: { x: number; y: number; z: number }) => vectorInFrame(v, address, e);
-        const globeVelocity = planetVectorToGlobe(f.velocity, oldGeo, e.planet);
-        const attitude = reframeFlightAttitude(f, (v) =>
-          rotate(planetVectorToGlobe(v, oldGeo, e.planet))
-        );
         const sceneAnchor = autonomous
           ? WorldManager.toEngine(new Vector3(address.x, ground, address.z))
           : new Vector3(0, ground, 0);
-        const nextAnchor = flightPositionFromScene(sceneAnchor, e);
-        const next: FlightEnvironment = {
-          ...e,
-          anchor: nextAnchor,
-          frameRadius: flightFrameRadius(e) - (e.anchor?.y ?? 0) + nextAnchor.y,
-        };
-        const nextPosition = planetPositionToLocal(rotate(globePosition), next);
-        const nextContactSpin = rotate(planetVectorToGlobe(contactSpin, oldGeo, e.planet));
-        const dorsal = rotate(
-          planetVectorToGlobe(
-            { x: Math.sin(targetYaw), y: 0, z: Math.cos(targetYaw) },
-            oldGeo,
-            e.planet
-          )
-        );
+        const {
+          state: reframed,
+          environment: next,
+          rotate,
+        } = reframeFlight(f, e, oldGeo, address, sceneAnchor);
+        const dorsal = rotate({ x: Math.sin(targetYaw), y: 0, z: Math.cos(targetYaw) });
         // Synchronous commit: render sees terrain, buildings, vessel and camera together.
         if (autonomous) {
           autonomousTerrain?.dispose();
@@ -819,40 +806,34 @@ export function startPersonalStarship(scene: Scene): PersonalStarship {
           const committed = region.commit();
           BuildingSpawnService.rebaseBuildings(committed.previousOrigin, committed.previousChart);
         }
-        f.position = nextPosition;
-        f.velocity = rotate(globeVelocity);
-        Object.assign(f, attitude);
-        contactSpin.copyFromFloats(nextContactSpin.x, nextContactSpin.y, nextContactSpin.z);
-        f.contactAngularVelocity = { x: contactSpin.x, y: contactSpin.y, z: contactSpin.z };
+        Object.assign(f, reframed);
+        const spin = reframed.contactAngularVelocity;
+        contactSpin.copyFromFloats(spin.x, spin.y, spin.z);
         targetYaw = Math.atan2(dorsal.x, dorsal.z);
         selectedContact = null;
         ship.setLandingContacts(null);
         state.flightEnvironment = next;
         state.flightGeographicAnchor = clampPoint(address);
-        fineFrameValid = true;
         surfaceBlocked = false;
         if (activeLanding) {
-          const at = planetPositionToLocal(geographicPlanetPoint(activeLanding, next), next);
+          const at = planetPositionToLocal(
+            geographicPlanetPoint(activeLanding, next, address),
+            next
+          );
           autoTarget = new Vector3(at.x, at.y, at.z);
           if (activeRoute) {
             activeRoute = createFlightRoute(f, next, {
               requestedWaypoint: activeRoute.requestedWaypoint,
-              landingTarget: geographicPlanetPoint(activeLanding, next),
+              landingTarget: geographicPlanetPoint(activeLanding, next, address),
             });
             publishActiveRoute(activeRoute);
             state.routeElapsedSeconds = 0;
             routeStartedSeconds = state.flightElapsedSeconds;
           }
         }
-        ship.root.position.copyFrom(scenePoint(f.position, next));
+        drawFlight(f, next, 0);
         if (state.piloting)
           foot()?.position.copyFrom(ship.root.position.add(new Vector3(0, 2.8, 0)));
-        const nose = rocketThrustDirection(f),
-          up = localPositionToPlanet(f.position, next);
-        flightCamera?.update(ship.root.position, f.yaw, 0, {
-          nose: new Vector3(nose.x, nose.y, nose.z),
-          up: new Vector3(up.x, up.y, up.z),
-        });
         return true;
       } finally {
         if (region !== autonomousTerrain) region.dispose();
@@ -901,7 +882,7 @@ export function startPersonalStarship(scene: Scene): PersonalStarship {
     state.maneuver = null;
     state.maneuverPhase = '';
   }
-  function brakeForMissingSupport() {
+  function divertToAutoland(lowFuel = false) {
     if (
       state.mode !== 'autopilot' ||
       state.landingPhase === 'braking' ||
@@ -917,34 +898,54 @@ export function startPersonalStarship(scene: Scene): PersonalStarship {
     state.landingTargetSlope = null;
     state.landingPhase = 'braking';
     state.maneuverPhase = 'Retrograde braking · landing reserve in use';
-    state.error = diverted
-      ? 'Waypoint flight interrupted. Diverting to a nearby landing site after losing terrain support.'
-      : 'Landing support unavailable. Braking while terrain loads. Manual controls remain active.';
+    state.error = lowFuel
+      ? 'Low fuel interrupted waypoint flight. Braking for a nearby landing site.'
+      : diverted
+        ? 'Waypoint flight interrupted. Diverting to a nearby landing site after losing terrain support.'
+        : 'Landing support unavailable. Braking while terrain loads. Manual controls remain active.';
   }
-  function localFlightRequirement(target: Vector3) {
-    if (!state.flight) return 1;
-    const e = environment(),
-      f = state.flight,
-      t = flightTelemetry(f, e);
-    const distance = Math.hypot(target.x - f.position.x, target.z - f.position.z);
-    const transitSeconds = distance / 4 + 18 + Math.sqrt(Math.max(0, t.altitude) / t.gravity);
-    const hoverFlow =
-      (vehicleMass(f.fuel, e.vehicle) * t.gravity) /
-      (e.vehicle.ispSeconds * 9.80665 * e.vehicle.fuelMass);
-    const stopping =
-      Math.hypot(t.speed, Math.sqrt(2 * t.gravity * Math.max(30, t.altitude))) +
-      2 * Math.sqrt(distance * 2.2);
-    return (
-      e.vehicle.reserveFraction +
-      hoverFlow * transitSeconds +
-      planBurn(f, stopping, e, 0).fuelRequired
+  function beginDescent(candidate: LandingCandidate) {
+    const origin = supportOrigin();
+    const target = worldPosition({ position: candidate.position }, origin);
+    const f = state.flight!,
+      geo = state.flightGeographicAnchor!;
+    // Descent guidance assumes +Y at the selected site. Change only the
+    // physical basis on acceptance. Revalidation of this site is idempotent.
+    if (Math.hypot(geo.x - target.x, geo.z - target.z) > 1e-7) {
+      const next = reframeFlight(f, environment(), geo, target, position(target));
+      Object.assign(f, next.state);
+      const spin = next.state.contactAngularVelocity;
+      contactSpin.copyFromFloats(spin.x, spin.y, spin.z);
+      state.flightEnvironment = next.environment;
+      state.flightGeographicAnchor = { x: target.x, z: target.z };
+    }
+    const physical = nativeToFlightPosition(
+      candidate.position,
+      environment(),
+      state.flightGeographicAnchor!,
+      origin
     );
+    autoTarget = new Vector3(physical.x, physical.y, physical.z);
+    selectedPadId = candidate.padId;
+    selectedPadDeck = candidate.padId ? candidate.position.y - 0.16 : null;
+    targetYaw = candidate.yaw - frameHeadingDelta('raster', origin.chart, target);
+    selectedContact = candidate.contacts;
+    activeLanding = target;
+    autoDescending = true;
+    activeRoute = null;
+    publishLanding(candidate, target);
+    state.commandedLandingTarget = { x: target.x, y: target.y, z: target.z };
+    state.landingPhase = 'descent';
+    state.maneuverPhase = 'Final approach · landing reserve in use';
+    return true;
   }
   function resolveFinalApproach(): boolean {
     if (!state.flight) return false;
-    const here = scenePoint(state.flight.position),
-      wanted = activeLanding ?? WorldManager.toGlobal(here);
-    const request = landingRequest(wanted, (x, z) => flightHeight(x, z));
+    const origin = supportOrigin(),
+      geo = state.flightGeographicAnchor!;
+    const here = nativeScenePosition(state.flight.position, environment(), geo, origin),
+      wanted = activeLanding ?? worldPosition({ position: here }, origin);
+    const request = landingRequest(wanted, flightHeight, origin);
     if (!request) {
       abortAutopilot(PIONEER_WRECK_LOAD_ERROR);
       return false;
@@ -958,36 +959,36 @@ export function startPersonalStarship(scene: Scene): PersonalStarship {
     }
     const targetDistance = Math.hypot(candidate.position.x - here.x, candidate.position.z - here.z);
     if (targetDistance > SURFACE.diversionRouteDistanceScene) {
-      const proposed = WorldManager.toGlobal(
-        new Vector3(candidate.position.x, candidate.position.y, candidate.position.z)
-      );
+      const proposed = worldPosition({ position: candidate.position }, origin);
       const route = createFlightRoute(state.flight, environment(), {
         requestedWaypoint: state.activeRoutePlan?.requestedWaypoint ?? wanted,
-        landingTarget: geographicPlanetPoint(proposed),
+        landingTarget: geographicPlanetPoint(proposed, environment(), geo),
       });
-      if (route.feasible) {
-        activeRoute = route;
-        publishActiveRoute(activeRoute);
-        state.routeElapsedSeconds = 0;
-        routeStartedSeconds = state.flightElapsedSeconds;
-        activeLanding = proposed;
-        state.landingPhase = '';
-        autoDescending = false;
-        publishLanding(candidate, proposed);
-        state.commandedLandingTarget = { x: proposed.x, y: proposed.y, z: proposed.z };
-        return false;
-      }
-      candidate = resolveLandingSite({
-        ...request,
-        waypoint: { x: here.x, z: here.z },
-        padRadius: 0,
-        searchRadius: SURFACE.emergencySearchRadiusScene,
-      }).selected;
-      if (!candidate) {
-        abortAutopilot(
-          'No reachable safe diversion remains. Manual emergency thrust is available.'
-        );
-        return false;
+      if (!routeStartsInApproach(route)) {
+        if (route.feasible) {
+          activeRoute = route;
+          publishActiveRoute(activeRoute);
+          state.routeElapsedSeconds = 0;
+          routeStartedSeconds = state.flightElapsedSeconds;
+          activeLanding = proposed;
+          state.landingPhase = '';
+          autoDescending = false;
+          publishLanding(candidate, proposed);
+          state.commandedLandingTarget = { x: proposed.x, y: proposed.y, z: proposed.z };
+          return false;
+        }
+        candidate = resolveLandingSite({
+          ...request,
+          waypoint: { x: here.x, z: here.z },
+          padRadius: 0,
+          searchRadius: SURFACE.emergencySearchRadiusScene,
+        }).selected;
+        if (!candidate) {
+          abortAutopilot(
+            'No reachable safe diversion remains. Manual emergency thrust is available.'
+          );
+          return false;
+        }
       }
     }
     if (candidate.padId) {
@@ -998,20 +999,7 @@ export function startPersonalStarship(scene: Scene): PersonalStarship {
         return false;
       }
     }
-    const target = new Vector3(candidate.position.x, candidate.position.y, candidate.position.z);
-    selectedPadId = candidate.padId;
-    selectedPadDeck = candidate.padId ? candidate.position.y - 0.16 : null;
-    targetYaw = candidate.yaw;
-    selectedContact = candidate.contacts;
-    activeLanding = WorldManager.toGlobal(target);
-    autoTarget = physicalPoint(target);
-    autoDescending = true;
-    activeRoute = null;
-    publishLanding(candidate, activeLanding);
-    state.commandedLandingTarget = { x: activeLanding.x, y: activeLanding.y, z: activeLanding.z };
-    state.landingPhase = 'descent';
-    state.maneuverPhase = 'Final approach · landing reserve in use';
-    return true;
+    return beginDescent(candidate);
   }
   function poweredLandingCommand(): RocketFlightInput {
     const command = landingDescentCommand(state.flight!, environment(), autoTarget!);
@@ -1033,12 +1021,10 @@ export function startPersonalStarship(scene: Scene): PersonalStarship {
     state.landingPhase = 'loading';
     state.maneuverPhase = 'Surveying the braked landing site';
     const e = environment(),
-      a = e.anchor!,
       f = state.flight;
+    const frame = nativeFlightFrame(f.position, e, state.flightGeographicAnchor!, supportOrigin());
     if (
-      (surfaceBlocked ||
-        !fineFrameValid ||
-        Math.hypot(f.position.x - a.x, f.position.z - a.z) / flightMetresPerSceneUnit(e) > 180) &&
+      (surfaceBlocked || frame.patchDistance > SURFACE.stagingRelevanceScene) &&
       !(await prepareSurface())
     ) {
       if (current() && generation === landingGeneration && state.mode === 'autopilot') {
@@ -1054,9 +1040,15 @@ export function startPersonalStarship(scene: Scene): PersonalStarship {
       state.mode !== 'autopilot'
     )
       return false;
-    const here = scenePoint(state.flight.position),
-      point = WorldManager.toGlobal(here);
-    const request = landingRequest(point, flightHeight);
+    const origin = supportOrigin();
+    const here = nativeScenePosition(
+        state.flight.position,
+        environment(),
+        state.flightGeographicAnchor!,
+        origin
+      ),
+      point = worldPosition({ position: here }, origin);
+    const request = landingRequest(point, flightHeight, origin);
     if (!request) {
       abortAutopilot(PIONEER_WRECK_LOAD_ERROR);
       return false;
@@ -1075,19 +1067,7 @@ export function startPersonalStarship(scene: Scene): PersonalStarship {
         return false;
       }
     }
-    const at = new Vector3(candidate.position.x, candidate.position.y, candidate.position.z);
-    selectedContact = candidate.contacts;
-    selectedPadId = candidate.padId;
-    selectedPadDeck = candidate.padId ? candidate.position.y - 0.16 : null;
-    targetYaw = candidate.yaw;
-    activeLanding = WorldManager.toGlobal(at);
-    autoTarget = physicalPoint(at);
-    autoDescending = true;
-    publishLanding(candidate, activeLanding);
-    state.commandedLandingTarget = { x: activeLanding.x, y: activeLanding.y, z: activeLanding.z };
-    state.landingPhase = 'descent';
-    state.maneuverPhase = 'Descent · landing reserve in use';
-    return true;
+    return beginDescent(candidate);
   }
   const coastWarning = 'Thrust unavailable. Coast to touchdown, then retry Full.';
   function reserveThrust() {
@@ -1146,7 +1126,11 @@ export function startPersonalStarship(scene: Scene): PersonalStarship {
       [-5, 8],
     ]) {
       const offset = new Vector3(dx, 0, dz).applyRotationQuaternion(
-        flightAttitudeQuaternion(state.flight ?? state.landingPose ?? { pitch: 0, yaw: 0, roll: 0 })
+        flightAttitudeQuaternion(
+          state.flight
+            ? landingPose(state.flight)
+            : (state.landingPose ?? { pitch: 0, yaw: 0, roll: 0 })
+        )
       );
       const x = at.x + offset.x,
         z = at.z + offset.z;
@@ -1202,9 +1186,7 @@ export function startPersonalStarship(scene: Scene): PersonalStarship {
           ship.crewAboard = state.piloting;
           if (at && !airborne && state.flight)
             ship.landingPose = {
-              pitch: state.flight.pitch,
-              yaw: state.flight.yaw,
-              roll: state.flight.roll,
+              ...landingPose(state.flight),
               outcome: state.landingOutcome ?? 'impact',
               ...(selectedPadId ? { padId: selectedPadId } : {}),
             };
@@ -1466,6 +1448,64 @@ export function startPersonalStarship(scene: Scene): PersonalStarship {
       });
     return landingSave;
   }
+  function drawMarker(view?: {
+    frame: ReturnType<typeof nativeFlightFrame>;
+    weight: number;
+    e: FlightEnvironment;
+  }) {
+    const target =
+      state.mode === 'autopilot'
+        ? (state.commandedLandingTarget ?? state.landingTarget)
+        : state.landingTarget;
+    marker.setEnabled(!!target);
+    if (!target) return;
+    const lift = 0.45 + Math.sin(state.flightElapsedSeconds * 2) * 0.06;
+    if (view) {
+      const pose = flightSceneMarker(
+        target,
+        view.e,
+        state.flightGeographicAnchor!,
+        view.frame,
+        view.weight,
+        lift
+      );
+      marker.position.copyFrom(pose.position);
+      marker.rotationQuaternion ??= Quaternion.Identity();
+      Quaternion.FromUnitVectorsToRef(
+        Vector3.UpReadOnly,
+        pose.up,
+        marker.rotationQuaternion,
+        1e-12
+      );
+    } else {
+      marker.rotationQuaternion = null;
+      marker.position.copyFrom(position(target));
+      marker.position.y += lift;
+    }
+  }
+  function drawFlight(f: RocketFlightState, e: FlightEnvironment, dt: number) {
+    // Visible coordinates always belong to the robot's current chart, even
+    // when contacts are being sampled against an uncommitted remote region.
+    const geo = state.flightGeographicAnchor!;
+    const frame = nativeFlightFrame(f.position, e, geo);
+    const observing = state.piloting || state.watching;
+    const ground =
+      planetScene.coarseHeightAt(frame.address) ?? (e.anchor?.y ?? 0) / flightMetresPerSceneUnit(e);
+    // A staged collision sampler has no visible meshes. Watch must retain the
+    // curved surface until the robot's live terrain actually covers the ship.
+    const globeOnly =
+      autonomous &&
+      state.watching &&
+      !window.terrainManager?.sampleHeightAtEngine(frame.point.x, frame.point.z);
+    const weight = globeOnly ? 0 : observing ? flightNativeWeight(frame, ground) : 1;
+    const pose = flightScenePose(f, e, frame, weight);
+    ship.root.position.copyFrom(pose.position);
+    ship.root.rotationQuaternion = pose.rotation;
+    ship.root.setEnabled(true);
+    drawMarker(observing ? { frame, weight, e } : undefined);
+    flightCamera?.update(pose.position, pose.heading, dt, pose);
+    if (pilotCamera && observing) planetScene.update(f, e, pilotCamera, geo, globeOnly);
+  }
   const sync = scene.onBeforeRenderObservable.add(() => {
     if (!current() || impactUnconfirmed) return;
     if (state.replacementPending && !flying) {
@@ -1528,30 +1568,13 @@ export function startPersonalStarship(scene: Scene): PersonalStarship {
       if (local.z > 8 || Math.abs(local.x) > 1.5) entryArmed = false;
       previousEntry = local;
     } else previousEntry = null;
-    const markerTarget =
-      state.mode === 'autopilot'
-        ? (state.commandedLandingTarget ?? state.landingTarget)
-        : state.landingTarget;
-    if (markerTarget) {
-      marker.setEnabled(true);
-      const lift = 0.45 + Math.sin(state.flightElapsedSeconds * 2) * 0.06;
-      if ((state.piloting || state.watching) && state.flight) {
-        // Match the physical landing target in the current flight frame. Lift is
-        // in native scene units along the local radial, even after a rebase.
-        const e = environment(),
-          radial = geographicPlanetPoint(markerTarget, e),
-          up = new Vector3(radial.x, radial.y, radial.z).normalize();
-        marker.position.copyFrom(scenePoint(planetPositionToLocal(radial, e), e));
-        up.scaleAndAddToRef(lift, marker.position);
-        marker.rotationQuaternion ??= Quaternion.Identity();
-        Quaternion.FromUnitVectorsToRef(Vector3.UpReadOnly, up, marker.rotationQuaternion, 1e-12);
-      } else {
-        // The robot still sees the native terrain chart during unwatched flight.
-        marker.rotationQuaternion = null;
-        marker.position.copyFrom(position(markerTarget));
-        marker.position.y += lift;
-      }
-    } else marker.setEnabled(false);
+    const simulating =
+      (state.piloting || autonomous) && !state.busy && !landingSave && !unconfirmedLanding;
+    if (!state.flight || !simulating) {
+      if (state.flight && (state.piloting || state.watching))
+        drawFlight(state.flight, environment(), 0);
+      else drawMarker();
+    }
     if ((state.piloting || autonomous) && state.flight) {
       if (state.busy || landingSave || unconfirmedLanding) return;
       if (
@@ -1560,6 +1583,7 @@ export function startPersonalStarship(scene: Scene): PersonalStarship {
         !surfaceLoading &&
         landingBraked(state.flight, environment())
       ) {
+        drawFlight(state.flight, environment(), 0);
         void chooseBrakedLandingSite();
         return;
       }
@@ -1607,17 +1631,32 @@ export function startPersonalStarship(scene: Scene): PersonalStarship {
         state.maneuverPhase = `${guidance.phase} · ${(guidance.groundDistance / 1000).toFixed(1)} km to landing`;
         command = guidance.command;
         if (guidance.abortReason) {
-          abortAutopilot(
-            'Flight plan no longer has sufficient reserve. Use Autoland for the nearest safe area or take manual control.'
-          );
-          command = { sas: true, throttle: 0 };
+          const e = environment(),
+            { height } = surfaceAt(state.flight, e);
+          if (
+            !state.landed &&
+            height !== null &&
+            canBrakeForRouteReserve(state.flight, e, guidance, flightTerrainRadius(e, height))
+          ) {
+            // The braking branch below commands thrust on this very step.
+            divertToAutoland(true);
+          } else {
+            abortAutopilot(
+              'Flight plan no longer has sufficient reserve. Use Autoland for the nearest safe area or take manual control.'
+            );
+            command = { sas: true, throttle: 0 };
+          }
         } else if (guidance.phase === 'approach') {
-          const p = scenePoint(state.flight.position),
-            height = (x: number, z: number) => flightHeight(x, z);
-          const support = assessLandingContacts({ x: p.x, z: p.z, height });
-          if (support.reason === 'unloaded') {
+          const { frame, floor } = surfaceAt(state.flight, environment());
+          const support = assessLandingContacts({
+            x: frame.point.x,
+            z: frame.point.z,
+            height: flightHeight,
+            yaw: dorsalHeading(flightAttitudeQuaternion(state.flight), frame),
+          });
+          if (floor === null || support.reason === 'unloaded') {
             state.landingTargetStatus = 'Landing feet awaiting fine terrain';
-            brakeForMissingSupport();
+            divertToAutoland();
             command = landingBrakeCommand(state.flight, environment());
           } else if (resolveFinalApproach()) command = poweredLandingCommand();
           else command = { sas: true, throttle: 0 };
@@ -1682,19 +1721,12 @@ export function startPersonalStarship(scene: Scene): PersonalStarship {
       state.flight = step;
       const f = state.flight;
       const e = environment(),
-        radial = localPositionToPlanet(f.position, e),
-        radialAltitude = length(radial) - e.planet.radius;
-      const k = flightMetresPerSceneUnit(e),
-        p = scenePoint(f.position, e),
-        a = scenePoint(e.anchor!, e);
-      const patchDistance = Math.hypot(p.x - a.x, p.z - a.z);
-      const floor =
-        (fineFrameValid && patchDistance < SURFACE.fineRadiusScene) || autonomousTerrain
-          ? (flightHeight(p.x, p.z) ?? undefined)
-          : undefined;
-      const address = planetVectorToAddress(radial, state.flightGeographicAnchor!, e.planet);
-      const coarse = planetScene.coarseHeightAt(address);
-      const surfaceRadius = flightTerrainRadius(e, floor ?? coarse ?? a.y);
+        { frame, floor, height } = surfaceAt(f, e);
+      const { radial, point: p, patchDistance } = frame;
+      const surfaceRadius =
+        height === null
+          ? flightTerrainRadius(e, (e.anchor?.y ?? 0) / flightMetresPerSceneUnit(e))
+          : flightTerrainRadius(e, height);
       const clearance = length(radial) - surfaceRadius;
       state.altitude = Math.max(0, clearance);
       if (
@@ -1707,41 +1739,39 @@ export function startPersonalStarship(scene: Scene): PersonalStarship {
         void prepareSurface();
       // Unknown fine terrain is a recoverable flight condition, never a stopped loop.
       const nearSurface = clearance < SURFACE.missingSupportWarningMetres;
-      surfaceBlocked = floor === undefined && nearSurface;
+      surfaceBlocked = floor === null && nearSurface;
       if (surfaceBlocked) {
         state.landingTargetStatus = 'Fine support loading · flight continues';
         if (!surfaceLoading && state.flightElapsedSeconds >= nextSurfaceAttempt)
           void prepareSurface();
-        brakeForMissingSupport();
+        divertToAutoland();
       }
-      if (floor === undefined && clearance < 0) {
-        const r = length(radial),
-          up = { x: radial.x / r, y: radial.y / r, z: radial.z / r };
-        f.position = planetPositionToLocal(
-          { x: up.x * surfaceRadius, y: up.y * surfaceRadius, z: up.z * surfaceRadius },
-          e
-        );
-        const inward = Math.min(0, dot(f.velocity, up));
-        f.velocity = {
-          x: f.velocity.x - up.x * inward,
-          y: f.velocity.y - up.y * inward,
-          z: f.velocity.z - up.z * inward,
-        };
+      const up = unit(radial);
+      const holdAbove = (radius: number) => {
+        f.position = planetPositionToLocal(scale(up, radius), e);
+        f.velocity = add(f.velocity, scale(up, -Math.min(0, dot(f.velocity, up))));
+      };
+      if (floor === null && clearance < 0) {
+        holdAbove(surfaceRadius);
         if (state.mode === 'autopilot')
           abortAutopilot(
             'Coarse surface contact. Fine support is loading; steer or retry Autoland.'
           );
       }
+      const heading =
+        floor === null
+          ? 0
+          : dorsalHeading(flightAttitudeQuaternion(f), frame);
       const contacts =
-        floor === undefined
+        floor === null
           ? null
           : assessLandingContacts({
               x: p.x,
               z: p.z,
-              yaw: f.yaw,
-              height: (x, z) => flightHeight(x, z),
-              support: landingSupport(),
-              ...(actualPadSupport(p, f.yaw) && selectedPadDeck !== null
+              yaw: heading,
+              height: flightHeight,
+              support: landingSupport(supportOrigin()),
+              ...(actualPadSupport(p, heading) && selectedPadDeck !== null
                 ? { deckY: selectedPadDeck }
                 : {}),
             });
@@ -1753,7 +1783,7 @@ export function startPersonalStarship(scene: Scene): PersonalStarship {
           }
         : null;
       const contact = bearingContacts
-        ? applyFlightContact(f, e, bearingContacts, {
+        ? applyNativeFlightContact(f, e, frame, bearingContacts, {
             dt,
             spin: contactSpin,
             anchored: contactSettledSeconds > 0.25,
@@ -1771,7 +1801,12 @@ export function startPersonalStarship(scene: Scene): PersonalStarship {
         if (!state.landed && state.landingOutcome === 'impact') {
           // The contact solver works in physical metres. Wreck anchors and the
           // crater sampler use the actual native contact, never the waypoint.
-          void crashAt(new Vector3(p.x, floor ?? contacts.position.y, p.z), state.contactSpeed);
+          const at = position({
+            x: frame.address.x,
+            y: floor ?? contacts.position.y,
+            z: frame.address.z,
+          });
+          void crashAt(at, state.contactSpeed);
           return;
         }
         Object.assign(f, contact.state);
@@ -1781,12 +1816,13 @@ export function startPersonalStarship(scene: Scene): PersonalStarship {
         ship.setLandingContacts(contacts, drillProgress);
         contactSettledSeconds = contact.settled ? contactSettledSeconds + dt : 0;
         if (!state.landed && contactSettledSeconds > SURFACE.settledSeconds) {
-          if (!actualPadSupport(p, f.yaw)) {
+          if (!actualPadSupport(p, heading)) {
             selectedPadId = undefined;
             selectedPadDeck = null;
           }
           f.throttle = 0;
-          touchdown(scenePoint(f.position, e));
+          const landed = nativeScenePosition(f.position, e, state.flightGeographicAnchor!);
+          touchdown(new Vector3(landed.x, landed.y, landed.z));
           clearManeuver();
           state.mode = 'manual';
           autoTarget = null;
@@ -1796,13 +1832,11 @@ export function startPersonalStarship(scene: Scene): PersonalStarship {
         if (nearSurface && contacts && !contact?.complete) {
           surfaceBlocked = true;
           state.landingTargetStatus = 'Landing feet awaiting fine terrain';
-          if (floor !== undefined && f.position.y < (floor + 0.16) * k && f.velocity.y < 0) {
-            f.position.y = (floor + 0.16) * k;
-            f.velocity.y = 0;
-          }
+          if (floor !== null && p.y < floor + 0.16 && dot(f.velocity, up) < 0)
+            holdAbove(flightTerrainRadius(e, floor + 0.16));
           if (!surfaceLoading && state.flightElapsedSeconds >= nextSurfaceAttempt)
             void prepareSurface();
-          brakeForMissingSupport();
+          divertToAutoland();
         }
         contactSettledSeconds = 0;
         contactDrillSeconds = 0;
@@ -1832,12 +1866,10 @@ export function startPersonalStarship(scene: Scene): PersonalStarship {
         );
       }
       f.contactAngularVelocity = { x: contactSpin.x, y: contactSpin.y, z: contactSpin.z };
-      ship.root.position.copyFrom(scenePoint(f.position, e));
-      ship.root.rotationQuaternion = flightAttitudeQuaternion(f);
-      ship.root.setEnabled(true);
+      drawFlight(f, e, dt);
       const deployTarget = state.landed
         ? 1
-        : f.velocity.y < 0 || state.landingPhase === 'descent'
+        : dot(f.velocity, up) < 0 || state.landingPhase === 'descent'
           ? Math.min(
               1,
               Math.max(
@@ -1863,13 +1895,6 @@ export function startPersonalStarship(scene: Scene): PersonalStarship {
       }
       stairs.setDeployed(state.landed);
       flightCamera?.setEnabled(!app.mapOpen && (state.piloting || state.watching));
-      const direction = rocketThrustDirection(f);
-      flightCamera?.update(ship.root.position, f.yaw, dt, {
-        nose: new Vector3(direction.x, direction.y, direction.z),
-        up: new Vector3(radial.x, radial.y, radial.z),
-      });
-      if (pilotCamera && (state.piloting || state.watching))
-        planetScene.update(f, e, pilotCamera, state.flightGeographicAnchor ?? undefined);
       if (!state.landed && !reserving && state.flightElapsedSeconds - lastSnapshotSeconds >= 5) {
         lastSnapshotSeconds = state.flightElapsedSeconds;
         periodicSave = settleFlight(0, undefined, true).finally(() => {
@@ -2412,9 +2437,7 @@ export function startPersonalStarship(scene: Scene): PersonalStarship {
       source = state.flight ?? {
         position: flightPositionFromScene(ship.root.position, e),
         velocity: { x: 0, y: 0, z: 0 },
-        pitch: state.landingPose?.pitch ?? 0,
-        yaw: state.landingPose?.yaw ?? ship.root.rotation.y,
-        roll: state.landingPose?.roll ?? 0,
+        ...launchAttitude(),
         fuel: state.fuel,
         throttle: 0,
       };
@@ -2536,9 +2559,7 @@ export function startPersonalStarship(scene: Scene): PersonalStarship {
         const source = state.flight ?? {
           position: flightPositionFromScene(ship.root.position, e),
           velocity: { x: 0, y: 0, z: 0 },
-          pitch: state.landingPose?.pitch ?? 0,
-          yaw: state.landingPose?.yaw ?? 0,
-          roll: state.landingPose?.roll ?? 0,
+          ...launchAttitude(),
           fuel: state.fuel,
           throttle: 0,
         };
@@ -2712,9 +2733,7 @@ export function startPersonalStarship(scene: Scene): PersonalStarship {
       state.flight = {
         position: flightPositionFromScene(p, e),
         velocity: { x: 0, y: 0, z: 0 },
-        yaw: state.landingPose?.yaw ?? ship.root.rotation.y,
-        pitch: state.landingPose?.pitch ?? 0,
-        roll: state.landingPose?.roll ?? 0,
+        ...launchAttitude(),
         fuel: state.fuel,
         throttle: 0,
         angularVelocity: { x: 0, y: 0, z: 0 },
@@ -2723,7 +2742,7 @@ export function startPersonalStarship(scene: Scene): PersonalStarship {
       state.flightGeographicAnchor = clampPoint(WorldManager.toGlobal(p));
       resetFlightClock();
       attachPilotCamera();
-      flightCamera?.update(p, state.flight.yaw, 1);
+      drawFlight(state.flight, e, 1);
       thrustFailed = false;
       state.mode = 'manual';
       state.error = '';
@@ -2850,7 +2869,10 @@ export function startPersonalStarship(scene: Scene): PersonalStarship {
         activeLanding = { ...target };
         state.commandedLandingTarget = { ...target };
         routeStartedSeconds = state.flightElapsedSeconds;
-        const at = planetPositionToLocal(geographicPlanetPoint(target), environment());
+        const at = planetPositionToLocal(
+          geographicPlanetPoint(target, environment(), state.flightGeographicAnchor!),
+          environment()
+        );
         autoTarget = new Vector3(at.x, at.y, at.z);
         autoDescending = false;
         state.mode = 'autopilot';
@@ -2953,15 +2975,7 @@ export function startPersonalStarship(scene: Scene): PersonalStarship {
         }
         if (state.mode === 'autopilot' && state.landingPhase) return true;
         const e = environment(),
-          address = planetVectorToAddress(
-            localPositionToPlanet(state.flight.position, e),
-            state.flightGeographicAnchor!,
-            e.planet
-          );
-        const p = scenePoint(state.flight.position, e),
-          height =
-            window.terrainManager?.sampleHeightAtEngine(p.x, p.z)?.y ??
-            planetScene.coarseHeightAt(address);
+          { height } = surfaceAt(state.flight, e);
         const assessment = landingAssessment(
           state.flight,
           e,
@@ -3032,9 +3046,14 @@ export function startPersonalStarship(scene: Scene): PersonalStarship {
       state.flight = {
         position: source,
         velocity: { x: 0, y: 0, z: 0 },
-        pitch: state.landingPose?.pitch ?? 0,
-        yaw: state.landingPose?.yaw ?? 0,
-        roll: state.landingPose?.roll ?? 0,
+        ...reframeFlightAttitude(
+          state.landingPose ?? { pitch: 0, yaw: 0, roll: 0 },
+          nativeFlightFrame(source, e, geo, {
+            x: state.anchor.x,
+            z: state.anchor.z,
+            chart: chartAt(state.anchor),
+          }).toFlight
+        ),
         fuel: state.fuel,
         throttle: 0,
       };
@@ -3168,44 +3187,23 @@ export function startPersonalStarship(scene: Scene): PersonalStarship {
         const e = saved.environment,
           oldGeo = saved.geographicAnchor,
           geo = WorldManager.getSpatialOrigin();
-        const globePosition = planetVectorToGlobe(
-          localPositionToPlanet(saved.state.position, e),
+        const { state: restored, environment: next } = reframeFlight(
+          saved.state,
+          e,
           oldGeo,
-          e.planet
+          geo,
+          Vector3.ZeroReadOnly
         );
-        const globeVelocity = planetVectorToGlobe(saved.state.velocity, oldGeo, e.planet);
-        const rotate = (v: { x: number; y: number; z: number }) => vectorInFrame(v, geo, e);
-        const attitude = reframeFlightAttitude(saved.state, (v) =>
-          rotate(planetVectorToGlobe(v, oldGeo, e.planet))
-        );
-        const savedSpin = rotate(
-          planetVectorToGlobe(
-            saved.state.contactAngularVelocity ?? { x: 0, y: 0, z: 0 },
-            oldGeo,
-            e.planet
-          )
-        );
-        contactSpin.copyFromFloats(savedSpin.x, savedSpin.y, savedSpin.z);
-        const next: FlightEnvironment = {
-          ...e,
-          anchor: { x: 0, y: 0, z: 0 },
-          frameRadius: flightFrameRadius(e) - (e.anchor?.y ?? 0),
-        };
-        saved.state.position = planetPositionToLocal(rotate(globePosition), next);
-        saved.state.velocity = rotate(globeVelocity);
-        Object.assign(saved.state, attitude);
-        saved.state.contactAngularVelocity = savedSpin;
+        saved.state = restored;
+        const spin = restored.contactAngularVelocity;
+        contactSpin.copyFromFloats(spin.x, spin.y, spin.z);
         saved.state.fuel = state.fuel;
         saved.state.throttle = 0;
         state.flight = saved.state;
         state.flightEnvironment = next;
         state.flightGeographicAnchor = { x: geo.x, z: geo.z };
         state.landed = false;
-        fineFrameValid = true;
         state.altitude = Math.max(0, flightTelemetry(saved.state, next).altitude);
-        ship.root.position.copyFrom(scenePoint(saved.state.position, next));
-        ship.root.rotationQuaternion = flightAttitudeQuaternion(saved.state);
-        ship.root.setEnabled(true);
         ship.setLanding(0);
         ship.setHatch(0);
         stairs.setDeployed(false);
@@ -3218,14 +3216,7 @@ export function startPersonalStarship(scene: Scene): PersonalStarship {
           directedManager = flightCamera;
           watchPrior = scene.activeCamera;
         }
-        const nose = rocketThrustDirection(saved.state),
-          up = localPositionToPlanet(saved.state.position, next);
-        flightCamera?.update(ship.root.position, saved.state.yaw, 1, {
-          nose: new Vector3(nose.x, nose.y, nose.z),
-          up: new Vector3(up.x, up.y, up.z),
-        });
-        if (pilotCamera && state.piloting)
-          planetScene.update(saved.state, next, pilotCamera, state.flightGeographicAnchor);
+        drawFlight(saved.state, next, 1);
         state.status = 'Flight resumed · coasting';
         state.error = 'Saved position and velocity restored. Engines and autopilot are off.';
       } else if (state.airborne) {

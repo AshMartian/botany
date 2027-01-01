@@ -375,7 +375,7 @@
           </details>
           <p v-if="!starship.piloting && !starship.autonomousFlight && !starship.landingCheckpointPending" class="help">
             <template v-if="summonUnavailable">No safe summon route. Check fuel and clear ground.</template>
-            <template v-else>Summon needs {{ routePercent(summonQuote) }} fuel · Board to depart.</template>
+            <template v-else>Summon · {{ routePercent(summonQuote) }} fuel required</template>
           </p>
           <button
             v-if="!starship.piloting"

@@ -1,6 +1,6 @@
 import { sampleMars, SOL_SECONDS } from '@/models/MarsClimate';
 import { localSun, sunDirection } from '@/models/scene/SunShadows';
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 import { createPinia, setActivePinia } from 'pinia';
 import {
   FreeCamera,
@@ -99,6 +99,38 @@ it('tracks the same solar vector for sky, night visibility, haze and dynamic sha
     globalThis.scene = old;
     globalThis.environment = oldEnvironment;
     globalThis.shadowGenerator = oldShadows;
+  }
+});
+
+it('binds the current sky opacity on each draw through an orbital fade and return', async () => {
+  setActivePinia(createPinia());
+  const engine = new NullEngine();
+  try {
+    const scene = new Scene(engine);
+    const camera = new FreeCamera('view', Vector3.Zero(), scene);
+    camera.minZ = 0.1;
+    installAtmosphere(scene, (p) => sampleMars(p, 0, 0));
+    const sky = scene.getMeshByName('Mars sky')!;
+    const material = sky.material!;
+    expect(material.disableDepthWrite).toBe(true);
+    expect(sky.alphaIndex).toBeLessThan(-2);
+    await scene.whenReadyAsync();
+    scene.render();
+    const upload = vi.spyOn(sky.subMeshes[0].effect!, 'setFloat');
+    for (const opacity of [0.75, 0.25, 0, 0.01, 0.5, 1]) {
+      upload.mockClear();
+      sky.visibility = opacity;
+      scene.render();
+      expect(scene.getActiveMeshes().contains(sky)).toBe(opacity > 0);
+      if (opacity === 0) {
+        expect(upload).not.toHaveBeenCalled();
+        continue;
+      }
+      expect(material.needAlphaBlendingForMesh(sky)).toBe(opacity < 1);
+      expect(upload).toHaveBeenCalledWith('skyOpacity', opacity);
+    }
+  } finally {
+    engine.dispose();
   }
 });
 

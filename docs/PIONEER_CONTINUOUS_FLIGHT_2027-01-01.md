@@ -49,6 +49,18 @@ The separate fresh-save refill objective passed in `pioneer-funded-current-02`: 
 
 The touch trial reached the correct rotated pad at controlled 1.648 m/s contact with no teleport, but an overly strict centre-equality assertion stopped it before exit/reload. It also exposed stale route-error feedback and a noncancelable touchend console error. The independent UI verdict remains **Revise**. Run 14 is terminal; its helpers, port and admission ticket were cleared before further source edits.
 
+## Guarded run 15
+
+Draft `f077ab9c` passed type checking and 489 tests in 51 files. The corrected journey retained its orbital course beyond the prior cancellation point and travelled approximately 58.594 km from route engagement toward the selected north-pole site. It still **failed terminal landing**. A native-chart versus physical-tangent comparison produced 77.60 scene units where the actual native gap was 1.5912. Nineteen zero-duration plans were rearmed instead of handing off to descent. At 11.495% fuel, the transit reserve check returned manual control about 74 m above ground; impact followed at 19.67 m/s. The reserve was still sufficient for assessed emergency braking. Do not count the wreck's reset fuel as flight consumption.
+
+The separate uncrewed Summon trial passed free-pad selection, Watch, camera cycling, Return and unchanged robot position, then impacted before terminal handoff. The mixed-frame terrain query lost approximately 11.5 m of clearance and the native wreck was 6.95 scene units beyond the selected pad. This is an actual completion failure. An explicit native/physical bridge, radial contact frame and safe reserve handoff are required; contact and impact thresholds must remain strict.
+
+The dedicated fresh water trial passed all 15 checks: the selected site stayed fixed, rapid flood/dry bursts updated model, risk, landing gate and the declared illuminated image region, and the dry choice survived arrival and reload. Wet blue coverage was 97.55% after the burst and 97.63% settled; dry red was 97.20% and 97.25%. This supersedes the invalid whole-globe colour criterion without erasing its failed artifact.
+
+Touch trial 13 cleared the superseded route error and produced no noncancelable-touch console error. It reached the correct pad at 0.452 m/s, but its immediate visual-foot assertion preceded completed pylon extension. The raw failure remains preserved; exit and reload need a bounded settled-support check. Dense descent samples and ray measurements around the earlier visual-defect altitude show ready effects/textures and overlapping coarse/detail surfaces; the reviewed images did not reproduce the isolated black polygons. This does not establish their cause or removal. A separate abrupt sky change at 6,000 m is directly confirmed; Astra's opacity patch awaits verification.
+
+Run 15 is terminal and all owned helpers, port and admission ticket were cleared before implementation resumed. Independent approval remains **Revise**. Physical mobile testing remains unavailable.
+
 ## Known coordinate limit
 
 [The explicit scene/physics metric](PIONEER_FLIGHT_TERRAIN_METRIC.md) preserves existing colonies and old flight snapshots. The legacy raster chart still differs from a spherical tangent metric away from the equator. Exact high-latitude globe-to-fine alignment remains unresolved and must not be described as fully seamless. Native height values also have no verified real-Mars metre datum.

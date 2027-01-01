@@ -154,8 +154,13 @@ describe('atlas destination and travel flow', () => {
   });
   it('summons beside the player without replacing the navigation waypoint', async () => {
     useNavigationStore().setWaypoint({ x: 700, z: 4700 });
+    shuttle.quote.mockReturnValue(0.284);
     render(OrbitalMap);
-    await fireEvent.click(screen.getByRole('button', { name: 'Summon ship to me' }));
+    const summon = screen.getByRole('button', { name: 'Summon ship to me' }) as HTMLButtonElement;
+    expect(summon.disabled).toBe(false);
+    expect(screen.getByText('Summon · 28.4% fuel required')).toBeTruthy();
+    expect(screen.queryByText(/Board to depart/)).toBeNull();
+    await fireEvent.click(summon);
     expect(shuttle.summon).toHaveBeenCalledOnce();
     expect(shuttle.travel).not.toHaveBeenCalled();
     expect(useNavigationStore().waypoint).toEqual({ x: 700, z: 4700 });

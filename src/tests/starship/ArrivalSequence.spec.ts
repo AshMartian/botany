@@ -1,4 +1,6 @@
 import type { Scene } from '@babylonjs/core';
+import { render } from '@testing-library/vue';
+import ArrivalOverlay from '@/views/gui/ArrivalOverlay.vue';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import {
   arrivalSegment,
@@ -12,6 +14,7 @@ import type { ArrivalCinematicOptions } from '@/services/ArrivalCinematic';
 const mocks = vi.hoisted(() => ({
   state: {
     arrivalSeen: false,
+    replacementPending: false,
     cinematic: false,
     selectingLanding: false,
     markArrivalSeen: vi.fn(async () => true),
@@ -26,6 +29,7 @@ vi.mock('@/stores/appStore', () => ({ useAppStore: () => mocks.app }));
 vi.mock('@/stores/performanceStore', () => ({ usePerformanceStore: () => ({ quality: 'low' }) }));
 
 beforeEach(() => {
+  mocks.state.replacementPending = false;
   vi.stubGlobal('matchMedia', () => ({ matches: false }));
   vi.clearAllMocks();
 });
@@ -46,6 +50,25 @@ function launch() {
   );
   return { complete, arriveAt };
 }
+
+it.each([
+  { replacement: false, title: '1986 · A new frontier', heading: '1986 · A new frontier' },
+  { replacement: true, title: 'PIONEER / 1986', heading: 'Shuttle lost' },
+  { replacement: true, title: '1986 · A new frontier', heading: 'Shuttle lost' },
+  { replacement: true, title: 'S-IC separation', heading: 'S-IC separation' },
+])('labels $title during launch (replacement $replacement)', ({ replacement, title, heading }) => {
+  arrivalSegment.value = 'launch';
+  Object.assign(mocks.state, { replacementPending: replacement, title, detail: 'Flight details' });
+  const view = render(ArrivalOverlay);
+  expect(view.getByRole('heading', { name: heading })).toBeTruthy();
+  expect(view.getByText(replacement ? 'Replacement launch' : 'TERRA / PIONEER PROGRAM')).toBeTruthy();
+  expect(view.getByText(
+    heading === 'Shuttle lost' ? 'Choose a landing site for the new shuttle.' : 'Flight details'
+  )).toBeTruthy();
+  expect(view.getAllByRole('button')).toHaveLength(1);
+  expect(view.getByRole('button', { name: /Choose landing site/ })).toBeTruthy();
+  view.unmount();
+});
 
 it.each(['normal', 'skip launch', 'skip entry', 'reduced motion', 'graphics failure'])(
   'requires one site confirmation before deorbit, keeping terrain loading alive on %s',

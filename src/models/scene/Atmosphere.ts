@@ -135,6 +135,8 @@ function skyDome(scene: Scene) {
   sky.infiniteDistance = true;
   sky.isPickable = false;
   sky.applyFog = false;
+  // In the transparent pass, draw behind the globe (-2), detail (-1) and local effects.
+  sky.alphaIndex = -3;
   const material = new ShaderMaterial(
     'Dust sky',
     scene,
@@ -151,22 +153,33 @@ function skyDome(scene: Scene) {
       fragmentSource: `
       varying vec3 ray;
       uniform vec3 horizon, zenith, toSun;
-      uniform float dust, simpleSky;
+      uniform float dust, simpleSky, skyOpacity;
       ${marsSky}
       void main() {
         vec3 dir = normalize(ray);
         vec3 color = simpleSky > .5 ? marsLight(dir, horizon, zenith, toSun, dust) :
           marsSky(dir, horizon, zenith, toSun, dust);
-        gl_FragColor = vec4(color,1.);
+        gl_FragColor = vec4(color,skyOpacity);
       }`,
     },
     {
       attributes: ['position'],
-      uniforms: ['worldViewProjection', 'horizon', 'zenith', 'dust', 'toSun', 'simpleSky'],
+      uniforms: [
+        'worldViewProjection',
+        'horizon',
+        'zenith',
+        'dust',
+        'toSun',
+        'simpleSky',
+        'skyOpacity',
+      ],
     }
   );
   material.backFaceCulling = false;
   material.disableDepthWrite = true;
+  // Babylon selects blending for fractional visibility. A custom shader must
+  // supply its own alpha each draw, including between weather samples.
+  sky.onBeforeBindObservable.add(() => material.setFloat('skyOpacity', sky.visibility));
   sky.material = material;
   return material;
 }

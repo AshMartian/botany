@@ -17,6 +17,7 @@ import {
 } from './PlanetFlight';
 import { gravitationalParameter, vehicleMass } from './PlanetFlightConfig';
 import { landingReserve, remainingDeltaV } from './FlightPlanning';
+import { landingAssessment } from './LandingGuidance';
 
 /** SI tuning; no distance is inferred from the saved atlas address scale. */
 export const FLIGHT_ROUTE = {
@@ -568,6 +569,37 @@ export function createFlightRoute(
   return best;
 }
 
+/** During final site validation a fresh rollout can already be at the handoff.
+ * Finish that approach once, without starting a new transit clock. Initial
+ * commands still require plan.feasible, including the uncertainty margin. */
+export function routeStartsInApproach(plan: FlightRoutePlan): boolean {
+  const first = plan.prediction[0];
+  return (
+    plan.travelSeconds === 0 &&
+    first?.time === 0 &&
+    first.phase === 'approach' &&
+    (plan.feasible || plan.abortReason === 'insufficient-fuel') &&
+    first.fuel + 1e-9 >= plan.landingReserve
+  );
+}
+
+/** Only a live transit fuel rejection may divert into assessed local braking.
+ * The scene supplies the surface radius directly beneath the ship, in metres. */
+export function canBrakeForRouteReserve(
+  s: RocketFlightState,
+  e: FlightEnvironment,
+  guidance: FlightRouteGuidance,
+  surfaceRadius: number
+): boolean {
+  return (
+    guidance.phase === 'aborted' &&
+    guidance.abortReason === 'insufficient-fuel' &&
+    Number.isFinite(surfaceRadius) &&
+    surfaceRadius > 0 &&
+    landingAssessment(s, e, surfaceRadius).feasible
+  );
+}
+
 /** Rejection cuts commanded thrust, never parks or rolls back the live state.
  * The scene can immediately select emergency braking or another safe site. */
 export function flightRouteGuidance(
@@ -614,12 +646,17 @@ export function flightRouteGuidance(
     }
   }
   const g = routeCommand(s, e, p, elapsedSeconds ?? expectedTime);
-  g.remainingFuel = Math.max(0, expectedFuel - p.fuelAfter);
-  g.reservedLandingFuel = p.landingReserve;
+  // The measured approach envelope ends transit. No forecast leg or transit
+  // uncertainty remains to fund, but the ship still needs its landing reserve.
+  const arrived = g.phase === 'approach';
+  g.remainingFuel = arrived ? 0 : Math.max(0, expectedFuel - p.fuelAfter);
+  g.reservedLandingFuel = arrived ? landingReserve(s, e).fuelFraction : p.landingReserve;
   g.remainingDeltaV = remainingDeltaV(s.fuel, e, Math.max(0, s.fuel - g.remainingFuel));
+  const requiredFuel =
+    g.remainingFuel + g.reservedLandingFuel + (arrived ? 0 : p.options.fuelUncertainty);
   g.abortReason = !p.feasible
     ? p.abortReason
-    : s.fuel + 1e-9 < g.remainingFuel + p.landingReserve + p.options.fuelUncertainty
+    : s.fuel + 1e-9 < requiredFuel
       ? 'insufficient-fuel'
       : null;
   if (g.abortReason) {
