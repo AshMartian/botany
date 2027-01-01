@@ -55,7 +55,15 @@ function press(e: PointerEvent, code: string) {
 function release(e: PointerEvent) {
   if (touches.delete(e.pointerId)) sync();
 }
+function focusControl(code: string, down: boolean) {
+  if (down && busy.value) return;
+  if (down) keys.add(code);
+  else keys.delete(code);
+  sync();
+}
 function key(e: KeyboardEvent) {
+  // Focused controls own Space on both press and release (including gamepad A).
+  if (e.code === 'Space' && e.target instanceof Element && e.target.closest('button')) return;
   if (
     e.type === 'keydown' &&
     e.target instanceof Element &&
@@ -229,6 +237,10 @@ async function releaseOrder() {
           :aria-pressed="held.has(c.code)"
           :disabled="busy"
           @pointerdown.prevent="press($event, c.code)"
+          data-gamepad-hold
+          @keydown.space.stop.prevent="focusControl(c.code, true)"
+          @keyup.space.stop.prevent="focusControl(c.code, false)"
+          @blur="focusControl(c.code, false)"
           @lostpointercapture="release"
           @pointerup="release"
           @pointercancel="release"
@@ -257,6 +269,10 @@ async function releaseOrder() {
           <button
             type="button"
             @pointerdown.prevent="press($event, 'Space')"
+            data-gamepad-hold
+          @keydown.space.stop.prevent="focusControl('Space', true)"
+            @keyup.space.stop.prevent="focusControl('Space', false)"
+            @blur="focusControl('Space', false)"
             @pointerup="release"
             @pointercancel="release"
             @lostpointercapture="release"

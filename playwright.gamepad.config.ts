@@ -8,5 +8,5 @@ export default defineConfig({
     { name: 'machine-gamepad', testMatch: 'indicator-controls.spec.ts', grep: /inspect a pole/ },
   ],
   outputDir: 'test-results/gamepad-controls',
-  use: { ...buildings.use, trace: 'retain-on-failure', video: 'retain-on-failure' },
+  use: { ...buildings.use, trace: 'on', video: 'on' },
 });

@@ -45,7 +45,12 @@ export function isWorldUIBlocked(): boolean {
   return useMachineStore().isOpen || worldMovementBlocked();
 }
 export function isMovementBlocked(): boolean {
-  return !!gamepadUI.editing || gamepadUI.pointer || !!gamepadUI.scope || worldMovementBlocked();
+  return (
+    !!gamepadUI.editing ||
+    gamepadUI.pointer ||
+    !!gamepadUI.scope?.isConnected ||
+    worldMovementBlocked()
+  );
 }
 
 /** Look-area fingers own camera gestures; joystick and action fingers stay independent. */

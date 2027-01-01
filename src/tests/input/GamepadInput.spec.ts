@@ -249,7 +249,13 @@ it('opens a nonmodal tool panel into exclusive controller navigation and returns
   const title = document.querySelector('button')!;
   title.onclick = () =>
     title.setAttribute('aria-expanded', String(title.getAttribute('aria-expanded') !== 'true'));
-  tap(15);
+  pad.buttons[15].pressed = true;
+  sample();
+  sample();
+  sample();
+  expect(document.activeElement).toBe(title);
+  pad.buttons[15].pressed = false;
+  sample();
   expect(title.getAttribute('aria-expanded')).toBe('true');
   expect(gamepadUI.scope).toBe(title.parentElement);
   pad.axes[1] = -1;
@@ -264,6 +270,7 @@ it('opens a nonmodal tool panel into exclusive controller navigation and returns
 it('keeps the real tool controls rendered while controller navigation owns them', async () => {
   const inventory = useInventoryStore(),
     item = inventory.createItemFromId('auger');
+  if (!item) throw Error('Missing auger fixture');
   inventory.items = [{ ...item, stackId: 'tool-fixture', position: { type: 'hotbar', index: 0 } }];
   inventory.setActiveHotbarSlot(0);
   const view = render(ToolSettingsOverlay);
@@ -275,4 +282,63 @@ it('keeps the real tool controls rendered while controller navigation owns them'
   tap(1);
   await nextTick();
   expect(gamepadUI.scope).toBeNull();
+});
+
+it('releases a tool scope destroyed by the mission menu so walking resumes', async () => {
+  const inventory = useInventoryStore(),
+    item = inventory.createItemFromId('auger');
+  if (!item) throw Error('Missing auger fixture');
+  inventory.items = [
+    { ...item, stackId: 'tool-menu-fixture', position: { type: 'hotbar', index: 0 } },
+  ];
+  inventory.setActiveHotbarSlot(0);
+  const view = render(ToolSettingsOverlay);
+  tap(15);
+  await nextTick();
+  expect(gamepadUI.scope?.isConnected).toBe(true);
+  tap(9);
+  await nextTick();
+  expect(view.queryByRole('slider', { name: 'Dig radius' })).toBeNull();
+  tap(9);
+  await nextTick();
+  expect(useAppStore().menuOpen).toBe(false);
+  expect(gamepadUI.scope).toBeNull();
+  pad.axes[1] = -1;
+  sample();
+  expect(usePlayerStore().selfPlayer?.move.forward.front).toBe(true);
+});
+
+it('holds only declared cab controls with A and keeps ordinary activation away from gameplay Space', () => {
+  document.body.innerHTML =
+    '<div role="dialog"><button data-gamepad-hold id="drive">Drive</button><button id="ordinary">Choose</button></div>';
+  useAppStore().menuOpen = true;
+  const drive = document.getElementById('drive')!,
+    ordinary = document.getElementById('ordinary')!;
+  const down = vi.fn(),
+    up = vi.fn(),
+    click = vi.fn();
+  drive.addEventListener('keydown', (e) => {
+    if ((e as KeyboardEvent).code === 'Space') {
+      e.preventDefault();
+      down();
+    }
+  });
+  drive.addEventListener('keyup', (e) => {
+    if ((e as KeyboardEvent).code === 'Space') up();
+  });
+  ordinary.addEventListener('keydown', (e) => {
+    if ((e as KeyboardEvent).code === 'Space') throw Error('Gameplay Space leaked');
+  });
+  ordinary.onclick = click;
+  drive.focus();
+  pad.buttons[0].pressed = true;
+  sample();
+  sample();
+  expect(down).toHaveBeenCalledTimes(1);
+  pad.buttons[0].pressed = false;
+  sample();
+  expect(up).toHaveBeenCalledTimes(1);
+  ordinary.focus();
+  tap(0);
+  expect(click).toHaveBeenCalledTimes(1);
 });

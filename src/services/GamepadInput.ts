@@ -38,6 +38,7 @@ const candidates =
   'button:not(:disabled),input:not(:disabled),select:not(:disabled),textarea:not(:disabled),a[href],summary,[role=button],[tabindex]:not([tabindex="-1"])';
 export function visibleControl(el: HTMLElement): boolean {
   if (
+    el.matches(':disabled') ||
     !el.getClientRects().length ||
     el.closest('[inert],[aria-hidden="true"],[aria-disabled="true"]') ||
     getComputedStyle(el).visibility === 'hidden'
@@ -64,7 +65,7 @@ export function menuRoot(): HTMLElement {
   }
   const layers = Array.from(
     document.querySelectorAll<HTMLElement>(
-      '[role=dialog],[role=listbox],[role=menu],.catalog-popover,.inventory-panel,.building-drawer,.mission-menu,#settings_page'
+      '[role=dialog],[role=listbox],[role=menu],[data-testid=borer-cab]:not(.embedded),.catalog-popover,.inventory-panel,.building-drawer,.mission-menu,#settings_page'
     )
   )
     .filter(visibleControl)
@@ -108,6 +109,7 @@ export async function navigateMenu(direction: string): Promise<void> {
     ['Left', 'Right'].includes(direction)
   ) {
     const field = active as HTMLInputElement;
+    if (field.readOnly) return;
     const before = field.value;
     try {
       direction === 'Right' ? field.stepUp() : field.stepDown();
@@ -166,6 +168,11 @@ export function activateMenu(target = document.activeElement as HTMLElement | nu
     navigateMenu('Next');
     return;
   }
+  if (
+    (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement) &&
+    target.readOnly
+  )
+    return;
   if (
     target.matches(
       'input:not([type=range]):not([type=checkbox]):not([type=radio]):not([type=button]):not([type=submit]),textarea'
@@ -241,6 +248,13 @@ export class GamepadInput {
   private menuToggle = (event: KeyboardEvent) => {
     this.physicalInput(event);
     if (gamepadUI.editing) return;
+    // Vehicle/cab controls own their advertised physical keys until exited.
+    if (
+      document.querySelector(
+        '[data-testid=excavator-cab],[data-testid=borer-cab],[data-testid=terr-c-control]'
+      )
+    )
+      return;
     const closedPicker =
       event.target instanceof Element &&
       event.target.matches('button[role=combobox][aria-expanded=false]');
@@ -384,6 +398,7 @@ export class GamepadInput {
       rx = axis(2),
       ry = axis(3);
     if (down.some(Boolean) || x || y || rx || ry) gamepadUI.active = true;
+    if (gamepadUI.scope && !gamepadUI.scope.isConnected) gamepadUI.scope = null;
     const app = useAppStore(),
       buildings = useBuildingStore(),
       machine = useMachineStore();
@@ -457,7 +472,7 @@ export class GamepadInput {
           );
         } else {
           const control = target?.closest<HTMLElement>(candidates) ?? target;
-          if (control?.matches('button:not([role=option])') && key(control, 'Space', ' '))
+          if (control?.matches('button[data-gamepad-hold]') && key(control, 'Space', ' '))
             this.heldMenu = control;
           else activateMenu(control);
         }
@@ -496,13 +511,13 @@ export class GamepadInput {
         ? 'Previous'
         : pressed(5)
           ? 'Next'
-          : down[12]
+          : down[12] && (pressed(12) || this.repeat === 'Up')
             ? 'Up'
-            : down[13]
+            : down[13] && (pressed(13) || this.repeat === 'Down')
               ? 'Down'
-              : down[14]
+              : down[14] && (pressed(14) || this.repeat === 'Left')
                 ? 'Left'
-                : down[15]
+                : down[15] && (pressed(15) || this.repeat === 'Right')
                   ? 'Right'
                   : !gamepadUI.pointer && Math.abs(y) > 0.5
                     ? y < 0

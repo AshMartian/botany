@@ -185,7 +185,9 @@ for (const viewport of [
       await page.evaluate(async () => {
         const bp = '/src/stores/buildingStore.ts',
           pp = '/src/stores/productionStore.ts',
-          rp = '/src/models/building/BuildRegistry.ts';
+          rp = '/src/models/building/BuildRegistry.ts',
+          wp = '/src/models/terrain/WorldManager.ts',
+          cp = '/src/models/machines/MaterialAccess.ts';
         const b = (await import(bp)).useBuildingStore(),
           p = (await import(pp)).useProductionStore();
         const source = b.placedBuildings[0],
@@ -193,6 +195,10 @@ for (const viewport of [
         const foot = window.scene.meshes.find((m) => m.name.startsWith('playerFoot_'))!;
         const position = { x: foot.position.x - 0.4, y: foot.position.y, z: foot.position.z + 4 };
         position.y = window.terrainManager!.sampleHeightAtEngine(position.x, position.z)!.y;
+        const global = (await import(wp)).default.toGlobal(
+          foot.position.clone().copyFromFloats(position.x, position.y, position.z)
+        );
+        const required = (await import(cp)).normalizedMaterialCost(design.resourceCost);
         const id = 'site_storage_depot_01_' + Date.now();
         (window as any).__worksiteId = id;
         const building = {
@@ -201,11 +207,9 @@ for (const viewport of [
           blueprintId: 'storage_depot_01',
           position,
           paidMaterials: { ...design.resourceCost },
-          globalPosition: {
-            x: source.globalPosition.x - source.position.x + position.x,
-            y: position.y,
-            z: source.globalPosition.z - source.position.z + position.z,
-          },
+          anchorVersion: 2,
+          surfaceFrameVersion: 2,
+          globalPosition: { x: global.x, y: global.y, z: global.z },
         };
         await p.load();
         if (
@@ -213,7 +217,7 @@ for (const viewport of [
             production.worksites ??= {};
             production.worksites[id] = {
               building,
-              required: { ...design.resourceCost },
+              required,
               delivered: {},
               fill: 0,
             };

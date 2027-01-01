@@ -205,6 +205,7 @@
               @pointerup.prevent="release(axis.axis)"
               @pointercancel="release(axis.axis)"
               @lostpointercapture="release(axis.axis)"
+              data-gamepad-hold
               @keydown.space.prevent="service()?.setInput({ [axis.axis]: direction })"
               @keyup.space.prevent="release(axis.axis)"
               @blur="release(axis.axis)"

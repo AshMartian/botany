@@ -293,6 +293,10 @@ onBeforeUnmount(() => {
           :class="[k[0], { pressed: held(k[0]) }]"
           :data-testid="'borer-' + k[0]"
           @pointerdown.prevent="hold($event, k)"
+          data-gamepad-hold
+          @keydown.space.stop.prevent="!$event.repeat && take(k, 'focus:' + k[0])"
+          @keyup.space.stop.prevent="release('focus:' + k[0])"
+          @blur="release('focus:' + k[0], true)"
           @pointerup="release(String($event.pointerId))"
           @pointercancel="release(String($event.pointerId), true)"
           @lostpointercapture="release(String($event.pointerId), true)"
