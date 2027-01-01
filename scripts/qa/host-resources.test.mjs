@@ -14,7 +14,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
-import { hostCommand, workerArgs } from './host-resources.mjs';
+import { hostCommand, memorySnapshot, workerArgs } from './host-resources.mjs';
 
 const linux = process.platform === 'linux';
 const scopeTest = {
@@ -80,6 +80,16 @@ function alive(pid) {
     throw error;
   }
 }
+
+test('memory status separates available RAM, shared memory and occupied swap in GiB', () => {
+  const sample = memorySnapshot(`MemAvailable:   20971520 kB
+SwapCached:     524288 kB
+SwapTotal:      41943040 kB
+SwapFree:       1048576 kB
+Shmem:          5767168 kB
+ShmemHugePages: 0 kB`);
+  assert.deepEqual(sample, { gib: 20, swapUsedGiB: 39, swapFreeGiB: 1, shmemGiB: 5.5 });
+});
 
 test('Vitest defaults preserve explicit worker flags and unrelated commands', () => {
   assert.deepEqual(workerArgs(['vitest', 'run']), [

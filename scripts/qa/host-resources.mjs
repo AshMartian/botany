@@ -96,10 +96,22 @@ export function assertQaAdmission() {
   }
 }
 
+// Swap occupancy and shared memory are informational only.
+export function memorySnapshot(meminfo) {
+  const gib = (pattern) => Number(meminfo.match(pattern)[1]) / 1024 ** 2;
+  const swapFreeGiB = gib(/^SwapFree:\s+(\d+)/m);
+  return {
+    gib: gib(/^MemAvailable:\s+(\d+)/m),
+    swapUsedGiB: gib(/^SwapTotal:\s+(\d+)/m) - swapFreeGiB,
+    swapFreeGiB,
+    shmemGiB: gib(/^Shmem:\s+(\d+)/m),
+  };
+}
+
 function probe() {
   const memory = read('/proc/pressure/memory');
   return {
-    gib: Number(read('/proc/meminfo').match(/^MemAvailable:\s+(\d+)/m)[1]) / 1024 ** 2,
+    ...memorySnapshot(read('/proc/meminfo')),
     some: Number(memory.match(/^some avg10=([\d.]+)/m)[1]),
     full: Number(memory.match(/^full avg10=([\d.]+)/m)[1]),
     cpu: Number(read('/proc/pressure/cpu').match(/^some avg10=([\d.]+)/m)[1]),
