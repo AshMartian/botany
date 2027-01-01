@@ -5,8 +5,21 @@ export const millStation = -0.582;
 export const bayZ = [2.489, millStation, -3.435] as const;
 export const EXPANDED_COUNT = 8;
 export const extension = 1.1;
+export type FactoryExpansion = boolean | number;
+export const MAX_FLOOR_MODULES = 8;
+export const moduleCount = (expanded: FactoryExpansion = false) => Number(expanded);
+export const floorExtension = (expanded: FactoryExpansion = false) =>
+  expanded ? extension + Math.max(0, moduleCount(expanded) - 1) * 2.5 : 0;
+export const factoryBayCount = (expanded: FactoryExpansion = false) =>
+  expanded ? EXPANDED_COUNT + Math.max(0, moduleCount(expanded) - 1) * 8 : 6;
 export const footprint = 1.18;
 export const floorBounds = { minX: 2.65, maxX: 4.35, minZ: -3.45, maxZ: 3.85 };
+
+export const factoryFootprint = (expanded: FactoryExpansion = false) => ({
+  shape: 'rectangle' as const,
+  width: 13.6 + 2 * floorExtension(expanded),
+  depth: 14.6,
+});
 
 export interface MachinePose {
   x: number;
@@ -17,6 +30,15 @@ export interface MachinePose {
 type Mount = { pose?: MachinePose } | null;
 
 export function compactPose(index: number): MachinePose {
+  if (index >= 8) {
+    const n = index - 8;
+    const east = n % 8 >= 4;
+    return {
+      x: (east ? 1 : -1) * (millLane + 2.5 * (1 + Math.floor(n / 8))),
+      z: 3.8 - 2.4 * (n % 4),
+      turn: east ? 3 : 1,
+    };
+  }
   const east = index === 7 || (index >= 3 && index < 6);
   const z = index >= 6 ? 3.8 : 1.4 - 2.4 * (index % 3);
   return { x: east ? millLane : -millLane, z, turn: east ? 3 : 1 };
@@ -35,13 +57,9 @@ export function placementError(
   bays: readonly Mount[],
   index: number,
   pose: MachinePose,
-  expanded = false
+  expanded: FactoryExpansion = false
 ): string {
-  if (
-    !Number.isInteger(index) ||
-    index < 0 ||
-    index >= (expanded ? EXPANDED_COUNT : bayZ.length * 2)
-  )
+  if (!Number.isInteger(index) || index < 0 || index >= factoryBayCount(expanded))
     return 'Choose an available mount.';
   if (
     !pose ||
@@ -54,7 +72,7 @@ export function placementError(
     return 'Choose a position and a quarter turn.';
   const { minX, maxX, minZ, maxZ } = floorBounds;
   if (Math.abs(pose.x) < minX) return 'Leave the console and central aisle clear.';
-  if (Math.abs(pose.x) > maxX + (expanded ? extension : 0) || pose.z < minZ || pose.z > maxZ)
+  if (Math.abs(pose.x) > maxX + floorExtension(expanded) || pose.z < minZ || pose.z > maxZ)
     return 'Keep the machine inside the floor guides.';
   for (let i = 0; i < bays.length; i++) {
     if (i === index || !bays[i]) continue;
@@ -83,10 +101,10 @@ export function beltPath(from: number, to: number, bays: readonly Mount[]): Floo
   function spur(index: number) {
     if (index === -1) return [freightPort];
     const { x, z } = machinePose(index, bays[index]);
-    return [
-      { x: x - Math.sign(x) * 1.08, z },
-      { x: Math.sign(x) * railX, z },
-    ];
+    const edge = { x: x - Math.sign(x) * 1.08, z };
+    return Math.abs(x) > 5.8
+      ? [edge, { x: edge.x, z: -4.9 }, { x: Math.sign(x) * railX, z: -4.9 }]
+      : [edge, { x: Math.sign(x) * railX, z }];
   }
   const start = spur(from),
     end = spur(to);

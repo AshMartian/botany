@@ -102,3 +102,13 @@ it('keeps the pin outside the Flow button when selecting a moved building', () =
   const end = labels.get('moved')!.end;
   expect(Math.abs(end.y - flow.y) >= 44 || Math.abs(end.x - flow.x) >= 90).toBe(true);
 });
+
+it('reroutes leaders around the floodlight grip even when the label itself is clear', () => {
+  const dome = { id: 'dome', x: 150, y: 160, width: 90, rx: 30, ry: 46 };
+  const defaultLabel = layoutLabels([dome], 400, 0, 320, 44).get(dome.id)!;
+  const grip = { x: 150, y: 119 };
+  expect(followsLeader(defaultLabel, grip.x, grip.y, 22)).toBe(true);
+  const labels = layoutLabels([dome], 400, 0, 320, 44, undefined, undefined, grip);
+  expect(followsLeader(labels.get(dome.id)!, grip.x, grip.y, 22)).toBe(false);
+  expect(layoutLabels([dome], 400, 0, 320, 44, undefined, undefined, dome).size).toBe(0);
+});

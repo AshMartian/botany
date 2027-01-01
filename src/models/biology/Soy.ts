@@ -3,6 +3,8 @@ import { ringSlots } from './HomePlanters';
 
 export const SOY_POTS = 14;
 export const SOY_SECONDS = 30;
+export const SOY_BUFFER = 8;
+export const ENRICHED_POTS = SOY_POTS * 4;
 
 /** Keep a pantry ration per resident plus the next arrival before exporting. */
 export const foodReserve = (settlers: number) => settlers + 1;
@@ -14,11 +16,14 @@ export interface SoyTray {
   progress: number;
   auto: boolean;
   harvests: number;
+  /** One enriched soil dose pays a bonus ration after 56 harvested pots. */
+  enrichedPots?: number;
+  bonusFood?: number;
   /** Lifetime rations. The colony receipts this counter separately from specialty fruit. */
   produce: number;
   /** Lifetime whole rations diverted to the outlet, excluded from pantry credits. */
   packed?: number;
-  /** Uncredited fraction waiting for the next crop on a connected mixed tray. */
+  /** Uncredited fraction waiting for the next crop on a mixed tray. */
   packing?: number;
   biomass: number;
   /** Unreturned seeds are held here when the backpack has no space. */
@@ -56,12 +61,18 @@ export function validSoyTray(tray: SoyTray) {
     (tray.soil || !(tray.planted || tray.savedSeeds || tray.harvests)) &&
     Number.isFinite(tray.progress) &&
     tray.progress >= 0 &&
-    tray.progress < SOY_SECONDS &&
+    tray.progress <= SOY_SECONDS &&
     (!tray.progress || !!tray.planted) &&
     count(tray.harvests) &&
     Number.isFinite(tray.produce) &&
     tray.produce >= 0 &&
-    tray.produce <= tray.harvests &&
+    (tray.enrichedPots === undefined ||
+      (tray.soil && count(tray.enrichedPots) && tray.enrichedPots <= ENRICHED_POTS)) &&
+    (tray.bonusFood === undefined ||
+      (count(tray.bonusFood) &&
+        tray.bonusFood * 4 <= tray.harvests &&
+        tray.bonusFood <= tray.produce)) &&
+    tray.produce <= tray.harvests + (tray.bonusFood ?? 0) &&
     (tray.packed === undefined || (count(tray.packed) && tray.packed <= tray.produce)) &&
     (tray.packing === undefined ||
       (Number.isFinite(tray.packing) &&
@@ -86,22 +97,32 @@ export function soySlots(production: ProductionState, id: string) {
 export function soyDemand(production: ProductionState, id: string) {
   if (production.recovery?.['building:' + id]?.phase === 'reserved') return 0;
   const tray = production.soy?.[id];
-  return tray?.soil && tray.planted
+  return tray?.soil && tray.planted && tray.progress < SOY_SECONDS
     ? Math.min(tray.planted, soySlots(production, id)) / SOY_POTS
     : 0;
 }
 
 /** One irrigation tick. Only a completed crop pays out. Keep the fractional
  * remainder as harvested pots to avoid losing biomass to rounding on mixed trays. */
-export function advanceSoy(tray: SoyTray, litresPerMinute: number) {
-  if (!tray.soil || !tray.planted || !(litresPerMinute > 0)) return;
-  tray.progress += Math.min(1, (litresPerMinute * SOY_POTS) / tray.planted);
+export function advanceSoy(tray: SoyTray, litresPerMinute: number, room = Infinity) {
+  if (!tray.soil || !tray.planted || (!(litresPerMinute > 0) && tray.progress < SOY_SECONDS))
+    return;
+  if (tray.progress < SOY_SECONDS)
+    tray.progress += Math.min(1, (litresPerMinute * SOY_POTS) / tray.planted);
   if (tray.progress < SOY_SECONDS - 1e-9) return;
   const harvested = Math.round(tray.produce * SOY_POTS) + tray.planted;
   const produce = harvested / SOY_POTS;
+  const bonus = Number(!!tray.enrichedPots && tray.enrichedPots <= tray.planted);
+  // The arm waits with ripe pods and spends neither water nor soil until the whole crop fits.
+  if (produce + bonus - tray.produce > room + 1e-9) {
+    tray.progress = SOY_SECONDS;
+    return;
+  }
+  if (tray.enrichedPots) tray.enrichedPots = Math.max(0, tray.enrichedPots - tray.planted);
+  if (bonus) tray.bonusFood = (tray.bonusFood ?? 0) + bonus;
   tray.lastBiomass = Math.floor(produce) - Math.floor(tray.produce);
   tray.biomass += tray.lastBiomass;
-  tray.produce = produce;
+  tray.produce = produce + bonus;
   tray.harvests++;
   tray.lastSeeds = tray.planted;
   tray.lastReplanted = tray.auto;

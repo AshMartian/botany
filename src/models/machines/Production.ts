@@ -1,4 +1,5 @@
 import type { RoomOwner } from '@/services/saves';
+import { ageStores, moveFood, syncFood, validAges, type Pantry, type PackFood } from './Freshness';
 import {
   advanceTerrCLocal,
   holdTerrCOutput,
@@ -265,9 +266,10 @@ export interface ProductionUnit extends ServiceVehicle, FreightOrder {
   reserveKwh?: number;
   automatic?: true;
   bays?: (FactoryBay | null)[];
-  expanded?: boolean;
+  expanded?: boolean | number;
   meter?: FactoryMeter;
   belts?: FactoryBelt[];
+  foodAges?: Record<string, number>;
   stock: Record<string, number>;
   /** Durable collection evidence remains after transport empties the buffer. */
   produced?: Record<string, number>;
@@ -309,6 +311,8 @@ export interface ProductionState {
   worksites?: Record<string, Worksite>;
   biology?: Biosphere;
   /** Absent until the first migration of a pre-soy colony. */
+  pantryFood?: Pantry;
+  packFood?: Record<string, PackFood>;
   soy?: Record<string, SoyTray>;
   soyKits?: Record<string, boolean>;
   version: 1;
@@ -375,6 +379,8 @@ export function productionItemIds(): string[] {
     'soil',
     'soy_seed',
     'food',
+    'spoiled_food',
+    'enriched_soil',
     'biomass',
     'mycelium_culture',
     'dome_spore',
@@ -602,6 +608,7 @@ export function advanceProduction(
   drawWater?: (site: ProductionSite, unit: ProductionUnit) => void,
   atTarget?: (blueprintId: string) => boolean
 ): void {
+  ageStores(state, sites, power);
   finishBuildFreight(state, sites);
   const docks = constructionPorts(state, sites);
   // Migrate positions only. Cargo, energy and finite resource counters are never replenished.
@@ -713,7 +720,9 @@ export function advanceProduction(
     }
     if (site.blueprintId === 'hydroponics_01') continue;
     if (['restaurant_01', 'grocery_01', 'freezer_01'].includes(site.blueprintId)) {
-      unit.status = !power(site) ? 'Offline' : unit.stock.food ? 'Stocked' : 'Need food';
+      unit.status = site.blueprintId === 'freezer_01'
+        ? power(site) >= 1 ? 'Frozen' : 'Thawing'
+        : !power(site) ? 'Offline' : unit.stock.food ? 'Stocked' : 'Need food';
       continue;
     }
     if (site.blueprintId === 'storage_depot_01') {
@@ -1050,7 +1059,9 @@ export function advanceProduction(
       }
       const destination = live.get(unit.destinationId ?? '');
       const mismatch = destination && itemId && bufferMismatch(destination.blueprintId, itemId);
-      if (mismatch) {
+      const expiredDelivery = unit.cargo?.itemId === 'spoiled_food' && unit.itemId === 'food' &&
+        (destination?.blueprintId === 'freezer_01' || servesMeals(destination?.blueprintId));
+      if (mismatch && !expiredDelivery) {
         unit.status = mismatch;
         continue;
       }
@@ -1084,6 +1095,14 @@ export function advanceProduction(
               ? unit.dispatchQuantity
               : manualGoalLimit(state, unit),
       };
+      // Trucks carry a single item type. Limit food pickup to the oldest
+      // cohort so a partial expiry never overwrites the remaining cargo.
+      const foodSource = pickup && itemId === 'food' && !unit.cargo && state.units[pickup.id];
+      if (foodSource && foodSource.stock.food) {
+        syncFood(foodSource, foodSource.stock.food);
+        const oldest = Object.values(foodSource.foodAges ?? {}).at(-1);
+        if (oldest) context.pickupLimit = Math.min(context.pickupLimit ?? oldest, oldest);
+      }
       // Check the second leg before taking physical custody. A truck can
       // choose a different job while empty, never with a load on board.
       const step = Math.min(efficiency, (unit.energyWh ?? 200) / (2000 / 3600));
@@ -1108,6 +1127,10 @@ export function advanceProduction(
       } else {
         delivered = advanceHaulJob(unit, context, step);
       }
+      if (foodSource && !payload && unit.cargo?.itemId === 'food')
+        moveFood(foodSource, unit.cargo, unit.cargo.quantity);
+      if (delivered && payload?.itemId === 'food' && destination)
+        moveFood(payload, unitFor(state, destination.id), delivered);
       if (delivered && unit.sourceId && unit.destinationId && itemId)
         settleGoalDelivery(state, unit.sourceId, unit.destinationId, itemId, delivered);
       if (delivered && payload?.borerId && payload.borerId === unit.sourceId && sourceBorer)
@@ -1398,6 +1421,23 @@ export function restoreProduction(value: unknown): ProductionState {
     throw new Error('Invalid site plan.');
   if (!validNetwork(state, productionItemIds()))
     throw Error('Invalid conveyor network. Cargo retained for recovery.');
+  if (
+    (state.pantryFood !== undefined &&
+      (!record(state.pantryFood) ||
+        !validAges(state.pantryFood, true) ||
+        !amount(state.pantryFood.waste ?? 0))) ||
+    (state.packFood !== undefined &&
+      (!record(state.packFood) ||
+        Object.values(state.packFood).some(
+          (pack) =>
+            !record(pack) ||
+            !validAges(pack) ||
+            !Number.isSafeInteger(pack.overflow ?? 0) ||
+            !amount(pack.overflow ?? 0)
+        ))) ||
+    state.conveyorParcels?.some((parcel) => !validAges(parcel))
+  )
+    throw Error('Invalid food batches.');
   if (!validLineSites(state, productionItemIds())) throw Error('Invalid planned connection.');
   if (!validWorksites(state.worksites, productionItemIds()))
     throw Error('Invalid construction site.');
@@ -1498,7 +1538,7 @@ export function restoreProduction(value: unknown): ProductionState {
     throw new Error('Invalid recovery-cache save.');
   const drillLoads = new Map<string, number>();
   for (const [unitId, unit] of Object.entries(state.units)) {
-    if (!record(unit) || (unit.meter !== undefined && !validMeter(unit.meter)))
+    if (!record(unit) || (unit.meter !== undefined && !validMeter(unit.meter, unit.bays?.length ?? 8)))
       throw new Error('Invalid production unit.');
     if (
       unit.powerpackModules !== undefined
@@ -1661,6 +1701,7 @@ export function restoreProduction(value: unknown): ProductionState {
       !amount(unit.progress) ||
       !validUpcoming(unit.upcoming) ||
       !validAutomation(unit) ||
+      !validAges(unit) ||
       !validResidue(unit.residue) ||
       !validateGoal(unit) ||
       !validQueueSlot(unit) ||
@@ -1711,6 +1752,7 @@ export function restoreProduction(value: unknown): ProductionState {
     if (
       unit.cargo &&
       (!record(unit.cargo) ||
+        !validAges(unit.cargo) ||
         !productionItemIds().includes(unit.cargo.itemId) ||
         !Number.isInteger(unit.cargo.quantity) ||
         unit.cargo.quantity < 1 ||

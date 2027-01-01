@@ -17,6 +17,7 @@ import {
   type LineDraft,
   type SiteLine,
 } from '../building/SitePlan';
+import { validAges } from './Freshness';
 import { AutomationCapability, AutomationRegistry, bufferPort } from './AutomationSDK';
 import { newAutoBeltIssue } from './BeltRoutePolicy';
 import { sameFork } from './BranchFlow';
@@ -50,6 +51,7 @@ export interface ConveyorNode {
   globalPosition: WorldPoint;
 }
 export interface ConveyorParcel {
+  foodAges?: Record<string, number>;
   /** Older loads may lack an ID. Every new pickup gets one, even on an identical path. */
   id?: string;
   from: string;
@@ -128,6 +130,9 @@ export function validNetwork(state: ProductionState, items: string[]) {
       !Array.isArray(p.path) ||
       p.path.length < 2 ||
       !items.includes(p.item) ||
+      !validAges(p) ||
+      (p.foodAges !== undefined &&
+        (p.item !== 'food' || Object.values(p.foodAges).reduce((n, q) => n + q, 0) !== 1)) ||
       typeof p.auto !== 'boolean' ||
       !Number.isInteger(p.leg) ||
       p.leg < 0 ||
@@ -177,7 +182,7 @@ export interface ConveyorDraft
 export function liveConveyorContext(state: ProductionState, origin: Point2) {
   return {
     origin,
-    expanded: (id: string) => !!state.units[id]?.expanded,
+    expanded: (id: string) => state.units[id]?.expanded ?? false,
     ground: (x: number, z: number) => globalThis.terrainManager?.sampleHeightAtEngine(x, z)?.y,
   };
 }

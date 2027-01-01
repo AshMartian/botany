@@ -7,7 +7,7 @@ import { structureUpgrade } from '@/models/building/StructureUpgrades';
 import { gasPipe, isGas, gasPorts } from '../machines/PipeMedia';
 import { percentages, sameFork, validSplit, type Split } from '../machines/BranchFlow';
 import { runPath, runClearance } from './RunPath';
-import { requiredBufferItem, bufferMismatch } from '../machines/PlanetIndustry';
+import { requiredBufferItem, bufferMismatch, servesMeals } from '../machines/PlanetIndustry';
 import { planRadius } from '@/models/building/FloorPlan';
 import {
   allowsConveyorPort,
@@ -292,6 +292,8 @@ export function quoteLine(
         line.bends.some((p) => p.y !== undefined))
     )
       return 'Choose a conveyor for deck ports and raised bends.';
+    if (line.kind === 'belt' && !line.auto && servesMeals(a.blueprintId) && line.item !== 'spoiled_food')
+      return 'Only spoiled food leaves a meal counter.';
     if (line.kind === 'belt' && !line.auto && !beltAccepts(b.blueprintId, line.item))
       return (
         bufferMismatch(b.blueprintId, line.item) ||
@@ -372,7 +374,7 @@ export function quoteLine(
       const bp = BuildRegistry.getById(s.blueprintId);
       if (explicit) {
         const boxes: Obstacle[] = [];
-        addStructure(boxes, localSite(s, context.origin));
+        addStructure(boxes, localSite(s, context.origin), context.expanded?.(s.id));
         if (boxes.some((box) => conveyorIntersects(deck, box)))
           return 'Raise the belt or bend around ' + (bp?.name ?? 'the structure') + '.';
         continue;

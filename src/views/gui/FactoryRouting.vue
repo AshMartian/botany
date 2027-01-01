@@ -1,4 +1,7 @@
 <script setup lang="ts">
+import { factoryStreams } from '@/models/machines/FactoryStreams';
+import { CraftingRegistry } from '@/models/building/CraftingRecipe';
+import FactoryBays from './FactoryBays.vue';
 import FlowGlyph from './FlowGlyph.vue';
 import { computed, ref, onMounted, onBeforeUnmount, nextTick } from 'vue';
 import { Vector3 } from '@babylonjs/core';
@@ -29,13 +32,16 @@ const props = defineProps<{
   revision: number;
   focus?: string;
 }>();
-defineEmits<{ back: [bay?: number] }>();
+defineEmits<{ back: [bay?: number]; route: [item: string, inbound: boolean] }>();
 const production = useProductionStore(),
   machines = useMachineStore(),
   materials = useMaterialStore();
 const unit = computed(() => production.data.units[props.id]);
 const bays = computed(() => unit.value?.bays ?? []);
 const belts = computed(() => unit.value?.belts ?? []);
+const streams = computed(() => factoryStreams(bays.value, belts.value));
+const stepName = (i: number) =>
+  CraftingRegistry.getById(bays.value[i]?.recipeId ?? '')?.name ?? 'Choose product';
 const ports = computed(() => [-1, ...bays.value.flatMap((b, i) => (b ? [i] : []))]);
 const label = (i: number) => factoryPort(bays.value, i);
 const short = (i: number) => {
@@ -45,6 +51,7 @@ const short = (i: number) => {
 };
 const routeName = (b: FactoryBelt) => short(b.from) + ' → ' + short(b.to);
 const panel = ref<HTMLElement>();
+const task = ref('streams');
 const highlighted = ref('');
 const preview = ref<Record<string, number>>({});
 const pending = ref(false),
@@ -118,13 +125,16 @@ async function disconnect(b: FactoryBelt) {
 let restore: (() => void) | undefined, clear: (() => void) | undefined;
 // The same keys drive mesh highlights, callouts, ratio controls and the route list.
 // Moving the pointer never changes the editing selection.
-function highlight(id = '', reveal = false) {
-  if (id && reveal) {
-    const row = Array.from(
-      panel.value?.querySelectorAll<HTMLElement>('[data-counterpart]') ?? []
-    ).find((el) => el.dataset.counterpart === id);
-    row?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+let dismissTimer: ReturnType<typeof setTimeout> | undefined;
+function highlight(id = '') {
+  clearTimeout(dismissTimer);
+  if (!id) {
+    dismissTimer = setTimeout(() => applyHighlight(''), 200);
+    return;
   }
+  applyHighlight(id);
+}
+function applyHighlight(id: string) {
   if (id === highlighted.value) return;
   highlighted.value = id;
   clear?.();
@@ -135,10 +145,32 @@ function highlight(id = '', reveal = false) {
     clear = droneGlow(window.scene, props.id, undefined, beltPath(belt.from, belt.to, bays.value));
   else if (Number(id) >= 0) clear = droneGlow(window.scene, props.id, Number(id));
 }
+// Only the hovered/selected target and its immediate connections get callouts.
+const revealed = computed(() => {
+  const ids = new Set<string>();
+  const target = highlighted.value || key.value;
+  const belt = belts.value.find((b) => beltKey(b) === target);
+  if (belt) [target, String(belt.from), String(belt.to)].forEach((id) => ids.add(id));
+  else if (target) {
+    ids.add(target);
+    belts.value
+      .filter((b) => String(b.from) === target || String(b.to) === target)
+      .forEach((b) => {
+        ids.add(beltKey(b));
+        ids.add(String(b.from));
+        ids.add(String(b.to));
+      });
+  }
+  if (from.value !== undefined || to.value !== undefined) {
+    ports.value.forEach((i) => ids.add(String(i)));
+  }
+  return ids;
+});
 onMounted(() => {
   restore = openFactoryRoof(window.scene, props.id);
 });
 onBeforeUnmount(() => {
+  clearTimeout(dismissTimer);
   clear?.();
   restore?.();
 });
@@ -221,7 +253,7 @@ const floor = computed(() => {
   const stacked = width >= window.innerWidth - 2;
   const touch = window.matchMedia('(pointer:coarse)').matches;
   const tags = layoutLabels(
-    points,
+    points.filter((p) => revealed.value.has(p.id)),
     width,
     stacked && h > 600 ? 120 : 74,
     stacked ? h * 0.47 : h - 70,
@@ -253,7 +285,7 @@ const floor = computed(() => {
           stroke="transparent"
           stroke-width="15"
           pointer-events="stroke"
-          @mouseenter="highlight(l.id, true)"
+          @mouseenter="highlight(l.id)"
           @mouseleave="highlight()"
           @pointerdown.stop
           @click="reset(l.id)"
@@ -264,16 +296,17 @@ const floor = computed(() => {
           :data-machine-hit="p.i"
           :cx="p.x"
           :cy="p.y"
-          :rx="p.radius"
-          :ry="p.radius * 1.25"
+          :rx="Math.max(22, p.radius)"
+          :ry="Math.max(22, p.radius * 1.25)"
           pointer-events="all"
           fill="transparent"
           :stroke="highlighted === String(p.i) ? '#63ffce' : 'transparent'"
           stroke-width="2"
-          @mouseenter="highlight(String(p.i), true)"
+          @mouseenter="highlight(String(p.i))"
           @mouseleave="highlight()"
           @pointerdown.stop
           @click="p.available && pick(p.i)"
+          @dblclick.stop="$emit('back', p.i < 0 ? undefined : p.i)"
         />
         <g v-for="[id, t] in floor.tags" :key="id">
           <line :x1="t.anchor.x" :y1="t.anchor.y" :x2="t.end.x" :y2="t.end.y" stroke="#baf6ff" />
@@ -281,7 +314,7 @@ const floor = computed(() => {
         </g>
       </svg>
       <button
-        v-for="p in floor.portTags"
+        v-for="p in floor.portTags.filter((p) => revealed.has(String(p.i)))"
         :key="p.i"
         :data-floor-port="p.i"
         :class="{ lit: highlighted === String(p.i) }"
@@ -291,19 +324,19 @@ const floor = computed(() => {
         :aria-pressed="from === p.i || to === p.i"
         :disabled="pending || !p.available"
         @pointerdown.stop
-        @mouseenter="highlight(String(p.i), true)"
+        @mouseenter="highlight(String(p.i))"
         @mouseleave="highlight()"
-        @focus="highlight(String(p.i), true)"
+        @focus="highlight(String(p.i))"
         @blur="highlight()"
         @click="pick(p.i)"
       >
         <WorldBuildIcon :name="p.kind" />{{ p.text }}
       </button>
       <button
-        v-for="l in floor.lines"
+        v-for="l in floor.lines.filter((l) => revealed.has(l.id))"
         :key="l.id"
         :data-floor-belt="l.id"
-        @mousemove="highlight(l.id, true)"
+        @mousemove="highlight(l.id)"
         class="belt-tag"
         :class="{ lit: highlighted === l.id }"
         :style="{ ...floor.tags.get(l.id)?.style, color: l.color }"
@@ -312,9 +345,9 @@ const floor = computed(() => {
         :aria-pressed="key === l.id"
         :disabled="pending"
         @pointerdown.stop
-        @mouseenter="highlight(l.id, true)"
+        @mouseenter="highlight(l.id)"
         @mouseleave="highlight()"
-        @focus="highlight(l.id, true)"
+        @focus="highlight(l.id)"
         @blur="highlight()"
         @click="reset(l.id)"
       >
@@ -334,143 +367,193 @@ const floor = computed(() => {
     </div>
   </Teleport>
   <div ref="panel" class="routing" @mouseleave="highlight()" data-testid="factory-routing">
-    <div class="bar">
-      <button @click="$emit('back')" :disabled="pending">
-        <WorldBuildIcon name="back" />Machines</button
-      ><b>Factory belts</b>
-      <button v-if="selected || from !== undefined" :disabled="pending" @click="reset()">
-        New belt
+    <div class="bar task-bar">
+      <button @click="$emit('back')" :disabled="pending" aria-label="Production" title="Production">
+        <WorldBuildIcon name="back" />
       </button>
+      <IconSelect
+        v-model="task"
+        label="Factory task"
+        :options="[
+          { value: 'streams', label: 'Production streams', icon: 'supply' },
+          { value: 'layout', label: 'Floor & machines', icon: 'factoryFloor' },
+        ]"
+      />
     </div>
-    <small v-if="error" role="alert">{{ error }}</small>
-    <template v-if="selected">
-      <b class="cargo"
-        ><ResourceItemIcon :item="selected.item" decorative /> {{ name(selected.item) }} ·
-        {{ routeName(selected) }}</b
-      >
-      <span>{{ reading(selected).label }} · {{ selected.delivered ?? 0 }} delivered</span>
-      <progress
-        v-if="selected.cargo"
-        max="1"
-        :value="selected.cargo.progress"
-        aria-label="Delivery progress"
-      />
-      <small>{{ reading(selected).detail }}</small>
-      <FactoryShares
-        :port-name="short"
-        :highlighted="highlighted"
-        @highlight="highlight"
-        :key="key"
-        @preview="preview = $event"
-        :belts="belts"
-        :belt="selected"
-        :pending="pending"
-        @tune="(id, side, value) => save(() => production.tuneBelt(props.id, id, side, value))"
-      />
-      <div class="bar">
-        <button @click="pick(selected.from)" :disabled="pending">Split</button>
-        <button
-          v-if="selected.to >= 0"
-          @click="
-            to = selected.to;
-            key = '';
-            from = undefined;
-          "
-          :disabled="pending"
+    <FactoryBays
+      v-if="task === 'layout'"
+      :site-id="id"
+      layout
+      inspector-draft
+      @route="(item, inbound) => $emit('route', item, inbound)"
+    />
+    <template v-else>
+      <small v-if="error" role="alert">{{ error }}</small>
+      <template v-if="selected">
+        <b class="cargo"
+          ><ResourceItemIcon :item="selected.item" decorative /> {{ name(selected.item) }} ·
+          {{ routeName(selected) }}</b
         >
-          Merge
-        </button>
-        <button
-          :disabled="pending"
-          @click="
-            save(() =>
-              production.setBeltPower(
-                props.id,
-                selected!.from,
-                selected!.to,
-                selected!.item,
-                !!selected!.off
-              )
-            )
-          "
-        >
-          {{ selected.off ? 'Resume' : 'Pause' }}
-        </button>
-        <button :disabled="pending" @click="disconnect(selected)">Disconnect</button>
-      </div>
-    </template>
-    <template v-else-if="from !== undefined">
-      <b>{{ short(from) }} → {{ to === undefined ? 'Choose a lit receiver' : short(to) }}</b>
-      <button v-if="from >= 0" @click="$emit('back', from)">{{ short(from) }} settings</button>
-      <div v-if="to !== undefined">
-        <IconSelect
-          v-model="item"
-          label="Cargo"
-          :disabled="pending"
-          :options="items.map((id) => ({ value: id, label: name(id), item: id }))"
+        <span>{{ reading(selected).label }} · {{ selected.delivered ?? 0 }} delivered</span>
+        <progress
+          v-if="selected.cargo"
+          max="1"
+          :value="selected.cargo.progress"
+          aria-label="Delivery progress"
         />
-        <button
-          class="primary"
-          data-testid="floor-connect"
-          :disabled="pending || !items.includes(item) || !materials.canFund(BELT_COST)"
-          @click="connect"
+        <small>{{ reading(selected).detail }}</small>
+        <FactoryShares
+          :port-name="short"
+          :highlighted="highlighted"
+          @highlight="highlight"
+          :key="key"
+          @preview="preview = $event"
+          :belts="belts"
+          :belt="selected"
+          :pending="pending"
+          @tune="(id, side, value) => save(() => production.tuneBelt(props.id, id, side, value))"
+        />
+        <div class="bar">
+          <button @click="pick(selected.from)" :disabled="pending">Split</button>
+          <button
+            v-if="selected.to >= 0"
+            @click="
+              to = selected.to;
+              key = '';
+              from = undefined;
+            "
+            :disabled="pending"
+          >
+            Merge
+          </button>
+          <button
+            :disabled="pending"
+            @click="
+              save(() =>
+                production.setBeltPower(
+                  props.id,
+                  selected!.from,
+                  selected!.to,
+                  selected!.item,
+                  !!selected!.off
+                )
+              )
+            "
+          >
+            {{ selected.off ? 'Resume' : 'Pause' }}
+          </button>
+          <button :disabled="pending" @click="disconnect(selected)">Disconnect</button>
+        </div>
+        <button class="new-belt" :disabled="pending" @click="reset()">New belt</button>
+      </template>
+      <template v-else-if="from !== undefined">
+        <b>{{ short(from) }} → {{ to === undefined ? 'Choose a lit receiver' : short(to) }}</b>
+        <button v-if="from >= 0" @click="$emit('back', from)">{{ short(from) }} settings</button>
+        <div v-if="to !== undefined">
+          <IconSelect
+            v-model="item"
+            label="Cargo"
+            :disabled="pending"
+            :options="items.map((id) => ({ value: id, label: name(id), item: id }))"
+          />
+          <button
+            class="primary"
+            data-testid="floor-connect"
+            :disabled="pending || !items.includes(item) || !materials.canFund(BELT_COST)"
+            @click="connect"
+          >
+            Connect · {{ BELT_COST.Iron }} Iron + {{ BELT_COST.Wire }} Wire
+          </button>
+          <small v-if="!materials.canFund(BELT_COST)">Bring materials or use nearby Storage.</small>
+        </div>
+        <small v-else-if="!ports.some((i) => options(from!, i).length)"
+          >No more matching inputs. Choose a different source or change a recipe.</small
         >
-          Connect · {{ BELT_COST.Iron }} Iron + {{ BELT_COST.Wire }} Wire
-        </button>
-        <small v-if="!materials.canFund(BELT_COST)">Bring materials or use nearby Storage.</small>
+        <button @click="reset()">Cancel</button>
+      </template>
+      <template v-else-if="to !== undefined">
+        <b>Choose a source → {{ short(to) }}</b>
+        <small v-if="!ports.some((i) => options(i, to!).length)"
+          >No more matching outputs. Install a machine or change its recipe.</small
+        >
+        <button @click="reset()">Cancel</button>
+      </template>
+      <div class="streams" aria-label="Production streams" data-testid="factory-streams">
+        <section v-for="stream in streams" :key="stream.item" class="stream">
+          <h3>
+            <ResourceItemIcon v-if="stream.item !== 'unassigned'" :item="stream.item" decorative />
+            {{ stream.item === 'unassigned' ? 'Choose production' : name(stream.item) }}
+          </h3>
+          <ol>
+            <li v-for="i in stream.steps" :key="i">
+              <button
+                :data-counterpart="String(i)"
+                :class="{ lit: highlighted === String(i) }"
+                @mouseenter="highlight(String(i))"
+                @mouseleave="highlight()"
+                @focus="highlight(String(i))"
+                @blur="highlight()"
+                :disabled="pending"
+                @click="$emit('back', i)"
+              >
+                <span
+                  >{{ stepName(i) }}<small>{{ short(i) }}</small></span
+                >
+                <small>{{
+                  bays[i]?.off
+                    ? 'Paused'
+                    : bays[i]?.status || (bays[i]?.batches ? 'Queued' : 'Idle')
+                }}</small>
+              </button>
+            </li>
+          </ol>
+          <details>
+            <summary>Connections · {{ stream.routes.length }}</summary>
+            <button
+              v-for="b in stream.routes"
+              :key="beltKey(b)"
+              class="route"
+              :data-counterpart="beltKey(b)"
+              :class="{ lit: highlighted === beltKey(b) }"
+              @mouseenter="highlight(beltKey(b))"
+              @mouseleave="highlight()"
+              @focus="highlight(beltKey(b))"
+              @blur="highlight()"
+              :aria-pressed="key === beltKey(b)"
+              :disabled="pending"
+              @click="reset(beltKey(b))"
+            >
+              <ResourceItemIcon :item="b.item" decorative />
+              <span
+                >{{ name(b.item) }}<small>{{ routeName(b) }}</small></span
+              >
+              <small>{{ reading(b).label }}</small>
+            </button>
+          </details>
+        </section>
+        <p v-if="!streams.length">Install a machine in Production to begin a line.</p>
       </div>
-      <small v-else-if="!ports.some((i) => options(from!, i).length)"
-        >No more matching inputs. Choose a different source or change a recipe.</small
-      >
-      <button @click="reset()">Cancel</button>
+      <details class="connect-menu" :open="from !== undefined || to !== undefined">
+        <summary>Connect belt</summary>
+        <div class="machine-list" aria-label="Factory connection ports">
+          <button
+            v-for="i in ports"
+            :key="i"
+            :data-counterpart="String(i)"
+            :class="{ lit: highlighted === String(i) }"
+            @mouseenter="highlight(String(i))"
+            @mouseleave="highlight()"
+            @focus="highlight(String(i))"
+            @blur="highlight()"
+            :aria-pressed="from === i || to === i"
+            :disabled="pending"
+            @click="pick(i)"
+          >
+            <WorldBuildIcon :name="bays[i]?.kind ?? 'cargo'" />{{ short(i) }}
+          </button>
+        </div>
+      </details>
     </template>
-    <template v-else-if="to !== undefined">
-      <b>Choose a source → {{ short(to) }}</b>
-      <small v-if="!ports.some((i) => options(i, to!).length)"
-        >No more matching outputs. Install a machine or change its recipe.</small
-      >
-      <button @click="reset()">Cancel</button>
-    </template>
-    <span v-else
-      >Tap a source, then a receiver. Reuse a source to split or a receiver to merge.</span
-    >
-    <div class="machine-list" aria-label="Factory machines">
-      <button
-        v-for="i in ports"
-        :key="i"
-        :data-counterpart="String(i)"
-        :class="{ lit: highlighted === String(i) }"
-        @mouseenter="highlight(String(i))"
-        @mouseleave="highlight()"
-        @focus="highlight(String(i))"
-        @blur="highlight()"
-        :disabled="pending"
-        @click="i < 0 ? pick(i) : $emit('back', i)"
-      >
-        <WorldBuildIcon :name="bays[i]?.kind ?? 'cargo'" />{{ short(i) }}
-      </button>
-    </div>
-    <button
-      v-for="l in floor.lines"
-      :key="l.id"
-      class="route"
-      :data-counterpart="l.id"
-      :class="{ lit: highlighted === l.id }"
-      @mouseenter="highlight(l.id)"
-      @mouseleave="highlight()"
-      @focus="highlight(l.id)"
-      @blur="highlight()"
-      :aria-pressed="key === l.id"
-      :disabled="pending"
-      @click="reset(l.id)"
-    >
-      <ResourceItemIcon :item="l.b.item" decorative />{{ name(l.b.item) }} · {{ routeName(l.b) }}
-      <small :style="{ color: l.color }"
-        ><template v-if="l.b.cargo && l.status.state === 'running'"
-          >×{{ l.b.cargo.quantity }} <FlowGlyph kind="go" /></template
-        ><template v-else>{{ l.status.label }}</template></small
-      >
-    </button>
   </div>
 </template>
 <style scoped>
@@ -585,7 +668,8 @@ const floor = computed(() => {
   gap: 4px;
 }
 .machine-list {
-  flex-wrap: wrap;
+  flex-direction: column;
+  align-items: stretch;
 }
 .floor-layer button.lit,
 .routing button.lit {
@@ -595,5 +679,94 @@ const floor = computed(() => {
 }
 .floor-layer svg [pointer-events] {
   cursor: pointer;
+}
+.streams {
+  display: flex;
+  flex-direction: column;
+}
+.stream {
+  border-top: 1px solid #345166;
+  padding: 10px 0;
+}
+.stream h3 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 6px;
+  font-size: 16px;
+}
+.stream ol {
+  margin: 0;
+  padding-left: 22px;
+}
+.stream li::marker {
+  color: #8eb9ca;
+}
+.stream button {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  min-height: 44px;
+  text-align: left;
+  border: 0;
+  border-radius: 0;
+  border-bottom: 1px solid #284859;
+  background: transparent;
+}
+.stream button > span {
+  min-width: 0;
+  flex: 1;
+}
+.stream button > small {
+  flex-shrink: 0;
+  overflow-wrap: normal;
+  word-break: normal;
+  margin-left: auto;
+  text-align: right;
+  max-width: 50%;
+}
+.stream button span small {
+  display: block;
+}
+.routing summary {
+  cursor: pointer;
+  min-height: 44px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.routing summary::before {
+  content: '▸';
+}
+.routing details[open] > summary::before {
+  content: '▾';
+}
+.routing button:focus-visible,
+.routing summary:focus-visible {
+  outline: 2px solid #ffcb80;
+}
+.machine-list button {
+  min-height: 44px;
+  text-align: left;
+}
+.routing .task-bar {
+  flex-wrap: nowrap;
+}
+.routing .new-belt {
+  width: fit-content;
+  min-height: 44px;
+}
+.task-bar > button {
+  flex: 0 0 auto;
+  min-width: 44px;
+  min-height: 44px;
+}
+.task-bar :deep(.icon-select) {
+  flex: 1;
+  min-width: 0;
+}
+.task-bar :deep(.select-label) {
+  display: none;
 }
 </style>

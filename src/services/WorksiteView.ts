@@ -1,5 +1,4 @@
 import { siteBoundary, boundaryOutline } from '@/models/building/StructureBoundaries';
-import type { ProductionState } from '@/models/machines/Production';
 import { plannedRuns } from './PlannedRuns';
 import { useBuildingStore } from '@/stores/buildingStore';
 import {
@@ -160,7 +159,7 @@ export async function showWorksite(scene: Scene, site: Worksite) {
   }
   const boundary = siteBoundary(
     { ...b, position: { x: 0, y: 0, z: 0 }, rotation: { x: 0, y: 0, z: 0, w: 1 } },
-    { units: {} } as ProductionState,
+    useProductionStore().data,
     { x: 0, z: 0 }
   );
   const contours = boundary.contours ?? [boundaryOutline(boundary)];

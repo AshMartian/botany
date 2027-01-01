@@ -92,7 +92,9 @@ it('keeps legacy saves identifiable, rejects malformed trays and preserves paid 
     { planted: 15 },
     { planted: -1 },
     { soil: false },
-    { progress: 30 },
+    { progress: 31 },
+    { enrichedPots: 57 },
+    { bonusFood: 1 },
     { biomass: 1 },
     { savedSeeds: 1 },
   ])
@@ -288,7 +290,7 @@ it('keeps overflow from two harvests claimable when only half a ration fits', as
   const soy = { [id]: a, two: a };
   const first = planPantry(
     sites,
-    { food: 23.5, disabled: {}, gardenReceipts: {} },
+    { food: 23.5, settlers: 23, disabled: {}, gardenReceipts: {} },
     1,
     undefined,
     soy
@@ -296,7 +298,7 @@ it('keeps overflow from two harvests claimable when only half a ration fits', as
   expect(first.food).toBe(24);
   const next = planPantry(
     sites,
-    { food: 0, disabled: {}, gardenReceipts: first.receipts },
+    { food: 0, settlers: 1, disabled: {}, gardenReceipts: first.receipts },
     1,
     undefined,
     soy
@@ -373,7 +375,7 @@ it('protects the first pantry ration and ships subsequent food through storage, 
   expect(await p.transfer('freezer_01', 'soy_seed', 1, 'deposit')).toBe(false);
   expect(await p.transfer(id, 'soy_seed', 1, 'deposit')).toBe(false);
 });
-it('charges manual pack withdrawals once, pauses with full stores and resumes with free outlet space', async () => {
+it('keeps surplus local, pauses ripe without water and resumes once a bin slot opens', async () => {
   const p = await farm();
   const sites = useBuildingStore().placedBuildings;
   const colony = useColonyStore();
@@ -381,44 +383,51 @@ it('charges manual pack withdrawals once, pauses with full stores and resumes wi
     sites.push({ ...site, id: blueprintId, blueprintId });
   await colony.edit((d) => {
     d.stored.water_tank_01 = 8;
-    d.food = 2;
-  });
-  expect(await p.sowSoy(id)).toBe(true);
-  expect(await p.packSoyFood(id)).toBe(true);
-  expect(await p.packSoyFood(id)).toBe(false);
-  expect(count('food')).toBe(1);
-  expect(colony.data.food).toBe(1);
-  await colony.edit((d) => {
     d.food = 24;
   });
+  expect(await p.sowSoy(id)).toBe(true);
+  // The greenhouse no longer withdraws pooled pantry food.
+  expect(await p.packSoyFood(id)).toBe(false);
   await p.tick(undefined, 'colony');
-  expect(colony.data.stored.water_tank_01).toBe(8);
+  expect(colony.data.stored.water_tank_01).toBeCloseTo(8 - 1 / 60);
+  const before = colony.data.stored.water_tank_01;
   expect(
     await p.transact(({ production }) => {
       production.soy![id].progress = 29;
-      production.lines = [belt(id, 'grocery_01')];
-      production.units.grocery_01.stock.food = 8;
       production.units[id].stock.food = 8;
       return '';
     }),
     p.message
   ).toBe(true);
   await p.tick(undefined, 'colony');
-  expect(colony.data.stored.water_tank_01).toBe(8);
-  expect(await p.collectSoy(id)).toBe(true);
-  expect(count('food')).toBe(9);
+  expect(p.data.soy?.[id]).toMatchObject({ progress: 30, harvests: 0 });
+  expect(soyDemand(p.data, id)).toBe(0);
   await p.tick(undefined, 'colony');
-  expect(colony.data.stored.water_tank_01).toBeCloseTo(8 - 1 / 60, 5);
+  expect(colony.data.stored.water_tank_01).toBeCloseTo(before - 1 / 60, 5);
+  expect(await p.packSoyFood(id)).toBe(true);
+  expect(count('food')).toBe(1);
+  expect(p.data.units[id].stock.food).toBe(7);
+  await p.tick(undefined, 'colony');
+  expect(colony.data.stored.water_tank_01).toBeCloseTo(before - 1 / 60, 5);
   expect(colony.data.food).toBe(24);
-  expect(p.data.units[id].stock.food).toBe(1);
-  expect(await p.transfer('grocery_01', 'food', 1, 'withdraw')).toBe(true);
+  expect(p.data.soy?.[id]).toMatchObject({ progress: 0, harvests: 1, packed: 1 });
+  expect(p.data.units[id].stock.food).toBe(8);
+  expect(await p.collectSoy(id)).toBe(true);
+  expect(count('biomass')).toBe(1);
+  expect(count('food')).toBe(1);
+  expect(
+    await p.transact(({ production }) => {
+      production.lines = [belt(id, 'grocery_01')];
+      production.units.grocery_01.stock.food = 7;
+      return '';
+    })
+  ).toBe(true);
   for (let t = 0; t < 4; t++) await p.tick(undefined, 'colony');
   expect(p.data.units.grocery_01.stock.food).toBe(8);
-  expect(p.data.units[id].stock.food).toBe(0);
-  expect(count('food')).toBe(10);
+  expect(p.data.units[id].stock.food).toBe(7);
 });
 
-it('carries mixed crop fractions across reload and releases them when a route closes', async () => {
+it('carries mixed crop fractions through reload and route changes independent of pantry credit', async () => {
   const { planPantry } = await import('@/stores/colonyStore');
   const { growSoy } = await import('@/stores/soyActions');
   const sites = [site, { ...site, id: 'cold', blueprintId: 'freezer_01' }];
@@ -437,8 +446,11 @@ it('carries mixed crop fractions across reload and releases them when a route cl
   expect(pantry().food).toBe(1);
   draft.production.lines![0].paused = true;
   growSoy(draft, sites, new Map());
-  expect(pantry().food).toBeCloseTo(1 + 10 / 14);
-  expect(draft.production.soy?.[id].packing).toBeUndefined();
+  expect(pantry().food).toBe(1);
+  expect(draft.production.soy?.[id].packing).toBeCloseTo(10 / 14);
+  for (let t = 0; t < 30; t++) growSoy(draft, sites, water);
+  expect(draft.production.units[id].stock.food).toBe(2);
+  expect(draft.production.soy?.[id].packing).toBeCloseTo(8 / 14);
 });
 
 it('keeps frozen stock safe when the freezer loses power and caps the next delivery at 48', async () => {
@@ -516,4 +528,100 @@ it('answers a factory biomass request through a shared depot and reserves the la
   expect(mill.stock.biomass).toBe(1);
   expect(digester.stock.food).toBe(31);
   expect(production.units.depot.stock.food).toBe(1);
+});
+
+it('waits for both bonus slots, then spends one dose for one extra food only', async () => {
+  const { growSoy } = await import('@/stores/soyActions');
+  const colony = new ColonyDraft(initial());
+  colony.data.food = 1;
+  const draft = { production: newProduction(), colony, items: [], polarSpent: {} };
+  draft.production.soy = { [id]: newSoyTray(14) };
+  draft.production.units[id] = {
+    stock: { enriched_soil: 1, spoiled_food: 4 },
+    progress: 0,
+    batches: 0,
+  };
+  const grow = (ticks: number) => {
+    for (let i = 0; i < ticks; i++) growSoy(draft, [site], water);
+  };
+  grow(30 * 4);
+  const tray = () => draft.production.soy![id];
+  expect(tray()).toMatchObject({ harvests: 3, produce: 3, enrichedPots: 14, progress: 30 });
+  expect(draft.production.units[id].stock).toMatchObject({ enriched_soil: 0, food: 3 });
+  draft.production = restoreProduction(JSON.parse(JSON.stringify(draft.production)));
+  grow(3);
+  expect(tray().harvests).toBe(3);
+  draft.production.units[id].stock.spoiled_food--;
+  growSoy(draft, [site], new Map());
+  expect(draft.production.units[id].stock.food).toBe(5);
+  expect(tray()).toMatchObject({
+    harvests: 4,
+    biomass: 4,
+    produce: 5,
+    enrichedPots: 0,
+    planted: 14,
+    progress: 0,
+  });
+  draft.production = restoreProduction(JSON.parse(JSON.stringify(draft.production)));
+  draft.production.units[id].stock.spoiled_food--;
+  grow(30);
+  expect(tray()).toMatchObject({ harvests: 5, produce: 6, biomass: 5 });
+});
+
+it('counts fertilized pots on mixed trays and spends queued doses only as needed', async () => {
+  const { growSoy } = await import('@/stores/soyActions');
+  const colony = new ColonyDraft(initial());
+  colony.data.food = 1;
+  const production = newProduction();
+  production.soy = { [id]: newSoyTray(12) };
+  production.units[id] = { stock: { enriched_soil: 1 }, progress: 0, batches: 0 };
+  const grow = (ticks: number) => {
+    for (let i = 0; i < ticks; i++)
+      growSoy({ production, colony, items: [], polarSpent: {} }, [site], water);
+  };
+  grow(30 * 4);
+  expect(production.soy[id]).toMatchObject({ enrichedPots: 8, biomass: 3 });
+  expect(production.units[id].stock.food).toBe(3);
+  production.units[id].stock.enriched_soil++;
+  grow(30);
+  expect(production.soy[id]).toMatchObject({ enrichedPots: 52, bonusFood: 1, biomass: 4 });
+  expect(production.units[id].stock).toMatchObject({ enriched_soil: 0, food: 5 });
+});
+
+it('can sow directly with enriched soil, charging one dose without ordinary soil', async () => {
+  const p = await farm();
+  expect(
+    await p.transact((draft) => {
+      draft.items = planInventoryAddition(
+        draft.items.filter((item) => item.id !== 'soil'),
+        productionItem('enriched_soil'),
+        30
+      ).items;
+      return '';
+    })
+  ).toBe(true);
+  expect(await p.sowSoy(id), p.message).toBe(true);
+  expect(count('enriched_soil')).toBe(0);
+  expect(p.data.soy?.[id]).toMatchObject({ enrichedPots: 56, soil: true, planted: 14 });
+});
+
+it('tops off a missing reserve from a stopped tray, keeping ages and leaving all surplus local', async () => {
+  const { growSoy } = await import('@/stores/soyActions');
+  const colony = new ColonyDraft(initial());
+  const production = newProduction();
+  production.soy = {
+    [id]: { ...newSoyTray(), soil: true, auto: false, harvests: 3, produce: 3, packed: 3 },
+  };
+  production.units[id] = {
+    stock: { food: 3 },
+    progress: 0,
+    batches: 0,
+    foodAges: { 600: 2, 4200: 1 },
+  };
+  for (let i = 0; i < 2; i++)
+    growSoy({ production, colony, items: [], polarSpent: {} }, [site], new Map());
+  expect(colony.data.food).toBe(1);
+  expect(production.pantryFood?.foodAges).toEqual({ 4200: 1 });
+  expect(production.units[id]).toMatchObject({ stock: { food: 2 }, foodAges: { 600: 2 } });
+  expect(production.soy[id].packed).toBe(3);
 });

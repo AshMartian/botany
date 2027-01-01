@@ -1,3 +1,4 @@
+import { factoryFootprint } from './FactoryLayout';
 import { DOME } from '../biology/Biosphere';
 import { domeOverlapIssue } from '../biology/DomeSpacing';
 import { ROVER_DRIVE } from '../machines/GroundNavigation';
@@ -39,6 +40,7 @@ export function previewBoundary(
     | 'placementFootprint'
     | 'proceduralPreset'
     | 'placementFactoryLayout'
+    | 'previewFactoryExpansion'
   >,
   position: WorldPoint,
   yaw: number,
@@ -54,7 +56,8 @@ export function previewBoundary(
       factoryLayout: blueprint.id === 'industrial_factory_01' &&
         blueprint.placementFactoryLayout !== 0 ? 1 : undefined,
     },
-    blueprint
+    blueprint,
+    blueprint.previewFactoryExpansion
   );
   return {
     contours,
@@ -75,15 +78,22 @@ export function previewBoundary(
 
 export function siteBoundary(site: Site, state: ProductionState, origin: Point2) {
   const motion = site.blueprintId === 'hauler_01' && state.units[site.id]?.motion;
-  const radius = motion
-    ? ROVER_DRIVE.radius
-    : site.floorPlan
-      ? planRadius(site.floorPlan)
-      : site.foundationFootprint
-        ? foundationRadius(site.foundationFootprint)
-        : (BuildRegistry.getById(site.blueprintId)?.footprintRadius ?? DEFAULT_FOOTPRINT_RADIUS) *
-          (structureUpgrade(site)?.width ?? 1);
-  const contours = !motion && structureContours(site);
+
+  const factoryShape =
+    site.factoryLayout === 1 ? factoryFootprint(state.units[site.id]?.expanded) : undefined;
+  const radius = factoryShape
+    ? Math.hypot(factoryShape.width, factoryShape.depth) / 2
+    : motion
+      ? ROVER_DRIVE.radius
+      : site.floorPlan
+        ? planRadius(site.floorPlan)
+        : site.foundationFootprint
+          ? foundationRadius(site.foundationFootprint)
+          : (BuildRegistry.getById(site.blueprintId)?.footprintRadius ?? DEFAULT_FOOTPRINT_RADIUS) *
+            (structureUpgrade(site)?.width ?? 1);
+
+  const contours = !motion && structureContours(site, undefined, state.units[site.id]?.expanded);
+
   return {
     contours: contours || undefined,
     id: site.id,
@@ -91,7 +101,7 @@ export function siteBoundary(site: Site, state: ProductionState, origin: Point2)
     position: motion ? localPosition(motion.position, origin) : site.position,
     radius: contourRadius(contours || undefined, site.position, radius),
     mobile: !!motion,
-    shape: site.foundationFootprint,
+    shape: factoryShape ?? site.foundationFootprint,
     yaw: rotationYaw(site.rotation),
     foundationId: site.foundationId,
   };
@@ -227,7 +237,8 @@ function structureContours(
   site: Site,
   blueprint:
     | Pick<IBuildObject, 'placementFootprint' | 'proceduralPreset' | 'previewScale'>
-    | undefined = BuildRegistry.getById(site.blueprintId)
+    | undefined = BuildRegistry.getById(site.blueprintId),
+  expanded: boolean | number = false
 ) {
   if (site.foundationFootprint || !blueprint) return;
   const yaw = rotationYaw(site.rotation);
@@ -243,7 +254,7 @@ function structureContours(
   )
     return;
   const boxes: Obstacle[] = [];
-  addStructure(boxes, site);
+  addStructure(boxes, site, expanded);
   const scale = blueprint.previewScale?.width ?? 1;
   return boxes.length
     ? boxes.map((box) =>
