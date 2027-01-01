@@ -107,3 +107,92 @@ test('private Vite identity uses complete source provenance and never requests a
     await fs.rm(out, { recursive: true });
   }
 });
+
+const clearCard = () => ({
+  x: 92,
+  y: 144,
+  w: 206,
+  h: 178.28125,
+  inside: true,
+  outsideDock: true,
+  overflowX: 0,
+  statsCount: 4,
+  target: 'miner',
+  near: true,
+  indicator: true,
+  connection: false,
+  obstacles: [{ x: 222, y: 453.625, w: 156, h: 246.375, overlap: false }],
+});
+async function observeSequence(sequence) {
+  const { observeStableGeometry } = await import('./visual-performance-world-card.mjs');
+  let time = 0,
+    index = 0;
+  return observeStableGeometry(async () => structuredClone(sequence(index++)), {
+    expectedTarget: 'miner',
+    now: () => time,
+    sleep: async (ms) => {
+      time += ms;
+    },
+  });
+}
+test('delayed placement retains bad samples and requires three clear stable samples', async () => {
+  const r = await observeSequence((n) => {
+    const c = clearCard();
+    if (n < 2) {
+      c.y = 276;
+      c.obstacles[0].overlap = true;
+    }
+    return c;
+  });
+  assert.equal(r.stable, true);
+  assert.equal(r.clear, true);
+  assert.equal(r.firstBadSampleMs, 0);
+  assert.equal(r.firstClearSampleMs, 250);
+  assert.equal(r.stableSamples.length, 3);
+  assert.ok(r.stableSamples.every((s) => s.clear));
+  assert.ok(r.stableSamples.at(-1).atMs - r.stableSamples[0].atMs >= 250);
+});
+test('fixed .65625 overlap settles but fails the unchanged strict predicate', async () => {
+  const r = await observeSequence(() => {
+    const c = clearCard();
+    c.y = 276;
+    c.obstacles[0].overlap = true;
+    return c;
+  });
+  assert.equal(r.stable, true);
+  assert.equal(r.clear, false);
+  assert.equal(r.samples.length, 3);
+  assert.equal(r.firstClearSampleMs, null);
+});
+test('oscillating geometry reaches the bounded timeout without passing', async () => {
+  const r = await observeSequence((n) => {
+    const c = clearCard();
+    c.x += n % 2;
+    return c;
+  });
+  assert.equal(r.stable, false);
+  assert.equal(r.timedOut, true);
+  assert.equal(r.clear, false);
+  assert.equal(r.elapsedMs, 2000);
+});
+test('obstacle changes reset stability even when card rectangle is unchanged', async () => {
+  const r = await observeSequence((n) => {
+    const c = clearCard();
+    c.obstacles[0].x += n < 2 ? n : 2;
+    return c;
+  });
+  assert.equal(r.clear, true);
+  assert.equal(r.stableSamples[0].atMs, 250);
+});
+test('target or indicator change resets stability and a wrong station cannot pass', async () => {
+  const r = await observeSequence((n) => {
+    const c = clearCard();
+    if (n < 2) c.indicator = false;
+    return c;
+  });
+  assert.equal(r.clear, true);
+  assert.equal(r.stableSamples[0].atMs, 250);
+  const wrong = await observeSequence(() => ({ ...clearCard(), target: 'different-station' }));
+  assert.equal(wrong.stable, true);
+  assert.equal(wrong.clear, false);
+});

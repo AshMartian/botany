@@ -320,50 +320,161 @@ export function worldCardCustody(s) {
       .sort((a, b) => a.id.localeCompare(b.id)),
   };
 }
-async function cardBounds(qa, label) {
-  const result = await qa.page.getByTestId('machine-glance').evaluate((el) => {
-    const r = el.getBoundingClientRect(),
-      stats = el.querySelector('.stats'),
-      obstacles = [...document.querySelectorAll('.gameplay-action-dock,.tool-overlay')]
-        .filter((node) => {
-          const b = node.getBoundingClientRect(),
-            s = getComputedStyle(node);
-          return b.width && b.height && s.visibility !== 'hidden' && s.display !== 'none';
-        })
-        .map((node) => {
-          const b = node.getBoundingClientRect();
-          return {
-            className: node.className,
-            x: b.x,
-            y: b.y,
-            w: b.width,
-            h: b.height,
-            overlap: r.left < b.right && b.left < r.right && r.top < b.bottom && b.top < r.bottom,
-          };
-        });
-    return {
-      text: el.innerText,
-      stats: stats?.innerText,
-      statsCount: stats?.children.length || 0,
-      x: r.x,
-      y: r.y,
-      w: r.width,
-      h: r.height,
-      inside: r.x >= 0 && r.y >= 0 && r.right <= innerWidth && r.bottom <= innerHeight,
-      outsideDock: !el.closest('.gameplay-action-dock,.tool-overlay'),
-      obstacles,
-      overflowX: el.scrollWidth - el.clientWidth,
-    };
-  });
-  qa.check(
-    label,
+export function worldCardClear(result, expectedTarget) {
+  return (
+    result.target === expectedTarget &&
+    result.near &&
+    result.indicator &&
+    !result.connection &&
     result.inside &&
-      result.outsideDock &&
-      result.overflowX <= 1 &&
-      result.statsCount > 0 &&
-      result.obstacles.every((o) => !o.overlap),
-    result
+    result.outsideDock &&
+    result.overflowX <= 1 &&
+    result.statsCount > 0 &&
+    result.obstacles.every((o) => !o.overlap)
   );
+}
+function sameGeometry(a, b) {
+  const select = ({
+    x,
+    y,
+    w,
+    h,
+    inside,
+    outsideDock,
+    statsCount,
+    overflowX,
+    obstacles,
+    target,
+    near,
+    indicator,
+    connection,
+  }) => ({
+    x,
+    y,
+    w,
+    h,
+    inside,
+    outsideDock,
+    statsCount,
+    overflowX,
+    obstacles,
+    target,
+    near,
+    indicator,
+    connection,
+  });
+  const equal = (x, y) => {
+    if (typeof x === 'number' && typeof y === 'number') return Math.abs(x - y) <= 0.1;
+    if (x === null || y === null || typeof x !== 'object' || typeof y !== 'object') return x === y;
+    const keys = Object.keys(x);
+    return keys.length === Object.keys(y).length && keys.every((k) => k in y && equal(x[k], y[k]));
+  };
+  return equal(select(a), select(b));
+}
+export async function observeStableGeometry(
+  observe,
+  {
+    expectedTarget,
+    now = () => performance.now(),
+    sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+  } = {}
+) {
+  const start = now(),
+    samples = [];
+  let consecutive = [];
+  const result = (stable, timedOut) => ({
+    stable,
+    timedOut,
+    clear: stable && consecutive.every((s) => s.clear),
+    samples,
+    stableSamples: stable ? consecutive : [],
+    elapsedMs: now() - start,
+    firstBadSampleMs: samples.find((s) => !s.clear)?.atMs ?? null,
+    firstClearSampleMs: samples.find((s) => s.clear)?.atMs ?? null,
+    timingScope: 'observed sample times, not proven paint latency',
+  });
+  while (now() - start < 2000) {
+    let timer;
+    const remaining = Math.max(0, 2000 - (now() - start)),
+      expired = Symbol('deadline');
+    let geometry;
+    try {
+      geometry = await Promise.race([
+        observe(),
+        new Promise((resolve) => {
+          timer = setTimeout(() => resolve(expired), remaining);
+        }),
+      ]);
+    } finally {
+      clearTimeout(timer);
+    }
+    if (geometry === expired || now() - start >= 2000) break;
+    const sample = {
+      atMs: now() - start,
+      clear: worldCardClear(geometry, expectedTarget),
+      geometry,
+    };
+    samples.push(sample);
+    if (!consecutive.length || sameGeometry(consecutive[0].geometry, geometry))
+      consecutive.push(sample);
+    else consecutive = [sample];
+    if (consecutive.length > 3) consecutive.shift();
+    if (consecutive.length === 3 && sample.atMs - consecutive[0].atMs >= 250)
+      return result(true, false);
+    await sleep(Math.min(125, Math.max(0, 2000 - (now() - start))));
+  }
+  return result(false, true);
+}
+
+async function cardBounds(qa, label) {
+  const observation = await observeStableGeometry(
+    () =>
+      qa.page.getByTestId('machine-glance').evaluate(async (el) => {
+        await new Promise((resolve) => requestAnimationFrame(resolve));
+        const glance = window.__colonyStores().get('machineGlance');
+        const r = el.getBoundingClientRect(),
+          stats = el.querySelector('.stats'),
+          obstacles = [...document.querySelectorAll('.gameplay-action-dock,.tool-overlay')]
+            .filter((node) => {
+              const b = node.getBoundingClientRect(),
+                s = getComputedStyle(node);
+              return b.width && b.height && s.visibility !== 'hidden' && s.display !== 'none';
+            })
+            .map((node) => {
+              const b = node.getBoundingClientRect();
+              return {
+                className: node.className,
+                x: b.x,
+                y: b.y,
+                w: b.width,
+                h: b.height,
+                overlap:
+                  r.left < b.right && b.left < r.right && r.top < b.bottom && b.top < r.bottom,
+              };
+            });
+        return {
+          renderAt: performance.now(),
+          target: glance.target,
+          near: glance.near,
+          indicator: glance.indicator,
+          connection: !!glance.connection,
+          text: el.innerText,
+          stats: stats?.innerText,
+          statsCount: stats?.children.length || 0,
+          x: r.x,
+          y: r.y,
+          w: r.width,
+          h: r.height,
+          inside: r.x >= 0 && r.y >= 0 && r.right <= innerWidth && r.bottom <= innerHeight,
+          outsideDock: !el.closest('.gameplay-action-dock,.tool-overlay'),
+          obstacles,
+          overflowX: el.scrollWidth - el.clientWidth,
+        };
+      }),
+    { expectedTarget: qa.aliases.miner }
+  );
+  qa.log('machine-card-geometry-observations', { label, ...observation });
+  qa.check(label, observation.stable && observation.clear && !observation.timedOut, observation);
 }
 async function inspectorRoundTrip(qa, targetId) {
   const { page, activate: a } = qa,
