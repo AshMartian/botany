@@ -11,11 +11,13 @@ import {
   AbstractMesh,
   Scalar, // Added Scalar
   Observer, // Added Observer
+  StandardMaterial,
 } from '@babylonjs/core';
 import { usePlayerStore, Player } from '@/stores/playerStore';
 import { useAppStore } from '@/stores/appStore';
 import { useInventoryStore } from '@/stores/inventoryStore';
 import { useMachineStore } from '@/stores/machineStore';
+import { usePlayerCameraStore } from '@/stores/playerCameraStore';
 
 // Camera configuration constants
 const MAX_DIST_CAMERA_Z = 3.56;
@@ -36,6 +38,42 @@ export default class Camera {
   actualDistance: number;
   private readonly machine = useMachineStore();
   private followingWorkshop = false;
+  private followingFirstPerson = false;
+  private invisibleHelmet?: StandardMaterial;
+  private hiddenHelmets = new Set<AbstractMesh>();
+  private helmetCandidates: AbstractMesh[] = [];
+  private shell?: AbstractMesh;
+  private characterRoot?: AbstractMesh;
+  private helmetDirty = true;
+  private meshObserver?: Observer<AbstractMesh>;
+
+  public get mode() {
+    return usePlayerCameraStore().mode;
+  }
+
+  private setHelmetView(firstPerson: boolean) {
+    if (firstPerson) {
+      if (this.helmetDirty) {
+        const meshes = this.characterRoot?.getChildMeshes() ?? this.scene.meshes;
+        this.helmetCandidates = meshes.filter((mesh) => mesh.metadata?.playerCameraHead);
+        this.shell = meshes.find((mesh) => mesh.name === 'Terr-A chassis');
+        this.helmetDirty = false;
+      }
+      this.invisibleHelmet ??= new StandardMaterial('player eye helmet mask', this.scene);
+      this.invisibleHelmet.disableColorWrite = true;
+      this.invisibleHelmet.disableDepthWrite = true;
+      for (const mesh of this.helmetCandidates) {
+        if (mesh.isDisposed() || this.hiddenHelmets.has(mesh)) continue;
+        mesh.setMaterialForRenderPass(this.babylonCamera.renderPassId, this.invisibleHelmet);
+        this.hiddenHelmets.add(mesh);
+      }
+    } else if (this.hiddenHelmets.size) {
+      for (const mesh of this.hiddenHelmets)
+        if (!mesh.isDisposed())
+          mesh.setMaterialForRenderPass(this.babylonCamera.renderPassId, undefined);
+      this.hiddenHelmets.clear();
+    }
+  }
   private inspectorSide = 0;
   player: Player | null; // Allow null if player might not exist
   // Leave the lower edge free for the touch strip and keep the pilot out of the jump target.
@@ -73,6 +111,10 @@ export default class Camera {
 
     const store = usePlayerStore();
     this.player = store.selfPlayer ?? null; // Use nullish coalescing
+    this.characterRoot = this.scene.getMeshById('characterRoot_' + store.selfPlayerId) ?? undefined;
+    this.meshObserver = this.scene.onNewMeshAddedObservable.add(() => {
+      this.helmetDirty = true;
+    });
 
     // Ensure meshHead is found before proceeding
     const mesh = this.scene.getMeshById('playerHead_' + store.selfPlayerId);
@@ -103,6 +145,9 @@ export default class Camera {
     this.babylonCamera.minZ = 0.02;
     this.babylonCamera.name = 'player';
     this.babylonCamera.fov = 1;
+    // A rotated up vector remains orthogonal to the aim at the exact poles.
+    // Keeping world-up here makes a vertical LookAt matrix degenerate.
+    this.babylonCamera.updateUpVectorFromRotation = true;
     this.scene.activeCamera = this.babylonCamera;
 
     this.setupWheelZoom();
@@ -165,7 +210,34 @@ export default class Camera {
     const engine = this.scene.getEngine();
     const frames = Math.min(6, engine.getDeltaTime() * 0.06);
     const workshop = this.machine.workshop;
-    const switching = !!workshop !== this.followingWorkshop;
+    const firstPerson = !workshop && this.mode === 'first-person';
+    const switching =
+      !!workshop !== this.followingWorkshop || firstPerson !== this.followingFirstPerson;
+    this.followingFirstPerson = firstPerson;
+    this.setHelmetView(firstPerson);
+    if (firstPerson) {
+      // The collision body's eye anchor is independent of the animated neck,
+      // IK, tool strokes and landing roll. Looking never moves the viewpoint.
+      const frame = this.shell?.metadata?.frame;
+      const eyeAdjustment =
+        ((frame?.neck ?? 100) - 100) * 0.001 + ((frame?.head ?? 100) - 100) * 0.00117;
+      camera.position.copyFrom(head.position);
+      camera.position.y -= 0.535 - eyeAdjustment;
+      // Mount at the visor rather than the neck's centre. This gives a clear
+      // sightline down past the chest to the animated legs and boots.
+      // Stay inside the collision body's 30 cm horizontal radius, with room
+      // for the torso's forward sway while walking and braking.
+      const visor = Scalar.Clamp((0.26 * (frame?.depth ?? 100)) / 100, 0.26, 0.28);
+      camera.position.x += Math.sin(head.rotation.y) * visor;
+      camera.position.z += Math.cos(head.rotation.y) * visor;
+      camera.rotation.set(
+        Scalar.Clamp(head.rotation.x, -Math.PI / 2, Math.PI / 2),
+        head.rotation.y,
+        0
+      );
+      this.actualDistance = 0;
+      return;
+    }
     this.followingWorkshop = !!workshop;
     const turn = switching ? 1 : 1 - Math.pow(0.8, frames);
     const yawDelta = head.rotation.y + (workshop?.yaw ?? 0) - camera.rotation.y;
@@ -220,7 +292,6 @@ export default class Camera {
       distance * Math.sin(pitch) + up * Math.cos(pitch),
       -side * sin - back * cos
     );
-    let viewPitch = pitch;
     const surface = window.terrainManager?.sampleHeightAtEngine(pivot.x, pivot.z)?.y;
     const underground = surface !== undefined && pivot.y < surface - 0.6;
     if ((pitch < 0 || workshop) && !underground) {
@@ -231,7 +302,6 @@ export default class Camera {
       const floor = (ground ?? head.position.y - 2.16) + 0.18 - pivot.y;
       if (offset.y < floor) {
         offset.y = floor;
-        viewPitch = Math.atan2(floor, back) - Math.atan2(up, distance);
       }
     }
     const length = offset.length();
@@ -250,13 +320,24 @@ export default class Camera {
     );
     const reach = Math.min(1, Math.max(0.1, obstruction - 0.16) / length) * distance;
     this.actualDistance = -reach;
-    camera.rotation.set(viewPitch, yaw, 0);
+    // Obstacle avoidance moves the boom, never the player's aim. Looking
+    // vertically up still works when the shoulder boom reaches the ground.
+    camera.rotation.set(pitch, yaw, 0);
     camera.position.copyFrom(pivot).addInPlace(offset.scaleInPlace(reach / distance));
   }
 
   // --- Add this cleanup method ---
   public cleanup(): void {
     console.log('🧹 Cleaning up Camera instance...');
+
+    this.setHelmetView(false);
+    this.invisibleHelmet?.dispose();
+    this.invisibleHelmet = undefined;
+    if (this.meshObserver) this.scene.onNewMeshAddedObservable.remove(this.meshObserver);
+    this.meshObserver = undefined;
+    this.helmetCandidates = [];
+    this.shell = undefined;
+    this.characterRoot = undefined;
 
     // Remove wheel listener
     if (this._wheelListener) {

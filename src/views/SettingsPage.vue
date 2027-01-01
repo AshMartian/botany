@@ -5,6 +5,7 @@ import { usePerformanceStore } from '@/stores/performanceStore';
 import { resolveQuality } from '@/models/performance/QualityProfiles';
 import MachineControls from './gui/MachineControls.vue';
 import WorldBuildIcon from './gui/WorldBuildIcon.vue';
+import PlayerCameraControl from './gui/PlayerCameraControl.vue';
 
 const props = defineProps<{ inMission?: boolean }>();
 const emit = defineEmits<{ back: [] }>();
@@ -50,6 +51,7 @@ function back() {
             <WorldBuildIcon name="back" /> {{ inMission ? 'Back to menu' : 'Back to main menu' }}
           </button>
         </header>
+        <PlayerCameraControl />
         <fieldset>
           <legend>Rendering quality</legend>
           <label v-for="mode in modes" :key="mode" :class="{ active: performance.mode === mode }">

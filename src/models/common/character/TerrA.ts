@@ -79,6 +79,36 @@ export function mountTerrA(root: AbstractMesh, skeleton: Skeleton, groups: Anima
   const maximum = center.add(extent);
   const glow = scene.getGlowLayerByName('glow') as GlowLayer | null;
   const meshes = new Map<string, Mesh>();
+  const heads = new Map<string, Mesh>();
+  // Keep helmet triangles separate so only the player's eye camera can hide
+  // them. Shadows and every other camera retain the complete character.
+  function syncHead(channel: string, mesh: Mesh, batch: Surface) {
+    let head = heads.get(channel);
+    if (!head) {
+      head = new Mesh('Terr-A helmet ' + channel, scene);
+      head.parent = body;
+      head.skeleton = skeleton;
+      head.material = mesh.material;
+      head.sideOrientation = mesh.sideOrientation;
+      head.isPickable = false;
+      head.metadata = { playerCameraHead: true };
+      glow?.addExcludedMesh(head);
+      globalThis.shadowGenerator?.addShadowCaster(head, false);
+      heads.set(channel, head);
+    }
+    const helmet: number[] = [],
+      chassis: number[] = [];
+    for (let i = 0; i < batch.indices.length; i += 3) {
+      const triangle = batch.indices.slice(i, i + 3);
+      (triangle.some((v) => batch.parts[v] === 'head') ? helmet : chassis).push(...triangle);
+    }
+    const data = VertexData.ExtractFromMesh(mesh);
+    data.indices = new Uint16Array(helmet);
+    data.applyToMesh(head, true);
+    head.setBoundingInfo(new BoundingInfo(minimum, maximum, head.computeWorldMatrix(true)));
+    head.hasVertexAlpha = false;
+    mesh.setIndices(new Uint16Array(chassis));
+  }
   // Clone only the local player's four translation tracks before playback.
   // Offsetting their original keys carries the entire limb through every pose.
   const tracks = groups.flatMap((group) => group.targetedAnimations);
@@ -194,7 +224,10 @@ export function mountTerrA(root: AbstractMesh, skeleton: Skeleton, groups: Anima
         mesh.useVertexColors = true;
         data.colors = pigment(batch, channel, d);
         if (!rebuild) {
-          if (data.colors) mesh.updateVerticesData(VertexBuffer.ColorKind, data.colors);
+          if (data.colors) {
+            mesh.updateVerticesData(VertexBuffer.ColorKind, data.colors);
+            heads.get(channel)?.updateVerticesData(VertexBuffer.ColorKind, data.colors);
+          }
           continue;
         }
         if (batch.uvs) {
@@ -235,6 +268,7 @@ export function mountTerrA(root: AbstractMesh, skeleton: Skeleton, groups: Anima
           mesh.updateVerticesData(VertexBuffer.NormalKind, normals);
           if (data.uvs) mesh.updateVerticesData(VertexBuffer.UVKind, data.uvs);
           if (data.colors) mesh.updateVerticesData(VertexBuffer.ColorKind, data.colors);
+          syncHead(channel, mesh, batch);
           continue;
         }
         data.positions = positions;
@@ -245,6 +279,7 @@ export function mountTerrA(root: AbstractMesh, skeleton: Skeleton, groups: Anima
         data.applyToMesh(mesh, true);
         mesh.setBoundingInfo(new BoundingInfo(minimum, maximum, mesh.computeWorldMatrix(true)));
         mesh.hasVertexAlpha = false;
+        syncHead(channel, mesh, batch);
       }
     },
     { immediate: true }
@@ -253,10 +288,10 @@ export function mountTerrA(root: AbstractMesh, skeleton: Skeleton, groups: Anima
     stop();
     pending?.dispose();
     pending = null;
-    for (const mesh of meshes.values()) {
+    for (const mesh of [...meshes.values(), ...heads.values()]) {
       glow?.removeExcludedMesh(mesh);
       globalThis.shadowGenerator?.removeShadowCaster(mesh, false);
-      mesh.dispose(false, true);
+      mesh.dispose(false, !mesh.metadata?.playerCameraHead);
     }
     body.dispose();
   });

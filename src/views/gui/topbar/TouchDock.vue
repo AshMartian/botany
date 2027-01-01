@@ -53,6 +53,17 @@
       class="touch-navigation"
       aria-label="Touch shortcuts"
     >
+      <button
+        :aria-label="`Player camera, View: ${camera.label}`"
+        :aria-pressed="camera.mode === 'first-person'"
+        :disabled="
+          camera.saving || ship.piloting || ship.boarding || ship.disembarking || ship.watching
+        "
+        @click="activate(() => camera.toggleMode())"
+      >
+        <WorldBuildIcon :name="camera.mode === 'first-person' ? 'helmet' : 'portrait'" />
+        View: {{ camera.mode === 'first-person' ? 'First' : 'Third' }}
+      </button>
       <button aria-label="Open orbital atlas" @click="activate(() => app.setMapOpen(true))">
         <WorldBuildIcon name="orbit" />Atlas
       </button>
@@ -98,6 +109,10 @@
         <WorldBuildIcon name="menu" />Mission
       </button>
     </nav>
+    <p v-if="camera.storageMessage" class="camera-error" role="alert">
+      {{ camera.storageMessage }}
+      <button :disabled="camera.saving" @click="activate(() => camera.toggleMode())">Retry</button>
+    </p>
   </div>
 </template>
 <script setup lang="ts">
@@ -111,8 +126,12 @@ import { useSurveyToolStore } from '@/stores/surveyToolStore';
 import { useGuidanceStore } from '@/stores/guidanceStore';
 import { useAppStore } from '@/stores/appStore';
 import { usePerformanceStore } from '@/stores/performanceStore';
+import { usePlayerCameraStore } from '@/stores/playerCameraStore';
+import { useStarshipStore } from '@/stores/starshipStore';
 
 const app = useAppStore(),
+  camera = usePlayerCameraStore(),
+  ship = useStarshipStore(),
   guidance = useGuidanceStore(),
   performance = usePerformanceStore(),
   inventory = useInventoryStore(),
@@ -201,6 +220,23 @@ button {
 }
 .touch-navigation button {
   min-height: 48px;
+}
+.camera-error {
+  max-width: 220px;
+  margin: 0;
+  padding: 8px;
+  color: #ffd1be;
+  background: #091b29ed;
+  border: 1px solid #aedffb50;
+  border-radius: 8px;
+  font:
+    12px/1.4 system-ui,
+    sans-serif;
+  pointer-events: auto;
+}
+.camera-error button {
+  display: inline-grid;
+  padding: 4px 12px;
 }
 .touch-hud-handle.expanded {
   width: 156px;
