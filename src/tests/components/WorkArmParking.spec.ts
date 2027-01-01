@@ -41,7 +41,10 @@ vi.mock('@/models/machines/ToolControl', async () => {
 });
 vi.mock('@/views/gui/useDialogFocus', () => ({ useDialogFocus: () => vi.fn() }));
 vi.mock('@/views/gui/WorldBuildIcon.vue', () => ({ default: { render: () => null } }));
-vi.mock('@/services/WorkArm', () => ({
+vi.mock('@/services/WorkArm', async () => {
+  const { shallowReactive } = await import('vue');
+  shared.ready = shallowReactive(shared.ready);
+  return {
   workArmReady: shared.ready,
   mountWorkArm: vi.fn(() => {
     const handle = Object.assign(vi.fn(), {
@@ -58,7 +61,8 @@ vi.mock('@/services/WorkArm', () => ({
     shared.ready.C = true;
     return handle;
   }),
-}));
+  };
+});
 
 beforeEach(() => {
   vi.useFakeTimers();
