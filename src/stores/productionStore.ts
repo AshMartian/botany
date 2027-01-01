@@ -1,3 +1,14 @@
+import { localRoads } from '@/services/RoadWorks';
+import { roadBarriers } from '@/services/RoadSurvey';
+import { siteBoundary, structureConflicts } from '@/models/building/StructureBoundaries';
+import {
+  footprintPolygon,
+  foundationContains,
+  rotationYaw,
+} from '@/models/building/FoundationFootprint';
+import { factoryFootprint } from '@/models/building/FactoryLayout';
+import { obstacles } from '@/services/DistrictObstacles';
+import { volume, overlaps } from '@/services/DistrictRoutes';
 import { runDuringActiveHours } from '@/models/machines/ActiveHours';
 import { gameSaves } from '@/services/GameSaves';
 import { afterCommit, withSharedMutation, type RoomOwner } from '@/services/shared/SharedActions';
@@ -84,6 +95,7 @@ import { atClimateTarget } from '@/models/scene/Climate';
 import { organicRoom } from '@/models/machines/OrganicInlet';
 import { bufferMismatch, servesMeals } from '@/models/machines/PlanetIndustry';
 import * as flowers from './flowerActions';
+import { agePack, ageReserve, transferFood } from './foodStock';
 import * as soy from './soyActions';
 import type { Dials, Pioneer } from '@/models/biology/FlowerGenes';
 import { manageGarden, type GardenAction } from '@/models/biology/Garden';
@@ -100,7 +112,11 @@ import { POWERPACK, powerpackModules } from '@/models/machines/Powerpack';
 import { releaseBelt } from '@/models/machines/FactoryFlow';
 import {
   defaultPose,
-  EXPANDED_COUNT,
+  factoryBayCount,
+  moduleCount,
+  floorExtension,
+  MAX_FLOOR_MODULES,
+  type FactoryExpansion,
   occupiesBay,
   onBelt,
   placementError,
@@ -108,7 +124,6 @@ import {
 } from '@/models/building/FactoryLayout';
 import { hasRequiredResources } from '@/models/inventory/ResourceCost';
 import {
-  BAY_COUNT,
   BELT_COST,
   EXPANSION_COST,
   beltError,
@@ -168,7 +183,7 @@ function factorySlots(production: ProductionState, site: ProductionSite, index =
   if (
     !Number.isInteger(index) ||
     index < 0 ||
-    index >= (production.units[site.id]?.expanded ? EXPANDED_COUNT : BAY_COUNT)
+    index >= factoryBayCount(production.units[site.id]?.expanded)
   )
     throw Error('Choose a valid bay.');
   if (production.recovery?.['building:' + site.id]?.phase === 'reserved')
@@ -202,7 +217,7 @@ function checkPlacement(
   bays: (FactoryBay | null)[],
   index: number,
   pose: MachinePose,
-  expanded = false
+  expanded: FactoryExpansion = false
 ) {
   const error = placementError(bays, index, pose, expanded);
   if (error) throw Error(error);
@@ -693,7 +708,8 @@ export const useProductionStore = defineStore('production', {
         if (plan.level > draft.colony.level)
           throw Error('Requires colony level ' + plan.level + '.');
         for (const [i, bay] of plan.bays.entries()) {
-          if (bay) checkPlacement(site, plan.bays, i, bay.pose ?? defaultPose(i), !!unit.expanded);
+          if (bay)
+            checkPlacement(site, plan.bays, i, bay.pose ?? defaultPose(i), unit.expanded ?? false);
         }
         for (const belt of plan.belts) checkBeltClearance(site, plan.bays, belt.from, belt.to);
         payConstruction(draft, plan.cost);
@@ -769,19 +785,109 @@ export const useProductionStore = defineStore('production', {
         return 'Machine moved. Connected belts follow its new position.';
       });
     },
-    async expandFactory(id: string): Promise<boolean> {
+    async expandFactory(id: string, expected?: number): Promise<boolean> {
+      const requested = expected ?? moduleCount(this.data.units[id]?.expanded);
       return this.transact((draft) => {
         const site = this.site(id);
         const bays = factorySlots(draft.production, site);
         const suit = suitPosition(site);
-        if (suit && Math.abs(suit.x) >= 6 && Math.abs(suit.x) <= 8.25 && Math.abs(suit.z) <= 5.85)
-          throw Error('Move clear of the side walls before expanding the floor.');
         const unit = draft.production.units[id];
-        if (unit.expanded) throw Error('This factory is already expanded.');
+        if (moduleCount(unit.expanded) !== requested) throw Error('Floor changed. Review the new section before expanding again.');
+        const next = requested + 1;
+        if (next > MAX_FLOOR_MODULES) throw Error('Maximum floor size reached.');
+        const oldEdge = 6 + floorExtension(unit.expanded);
+        const newEdge = 6.8 + floorExtension(next);
+        if (
+          suit &&
+          Math.abs(suit.x) >= oldEdge &&
+          Math.abs(suit.x) <= newEdge + 0.3 &&
+          Math.abs(suit.z) <= 5.85
+        )
+          throw Error('Move clear of the side walls before expanding the floor.');
+        const origin = WorldManager.getSpatialOrigin();
+        const shape = factoryFootprint(next);
+        const boundary = {
+          ...siteBoundary(site, draft.production, origin),
+          shape,
+          radius: Math.hypot(shape.width, shape.depth) / 2,
+        };
+        const neighbours = planningSites(
+          draft.production,
+          useBuildingStore().placedBuildings,
+          origin
+        ).filter((s) => s.id !== id);
+        const conflict = structureConflicts(
+          boundary,
+          neighbours,
+          draft.production,
+          origin,
+          0.3
+        ).next().value;
+        if (conflict) throw Error(conflict.issue);
+        const corners = footprintPolygon(
+          shape,
+          site.position.x,
+          site.position.z,
+          rotationYaw(site.rotation)
+        );
+        if (site.foundationId) {
+          const pad = useBuildingStore().placedBuildings.find((s) => s.id === site.foundationId);
+          if (
+            !pad ||
+            corners.some(
+              (p) =>
+                !foundationContains(
+                  pad.foundationFootprint,
+                  p.x - pad.position.x,
+                  p.z - pad.position.z,
+                  rotationYaw(pad.rotation)
+                )
+            )
+          )
+            throw Error('Enlarge the supporting foundation before adding a floor section.');
+        } else if (globalThis.terrainManager) {
+          for (let x = -shape.width / 2; x <= shape.width / 2; x += 1) {
+            for (const z of [-5.4, 0, 5.4]) {
+              if (Math.abs(x) < oldEdge) continue;
+              const yaw = rotationYaw(site.rotation);
+              const sample = globalThis.terrainManager.sampleHeightAtEngine(
+                site.position.x + x * Math.cos(yaw) + z * Math.sin(yaw),
+                site.position.z + z * Math.cos(yaw) - x * Math.sin(yaw)
+              );
+              if (!sample || Math.abs(sample.y - site.position.y) > 0.8)
+                throw Error('Level the ground beside the factory before adding a floor section.');
+            }
+          }
+        }
+        const floorBox = {
+          id,
+          x: site.position.x,
+          z: site.position.z,
+          yaw: boundary.yaw,
+          halfX: shape.width / 2,
+          halfZ: 5.6,
+          bottom: site.position.y,
+          top: site.position.y + 6,
+        };
+        const foreignLines = allLines(draft.production).filter((l) => l.from !== id && l.to !== id);
+        const barriers = obstacles(
+          useBuildingStore().placedBuildings,
+          foreignLines,
+          undefined,
+          (key) => draft.production.units[key]?.expanded ?? false
+        ).filter((b) => b.id.startsWith('utility:'));
+        if (barriers.some((b) => overlaps(volume(floorBox), volume(b))))
+          throw Error('Reroute the nearby utility before adding a floor section.');
+        if (
+          roadBarriers(localRoads(draft.production.roads)).some((b) =>
+            overlaps(volume(floorBox), volume(b))
+          )
+        )
+          throw Error('Move the nearby road before adding a floor section.');
         payConstruction(draft, EXPANSION_COST);
-        unit.expanded = true;
-        while (bays.length < EXPANDED_COUNT) bays.push(null);
-        return 'Floor expanded. Eight machine slots available.';
+        unit.expanded = next === 1 ? true : next;
+        while (bays.length < factoryBayCount(unit.expanded)) bays.push(null);
+        return 'Floor expanded. ' + bays.length + ' machine slots available.';
       });
     },
     async connectBelt(id: string, from: number, to: number, item: string): Promise<boolean> {
@@ -1393,7 +1499,7 @@ export const useProductionStore = defineStore('production', {
       });
     },
     packSoyFood(id: string) {
-      return this.transact((draft) => soy.packSoyFood(draft, id));
+      return this.transfer(id, 'food', 1, 'withdraw');
     },
     collectSoy(id: string) {
       return this.transact((draft) => soy.collectSoy(draft, id));
@@ -1511,7 +1617,10 @@ export const useProductionStore = defineStore('production', {
             throw Error('This dome has died. Withdraw its remaining supplies.');
           if (usedCapacity(unit) + quantity > bufferCapacity(site.blueprintId))
             throw new Error('Machine buffer full.');
-          if (organicRoom(site.blueprintId, unit.stock, itemId, bufferCapacity(site.blueprintId)) < quantity)
+          if (
+            organicRoom(site.blueprintId, unit.stock, itemId, bufferCapacity(site.blueprintId)) <
+            quantity
+          )
             throw new Error('Keep room for the other ingredient.');
           if (itemId === 'dome_spore' && draft.items.some((i) => i.id === itemId && i.lineage))
             throw Error('Plant inherited spores directly to preserve their traits.');
@@ -1521,6 +1630,7 @@ export const useProductionStore = defineStore('production', {
             )
             .reduce((n, item) => n + item.quantity, 0);
           if (available < quantity) throw new Error('Not enough items in your inventory.');
+          if (itemId === 'food') transferFood(draft, unit, quantity, true);
           let remaining = quantity;
           for (const item of draft.items) {
             if (item.id !== itemId || (sourceStackId && item.stackId !== sourceStackId)) continue;
@@ -1561,6 +1671,7 @@ export const useProductionStore = defineStore('production', {
           );
           if (plan.added !== quantity)
             throw new Error('Inventory full. Stock remains in the machine.');
+          if (itemId === 'food') transferFood(draft, cargo || unit, quantity, false);
           draft.items = plan.items;
           if (cargo) {
             cargo.quantity -= quantity;
@@ -1615,6 +1726,8 @@ export const useProductionStore = defineStore('production', {
         runDuringActiveHours(draft.colony.data, scheduledOff, () => {
           const colony = draft.colony;
           const state = draft.production;
+          agePack(draft, useInventoryStore().maxInventorySize);
+          if (irrigation === 'colony') ageReserve(draft, sites);
           ground = navigation?.(state);
           const driving = pilotedExcavator.value;
           if (ground && driving) ground = { ...ground, drivingId: driving };

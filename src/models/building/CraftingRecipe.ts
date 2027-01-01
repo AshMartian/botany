@@ -6,6 +6,8 @@ import { gases } from '../machines/PipeMedia';
 import { IInventoryItem } from '@/models/inventory/InventoryItem';
 import {
   Soil,
+  EnrichedSoil,
+  SpoiledFood,
   SoySeed,
   Nutrients,
   Food,
@@ -67,6 +69,8 @@ export type CraftableItemId =
   | 'soy_seed'
   | 'nutrients'
   | 'food'
+  | 'spoiled_food'
+  | 'enriched_soil'
   | 'biomass'
   | 'mycelium_culture'
   | 'dome_spore'
@@ -204,6 +208,10 @@ export function createCraftedItem(outputItemId: CraftableItemId, quantity = 1): 
       return new SoySeed(safeQuantity).serialize();
     case 'nutrients':
       return new Nutrients(safeQuantity).serialize();
+    case 'spoiled_food':
+      return new SpoiledFood(safeQuantity).serialize();
+    case 'enriched_soil':
+      return new EnrichedSoil(safeQuantity).serialize();
     case 'food':
       return new Food(safeQuantity).serialize();
     case 'biomass':
@@ -655,11 +663,11 @@ const STARTER_RECIPES: ICraftingRecipe[] = [
   {
     id: 'enrich_soil',
     name: 'Enrich regolith',
-    description: 'Combine regolith and nutrients for two portions of garden soil.',
+    description: 'Make two enriched soil. Each boosts soy yield by 25% over four full trays.',
     category: 'terraforming',
     tier: 2,
     inputs: { Regolith: 1, Nutrients: 1 },
-    outputItemId: 'soil',
+    outputItemId: 'enriched_soil',
     outputQuantity: 2,
     factoryBay: 'mill',
     poweredOnly: true,

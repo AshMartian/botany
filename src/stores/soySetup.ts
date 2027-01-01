@@ -60,7 +60,7 @@ function shortage(
     0,
     soySlots(production, id) - count('soy_seed') - trays.reduce((n, t) => n + t.savedSeeds, 0)
   );
-  const soil = !trays.some((t) => t.soil) && !count('soil');
+  const soil = !trays.some((t) => t.soil) && !count('soil') && !count('enriched_soil');
   return soil || seeds ? { seeds, soil } : undefined;
 }
 

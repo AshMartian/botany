@@ -269,14 +269,14 @@ async function setup() {
   inv.items = [];
   const p = useProductionStore();
   const storage = {
-    ...factory('storage'),
+    ...factory('storage', 25),
     blueprintId: 'storage_depot_01',
     factoryLayout: undefined,
   };
   useBuildingStore().placedBuildings = [
     factory('a'),
     storage,
-    { ...factory('old'), factoryLayout: undefined },
+    { ...factory('old', 50), factoryLayout: undefined },
   ];
   expect(await p.load()).toBe(true);
   return { p, inv, player };
@@ -870,4 +870,29 @@ it('credits a refundable starter line once and marks its constituent bays', asyn
   } finally {
     stop();
   }
+});
+
+
+it('pays for repeated floor modules, rejects a blocked section without spending, and reloads new bays', async () => {
+  const { p } = await setup();
+  await p.transact(({ production }) => {
+    unitFor(production, 'storage').stock = { iron: 30, wire: 20, power_core: 4 };
+    return '';
+  });
+  expect(await p.expandFactory('a')).toBe(true);
+  expect(await p.expandFactory('a')).toBe(true);
+  expect(p.data.units.a.bays).toHaveLength(16);
+  expect(await p.installBay('a', 8, 'press')).toBe(true);
+  const paid = { ...p.data.units.storage.stock };
+  const blocker = { ...factory('block', 12), blueprintId: 'storage_depot_01', factoryLayout: undefined };
+  useBuildingStore().placedBuildings.push(blocker);
+  expect(await p.expandFactory('a')).toBe(false);
+  expect(p.message).toMatch(/Too close/);
+  expect(p.data.units.storage.stock).toEqual(paid);
+  useBuildingStore().placedBuildings = useBuildingStore().placedBuildings.filter(b => b.id !== 'block');
+  expect(await p.expandFactory('a')).toBe(true);
+  expect(p.data.units.a.bays).toHaveLength(24);
+  expect(await p.load()).toBe(true);
+  expect(p.data.units.a.expanded).toBe(3);
+  expect(p.data.units.a.bays?.[8]?.kind).toBe('press');
 });

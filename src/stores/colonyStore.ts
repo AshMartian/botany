@@ -1,8 +1,9 @@
+import { consumeFood } from '@/models/machines/Freshness';
 import { type RoomOwner } from '@/services/shared/SharedActions';
 import { advancePassiveExperience, residentsWell } from '@/models/PassiveExperience';
 import { levelProgress } from '@/models/ColonyLevels';
 import { advanceAtmosphere, releaseCoolant, type ClimateReport } from '@/models/scene/Climate';
-import type { SoyTray } from '@/models/biology/Soy';
+import { foodReserve, type SoyTray } from '@/models/biology/Soy';
 import { buildingExperience } from '@/models/ExperienceRewards';
 import { advanceMeals, availableRations, type DiningPower } from '@/services/Dining';
 import { assignVisits } from '@/services/DomeVisits';
@@ -79,7 +80,7 @@ export function useMemoryColony(store: { data: ColonyData }) {
  */
 export function planPantry(
   sites: readonly Site[],
-  d: Pick<ReturnType<typeof initial>, 'food' | 'disabled' | 'gardenReceipts'>,
+  d: Pick<ReturnType<typeof initial>, 'food' | 'disabled' | 'gardenReceipts'> & { settlers?: number },
   efficiency: number,
   bio?: Biosphere,
   soy?: Record<string, SoyTray>
@@ -108,7 +109,7 @@ export function planPantry(
     }
     food = Math.min(pantry, food + passive);
   }
-  // Carry overflow until it fits, independently of hand-picked specialty fruit.
+  // Only a starter reserve goes directly to the pantry. Surplus stays at the garden.
   if (soy) {
     for (const s of sites) {
       if (s.blueprintId !== FARM || d.disabled[s.id]) continue;
@@ -119,7 +120,10 @@ export function planPantry(
       const cargoKey = 'packed:' + s.id;
       if (packed > (d.gardenReceipts[cargoKey] ?? 0)) receipts[cargoKey] = packed;
       const unclaimed = (soy[s.id]?.produce ?? 0) - packed - paid - (soy[s.id]?.packing ?? 0);
-      const credit = Math.min(unclaimed, pantry - food);
+      // A retired mixed tray can release its last fraction so it can be packed or moved.
+      const finalFraction = !soy[s.id]?.planted && unclaimed < 1;
+      const ceiling = finalFraction ? pantry : Math.min(pantry, foodReserve(d.settlers ?? 0));
+      const credit = Math.min(unclaimed, ceiling - food);
       if (credit > 0) {
         receipts[key] = paid + credit;
         food += credit;
@@ -302,6 +306,7 @@ function planTick(
     const prepaid = advanceMeals(d, sites, production, diningPower);
     const pantryDemand = (d.settlers - prepaid.size) / RATION_SECONDS;
     const fed = pantryDemand ? Math.min(1, d.food / pantryDemand) : 1;
+    if (production.pantryFood) consumeFood(production.pantryFood, pantryDemand);
     d.food = Math.max(0, d.food - pantryDemand);
     // Recycling reduces the draw of housed residents. No water enters stock.
     let thirsty =

@@ -129,12 +129,13 @@ for (const profile of profiles) {
         .evaluateAll((cards) =>
           cards.map((card) => (card.getAttribute('data-testid') ?? '').slice('blueprint-'.length))
         );
-      expect(marketOrder.slice(0, 7)).toEqual([
+      expect(marketOrder.slice(0, 8)).toEqual([
         'replicator_01',
         'refinery_01',
         'wind_turbine_01',
         'solar_array_01',
         'power_pylon_01',
+        'floodlight_01',
         'powerpack_01',
         'water_extractor_01',
       ]);

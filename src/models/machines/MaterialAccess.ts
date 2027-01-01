@@ -110,13 +110,16 @@ export function consumeItems(
   return result;
 }
 
-export function normalizedMaterialCost(cost: Record<string, number>): Record<string, number> {
+export function normalizedMaterialCost(
+  cost: Record<string, number>,
+  resolveId: (name: string) => string = materialId
+): Record<string, number> {
   const result: Record<string, number> = {};
   for (const [name, quantity] of Object.entries(cost)) {
     if (!Number.isSafeInteger(quantity) || quantity < 0)
       throw new Error('Invalid construction cost.');
     if (!quantity) continue;
-    const id = materialId(name);
+    const id = resolveId(name);
     result[id] = (result[id] ?? 0) + quantity;
     if (!Number.isSafeInteger(result[id])) throw new Error('Invalid construction cost.');
   }
@@ -259,8 +262,8 @@ export function debitConstructionMaterials(
       if (kit.reserveKwh !== undefined) unit.reserveKwh = kit.reserveKwh;
       if (kit.powerpackModules !== undefined) unit.powerpackModules = kit.powerpackModules;
       if (kit.expanded) {
-        unit.expanded = true;
-        unit.bays = emptyBays(true);
+        unit.expanded = kit.expanded;
+        unit.bays = emptyBays(kit.expanded);
       }
       if (kit.chargeKwh !== undefined)
         unit.meter = {

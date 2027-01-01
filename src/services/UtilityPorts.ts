@@ -1,3 +1,4 @@
+import { floorExtension } from '@/models/building/FactoryLayout';
 import { Ray, Vector3, type Scene, type TransformNode } from '@babylonjs/core';
 import { BuildRegistry } from '@/models/building/BuildRegistry';
 import { runPath, runs } from '@/models/building/RunPath';
@@ -18,11 +19,11 @@ function seat(
   dx: number,
   dz: number,
   wire: boolean,
-  expanded: boolean
+  expanded: boolean | number
 ): Seat {
   if (site.blueprintId === PIPE) return { depth: 0.385, height: 0.45 };
   if (site.blueprintId === 'power_pylon_01') return { depth: 0.255, height: 0.335 };
-  const radius = BuildRegistry.getById(site.blueprintId)?.footprintRadius ?? 1;
+  const radius = (BuildRegistry.getById(site.blueprintId)?.footprintRadius ?? 1) + (site.factoryLayout === 1 ? floorExtension(expanded) : 0);
   const root = scene.getTransformNodeByName('placed_' + site.id + '_root');
   const fallback = { depth: Math.max(0.14, radius * 0.56), height: wire ? 0.32 : 0.42 };
   if (!root) return fallback;
@@ -89,7 +90,7 @@ function dock(
   site: ProductionSite,
   scene: Scene,
   wire: boolean,
-  expanded: boolean
+  expanded: boolean | number
 ) {
   const { x, z, y } = site.position;
   while (points.length > 1) {
@@ -135,7 +136,7 @@ export function utilityPath(
   anchors: Point2[],
   a: ProductionSite,
   b: ProductionSite,
-  expanded: (id: string) => boolean = () => false,
+  expanded: (id: string) => boolean | number = () => false,
   gas?: string
 ) {
   // The Sabatier plant has two product pipes to the same generator.

@@ -1,3 +1,4 @@
+import { isFactoryShell } from '@/models/building/Arcology';
 import type { FloorPoint } from '@/models/building/FactoryLayout';
 import { setCutaway } from '@/models/building/FactoryVisibility';
 import {
@@ -159,38 +160,54 @@ export function droneGlow(
 export function openFactoryRoof(scene: Scene, id: string) {
   const root = toRaw(scene).getTransformNodeByName('placed_' + id + '_root');
   if (root) setCutaway(root, true);
-  const shell = toRaw(scene).meshes.filter(
-    (m) =>
-      m.metadata?.buildingId === id &&
-      m.name.includes('_industrial_factory_') &&
-      m.isVisible &&
-      m.geometry
-  );
-  const floor = shell.map((m) => {
-    if (!m.geometry) return;
-    const data = VertexData.ExtractFromGeometry(m.geometry, true, true);
-    const indices = data.indices,
-      xyz = data.positions;
-    if (!indices || !xyz) return;
-    const kept: number[] = [];
-    for (let i = 0; i < indices.length; i += 3) {
-      const a = indices[i],
-        b = indices[i + 1],
-        c = indices[i + 2];
-      if (Math.max(xyz[3 * a + 1], xyz[3 * b + 1], xyz[3 * c + 1]) < 2.75) kept.push(a, b, c);
-    }
-    m.isVisible = false;
-    if (!kept.length) return;
-    data.indices = kept;
-    const mesh = overlay(m, 'drone-cutaway');
-    data.applyToMesh(mesh);
-    mesh.material = m.material;
-    mesh.receiveShadows = true;
-    return mesh;
-  });
+  const captured = new Map<AbstractMesh, Mesh | undefined>();
+  let closed = false;
+  const capture = () => {
+    if (closed) return;
+    const shell = toRaw(scene).meshes.filter(
+      (m) =>
+        m.metadata?.buildingId === id &&
+        isFactoryShell(m) &&
+        !captured.has(m) &&
+        m.isVisible &&
+        m.geometry
+    );
+    shell.forEach((m) => {
+      captured.set(m, undefined);
+      if (!m.geometry) return;
+      const data = VertexData.ExtractFromGeometry(m.geometry, true, true);
+      const indices = data.indices,
+        xyz = data.positions;
+      if (!indices || !xyz) return;
+      const kept: number[] = [];
+      for (let i = 0; i < indices.length; i += 3) {
+        const a = indices[i],
+          b = indices[i + 1],
+          c = indices[i + 2];
+        if (Math.max(xyz[3 * a + 1], xyz[3 * b + 1], xyz[3 * c + 1]) < 2.75) kept.push(a, b, c);
+      }
+      m.isVisible = false;
+      if (!kept.length) return;
+      data.indices = kept;
+      const mesh = overlay(m, 'drone-cutaway');
+      data.applyToMesh(mesh);
+      mesh.material = m.material;
+      mesh.receiveShadows = true;
+      captured.set(m, mesh);
+    });
+  };
+  capture();
+  // Expansion replaces the shell while this view stays open. Observe new
+  // instances after their parent and building metadata have been assigned.
+  const observer = toRaw(scene).onNewMeshAddedObservable.add(() => queueMicrotask(capture));
+
   return () => {
+    closed = true;
+    toRaw(scene).onNewMeshAddedObservable.remove(observer);
     if (root) setCutaway(root, false);
-    for (const mesh of floor) mesh?.dispose();
-    for (const m of shell) if (!m.isDisposed()) m.isVisible = true;
+    for (const [m, mesh] of captured) {
+      mesh?.dispose();
+      if (!m.isDisposed()) m.isVisible = true;
+    }
   };
 }

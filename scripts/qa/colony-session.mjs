@@ -38,6 +38,7 @@ export async function runColonyScenario(scenario, options = {}) {
   validateScenario(scenario);
   const root = process.cwd();
   const target = colonyBrowserOptions(scenario, options);
+  const devUrl = target.devUrl;
   const publicUrl = target.url,
     touch = target.touch,
     viewport = target.context.viewport;
@@ -94,7 +95,7 @@ export async function runColonyScenario(scenario, options = {}) {
     retainedStorage = JSON.parse(await fs.readFile(continuation.save, 'utf8'));
     // Isolated QA ports are interchangeable; browser storage is origin-scoped.
     // Preserve every saved record while restoring the one local QA origin.
-    const targetOrigin = new URL(publicUrl ?? `http://127.0.0.1:${options.port ?? 4192}`).origin;
+    const targetOrigin = new URL(publicUrl ?? devUrl ?? `http://127.0.0.1:${options.port ?? 4192}`).origin;
     const localOrigins = retainedStorage.origins.filter((o) =>
       ['127.0.0.1', 'localhost'].includes(new URL(o.origin).hostname)
     );
@@ -311,17 +312,22 @@ export async function runColonyScenario(scenario, options = {}) {
           .querySelector('[data-testid="building-inspector"]')
           ?.getBoundingClientRect();
         const bottomPanel = panel && panel.width > innerWidth * 0.7;
-        const x = viewport.x + width / 2,
-          y = bottomPanel ? (72 + panel.top) / 2 : innerHeight * 0.55;
-        const dx = Math.max(-150, Math.min(150, x - point.x));
-        const dy = Math.max(-150, Math.min(150, y - point.y));
+        const bottom = bottomPanel ? Math.min(innerHeight, panel.top) : innerHeight;
+        const targetX = viewport.x + width / 2;
+        const targetY = bottomPanel ? (72 + bottom) / 2 : innerHeight * 0.55;
+        const dx = Math.max(-150, Math.min(150, targetX - point.x));
+        const dy = Math.max(-150, Math.min(150, targetY - point.y));
+        let gesture;
+        for (const fx of [0.5, 0.25, 0.7]) {
+          for (const fy of [0.55, 0.4, 0.7]) {
+            const x = viewport.x + width * fx, y = Math.max(90, bottom * fy);
+            if (document.elementFromPoint(x,y)?.closest('[data-testid="world-ground"]')) {gesture = {x,y}; break;}
+          }
+          if (gesture) break;
+        }
         return {
-          x,
-          y,
-          dx,
-          dy,
-          error: Math.hypot(x - point.x, y - point.y),
-          clear: !!document.elementFromPoint(x, y)?.closest('[data-testid="world-ground"]'),
+          x: gesture?.x ?? targetX, y: gesture?.y ?? targetY, dx, dy,
+          error: Math.hypot(targetX - point.x, targetY - point.y), clear: !!gesture,
         };
       }, id);
       if (pan.error < 25) break;
@@ -503,10 +509,11 @@ export async function runColonyScenario(scenario, options = {}) {
         ? 'touchscreen/form input and disclosed keyboard navigation after declared setup'
         : 'keyboard/pointer/UI after declared setup',
       publicUrl: publicUrl?.href ?? null,
+      localDevUrl: devUrl?.href ?? null,
       profile: touch ? 'touch' : 'desktop',
       clockMode: 'real time; no injected ticks',
     });
-    if (!publicUrl)
+    if (!publicUrl && !devUrl)
       server = await createServer({
         root,
         logLevel: 'warn',
@@ -533,7 +540,7 @@ export async function runColonyScenario(scenario, options = {}) {
         },
       });
     if (server) await server.listen();
-    log(publicUrl ? 'public-server' : 'server-ready', { url: publicUrl?.href ?? null });
+    log(publicUrl ? 'public-server' : devUrl ? 'local-dev-server' : 'server-ready', { url: (publicUrl ?? devUrl)?.href ?? null });
     const renderer = options.renderer ?? 'hardware';
     if (!['hardware', 'software'].includes(renderer))
       throw Error('Renderer must be hardware or software');
@@ -612,7 +619,7 @@ export async function runColonyScenario(scenario, options = {}) {
       log('seed-location', scenario.location);
     }
     await page.goto(
-      new URL('/?quality=low', publicUrl ?? 'http://127.0.0.1:' + (options.port ?? 4192)).href,
+      new URL('/?quality=low', publicUrl ?? devUrl ?? 'http://127.0.0.1:' + (options.port ?? 4192)).href,
       {
         waitUntil: 'domcontentloaded',
       }
