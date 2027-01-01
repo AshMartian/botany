@@ -75,7 +75,12 @@ export class ExcavationJobs {
   private request(key: string, snapshot?: () => ExcavationJob): Entry {
     if (this.disposed) throw new Error('Excavation scene closed.');
     const existing = this.entries.get(key);
-    if (existing && (!existing.error || existing.error instanceof ExcavationRefused || Date.now() - (existing.failedAt ?? 0) < 5000))
+    if (
+      existing &&
+      (!existing.error ||
+        existing.error instanceof ExcavationRefused ||
+        Date.now() - (existing.failedAt ?? 0) < 5000)
+    )
       return existing;
     if (existing) this.entries.delete(key);
     if ([...this.entries.values()].filter((e) => e.value === undefined && !e.error).length >= 4)
@@ -111,7 +116,9 @@ export class ExcavationJobs {
         if (data.error || data.value === undefined) {
           this.diagnostics.failed++;
           entry.failedAt = Date.now();
-          entry.error = data.refused ? new ExcavationRefused(data.error || 'Terrain work refused.') : new Error(data.error || 'Invalid terrain worker result.');
+          entry.error = data.refused
+            ? new ExcavationRefused(data.error || 'Terrain work refused.')
+            : new Error(data.error || 'Invalid terrain worker result.');
           entry.reject(entry.error);
         } else {
           entry.value = data.value;

@@ -275,6 +275,7 @@ it.each(['north', 'south'] as const)(
       origin: { x: mapped.x - 4, y: -10, z: mapped.z - 4 },
     };
     const state = { ...first.state, patches: { ...first.state.patches, [active.key]: active } };
+    registerSavedGeology({ excavation: state });
     const voids = geologyVoids(state, active, frame, () => 0);
     expect(voids).toHaveLength(1);
     const sourceFill = target(source, 36, -2.8);
@@ -306,10 +307,29 @@ it.each(['north', 'south'] as const)(
     );
     expect(mineral[region.id] ?? 0).toBeLessThan(1e-6);
     expect(restored.removedVolume).toBe(first.state.removedVolume);
-    const redig=applyExcavation(restored,[restored.patches[active.key]],{id:'foreign-redig',center:mapped,radius:2.25},true,[],q=>geologyVoids(restored,q,frame,()=>0));
-    const canonicalAfter=redig.state.patches[source.key];
-    expect(buildVolumePatch(canonicalAfter,geologyVoids(redig.state,canonicalAfter,'raster',()=>0)).volume).toBeLessThanOrEqual(originalVolume+1e-5);
-    const noFreeRepeat=applyExcavation(redig.state,[canonicalAfter],{...brush,id:'canonical-redig'},true,[],q=>geologyVoids(redig.state,q,'raster',()=>0));
+    const redig = applyExcavation(
+      restored,
+      [restored.patches[active.key]],
+      { id: 'foreign-redig', center: mapped, radius: 2.25 },
+      true,
+      [],
+      (q) => geologyVoids(restored, q, frame, () => 0)
+    );
+    const canonicalAfter = redig.state.patches[source.key];
+    expect(
+      buildVolumePatch(
+        canonicalAfter,
+        geologyVoids(redig.state, canonicalAfter, 'raster', () => 0)
+      ).volume
+    ).toBeLessThanOrEqual(originalVolume + 1e-5);
+    const noFreeRepeat = applyExcavation(
+      redig.state,
+      [canonicalAfter],
+      { ...brush, id: 'canonical-redig' },
+      true,
+      [],
+      (q) => geologyVoids(redig.state, q, 'raster', () => 0)
+    );
     expect(noFreeRepeat.removedVolume).toBeLessThan(1e-6);
     expect(noFreeRepeat.regolith).toBe(0);
     expect(noFreeRepeat.state.filledVolume).toBe(redig.state.filledVolume);
@@ -464,8 +484,9 @@ it('reuses continuous support skins through16 paid fill and re-dig cycles withou
   let state = applyExcavation(newExcavation(), [p], cut(), false).state;
   const original = buildVolumePatch(state.patches[p.key]),
     baseline = original.volume;
-  const neighbor=sector(8);neighbor.cuts=[cut(12,'neighbor-cave')];
-  const neighborVolume=buildVolumePatch(neighbor).volume;
+  const neighbor = sector(8);
+  neighbor.cuts = [cut(12, 'neighbor-cave')];
+  const neighborVolume = buildVolumePatch(neighbor).volume;
   let paid = 0,
     received = 0;
   for (let i = 0; i < 16; i++) {
@@ -490,7 +511,7 @@ it('reuses continuous support skins through16 paid fill and re-dig cycles withou
   }
   const mesh = buildVolumePatch(state.patches[p.key]);
   expect(mesh.indices.length).toBeLessThan(original.indices.length * 8);
-  const retained=captureTerrainWork(()=>buildVolumePatch(neighbor));
+  const retained = captureTerrainWork(() => buildVolumePatch(neighbor));
   expect(retained.timings['history.replay']).toBeUndefined();
   expect(retained.value.volume).toBe(neighborVolume);
   clearVolumeKernelCache();
@@ -532,52 +553,113 @@ it('fills both upward decks of a thin-roof cave with valid skin geometry or refu
   }
 });
 
-
-it('refuses backfill over cross-chart settled history without changing either record',()=>{
- const p=sector();p.cuts=[cut()];p.settlements=[{id:'old-fall',afterCut:1,origin:p.origin,
-  positions:[0,0,0,1,0,0,0,1,0,0,0,1],indices:[0,2,1,0,1,3,0,3,2,1,2,3],drop:.2}];
- const foreign={...sector(),key:'foreign',frame:'north' as const,cuts:[cut()]};
- const state={...newExcavation(),patches:{[p.key]:p,[foreign.key]:foreign}},before=JSON.stringify(state);
- const request=target(p);request.voids=[{patch:foreign,origin:foreign.origin,angle:0,targetHeights:foreign.heights}];
- expect(()=>prepareExcavationFill(state,[request])).toThrow(/Backfill unavailable/);
- expect(JSON.stringify(state)).toBe(before);
+it('refuses backfill over cross-chart settled history without changing either record', () => {
+  const p = sector();
+  p.cuts = [cut()];
+  p.settlements = [
+    {
+      id: 'old-fall',
+      afterCut: 1,
+      origin: p.origin,
+      positions: [0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1],
+      indices: [0, 2, 1, 0, 1, 3, 0, 3, 2, 1, 2, 3],
+      drop: 0.2,
+    },
+  ];
+  const foreign = { ...sector(), key: 'foreign', frame: 'north' as const, cuts: [cut()] };
+  const state = { ...newExcavation(), patches: { [p.key]: p, [foreign.key]: foreign } },
+    before = JSON.stringify(state);
+  const request = target(p);
+  request.voids = [
+    { patch: foreign, origin: foreign.origin, angle: 0, targetHeights: foreign.heights },
+  ];
+  expect(() => prepareExcavationFill(state, [request])).toThrow(/Backfill unavailable/);
+  expect(JSON.stringify(state)).toBe(before);
 });
 
-it.each([false,true])('keeps soil-workface gravity safe with registered air=%s',registered=>{
- const p=sector();
- for(const [i,dx,dz] of [[0,-2,0],[1,2,0],[2,0,-2],[3,0,2]])p.cuts.push({id:'trench-'+i,center:{x:4+dx,y:-1,z:4+dz},radius:1.5,axis:{x:0,y:2,z:0}});
- const foreign={...sector(),key:'old-foreign',frame:'north' as const,cuts:[p.cuts[0]]};
- const view={patch:foreign,origin:foreign.origin,angle:0,targetHeights:foreign.heights};
- const initial={...newExcavation(),patches:{[p.key]:p,[foreign.key]:foreign}};
- const request=target(p,4,-4.6);request.fill.brush.center.z=6;request.voids=registered?[view]:[];
- const filled=prepareExcavationFill(initial,[request]);expect(filled.addedVolume).toBeGreaterThan(.01);
- const before=JSON.stringify(filled.state),undercut={id:'release-island',center:{x:4,y:-2.5,z:4},radius:1.5};
- if(registered){
-  expect(()=>applyExcavation(filled.state,[filled.state.patches[p.key]],undercut,true,[],()=>[view])).toThrow(/Ground support blocks this cut/);
- }else{
-  const raw=previewVolumeCut(filled.state.patches[p.key],undercut);
-  const result=applyExcavation(filled.state,[filled.state.patches[p.key]],undercut,true);
-  expect(result.state.patches[p.key].settlements?.length).toBeGreaterThan(0);
-  expect(buildVolumePatch(result.state.patches[p.key]).volume).toBeCloseTo(raw.volume,3);
-  expect(result.removedVolume).toBeCloseTo(raw.removedVolume,6);
- }
- expect(JSON.stringify(filled.state)).toBe(before);
+it.each([false, true])('keeps soil-workface gravity safe with registered air=%s', (registered) => {
+  const p = sector();
+  for (const [i, dx, dz] of [
+    [0, -2, 0],
+    [1, 2, 0],
+    [2, 0, -2],
+    [3, 0, 2],
+  ])
+    p.cuts.push({
+      id: 'trench-' + i,
+      center: { x: 4 + dx, y: -1, z: 4 + dz },
+      radius: 1.5,
+      axis: { x: 0, y: 2, z: 0 },
+    });
+  const foreign = { ...sector(), key: 'old-foreign', frame: 'north' as const, cuts: [p.cuts[0]] };
+  const view = { patch: foreign, origin: foreign.origin, angle: 0, targetHeights: foreign.heights };
+  const initial = { ...newExcavation(), patches: { [p.key]: p, [foreign.key]: foreign } };
+  const request = target(p, 4, -3.1);
+  request.fill.brush.center.z = 6;
+  request.voids = registered ? [view] : [];
+  const filled = prepareExcavationFill(initial, [request]);
+  expect(filled.addedVolume).toBeGreaterThan(0.01);
+  const before = JSON.stringify(filled.state),
+    undercut = { id: 'release-island', center: { x: 4, y: -2.5, z: 4 }, radius: 1.5 };
+  if (registered) {
+    expect(() =>
+      applyExcavation(filled.state, [filled.state.patches[p.key]], undercut, true, [], () => [view])
+    ).toThrow(/Ground support blocks this cut/);
+  } else {
+    const raw = previewVolumeCut(filled.state.patches[p.key], undercut);
+    const result = applyExcavation(filled.state, [filled.state.patches[p.key]], undercut, true);
+    expect(result.state.patches[p.key].settlements?.length).toBeGreaterThan(0);
+    expect(buildVolumePatch(result.state.patches[p.key]).volume).toBeCloseTo(raw.volume, 3);
+    expect(result.removedVolume).toBeCloseTo(raw.removedVolume, 6);
+  }
+  expect(JSON.stringify(filled.state)).toBe(before);
 });
 
-it('includes an adjacent registered soil sector when an unfilled seed severs their shared roof',()=>{
- const left=sector(),right=sector(8);
- for(const [i,dx,dz] of [[0,-2,0],[1,2,0],[2,0,-2],[3,0,2]]){
-  const trench={id:'shared-trench-'+i,center:{x:8+dx,y:-1,z:4+dz},radius:1.5,axis:{x:0,y:2,z:0}};
-  left.cuts.push(trench);right.cuts.push(trench);
- }
- right.cuts.push({id:'old-right-undercut',center:{x:8,y:-2.5,z:4},radius:1.5});
- const foreign={...sector(8),key:'registered-north-trench',frame:'north' as const,cuts:[right.cuts[2]]};
- const view={patch:foreign,origin:foreign.origin,angle:0,targetHeights:foreign.heights};
- const initial={...newExcavation(),patches:{[left.key]:left,[right.key]:right,[foreign.key]:foreign}};
- const request=target(right,10,-4.6);request.voids=[view];
- const filled=prepareExcavationFill(initial,[request]);expect(filled.addedVolume).toBeGreaterThan(.01);
- expect(filled.state.patches[left.key].fills).toBeUndefined();
- const before=JSON.stringify(filled.state);
- expect(()=>applyExcavation(filled.state,[filled.state.patches[left.key]],{id:'new-left-undercut',center:{x:8,y:-2.5,z:4},radius:1.5},true,[],q=>q.key===right.key?[view]:[])).toThrow(/Ground support blocks this cut/);
- expect(JSON.stringify(filled.state)).toBe(before);
+it('includes an adjacent registered soil sector when an unfilled seed severs their shared roof', () => {
+  const left = sector(),
+    right = sector(8);
+  for (const [i, dx, dz] of [
+    [0, -2, 0],
+    [1, 2, 0],
+    [2, 0, -2],
+    [3, 0, 2],
+  ]) {
+    const trench = {
+      id: 'shared-trench-' + i,
+      center: { x: 8 + dx, y: -1, z: 4 + dz },
+      radius: 1.5,
+      axis: { x: 0, y: 2, z: 0 },
+    };
+    left.cuts.push(trench);
+    right.cuts.push(trench);
+  }
+  right.cuts.push({ id: 'old-right-undercut', center: { x: 8, y: -2.5, z: 4 }, radius: 1.5 });
+  const foreign = {
+    ...sector(8),
+    key: 'registered-north-trench',
+    frame: 'north' as const,
+    cuts: [right.cuts[2]],
+  };
+  const view = { patch: foreign, origin: foreign.origin, angle: 0, targetHeights: foreign.heights };
+  const initial = {
+    ...newExcavation(),
+    patches: { [left.key]: left, [right.key]: right, [foreign.key]: foreign },
+  };
+  const request = target(right, 10, -3.1);
+  request.voids = [view];
+  const filled = prepareExcavationFill(initial, [request]);
+  expect(filled.addedVolume).toBeGreaterThan(0.01);
+  expect(filled.state.patches[left.key].fills).toBeUndefined();
+  const before = JSON.stringify(filled.state);
+  expect(() =>
+    applyExcavation(
+      filled.state,
+      [filled.state.patches[left.key]],
+      { id: 'new-left-undercut', center: { x: 8, y: -2.5, z: 4 }, radius: 1.5 },
+      true,
+      [],
+      (q) => (q.key === right.key ? [view] : [])
+    )
+  ).toThrow(/Ground support blocks this cut/);
+  expect(JSON.stringify(filled.state)).toBe(before);
 });

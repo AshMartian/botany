@@ -10,7 +10,7 @@ import type { applyExcavation } from './ExcavationOperations';
 import type { TerrainWorkTimings } from './TerrainWork';
 export type ExcavationJob =
   | import('./ExcavationView').ViewJob
-  | {kind:'fill'; state:ExcavationState; targets:import('./ExcavationFill').FillTarget[]}
+  | { kind: 'fill'; state: ExcavationState; targets: import('./ExcavationFill').FillTarget[] }
   | {
       kind: 'cut';
       state: ExcavationState;

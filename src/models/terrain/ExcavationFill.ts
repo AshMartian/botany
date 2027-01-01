@@ -32,8 +32,13 @@ export interface FillTarget {
 export function prepareExcavationFill(state: ExcavationState, targets: readonly FillTarget[]) {
   if (!isExcavation(state) || !targets.length || targets.length > 128)
     throw new Error('Invalid backfill operation.');
-  if (targets.some(t=>t.voids.length &&
-      (t.patch.settlements?.length || t.voids.some(v=>v.patch.settlements?.length))))
+  if (
+    targets.some(
+      (t) =>
+        t.voids.length &&
+        (t.patch.settlements?.length || t.voids.some((v) => v.patch.settlements?.length))
+    )
+  )
     throw new Error('Backfill unavailable here · choose another face.');
   const patches = { ...state.patches };
   const seen = new Set<string>();

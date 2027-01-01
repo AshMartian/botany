@@ -176,7 +176,8 @@ export class VolumeShovelHandler implements InteractionHandler {
           if (error instanceof ExcavationPending) this.quotedAt = performance.now() + 200;
           else {
             candidate.error = error instanceof Error ? error.message : 'Ground preparation failed';
-            candidate.retryAt = error instanceof ExcavationRefused ? undefined : performance.now() + 1000;
+            candidate.retryAt =
+              error instanceof ExcavationRefused ? undefined : performance.now() + 1000;
           }
         }
       )
@@ -326,6 +327,7 @@ export class VolumeShovelHandler implements InteractionHandler {
       mode === this.mode;
     if (mode === 'Flatten') regolithCollector.holdGrade(engineToOre(hit.pickedPoint!).y);
     this.pending = true;
+    const startedAt = Date.now();
     let changes: ResourceChange[] = [],
       earned = 0;
     try {
@@ -406,7 +408,7 @@ export class VolumeShovelHandler implements InteractionHandler {
       });
       useExcavationToolStore().status = production.message;
       if (success) {
-        this.lastStroke = Date.now();
+        this.lastStroke = startedAt;
         this.candidate = undefined;
         if (changes.length) report?.(changes);
         kickSoil(hit);

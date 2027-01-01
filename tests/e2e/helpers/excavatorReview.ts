@@ -474,6 +474,16 @@ export async function failureState(page: Page, info: TestInfo) {
             canvas: rect && {x:rect.x,y:rect.y,width:rect.width,height:rect.height,
               display:getComputedStyle(canvas).display, visibility:getComputedStyle(canvas).visibility},
             lostContext: engine?._gl?.isContextLost(), frame: scene?.getFrameId(),
+            layers: [[.5,.5],[.25,.25],[.75,.75]].map(([x,y]) => ({
+              at: [innerWidth*x,innerHeight*y],
+              elements: document.elementsFromPoint(innerWidth*x,innerHeight*y).slice(0,8).map(el => {
+                const s=getComputedStyle(el), r=el.getBoundingClientRect();
+                return {tag:el.tagName,id:el.id,classes:el.className,
+                  opacity:s.opacity,background:s.backgroundColor,zIndex:s.zIndex,
+                  pointerEvents:s.pointerEvents,display:s.display,
+                  rect:{x:r.x,y:r.y,width:r.width,height:r.height}};
+              }),
+            })),
           },
           terrain: window.terrainManager?.debugStatus(),
           game: (window as any).__GAME_DEBUG__?.getState(),

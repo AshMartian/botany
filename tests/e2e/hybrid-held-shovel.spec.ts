@@ -148,10 +148,14 @@ test('one held shovel command crosses native and saved-cave ground without anoth
   for (const pitch of [0.65, 0.8, 0.95, 1.1, 1.25, 1.4]) {
     for (const offset of [0, 0.25, -0.25, 0.5, -0.5, 0.75, -0.75, 1, -1, 1.25, -1.25, 1.5, -1.5]) {
       await page.evaluate(
-        ({ pitch, yaw }) => (window as any).camera.meshHead.rotation.set(pitch, yaw, 0),
+        ({ pitch, yaw }) => {
+          const head=(window as any).camera.meshHead;
+          head.rotation.set(pitch,yaw,0);
+          window.scene.getMeshByName(head.name.replace('playerHead_', 'playerFoot_'))!.rotation.y=yaw;
+        },
         { pitch, yaw: initialYaw + offset }
       );
-      await page.waitForTimeout(80);
+      await page.waitForTimeout(300);
       const p = await probe(page);
       views.push(p);
       if (p.enabled && p.distance! <= 1.3) {
@@ -193,7 +197,11 @@ test('one held shovel command crosses native and saved-cave ground without anoth
     await page.waitForTimeout(100);
   }
   await page.evaluate(
-    (p) => (window as any).camera.meshHead.rotation.set(p.pitch, p.yaw, 0),
+    (p) => {
+      const head=(window as any).camera.meshHead;
+      head.rotation.set(p.pitch,p.yaw,0);
+      window.scene.getMeshByName(head.name.replace('playerHead_', 'playerFoot_'))!.rotation.y=p.yaw;
+    },
     native
   );
   await page.waitForTimeout(200);
@@ -204,7 +212,11 @@ test('one held shovel command crosses native and saved-cave ground without anoth
   expect(Math.abs(rate.yaw)).toBeGreaterThan(0.00001);
   expect(Math.abs(rate.pitch)).toBeGreaterThan(0.00001);
   await page.evaluate(
-    (p) => (window as any).camera.meshHead.rotation.set(p.pitch, p.yaw, 0),
+    (p) => {
+      const head=(window as any).camera.meshHead;
+      head.rotation.set(p.pitch,p.yaw,0);
+      window.scene.getMeshByName(head.name.replace('playerHead_', 'playerFoot_'))!.rotation.y=p.yaw;
+    },
     native
   );
   await page.waitForTimeout(300);

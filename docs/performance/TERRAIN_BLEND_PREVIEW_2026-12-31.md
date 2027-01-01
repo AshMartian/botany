@@ -125,4 +125,35 @@ Deterministic geometry refusals carry a typed worker flag and remain latched for
 that input. Aim/mode/terrain-generation changes create a new quote; transient
 loading/worker readiness still retries. Error text points to another face rather
 than presenting internal chart terminology or implying waiting will help.
-These later corrections are pending the compiled-01 preflight and visual gate.
+The compiled-01 model preflight stopped before types, build or browser launch:
+56 cases passed and five failed. Two mirrored-return fixtures omitted the active
+sector's real geology registration; three support fixtures aimed below the flat
+end of their vertical cylinder instead of its floor. Those setup errors were
+corrected without weakening conservation or support assertions. The original
+run remains retained. The corrected compiled-02 gate also includes a delayed
+contact regression: a slow accepted stroke retains exclusive pending ownership
+but does not add a second recovery delay after its save completes.
+
+The independent January 1 source follow-up found the joined-sector support,
+typed refusal latch, positive-history ordering and cadence corrections addressed,
+with no further demonstrated source blocker. Its verdict remains **Unverified**
+until the current compiled desktop/touch artifacts establish preview clarity,
+held input, editable cave floors, paid blending, visible textures and reload.
+
+Compiled-02 passed the corrected 62-case preflight, types and production build.
+Its desktop and tablet auger runs passed actual overlapping cuts, visible
+72-segment preview, texture checks and exact reload. The desktop white-world
+failure did not reproduce in that bounded rerun; its earlier evidence is kept.
+Three new shovel cases failed before their acceptance path completed, and four
+cases were not run after the declared three-failure stop. Saved probes show the
+test's yaw search was overwritten by `Body.follow` (all 78 probes retained yaw
+zero), and the fill search moved every 200 ms while quotes still said Preparing
+ground. Compiled-03 corrects only that view/facing assistance and quote-settling
+timing, reusing the byte-identical compiled-02 runtime. These are engineering
+fixtures, not funded playthroughs or manual aiming/usability measurements.
+
+The compiled-02 auger samples recorded 526.5/66.3 ms desktop first/repeat visible
+latency and 365.8/73.5 ms on emulated tablet, measured from trusted input to the
+updated mesh's rendered frame. They are uncalibrated RTX 3060 diagnostics, not a
+paired performance baseline or physical-tablet result. All six cut/overlap/reload
+texture observations had zero suspicious-red samples and 63–105 palette colors.

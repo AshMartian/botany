@@ -73,15 +73,17 @@ describe('worker-owned terrain preparation', () => {
     jobs.dispose();
   });
   it('serializes a consumed prepared history once and evicts that exact canonical key', () => {
-    const worker = new FakeWorker(), jobs = new ExcavationJobs(() => worker), input = job();
-    expect(()=>jobs.read(input)).toThrow(ExcavationPending);
+    const worker = new FakeWorker(),
+      jobs = new ExcavationJobs(() => worker),
+      snapshot = job();
+    const encode = vi.fn(() => snapshot),
+      input = Object.assign({ ...snapshot }, { toJSON: encode });
+    expect(() => jobs.read(input)).toThrow(ExcavationPending);
     worker.reply();
-    const encode=vi.spyOn(JSON,'stringify');
-    try {
-      expect(jobs.read(input,true)).toEqual(newExcavation());
-      expect(encode).toHaveBeenCalledExactlyOnceWith(input);
-    } finally { encode.mockRestore(); }
-    expect(()=>jobs.read(input)).toThrow(ExcavationPending);
+    encode.mockClear();
+    expect(jobs.read(input, true)).toEqual(newExcavation());
+    expect(encode).toHaveBeenCalledTimes(1);
+    expect(() => jobs.read(input)).toThrow(ExcavationPending);
     expect(worker.posts).toHaveLength(2);
     jobs.dispose();
   });
@@ -162,12 +164,23 @@ it('snapshots typed grids once per view and never publishes a late result for a 
   jobs.dispose();
 });
 
-
-it('retains a deterministic worker refusal until its geometry input changes',()=>{
- vi.useFakeTimers();const worker=new FakeWorker(),jobs=new ExcavationJobs(()=>worker),input=job();
- expect(()=>jobs.read(input)).toThrow(ExcavationPending);
- worker.onmessage?.({data:{id:worker.posts[0].id,error:'Backfill unavailable here',refused:true}} as MessageEvent);
- for(let i=0;i<3;i++){vi.advanceTimersByTime(6000);expect(()=>jobs.read(input)).toThrow(ExcavationRefused);}
- expect(worker.posts).toHaveLength(1);const changed=job();changed.state.removedVolume=1;
- expect(()=>jobs.read(changed)).toThrow(ExcavationPending);expect(worker.posts).toHaveLength(2);jobs.dispose();
+it('retains a deterministic worker refusal until its geometry input changes', () => {
+  vi.useFakeTimers();
+  const worker = new FakeWorker(),
+    jobs = new ExcavationJobs(() => worker),
+    input = job();
+  expect(() => jobs.read(input)).toThrow(ExcavationPending);
+  worker.onmessage?.({
+    data: { id: worker.posts[0].id, error: 'Backfill unavailable here', refused: true },
+  } as MessageEvent);
+  for (let i = 0; i < 3; i++) {
+    vi.advanceTimersByTime(6000);
+    expect(() => jobs.read(input)).toThrow(ExcavationRefused);
+  }
+  expect(worker.posts).toHaveLength(1);
+  const changed = job();
+  changed.state.removedVolume = 1;
+  expect(() => jobs.read(changed)).toThrow(ExcavationPending);
+  expect(worker.posts).toHaveLength(2);
+  jobs.dispose();
 });

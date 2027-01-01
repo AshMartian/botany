@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import { ready, snapshot, failureState } from './helpers/excavatorReview';
 import { assertTerrainAlbedo } from './helpers/terrainAlbedo';
 import { captureUi, countUiClicks } from './helpers/uiAudit';
+import { beginTerrainLatency, finishTerrainLatency } from './helpers/terrainLatency';
 
 test.afterEach(async ({ page }, info) => failureState(page, info));
 async function press(page: Page, info: TestInfo, name: RegExp | string) {
@@ -17,9 +18,10 @@ async function press(page: Page, info: TestInfo, name: RegExp | string) {
   if (info.project.use.hasTouch) await button.tap();
   else await button.click();
 }
-let aimSequence=0;
-async function aimCavity(page: Page, mode: string, info:TestInfo) {
-  const sequence=++aimSequence;let capturedBlock=false;
+let aimSequence = 0;
+async function aimCavity(page: Page, mode: string, info: TestInfo) {
+  const sequence = ++aimSequence;
+  let capturedBlock = false;
   const yaw = await page.evaluate(() => (window as any).camera.meshHead.rotation.y);
   const probes: unknown[] = [];
   for (const offset of [0, 0.3, -0.3, 0.6, -0.6]) {
@@ -28,11 +30,14 @@ async function aimCavity(page: Page, mode: string, info:TestInfo) {
         ({ yaw, pitch }) => {
           const head = (window as any).camera.meshHead;
           head.rotation.set(pitch, yaw, 0);
+          // Body.follow owns head yaw. This declared view/facing assistance
+          // keeps the intended review direction; no position or ledger changes.
+          window.scene.getMeshByName(head.name.replace('playerHead_', 'playerFoot_'))!.rotation.y = yaw;
         },
         { yaw: yaw + offset, pitch }
       );
-      await page.waitForTimeout(200);
-      const probe = await page.evaluate((mode) => {
+      await page.waitForTimeout(500);
+      const read = () => page.evaluate((mode) => {
         const w = window as any,
           scene = w.scene;
         const hit = scene.pickWithRay(
@@ -52,11 +57,21 @@ async function aimCavity(page: Page, mode: string, info:TestInfo) {
             detail: a.detail,
           })),
           offered: actions.some((a: any) => a.displayText === mode && !a.disabled),
+          preparing: actions.some((a: any) => /Preparing ground/.test(a.text)),
         };
       }, mode);
+      let probe = await read();
+      const deadline = Date.now() + 5000;
+      while (probe.preparing && Date.now() < deadline) {
+        await page.waitForTimeout(100);
+        probe = await read();
+      }
       probes.push({ offset, pitch, ...probe });
-      if(!probe.offered && !capturedBlock){capturedBlock=true;await captureUi(page,info,`${mode.toLowerCase()}-${sequence}-blocked-target.png`);}
-      if (probe.volume && probe.offered) return {...probe,probes};
+      if (!probe.offered && !capturedBlock) {
+        capturedBlock = true;
+        await captureUi(page, info, `${mode.toLowerCase()}-${sequence}-blocked-target.png`);
+      }
+      if (probe.volume && probe.offered) return { ...probe, probes };
     }
   }
   return { failed: true, probes };
@@ -144,7 +159,7 @@ test('shovel digs and blends a real auger cavity across native sectors with cons
     (window as any).camera.meshHead.rotation.x = 0.7;
   });
   await ready(page);
-  const inputCounter=await countUiClicks(page,touch?'pointerup':false);
+  const inputCounter = await countUiClicks(page, touch ? 'pointerup' : false);
   await expect(page.getByRole('button', { name: /^Bore\b/ }).first()).toBeEnabled();
   await captureUi(page, info, 'auger-envelope.png');
   await press(page, info, /^Bore\b/);
@@ -172,11 +187,13 @@ test('shovel digs and blends a real auger cavity across native sectors with cons
   expect('failed' in aim).toBe(false);
   const beforeDig = await soil(page);
   await captureUi(page, info, 'shovel-cavity-before.png');
+  await beginTerrainLatency(page,'Dig');
   await press(page, info, /^Dig\b/);
   await expect
     .poll(async () => (await soil(page)).excavation.removedVolume)
     .toBeGreaterThan(beforeDig.excavation.removedVolume);
   await ready(page);
+  await finishTerrainLatency(page,info,'shovel-dig');
   log.push({ phase: 'dig', before: beforeDig, after: await soil(page) });
   const options = page.getByRole('group', { name: 'Shovel mode' });
   if (!(await options.isVisible())) await page.locator('.tool-overlay .tool-title').tap();
@@ -188,14 +205,17 @@ test('shovel digs and blends a real auger cavity across native sectors with cons
   expect('failed' in fillAim).toBe(false);
   const beforeFill = await soil(page);
   // Re-selecting the same immediate mode is free and issues no terrain command.
-  if(touch)await raise.tap();else await raise.click();
+  if (touch) await raise.tap();
+  else await raise.click();
   expect(await soil(page)).toEqual(beforeFill);
   await captureUi(page, info, 'shovel-fill-quote.png');
+  await beginTerrainLatency(page,'Raise','filledVolume');
   await press(page, info, /^Raise\b/);
   await expect
     .poll(async () => (await soil(page)).excavation.filledVolume ?? 0)
     .toBeGreaterThan(beforeFill.excavation.filledVolume ?? 0);
   await ready(page);
+  await finishTerrainLatency(page,info,'shovel-fill');
   const afterFill = await soil(page),
     added = afterFill.excavation.filledVolume - (beforeFill.excavation.filledVolume ?? 0);
   expect(
@@ -230,7 +250,12 @@ test('shovel digs and blends a real auger cavity across native sectors with cons
   const final = await soil(page),
     finalSnapshot = await snapshot(page);
   await captureUi(page, info, 'shovel-blended-world.png');
-  const inputs={trustedPointerActions:await inputCounter.count(),sameModeProbe:1,viewSearch:'declared camera-only assistance; not counted as manual aiming',movement:'normal W or touch joystick, up to three300ms advances'};
+  const inputs = {
+    trustedPointerActions: await inputCounter.count(),
+    sameModeProbe: 1,
+    viewSearch: 'declared camera-only assistance; not counted as manual aiming',
+    movement: 'normal W or touch joystick, up to three300ms advances',
+  };
   await inputCounter.stop();
   await page.reload();
   await press(page, info, /^play/i);

@@ -30,6 +30,10 @@ scope.onmessage = ({ data: { id, job } }) => {
       scope.postMessage({ id, value, timings, elapsedMs: performance.now() - start }, transfer);
     })
     .catch((error: unknown) =>
-      scope.postMessage({ id, error: error instanceof Error ? error.message : String(error), refused: error instanceof ExcavationRefused })
+      scope.postMessage({
+        id,
+        error: error instanceof Error ? error.message : String(error),
+        refused: error instanceof ExcavationRefused,
+      })
     );
 };

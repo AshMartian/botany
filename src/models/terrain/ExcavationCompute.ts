@@ -9,7 +9,8 @@ import { prepareExcavationFill } from './ExcavationFill';
 function computeJob<J extends ExcavationJob>(job: J): ExcavationJobValue<J> {
   let value: unknown;
   if (job.kind === 'view') value = prepareView(job, buildVolumePatch);
-  else if (job.kind === 'fill') value = terrainWork('fill', () => prepareExcavationFill(job.state,job.targets));
+  else if (job.kind === 'fill')
+    value = terrainWork('fill', () => prepareExcavationFill(job.state, job.targets));
   else if (job.kind === 'cut') {
     const result = terrainWork('cut', () =>
       applyExcavation(
@@ -45,9 +46,12 @@ function computeJob<J extends ExcavationJob>(job: J): ExcavationJobValue<J> {
   return value as ExcavationJobValue<J>;
 }
 
-
-export function computeExcavation<J extends ExcavationJob>(job:J):ExcavationJobValue<J> {
- try{return computeJob(job);}catch(error){
-  throw error instanceof ExcavationRefused ? error : new ExcavationRefused(error instanceof Error ? error.message : String(error));
- }
+export function computeExcavation<J extends ExcavationJob>(job: J): ExcavationJobValue<J> {
+  try {
+    return computeJob(job);
+  } catch (error) {
+    throw error instanceof ExcavationRefused
+      ? error
+      : new ExcavationRefused(error instanceof Error ? error.message : String(error));
+  }
 }

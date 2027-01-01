@@ -763,13 +763,13 @@ export function measureFilledChange(
 function solidWithVoids(patch: VolumePatch, voids: readonly VolumeVoid[] = []): Manifold {
   if (!voids.length) return solidFor(patch);
   validatePatch(patch);
-  const positive = !!patch.fills?.length || voids.some(v => !!v.patch.fills?.length);
+  const positive = !!patch.fills?.length || voids.some((v) => !!v.patch.fills?.length);
   let solid = createColumn(patch);
   try {
     // Positive stamps are mirrored atomically. Apply foreign FINAL air after
     // local positive replay, or a local old fill would resurrect soil removed
     // by a later cut in another chart. Keep the legacy all-negative path intact.
-    if (positive) solid = replayPatch(solid,patch);
+    if (positive) solid = replayPatch(solid, patch);
     for (const view of voids) {
       if (!view.patch.cuts.length && !view.patch.settlements?.length) continue;
       // Preserve the saved cutter operations above their old sampled top too.
@@ -1223,8 +1223,7 @@ function settlePatches(
         ground = next;
         continue;
       }
-      if (!allowFall)
-        throw new Error('Ground support blocks this cut · aim elsewhere.');
+      if (!allowFall) throw new Error('Ground support blocks this cut · aim elsewhere.');
       const mesh = part.getMesh();
       if (mesh.numProp !== 3 || mesh.vertProperties.length > 98304 || mesh.triVerts.length > 196608)
         throw new Error('Detached body exceeds save geometry budget.');
