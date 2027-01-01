@@ -300,6 +300,12 @@ export function retractOreRig(drive: TransformNode, fraction: number) {
     rig.cargo.setEnabled(false);
     drive.parent = rig.station;
     drive.position.copyFrom(rig.rest);
+    rig.crawler.rotation.setAll(0);
+    rig.chuck.position.copyFrom(chuckHome);
+    rig.chuck.rotationQuaternion = null;
+    rig.chuck.rotation.setAll(0);
+    drive.rotationQuaternion = null;
+    drive.rotation.x = drive.rotation.z = 0;
     rig.key = '';
     retracts.delete(drive);
   }

@@ -33,15 +33,27 @@ export class TerrCToolMotion {
     readonly drive: TransformNode,
     tool: Tool,
     clock: number,
-    reconstructedTravel = false
+    reconstructedTravel = false,
+    readonly stowSeconds = 3
   ) {
     this.active = tool;
     this.time = clock;
     this.rest = drive.position.clone();
-    if (reconstructedTravel) {
-      this.stage = 'travel';
+    if (reconstructedTravel) this.stage = 'travel';
+    if (reconstructedTravel || tool === 'drill') {
       poseBackhoeContact(rig, TERR_C_TRAVEL_CONTACT, 1);
     }
+  }
+  reclaimCompact(clock: number) {
+    this.active = 'bucket';
+    this.stage = 'travel';
+    this.time = clock;
+    this.elapsed = 0;
+    this.motion = undefined;
+    this.receiptPending = false;
+    this.rig.bucket.setEnabled(true);
+    poseBackhoeContact(this.rig, TERR_C_TRAVEL_CONTACT, 1);
+    this.drive.setEnabled(false);
   }
   synchronize(clock: number) {
     this.time = clock;
@@ -55,13 +67,11 @@ export class TerrCToolMotion {
     seconds: number
   ) {
     const dt = enabled
-      ? Math.min(0.1, Math.max(0, seconds), Math.max(0, clock - this.time)) *
+      ? Math.min(4, Math.max(0, seconds), Math.max(0, clock - this.time)) *
         Math.max(0, Math.min(1, power))
       : 0;
     this.time =
-      enabled && power > 0
-        ? Math.min(clock, this.time + Math.min(0.1, Math.max(0, seconds)))
-        : clock;
+      enabled && power > 0 ? Math.min(clock, this.time + Math.min(4, Math.max(0, seconds))) : clock;
     if ((request !== this.active || travel) && this.stage === 'working') {
       const c = this.rig.root.metadata?.contact ?? this.rig.root.metadata?.target;
       this.from = c ? new Vector3(c.x, c.y, c.z) : TERR_C_TRAVEL_CONTACT.clone();
@@ -87,7 +97,7 @@ export class TerrCToolMotion {
     this.elapsed += dt;
     this.motion = undefined;
     if (this.stage === 'stowing') {
-      const t = Math.min(1, this.elapsed / 3);
+      const t = Math.min(1, this.elapsed / this.stowSeconds);
       if (this.active === 'bucket') {
         const start = this.from;
         const raised = new Vector3(start.x, Math.max(2.8, start.y), start.z);
@@ -140,7 +150,7 @@ export class TerrCToolMotion {
       if (this.elapsed >= 0.6) this.stage = 'working';
     }
     if (this.active === 'drill') ensureAuger(this.drive);
-    this.rig.root.setEnabled(this.active === 'bucket');
+    this.rig.root.setEnabled(true);
     this.drive.setEnabled(this.active === 'drill');
     this.rig.root.metadata = {
       ...this.rig.root.metadata,

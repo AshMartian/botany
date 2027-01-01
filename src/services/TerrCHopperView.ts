@@ -30,6 +30,7 @@ export class TerrCHopperView {
   private fill: Mesh;
   private hinge: TransformNode;
   private gate: AbstractMesh;
+  private readonly body: TransformNode;
   private grains: Mesh;
   private soil: PBRMaterial;
   private enamel?: PBRMaterial;
@@ -45,6 +46,7 @@ export class TerrCHopperView {
 
   constructor(readonly root: TransformNode) {
     const scene = root.getScene();
+    this.body = root.getChildTransformNodes(false).find((n) => n.name.endsWith('_crawler')) ?? root;
     this.soil = new PBRMaterial(root.name + '_hopper_soil', scene);
     this.soil.albedoColor = Color3.FromHexString('#79513a').toLinearSpace();
     this.soil.metallic = 0;
@@ -89,7 +91,7 @@ export class TerrCHopperView {
     data.normals = normals;
     data.uvs = projectDetailUVs(positions);
     data.applyToMesh(this.fill);
-    this.fill.parent = root;
+    this.fill.parent = this.body;
     this.fill.position.set(0.15, 1.1, -1.3);
     this.fill.material = this.soil;
 
@@ -106,7 +108,7 @@ export class TerrCHopperView {
       this.enamel.metallic = 0.35;
       this.enamel.roughness = 0.7;
       detailSurface(this.enamel, 'casting');
-      this.hinge = buildTerrCHopperGate(root, root.name, this.enamel);
+      this.hinge = buildTerrCHopperGate(this.body, root.name, this.enamel);
       this.ownsGate = true;
     }
     // A template's instanced gate and material belong to the model cache.
@@ -116,7 +118,7 @@ export class TerrCHopperView {
       { type: 1, size: 0.04 },
       scene
     );
-    this.grains.parent = root;
+    this.grains.parent = this.body;
     this.grains.material = this.soil;
     this.grains.thinInstanceSetBuffer('matrix', new Float32Array(24 * 16), 16, false);
     for (const mesh of [this.fill, this.gate, this.grains]) {
@@ -215,7 +217,7 @@ export class TerrCHopperView {
     const pouring = spent > 1e-9 && this.gateOpening > 0.6 && !!destination;
     this.grains.setEnabled(pouring);
     if (pouring && batch) {
-      const world = this.root.computeWorldMatrix(true),
+      const world = this.body.computeWorldMatrix(true),
         inverse = world.clone().invert();
       const outlet = new Vector3(0.15, 1.1, -1.83),
         receiver = Vector3.TransformCoordinates(

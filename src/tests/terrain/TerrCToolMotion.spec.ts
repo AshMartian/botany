@@ -1,6 +1,14 @@
+import { poseTerrCBody } from '@/models/building/TerrCBodyPose';
 import { buildTerrCTracks, TerrCTrackMotion } from '@/models/building/TerrCTracks';
 import { expect, it } from 'vitest';
-import { NullEngine, Scene, StandardMaterial, TransformNode, Vector3 } from '@babylonjs/core';
+import {
+  Quaternion,
+  NullEngine,
+  Scene,
+  StandardMaterial,
+  TransformNode,
+  Vector3,
+} from '@babylonjs/core';
 import { buildBackhoe, poseBackhoeContact } from '@/models/building/BackhoeRig';
 import { TerrCToolMotion, TERR_C_TRAVEL_CONTACT } from '@/services/TerrCToolMotion';
 it('finishes an accepted load, stows, then exchanges hardware; pause cannot advance the exchange', () => {
@@ -29,7 +37,7 @@ it('finishes an accepted load, stows, then exchanges hardware; pause cannot adva
     }
     expect(sawPour).toBe(true);
     expect(tool.active).toBe('drill');
-    expect(rig.root.isEnabled()).toBe(false);
+    expect(rig.root.isEnabled()).toBe(true); // Parked boom remains physically present while the front auger works.
     expect(drive.isEnabled()).toBe(true);
     expect(tool.receiptPending).toBe(false);
     for (let i = 32; i <= 40; i++) tool.update('drill', false, true, 1, i / 10, 0.1);
@@ -88,6 +96,55 @@ it('moves tread shoes only with real translation or turning, and reverses with t
     motion.update();
     expect(belt.metadata.leftTravel).toBeCloseTo(0.09);
     expect(belt.metadata.rightTravel).not.toBeCloseTo(0.09);
+  } finally {
+    s.dispose();
+    e.dispose();
+  }
+});
+
+it('reconstructs saved remote pose once, freezes on a stopped clock and bounds powered movement', () => {
+  const e = new NullEngine(),
+    s = new Scene(e),
+    r = new TransformNode('body', s),
+    rotation = Quaternion.RotationYawPitchRoll(1.2, 0, 0);
+  try {
+    const saved = new Vector3(1000, -12, 700);
+    poseTerrCBody(r, saved, rotation, 100, 0.016, true, false);
+    expect(r.position.equalsWithEpsilon(saved)).toBe(true);
+    expect(r.rotationQuaternion!.equalsWithEpsilon(rotation)).toBe(true);
+    const target = saved.add(new Vector3(6, 0, 0));
+    for (let i = 0; i < 100; i++)
+      poseTerrCBody(r, target, Quaternion.Identity(), 100, 0.016, true, false);
+    expect(r.position.equalsWithEpsilon(saved)).toBe(true);
+    poseTerrCBody(r, target, Quaternion.Identity(), 101, 1, false, false);
+    poseTerrCBody(r, target, Quaternion.Identity(), 101, 1, true, false);
+    expect(r.position.equalsWithEpsilon(saved)).toBe(true);
+    poseTerrCBody(r, target, Quaternion.Identity(), 102, 0.5, true, false);
+    expect(Vector3.Distance(r.position, saved)).toBeLessThanOrEqual(1.000001);
+    const held = r.position.clone();
+    poseTerrCBody(r, target, Quaternion.Identity(), 103, 1, true, true);
+    expect(r.position.equalsWithEpsilon(held)).toBe(true);
+  } finally {
+    s.dispose();
+    e.dispose();
+  }
+});
+it('finishes a durable-duration stow at one frame per second before acknowledging travel', () => {
+  const e = new NullEngine(),
+    s = new Scene(e),
+    r = new TransformNode('C', s),
+    m = new StandardMaterial('m', s);
+  try {
+    const rig = buildBackhoe(r, 'C', m, m),
+      drive = new TransformNode('drive', s),
+      tool = new TerrCToolMotion(rig, drive, 'bucket', 0);
+    for (let t = 1; t <= 3; t++) tool.update('bucket', true, true, 1, t, 1);
+    expect(tool.stage).toBe('travel');
+    expect(rig.root.metadata.contact).toEqual({
+      x: TERR_C_TRAVEL_CONTACT.x,
+      y: TERR_C_TRAVEL_CONTACT.y,
+      z: TERR_C_TRAVEL_CONTACT.z,
+    });
   } finally {
     s.dispose();
     e.dispose();

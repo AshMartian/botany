@@ -1,3 +1,4 @@
+import { poseTerrCBody } from '@/models/building/TerrCBodyPose';
 import { mineWorldPoint } from './MineNavigation';
 import { TerrCTrackMotion } from '@/models/building/TerrCTracks';
 import { Mesh } from '@babylonjs/core';
@@ -160,27 +161,18 @@ export function startMachineActivity(scene: Scene) {
         site = terrCWorkSite(site, unit, WorldManager.getSpatialOrigin());
         const root = scene.getTransformNodeByName(`placed_${site.id}_root`);
         if (root) {
-          const t =
-            unit?.terrC?.phase === 'working' && unit.mine?.advance === undefined
-              ? 1
-              : 1 - Math.exp(-8 * Math.min(0.1, scene.getEngine().getDeltaTime() / 1000));
-          root.position.x += (site.position.x - root.position.x) * t;
-          root.position.y += (site.position.y - root.position.y) * t;
-          root.position.z += (site.position.z - root.position.z) * t;
           const q = site.rotation;
-          const target = new Quaternion(q.x, q.y, q.z, q.w);
-          const current = root.rotationQuaternion ?? Quaternion.FromEulerVector(root.rotation);
-          const angle = 2 * Math.acos(Math.min(1, Math.abs(Quaternion.Dot(current, target))));
-          root.rotationQuaternion = Quaternion.Slerp(
-            current,
-            target,
-            Math.min(
-              1,
-              (1.5 * Math.min(0.1, scene.getEngine().getDeltaTime() / 1000)) /
-                Math.max(0.001, angle)
-            )
+          const stage = scene.getTransformNodeByName(`placed_${site.id}_backhoe`)?.metadata
+            ?.toolStage;
+          poseTerrCBody(
+            root,
+            new Vector3(site.position.x, site.position.y, site.position.z),
+            new Quaternion(q.x, q.y, q.z, q.w),
+            colony.data.clock,
+            scene.getEngine().getDeltaTime() / 1000,
+            machines.isMachineEnabled(site.id) && unit?.condition !== 0 && power(homeSite) > 0,
+            stage === 'stowing'
           );
-          root.computeWorldMatrix(true);
         }
       }
       const previousCursor = oreCursors.get(site.id),
@@ -224,8 +216,7 @@ export function startMachineActivity(scene: Scene) {
       }).rate;
       const manual =
         operator.value?.id === site.id && (!unit?.terrC || unit.terrC.phase === 'working');
-      const actorOwns =
-        operator.value?.id === site.id && workArmVisible[site.id] && workArmOwnsRig[site.id];
+      const actorOwns = workArmVisible[site.id] && workArmOwnsRig[site.id];
       const travel =
         pilotedExcavator.value === site.id ||
         (!!unit?.terrC && unit.terrC.phase !== 'working') ||
@@ -238,7 +229,6 @@ export function startMachineActivity(scene: Scene) {
         let track = tracks.get(site.id);
         if ((!track || track.crawler !== crawler) && crawler && belt instanceof Mesh)
           tracks.set(site.id, (track = new TerrCTrackMotion(crawler, belt)));
-        track?.update();
         let hopper = hoppers.get(site.id);
         if (!hopper || hopper.root !== root) {
           hopper?.dispose();
@@ -284,6 +274,10 @@ export function startMachineActivity(scene: Scene) {
               travel && !unit?.terrC?.stowRemaining
             ))
           );
+        if (!actorOwns && rig.root.metadata?.manualHandoff) {
+          tool.reclaimCompact(colony.data.clock);
+          delete rig.root.metadata.manualHandoff;
+        }
         if (unit?.excavationScoop)
           tool.acceptReceipt(
             unit.excavationScoop.key + ':' + unit.excavationScoop.ordinal,
@@ -302,7 +296,7 @@ export function startMachineActivity(scene: Scene) {
           );
         if (tool.motion) soils.get(site.id)?.update(tool.motion, tool.receiptVolume);
         if (!machines.isMachineEnabled(site.id) || mechanismPower <= 0) soils.get(site.id)?.pause();
-        const hidden = !!unit?.borer || (manual && workArmVisible[site.id] === true);
+        const hidden = !!unit?.borer;
         if (!actorOwns) rig.bucket.setEnabled(true);
         if (actorOwns) {
           rig.root.setEnabled(true);
@@ -478,6 +472,7 @@ export function startMachineActivity(scene: Scene) {
         spinning && toolReady ? activity.rate : 0,
         dt
       );
+      tracks.get(site.id)?.update();
       drive.metadata = {
         ...drive.metadata,
         mechanismActivity: activity.state,
