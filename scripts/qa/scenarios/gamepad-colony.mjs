@@ -96,9 +96,18 @@ export default function (options = {}) {
         )
           continue;
         await qa.tool('Wire');
-        await pad.activate(ui.locator('[data-pin=' + JSON.stringify(qa.aliases[from]) + ']'));
-        await pad.activate(ui.locator('[data-pin=' + JSON.stringify(qa.aliases[to]) + ']'));
+        await pad.choose(
+          ui.getByRole('combobox', { name: 'Line source', exact: true }),
+          qa.aliases[from]
+        );
+        await pad.choose(
+          ui.getByRole('combobox', { name: 'Line destination', exact: true }),
+          qa.aliases[to]
+        );
         await pad.activate(ui.getByTestId('world-connect'));
+        await qa.waitFor((s) =>
+          s.production.lines.some((l) => l.from === qa.aliases[from] && l.to === qa.aliases[to])
+        );
       }
       if (fromHaul) {
         const saved = await qa.state();
@@ -329,9 +338,18 @@ export default function (options = {}) {
         )
           continue;
         await qa.tool('Pipe');
-        await pad.activate(ui.locator('[data-pin=' + JSON.stringify(qa.aliases[from]) + ']'));
-        await pad.activate(ui.locator('[data-pin=' + JSON.stringify(qa.aliases[to]) + ']'));
+        await pad.choose(
+          ui.getByRole('combobox', { name: 'Line source', exact: true }),
+          qa.aliases[from]
+        );
+        await pad.choose(
+          ui.getByRole('combobox', { name: 'Line destination', exact: true }),
+          qa.aliases[to]
+        );
         await pad.activate(ui.getByTestId('world-connect'));
+        await qa.waitFor((s) =>
+          s.production.lines.some((l) => l.from === qa.aliases[from] && l.to === qa.aliases[to])
+        );
       }
       for (const name of ['garden1', 'garden2']) {
         await qa.inspect(name);
@@ -369,7 +387,8 @@ export default function (options = {}) {
       const centre = (await qa.state()).sites.find((s) => s.id === qa.aliases.replicator).position;
       await pad.walkTo({ x: centre.x + 8, z: centre.z + 12 }, 2);
       await qa.view('overview');
-      for (let i = 0; i < 2; i++) await pad.activate(ui.getByRole('button', { name: 'Zoom out', exact: true }));
+      for (let i = 0; i < 2; i++)
+        await pad.activate(ui.getByRole('button', { name: 'Zoom out', exact: true }));
       await qa.checkpoint('colony-overview');
       await qa.view('orbit');
       await qa.checkpoint('colony-oblique');
@@ -381,11 +400,20 @@ export default function (options = {}) {
           const pitch = await page.evaluate(() => window.scene.activeCamera.rotation.x);
           const error = 0.12 - pitch;
           if (Math.abs(error) < 0.08) break;
-          await pad.axes(0, 0, 0, Math.sign(error) * (0.22 + 0.78 * Math.min(0.6, Math.abs(error))));
+          await pad.axes(
+            0,
+            0,
+            0,
+            Math.sign(error) * (0.22 + 0.78 * Math.min(0.6, Math.abs(error)))
+          );
           await page.waitForTimeout(80);
         }
-      } finally { await pad.axes(); }
-      qa.log('controller-ground-look', { pitch: await page.evaluate(() => window.scene.activeCamera.rotation.x) });
+      } finally {
+        await pad.axes();
+      }
+      qa.log('controller-ground-look', {
+        pitch: await page.evaluate(() => window.scene.activeCamera.rotation.x),
+      });
       await pad.axes(0, -1);
       await page.waitForTimeout(500);
       await pad.axes();
