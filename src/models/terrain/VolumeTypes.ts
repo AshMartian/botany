@@ -60,7 +60,7 @@ export interface VolumeFill {
   yaw?: number;
   /** Accepted positive soil only. Persist once so support is not recomputed
    * against a later/foreign edit during cold replay or chart projection. */
-  material?: {origin:VolumePoint;positions:number[];indices:number[]};
+  material?: { origin: VolumePoint; positions: number[]; indices: number[] };
 }
 
 /** A terrain grid sector. Heights are global Y; origin.y is the solid floor. */

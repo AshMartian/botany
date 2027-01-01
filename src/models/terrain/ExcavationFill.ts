@@ -32,6 +32,9 @@ export interface FillTarget {
 export function prepareExcavationFill(state: ExcavationState, targets: readonly FillTarget[]) {
   if (!isExcavation(state) || !targets.length || targets.length > 128)
     throw new Error('Invalid backfill operation.');
+  if (targets.some(t=>t.voids.length &&
+      (t.patch.settlements?.length || t.voids.some(v=>v.patch.settlements?.length))))
+    throw new Error('Backfill unavailable here · choose another face.');
   const patches = { ...state.patches };
   const seen = new Set<string>();
   let alreadyCommitted = false;
@@ -56,8 +59,11 @@ export function prepareExcavationFill(state: ExcavationState, targets: readonly 
     }
     if (fill.afterCut !== source.cuts.length || (source.fills?.length ?? 0) >= MAX_EXCAVATION_FILLS)
       throw new Error('Backfill history capacity reached.');
-    const material=prepareVolumeFillMaterial(source,fill,voids);
-    const next = { ...source, fills: [...(source.fills ?? []), {...structuredClone(fill),material}] };
+    const material = prepareVolumeFillMaterial(source, fill, voids);
+    const next = {
+      ...source,
+      fills: [...(source.fills ?? []), { ...structuredClone(fill), material }],
+    };
     if (!isSavedVolumePatch(next)) throw new Error('Invalid backfill shape.');
     patches[patch.key] = next;
   }

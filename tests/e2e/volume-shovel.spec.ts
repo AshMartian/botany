@@ -2,7 +2,7 @@ import { test, expect, type Page, type TestInfo } from '@playwright/test';
 import fs from 'node:fs';
 import { ready, snapshot, failureState } from './helpers/excavatorReview';
 import { assertTerrainAlbedo } from './helpers/terrainAlbedo';
-import { captureUi } from './helpers/uiAudit';
+import { captureUi, countUiClicks } from './helpers/uiAudit';
 
 test.afterEach(async ({ page }, info) => failureState(page, info));
 async function press(page: Page, info: TestInfo, name: RegExp | string) {
@@ -17,7 +17,9 @@ async function press(page: Page, info: TestInfo, name: RegExp | string) {
   if (info.project.use.hasTouch) await button.tap();
   else await button.click();
 }
-async function aimCavity(page: Page, mode: string) {
+let aimSequence=0;
+async function aimCavity(page: Page, mode: string, info:TestInfo) {
+  const sequence=++aimSequence;let capturedBlock=false;
   const yaw = await page.evaluate(() => (window as any).camera.meshHead.rotation.y);
   const probes: unknown[] = [];
   for (const offset of [0, 0.3, -0.3, 0.6, -0.6]) {
@@ -53,7 +55,8 @@ async function aimCavity(page: Page, mode: string) {
         };
       }, mode);
       probes.push({ offset, pitch, ...probe });
-      if (probe.volume && probe.offered) return probe;
+      if(!probe.offered && !capturedBlock){capturedBlock=true;await captureUi(page,info,`${mode.toLowerCase()}-${sequence}-blocked-target.png`);}
+      if (probe.volume && probe.offered) return {...probe,probes};
     }
   }
   return { failed: true, probes };
@@ -141,6 +144,7 @@ test('shovel digs and blends a real auger cavity across native sectors with cons
     (window as any).camera.meshHead.rotation.x = 0.7;
   });
   await ready(page);
+  const inputCounter=await countUiClicks(page,touch?'pointerup':false);
   await expect(page.getByRole('button', { name: /^Bore\b/ }).first()).toBeEnabled();
   await captureUi(page, info, 'auger-envelope.png');
   await press(page, info, /^Bore\b/);
@@ -158,11 +162,11 @@ test('shovel digs and blends a real auger cavity across native sectors with cons
   const shovel = page.locator('.hotbar-container:not(.inventory-mode) [data-inventory-index="1"]');
   if (touch) await shovel.tap();
   else await shovel.click();
-  let aim = await aimCavity(page, 'Dig');
+  let aim = await aimCavity(page, 'Dig', info);
   for (let i = 0; 'failed' in aim && i < 3; i++) {
     await forward(page, touch);
     await ready(page);
-    aim = await aimCavity(page, 'Dig');
+    aim = await aimCavity(page, 'Dig', info);
   }
   fs.writeFileSync(info.outputPath('shovel-cavity-aim.json'), JSON.stringify(aim, null, 2));
   expect('failed' in aim).toBe(false);
@@ -175,14 +179,17 @@ test('shovel digs and blends a real auger cavity across native sectors with cons
   await ready(page);
   log.push({ phase: 'dig', before: beforeDig, after: await soil(page) });
   const options = page.getByRole('group', { name: 'Shovel mode' });
-  if (!(await options.isVisible())) await page.locator('.tool-title').tap();
+  if (!(await options.isVisible())) await page.locator('.tool-overlay .tool-title').tap();
   const raise = options.getByRole('button', { name: 'Raise', exact: true });
   if (touch) await raise.tap();
   else await raise.click();
-  const fillAim = await aimCavity(page, 'Raise');
+  const fillAim = await aimCavity(page, 'Raise', info);
   fs.writeFileSync(info.outputPath('shovel-fill-aim.json'), JSON.stringify(fillAim, null, 2));
   expect('failed' in fillAim).toBe(false);
   const beforeFill = await soil(page);
+  // Re-selecting the same immediate mode is free and issues no terrain command.
+  if(touch)await raise.tap();else await raise.click();
+  expect(await soil(page)).toEqual(beforeFill);
   await captureUi(page, info, 'shovel-fill-quote.png');
   await press(page, info, /^Raise\b/);
   await expect
@@ -205,7 +212,7 @@ test('shovel digs and blends a real auger cavity across native sectors with cons
     const option = options.getByRole('button', { name: mode, exact: true });
     if (touch) await option.tap();
     else await option.click();
-    const blendAim = await aimCavity(page, mode);
+    const blendAim = await aimCavity(page, mode, info);
     fs.writeFileSync(
       info.outputPath(mode.toLowerCase() + '-aim.json'),
       JSON.stringify(blendAim, null, 2)
@@ -223,6 +230,8 @@ test('shovel digs and blends a real auger cavity across native sectors with cons
   const final = await soil(page),
     finalSnapshot = await snapshot(page);
   await captureUi(page, info, 'shovel-blended-world.png');
+  const inputs={trustedPointerActions:await inputCounter.count(),sameModeProbe:1,viewSearch:'declared camera-only assistance; not counted as manual aiming',movement:'normal W or touch joystick, up to three300ms advances'};
+  await inputCounter.stop();
   await page.reload();
   await press(page, info, /^play/i);
   await ready(page);
@@ -238,6 +247,7 @@ test('shovel digs and blends a real auger cavity across native sectors with cons
       {
         scope:
           'compiled engineering fixture, desktop/touch emulation; not a funded strategy or physical-device benchmark',
+        inputs,
         log,
         final,
         restored,

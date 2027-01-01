@@ -179,8 +179,14 @@ function stabilizeValidatedExcavation(
         if (group.size > 128) throw new Error('Support workface exceeds 128 sectors.');
       }
     }
+    // Classify support over the complete joined workface first. A split in
+    // one sector alone is not a floating body. Refuse only a real drop below.
+    const allowFall=![...group.values()].some(p=>{
+      const views=voidsFor(p);
+      return views.length && (p.fills?.length || views.some(v=>v.patch.fills?.length));
+    });
     for (const p of settleVolumePatches([...group.values()], id, (p) =>
-      voidsFor(p as SavedVolumePatch)
+      voidsFor(p as SavedVolumePatch), allowFall
     ))
       nextPatches[p.key] = p as SavedVolumePatch;
   }

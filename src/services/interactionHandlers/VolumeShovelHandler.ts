@@ -1,3 +1,4 @@
+import { ExcavationRefused } from '@/models/terrain/ExcavationErrors';
 import { PickingInfo, Vector3 } from '@babylonjs/core';
 import type { InteractionHandler } from '../CrosshairService';
 import type { ReportResourceChange, ResourceChange } from '../ActionFeedback';
@@ -113,6 +114,7 @@ export class VolumeShovelHandler implements InteractionHandler {
       normal = hit.getNormal(true, true) ?? Vector3.Up();
     const key = [
       mesh.uniqueId,
+      mesh.metadata?.terrainNormalRevision ?? 0,
       mode,
       Math.round(p.x * 10),
       Math.round(p.y * 10),
@@ -174,7 +176,7 @@ export class VolumeShovelHandler implements InteractionHandler {
           if (error instanceof ExcavationPending) this.quotedAt = performance.now() + 200;
           else {
             candidate.error = error instanceof Error ? error.message : 'Ground preparation failed';
-            candidate.retryAt = performance.now() + 1000;
+            candidate.retryAt = error instanceof ExcavationRefused ? undefined : performance.now() + 1000;
           }
         }
       )
@@ -417,7 +419,7 @@ export class VolumeShovelHandler implements InteractionHandler {
       useExcavationToolStore().status =
         error instanceof Error ? error.message : 'Ground change failed · terrain retained.';
       candidate.error = useExcavationToolStore().status;
-      candidate.retryAt = performance.now() + 1000;
+      candidate.retryAt = error instanceof ExcavationRefused ? undefined : performance.now() + 1000;
     } finally {
       this.pending = false;
     }

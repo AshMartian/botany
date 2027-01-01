@@ -1,3 +1,4 @@
+import { ExcavationRefused } from './ExcavationErrors';
 import { prepareView } from './ExcavationView';
 import { applyExcavation, stabilizeExcavation } from './ExcavationOperations';
 import { buildVolumePatch, measureCutColumns } from './VolumeKernel';
@@ -5,7 +6,7 @@ import { terrainWork } from './TerrainWork';
 import type { ExcavationJob, ExcavationJobValue } from './ExcavationJob';
 import { prepareExcavationFill } from './ExcavationFill';
 /** Pure worker entry. No scene, Pinia, storage, player input or resource grants. */
-export function computeExcavation<J extends ExcavationJob>(job: J): ExcavationJobValue<J> {
+function computeJob<J extends ExcavationJob>(job: J): ExcavationJobValue<J> {
   let value: unknown;
   if (job.kind === 'view') value = prepareView(job, buildVolumePatch);
   else if (job.kind === 'fill') value = terrainWork('fill', () => prepareExcavationFill(job.state,job.targets));
@@ -42,4 +43,11 @@ export function computeExcavation<J extends ExcavationJob>(job: J): ExcavationJo
       )
     );
   return value as ExcavationJobValue<J>;
+}
+
+
+export function computeExcavation<J extends ExcavationJob>(job:J):ExcavationJobValue<J> {
+ try{return computeJob(job);}catch(error){
+  throw error instanceof ExcavationRefused ? error : new ExcavationRefused(error instanceof Error ? error.message : String(error));
+ }
 }

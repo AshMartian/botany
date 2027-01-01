@@ -56,13 +56,26 @@ test('auger worker cuts irregular ground across a patch corner and restores exac
   if (!(await radius.isVisible())) await page.locator('.tool-title').tap({ timeout: 10000 });
   await radius.fill('1.5', { timeout: 10000 });
   const before = await snapshot(page);
-  const envelope=await page.evaluate(() => {
-    const mesh=window.scene.getMeshByName('Auger cut envelope');
-    return mesh && {visible:mesh.isVisible,segments:mesh.getTotalIndices()/2,
-      pickable:mesh.isPickable,collision:mesh.checkCollisions,radius:mesh.scaling.x};
+  const envelope = await page.evaluate(() => {
+    const mesh = window.scene.getMeshByName('Auger cut envelope');
+    return (
+      mesh && {
+        visible: mesh.isVisible,
+        segments: mesh.getTotalIndices() / 2,
+        pickable: mesh.isPickable,
+        collision: mesh.checkCollisions,
+        radius: mesh.scaling.x,
+      }
+    );
   });
-  expect(envelope).toEqual({visible:true,segments:72,pickable:false,collision:false,radius:1.5});
-  await page.screenshot({path:info.outputPath('auger-cut-preview.png')});
+  expect(envelope).toEqual({
+    visible: true,
+    segments: 72,
+    pickable: false,
+    collision: false,
+    radius: 1.5,
+  });
+  await page.screenshot({ path: info.outputPath('auger-cut-preview.png') });
   await page.screenshot({ path: info.outputPath('auger-before.png') });
   const contact = await page.evaluate(() => {
     const w = window as any,

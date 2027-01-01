@@ -1,7 +1,7 @@
 # Auger preview and hybrid shovel editing
 
 Status: implementation draft, not a released or visually accepted feature.
-The shared-host resource incident has paused new heavy validation. The original
+January 1 continuation uses the canonical shared-host admission lane. The original
 latency release's two desktop public failures remain open; original failed
 captures are retained separately from future reruns.
 
@@ -60,3 +60,69 @@ Terr-C prepared-fixture desktop failures rather than declaring them fixed by
 an unrelated source change. A bounded UI review and normal local publisher
 verification remain required. Engineering fixtures do not establish a funded
 fresh-save strategy or physical iPad performance.
+
+
+## January 1 regression and stress work (not released)
+
+The first corrected focused run passed 69 terrain/provider tests, two filtered
+real-service deep-cave/backfill cases and TypeScript. It verified the 2 mm soil
+bearing overlap, saved positive stamps, inactive-chart saved-grid sampling,
+aggregate geometry capacity, and rejection of out-of-sector or above-envelope
+soil. The two earlier support/mirror failures are retained in the previous run.
+
+A subsequent CPU stress diagnostic exposed a real history gap: repeated fill
+and re-dig accumulated surface fragments until the 2048 upward-face limit
+refused another deposit. Its partial eight-fill record measured about 125 ms
+cold replay, 1.4 ms warm lookup and 304 KB serialized state. This was worker CPU
+and serialization evidence, not a calibrated frame-rate or device result.
+
+The next correction extrudes edge-connected upward faces as closed support
+skins instead of Boolean-unioning one prism per triangle. Interior edges do not
+become walls; outer and hole boundaries retain walls. Soil-aware Boolean
+results use `asOriginal()` to drop obsolete co-planar provenance without moving
+faces or increasing geometric tolerances. Negative history and finite ore stay
+intact. This new slice is pending its own tests and rendered acceptance.
+
+The bounded history probe records cold, warm and evicted replay, JSON write/read,
+validation, signature/job-key cost and serialized size. Global budgets count all
+sector/chart copies: 65,536 soil vertices, 131,072 triangles and 4,096 saved fill
+records, with 128 layers per sector. Excess is refused atomically, preserving
+old excavation and inventory. These capacity limits are not history truncation.
+
+Inactive mirror samples prefer covering saved same-chart grids and otherwise
+continue the nearest edge triangle plane. Ordinary grid sampling still clamps.
+The stronger chart regression uses different native heights and curved relief,
+an active-chart Dig followed by multiple paid fills, local solid samples and
+cold reload. A thin-roof/two-deck case covers valid supported skin generation or
+atomic refusal. The actual desktop/touch held-provider and visual cases remain
+pending. No fresh-save funding or physical iPad performance claim is made.
+
+
+The connected-skin run passed 71 terrain/provider tests, two deep-service cases
+and types. Its bounded 128-cycle diagnostic completed with conserved soil and
+about 972 final triangles (948 at eight cycles), rather than stopping at the
+old fragmentation limit. At 128 cycles this uncalibrated CPU fixture recorded
+1.42 s cold/evicted worker replay, 10.7 ms warm lookup, 2.72 MB save JSON, 10 ms
+serialization, 7 ms parse and 33 ms combined signature/job-key construction.
+The dense history remains a startup/eviction cost, not a real-time guarantee.
+
+The next small cache correction keeps two recent versions per sector inside the
+same 16-solid total budget; one busy workface no longer evicts neighboring
+terrain with obsolete versions. Consuming a prepared worker result reuses its
+single canonical serialization instead of encoding it twice.
+
+A subsequent ordering review added a two-cap fill → later foreign cut → return
+regression. For positive histories, foreign final air must follow local replay
+so older mirrored soil cannot resurrect after a later cut. Legacy all-negative
+replay is unchanged. Cross-chart settled backfill is conservatively unavailable;
+a stroke that would cause a real drop in a registered soil workface refuses
+atomically after joined-sector support classification. Same-chart soil falls
+and legacy terrain gravity remain supported. A shared multi-chart positive/fall
+event timeline is outside this release; no silent material loss or unsupported
+publication is accepted as its substitute.
+
+Deterministic geometry refusals carry a typed worker flag and remain latched for
+that input. Aim/mode/terrain-generation changes create a new quote; transient
+loading/worker readiness still retries. Error text points to another face rather
+than presenting internal chart terminology or implying waiting will help.
+These later corrections are pending the compiled-01 preflight and visual gate.

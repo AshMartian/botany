@@ -1,3 +1,4 @@
+import { volumeGridHeight as gridTop } from './VolumeGrid';
 import { roughBrushScale, roughBrushSeed } from './RoughBrush';
 import { terrainWork } from './TerrainWork';
 import { terrainDropDistance } from './TerrainGravity';
@@ -20,12 +21,14 @@ let module: ManifoldModule | undefined;
 let initialization: Promise<void> | undefined;
 const MAX_CACHED_SOLIDS = 16;
 const solids = new Map<string, Manifold>();
+const solidOwners = new Map<string, string>();
 const materialSolids = new Map<string, Manifold>();
 
 /** Release native WASM allocations when a scene or isolated test session ends. */
 export function clearVolumeKernelCache(): void {
   for (const solid of solids.values()) solid.delete();
   solids.clear();
+  solidOwners.clear();
   for (const solid of materialSolids.values()) solid.delete();
   materialSolids.clear();
 }
@@ -53,10 +56,22 @@ function rememberSolid(patch: VolumePatch, solid: Manifold): void {
   solids.get(key)?.delete();
   solids.delete(key);
   solids.set(key, copy);
+  const owner = `${patch.key}|${(patch as ReplayPatch).fillHeights ? 'air' : 'ground'}`;
+  solidOwners.set(key, owner);
+  // Retain the current body and one prefix. Repeated strokes on one workface
+  // must not consume every slot with obsolete versions and evict its neighbors.
+  let recent = 0;
+  for (const candidate of [...solids.keys()].reverse()) {
+    if (solidOwners.get(candidate) !== owner || ++recent <= 2) continue;
+    solids.get(candidate)!.delete();
+    solids.delete(candidate);
+    solidOwners.delete(candidate);
+  }
   while (solids.size > MAX_CACHED_SOLIDS) {
     const oldest = solids.keys().next().value as string;
     solids.get(oldest)!.delete();
     solids.delete(oldest);
+    solidOwners.delete(oldest);
   }
 }
 
@@ -269,7 +284,8 @@ function cutterFor(patch: VolumePatch, brush: VolumeBrush): Manifold {
 function subtractBrush(solid: Manifold, patch: VolumePatch, brush: VolumeBrush): Manifold {
   const cutter = cutterFor(patch, brush);
   try {
-    return solid.subtract(cutter);
+    const result = solid.subtract(cutter);
+    return patch.fills?.length ? soilOriginal(result) : result;
   } finally {
     cutter.delete();
   }
@@ -352,7 +368,7 @@ function solidFor(patch: ReplayPatch): Manifold {
   }
   let solid = createColumn(patch);
   try {
-    solid = replayPatch(solid, patch);
+    solid = terrainWork('history.replay', () => replayPatch(solid, patch));
     rememberSolid(patch, solid);
     return solid;
   } catch (error) {
@@ -377,80 +393,162 @@ function supportedFill(solid: Manifold, shape: Manifold): Manifold {
     box.max[2] - box.min[2] + 2 * pad,
   ]);
   let region: Manifold | undefined, source: Manifold | undefined, support: Manifold | undefined;
-  const prisms: Manifold[] = [];
+  let cropped: Manifold | undefined;
+  const shells: Manifold[] = [];
   try {
     region = cube.translate([box.min[0] - pad, box.min[1] - rise - pad, box.min[2] - pad]);
-    source = solid.intersect(region);
+    cropped = solid.intersect(region);
+    source = cropped.asOriginal();
     const mesh = source.getMesh(),
       p = mesh.vertProperties,
       ids = mesh.triVerts,
       stride = mesh.numProp;
-    const faces: { points: number[]; area: number }[] = [];
+    const faces: number[][] = [];
     for (let i = 0; i < ids.length; i += 3) {
       const a = ids[i] * stride,
         b = ids[i + 1] * stride,
         c = ids[i + 2] * stride;
       const area = (p[b + 2] - p[a + 2]) * (p[c] - p[a]) - (p[b] - p[a]) * (p[c + 2] - p[a + 2]);
-      if (area > 1e-10)
-        faces.push({
-          points: [p[a], p[a + 1], p[a + 2], p[b], p[b + 1], p[b + 2], p[c], p[c + 1], p[c + 2]],
-          area,
-        });
+      if (area > 1e-10) faces.push([ids[i], ids[i + 1], ids[i + 2]]);
     }
     if (faces.length > 2048)
       throw new Error('Soil support is too detailed here · aim at a simpler floor.');
-    for (const { points } of faces) {
-      // Embed two millimetres into the old face: Float32 surface extraction
-      // must not turn a touching supported layer into a detached component.
-      const vertices = [...points.map((v,i)=>i%3===1?v-0.002:v), ...points.map((v, i) => (i % 3 === 1 ? v + rise : v))];
-      const indices = [0, 2, 1, 3, 4, 5];
-      for (let i = 0; i < 3; i++) {
-        const j = (i + 1) % 3;
-        indices.push(i, j, j + 3, i, j + 3, i + 3);
+    if (!faces.length) return shape.subtract(shape);
+    // Extrude each connected upward surface ONCE. Internal triangle edges do
+    // not become walls or separate Boolean inputs, even after many soil edits.
+    const parent = faces.map((_, i) => i),
+      edges = new Map<string, number>();
+    const root = (i: number): number => {
+      while (parent[i] !== i) {
+        parent[i] = parent[parent[i]];
+        i = parent[i];
       }
-      prisms.push(
+      return i;
+    };
+    faces.forEach((f, i) => {
+      for (let j = 0; j < 3; j++) {
+        const a = f[j],
+          b = f[(j + 1) % 3],
+          key = Math.min(a, b) + ':' + Math.max(a, b),
+          other = edges.get(key);
+        if (other !== undefined) parent[root(i)] = root(other);
+        else edges.set(key, i);
+      }
+    });
+    const groups = new Map<number, number[][]>();
+    faces.forEach((f, i) => {
+      const k = root(i);
+      if (!groups.has(k)) groups.set(k, []);
+      groups.get(k)!.push(f);
+    });
+    for (const group of groups.values()) {
+      const local = new Map<number, number>(),
+        vertices: number[] = [],
+        triangles: number[] = [],
+        boundary = new Map<string, [number, number]>();
+      for (const f of group)
+        for (const id of f)
+          if (!local.has(id)) {
+            local.set(id, local.size);
+            const at = id * stride;
+            vertices.push(p[at], p[at + 1] - 0.002, p[at + 2]);
+          }
+      const count = local.size;
+      for (const [id] of local) {
+        const at = id * stride;
+        vertices.push(p[at], p[at + 1] + rise, p[at + 2]);
+      }
+      for (const f of group) {
+        const [a, b, c] = f.map((id) => local.get(id)!);
+        triangles.push(a, c, b, a + count, b + count, c + count);
+        for (let j = 0; j < 3; j++) {
+          const a = local.get(f[j])!,
+            b = local.get(f[(j + 1) % 3])!,
+            key = Math.min(a, b) + ':' + Math.max(a, b);
+          if (boundary.has(key)) boundary.delete(key);
+          else boundary.set(key, [a, b]);
+        }
+      }
+      for (const [a, b] of boundary.values())
+        triangles.push(a, b, b + count, a, b + count, a + count);
+      shells.push(
         terrainWork(
-          'fill.support.prism',
+          'fill.support.shell',
           () =>
             new Solid(
               new Mesh({
                 numProp: 3,
                 vertProperties: Float32Array.from(vertices),
-                triVerts: Uint32Array.from(indices),
+                triVerts: Uint32Array.from(triangles),
               })
             )
         )
       );
     }
-    if (!prisms.length) return shape.subtract(shape);
-    support = Solid.union(prisms);
+    support = Solid.union(shells);
     const result = shape.intersect(support);
     result.volume();
     return result;
   } finally {
     support?.delete();
-    for (const p of prisms) p.delete();
+    for (const p of shells) p.delete();
     source?.delete();
+    cropped?.delete();
     region?.delete();
     cube.delete();
   }
 }
 
-function applyFill(solid: Manifold, patch: ReplayPatch, fill: VolumeFill, depositOnly=false): Manifold {
+/** Drop obsolete Boolean provenance and co-planar internal edges. This is not
+ * tolerance-based simplification and does not move a physical terrain face. */
+function soilOriginal(body: Manifold): Manifold {
+  try {
+    return body.asOriginal();
+  } finally {
+    body.delete();
+  }
+}
+
+function applyFill(
+  solid: Manifold,
+  patch: ReplayPatch,
+  fill: VolumeFill,
+  depositOnly = false
+): Manifold {
   if (fill.material) {
-    const m=fill.material;
-    if (!m.indices.length) return solid.translate([0,0,0]);
-    if (m.positions.length%3 || m.positions.length>12288 || m.indices.length%3 || m.indices.length>24576 ||
-        !m.indices.every(i=>Number.isInteger(i) && i>=0 && i<m.positions.length/3))
+    const m = fill.material;
+    if (!m.indices.length) return solid.translate([0, 0, 0]);
+    if (
+      m.positions.length % 3 ||
+      m.positions.length > 12288 ||
+      m.indices.length % 3 ||
+      m.indices.length > 24576 ||
+      !m.indices.every((i) => Number.isInteger(i) && i >= 0 && i < m.positions.length / 3)
+    )
       throw new Error('Invalid saved soil geometry.');
-    assertFinite([...m.positions,m.origin.x,m.origin.y,m.origin.z],'saved soil');
-    const {Manifold:Solid,Mesh}=runtime();
-    const body=new Solid(new Mesh({numProp:3,vertProperties:Float32Array.from(m.positions),triVerts:Uint32Array.from(m.indices)}));
-    let placed:Manifold|undefined;
+    assertFinite([...m.positions, m.origin.x, m.origin.y, m.origin.z], 'saved soil');
+    const { Manifold: Solid, Mesh } = runtime();
+    const body = new Solid(
+      new Mesh({
+        numProp: 3,
+        vertProperties: Float32Array.from(m.positions),
+        triVerts: Uint32Array.from(m.indices),
+      })
+    );
+    let placed: Manifold | undefined;
     try {
-      placed=body.translate([m.origin.x-patch.origin.x,m.origin.y-patch.origin.y,m.origin.z-patch.origin.z]);
-      const result=depositOnly ? placed.translate([0,0,0]) : solid.add(placed);result.volume();return result;
-    } finally {placed?.delete();body.delete();}
+      placed = body.translate([
+        m.origin.x - patch.origin.x,
+        m.origin.y - patch.origin.y,
+        m.origin.z - patch.origin.z,
+      ]);
+      const result = depositOnly ? placed.translate([0, 0, 0]) : soilOriginal(solid.add(placed));
+      result.volume();
+      return result;
+    } finally {
+      placed?.delete();
+      body.delete();
+    }
   }
   validateBrush(fill.brush);
   if (
@@ -498,7 +596,9 @@ function applyFill(solid: Manifold, patch: ReplayPatch, fill: VolumeFill, deposi
     column = createColumn(patch.fillHeights ? { ...patch, heights: patch.fillHeights } : patch);
     clipped = (warped ?? top ?? oriented ?? shape).intersect(column);
     supported = terrainWork('fill.support', () => supportedFill(solid, clipped!));
-    const result = depositOnly ? supported.translate([0,0,0]) : solid.add(supported);
+    const result = depositOnly
+      ? supported.translate([0, 0, 0])
+      : soilOriginal(solid.add(supported));
     result.volume();
     return result;
   } finally {
@@ -520,18 +620,29 @@ function applyFill(solid: Manifold, patch: ReplayPatch, fill: VolumeFill, deposi
 /** Prepare a positive stamp against the PRE-edit physical body, exactly once.
  * Literal stamps are idempotent when a registered foreign copy already contains
  * the same edit; a support calculation against that copy would add two layers. */
-export function prepareVolumeFillMaterial(patch:VolumePatch,fill:VolumeFill,voids:readonly VolumeVoid[]=[]) {
-  const before=solidWithVoids(patch,voids);
-  let deposit:Manifold|undefined;
+export function prepareVolumeFillMaterial(
+  patch: VolumePatch,
+  fill: VolumeFill,
+  voids: readonly VolumeVoid[] = []
+) {
+  const before = solidWithVoids(patch, voids);
+  let deposit: Manifold | undefined;
   try {
     // Keep the tiny bearing overlap in the saved stamp. Removing it before
     // Float32 serialization could recreate sub-millimetre gaps on reload.
-    deposit=applyFill(before,patch,{...fill,material:undefined},true);
-    const mesh=deposit.getMesh();
-    if (mesh.vertProperties.length>12288 || mesh.triVerts.length>24576)
+    deposit = applyFill(before, patch, { ...fill, material: undefined }, true);
+    const mesh = deposit.getMesh();
+    if (mesh.vertProperties.length > 12288 || mesh.triVerts.length > 24576)
       throw new Error('Soil layer is too detailed · aim at a simpler floor.');
-    return {origin:{...patch.origin},positions:Array.from(mesh.vertProperties),indices:Array.from(mesh.triVerts)};
-  } finally {deposit?.delete();before.delete();}
+    return {
+      origin: { ...patch.origin },
+      positions: Array.from(mesh.vertProperties),
+      indices: Array.from(mesh.triVerts),
+    };
+  } finally {
+    deposit?.delete();
+    before.delete();
+  }
 }
 
 /** Historical falls must occur after the air/cuts that released them. */
@@ -567,7 +678,8 @@ function replayPatch(solid: Manifold, patch: ReplayPatch): Manifold {
       const cutters: Manifold[] = [];
       try {
         for (let i = index; i < end; i++) cutters.push(cutterFor(patch, patch.cuts[i]));
-        const next = runtime().Manifold.difference([solid, ...cutters]);
+        const raw = runtime().Manifold.difference([solid, ...cutters]);
+        const next = patch.fills?.length ? soilOriginal(raw) : raw;
         next.volume();
         if (solid !== original) solid.delete();
         solid = next;
@@ -645,28 +757,19 @@ export function measureFilledChange(
   }
 }
 
-function gridTop(patch: VolumePatch, heights: readonly number[], px: number, pz: number): number {
-  const x = Math.max(0, Math.min(patch.nx - 1, (px / patch.width) * (patch.nx - 1))),
-    z = Math.max(0, Math.min(patch.nz - 1, (pz / patch.depth) * (patch.nz - 1)));
-  const i = Math.min(patch.nx - 2, Math.floor(x)),
-    j = Math.min(patch.nz - 2, Math.floor(z)),
-    u = x - i,
-    v = z - j;
-  const a = heights[j * patch.nx + i],
-    b = heights[j * patch.nx + i + 1],
-    c = heights[(j + 1) * patch.nx + i],
-    d = heights[(j + 1) * patch.nx + i + 1];
-  return v >= u ? a + (d - c) * u + (c - a) * v : a + (b - a) * u + (d - b) * v;
-}
-
 /** Subtract only previously excavated air, never a foreign sector's rectangular solid.
  * Native top/edges stay native; the union prevents paying twice for chart-overlap air.
  */
 function solidWithVoids(patch: VolumePatch, voids: readonly VolumeVoid[] = []): Manifold {
   if (!voids.length) return solidFor(patch);
   validatePatch(patch);
+  const positive = !!patch.fills?.length || voids.some(v => !!v.patch.fills?.length);
   let solid = createColumn(patch);
   try {
+    // Positive stamps are mirrored atomically. Apply foreign FINAL air after
+    // local positive replay, or a local old fill would resurrect soil removed
+    // by a later cut in another chart. Keep the legacy all-negative path intact.
+    if (positive) solid = replayPatch(solid,patch);
     for (const view of voids) {
       if (!view.patch.cuts.length && !view.patch.settlements?.length) continue;
       // Preserve the saved cutter operations above their old sampled top too.
@@ -715,7 +818,7 @@ function solidWithVoids(patch: VolumePatch, voids: readonly VolumeVoid[] = []): 
         column.delete();
       }
     }
-    return replayPatch(solid, patch);
+    return positive ? solid : replayPatch(solid, patch);
   } catch (error) {
     solid.delete();
     throw error;
@@ -1033,7 +1136,8 @@ export function hasDetachedCandidates(
 function settlePatches(
   patches: readonly VolumePatch[],
   id: string,
-  voidsFor: (patch: VolumePatch) => readonly VolumeVoid[] = () => []
+  voidsFor: (patch: VolumePatch) => readonly VolumeVoid[] = () => [],
+  allowFall = true
 ): VolumePatch[] {
   if (!patches.length) return [];
   if (patches.length > 128) throw new Error('Support workface exceeds 128 sectors.');
@@ -1119,6 +1223,8 @@ function settlePatches(
         ground = next;
         continue;
       }
+      if (!allowFall)
+        throw new Error('Ground support blocks this cut · aim elsewhere.');
       const mesh = part.getMesh();
       if (mesh.numProp !== 3 || mesh.vertProperties.length > 98304 || mesh.triVerts.length > 196608)
         throw new Error('Detached body exceeds save geometry budget.');
@@ -1178,7 +1284,8 @@ function settlePatches(
 export function settleVolumePatches(
   patches: readonly VolumePatch[],
   id: string,
-  voidsFor: (patch: VolumePatch) => readonly VolumeVoid[] = () => []
+  voidsFor: (patch: VolumePatch) => readonly VolumeVoid[] = () => [],
+  allowFall = true
 ): VolumePatch[] {
-  return terrainWork('settlement', () => settlePatches(patches, id, voidsFor));
+  return terrainWork('settlement', () => settlePatches(patches, id, voidsFor, allowFall));
 }

@@ -1,3 +1,4 @@
+import { ExcavationRefused } from '@/models/terrain/ExcavationErrors';
 import type {
   ExcavationJob,
   ExcavationJobReply,
@@ -74,7 +75,7 @@ export class ExcavationJobs {
   private request(key: string, snapshot?: () => ExcavationJob): Entry {
     if (this.disposed) throw new Error('Excavation scene closed.');
     const existing = this.entries.get(key);
-    if (existing && (!existing.error || Date.now() - (existing.failedAt ?? 0) < 5000))
+    if (existing && (!existing.error || existing.error instanceof ExcavationRefused || Date.now() - (existing.failedAt ?? 0) < 5000))
       return existing;
     if (existing) this.entries.delete(key);
     if ([...this.entries.values()].filter((e) => e.value === undefined && !e.error).length >= 4)
@@ -110,7 +111,7 @@ export class ExcavationJobs {
         if (data.error || data.value === undefined) {
           this.diagnostics.failed++;
           entry.failedAt = Date.now();
-          entry.error = new Error(data.error || 'Invalid terrain worker result.');
+          entry.error = data.refused ? new ExcavationRefused(data.error || 'Terrain work refused.') : new Error(data.error || 'Invalid terrain worker result.');
           entry.reject(entry.error);
         } else {
           entry.value = data.value;
@@ -151,10 +152,11 @@ export class ExcavationJobs {
     return entry;
   }
   read<J extends ExcavationJob>(job: J, consume = false): ExcavationJobValue<J> {
-    const entry = this.request(JSON.stringify(job));
+    const key = JSON.stringify(job);
+    const entry = this.request(key);
     if (entry.error) throw entry.error;
     if (entry.value === undefined) throw new ExcavationPending();
-    if (consume) this.entries.delete(JSON.stringify(job));
+    if (consume) this.entries.delete(key);
     return entry.value as ExcavationJobValue<J>;
   }
   async prepare<J extends ExcavationJob>(job: J): Promise<ExcavationJobValue<J>> {

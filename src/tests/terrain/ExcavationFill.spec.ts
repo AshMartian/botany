@@ -1,3 +1,4 @@
+import { excavationSurfaceQuery } from '@/models/terrain/ExcavationSurfaceQuery';
 // @vitest-environment node
 import { beforeAll, afterEach, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
@@ -5,12 +6,15 @@ import {
   initVolumeKernel,
   clearVolumeKernelCache,
   buildVolumePatch,
+  previewVolumeCut,
   measureVolumeCutRegions,
 } from '@/models/terrain/VolumeKernel';
 import {
   newExcavation,
   isExcavation,
   REGOLITH_VOLUME,
+  MAX_FILL_VERTICES,
+  MAX_FILL_TRIANGLES,
   type SavedVolumePatch,
 } from '@/models/terrain/ExcavationState';
 import { applyExcavation } from '@/models/terrain/ExcavationOperations';
@@ -22,6 +26,7 @@ import {
 import { registerSavedGeology, geologyPoint } from '@/models/terrain/GeologyRegistration';
 import { geologyVoids } from '@/models/terrain/GeologyView';
 import { captureTerrainWork } from '@/models/terrain/TerrainWork';
+import { volumeGridHeight, savedVolumeSurface } from '@/models/terrain/VolumeGrid';
 
 const sector = (x = 0): SavedVolumePatch => ({
   key: `${x}:0:0:0`,
@@ -77,12 +82,9 @@ it('pays for exact added volume, preserves old cuts, cold-reloads, and can re-di
   expect(isExcavation(committed)).toBe(true);
   clearVolumeKernelCache();
   const restored = JSON.parse(JSON.stringify(committed));
-  const replay=captureTerrainWork(()=>buildVolumePatch(restored.patches[p.key]));
+  const replay = captureTerrainWork(() => buildVolumePatch(restored.patches[p.key]));
   expect(replay.timings['fill.support']).toBeUndefined();
-  expect(replay.value.volume - volume).toBeCloseTo(
-    filled.addedVolume,
-    5
-  );
+  expect(replay.value.volume - volume).toBeCloseTo(filled.addedVolume, 5);
   const redig = applyExcavation(restored, [p], cut(4, 'redig'), true);
   expect(redig.removedVolume).toBeCloseTo(filled.addedVolume, 5);
   expect(buildVolumePatch(redig.state.patches[p.key]).volume).toBeCloseTo(volume, 5);
@@ -104,6 +106,65 @@ it('does not put removed mineral back into regolith fill', () => {
   const mineral = { id: 'old-vein', center: { x: 4, y: -2.7, z: 4 }, radius: 0.15 };
   const amount = measureVolumeCutRegions(filled.state.patches[p.key], cut(4, 'redig'), [mineral]);
   expect(amount[mineral.id] ?? 0).toBeLessThan(1e-6);
+});
+
+it('rejects saved soil translated outside its sector or above its original triangle envelope', () => {
+  const p = sector(),
+    first = applyExcavation(newExcavation(), [p], cut(), true);
+  const filled = prepareExcavationFill(first.state, [target(first.state.patches[p.key])]).state;
+  expect(isExcavation(filled)).toBe(true);
+  for (const [axis, shift] of [
+    ['x', 100],
+    ['y', 100],
+    ['z', -100],
+    ['y', -100],
+  ] as const) {
+    const invalid = JSON.parse(JSON.stringify(filled));
+    invalid.patches[p.key].fills[0].material.origin[axis] += shift;
+    expect(isExcavation(invalid)).toBe(false);
+  }
+});
+
+it('bounds serialized soil copies globally and refuses an over-budget edit without changing paid history', () => {
+  const p = sector(),
+    first = applyExcavation(newExcavation(), [p], cut(), true);
+  // This is a structural save-budget fixture. Repeated unused finite vertices
+  // exercise hydration size; only the real target sector enters the kernel.
+  const far = sector(800);
+  const stamp = {
+    origin: { ...far.origin },
+    positions: Array(4096 * 3).fill(0),
+    indices: [0, 1, 2, 0, 3, 1, 1, 3, 2, 2, 3, 0],
+  };
+  far.fills = Array.from({ length: MAX_FILL_VERTICES / 4096 }, (_, i) => ({
+    ...target(far).fill,
+    id: 'saved-' + i,
+    afterCut: 0,
+    material: stamp,
+  }));
+  const state = { ...first.state, patches: { ...first.state.patches, [far.key]: far } };
+  expect(isExcavation(state)).toBe(true);
+  const before = JSON.stringify(state);
+  expect(() => prepareExcavationFill(state, [target(state.patches[p.key])])).toThrow(
+    /save capacity/
+  );
+  expect(JSON.stringify(state)).toBe(before);
+  const damaged = JSON.parse(before);
+  damaged.patches[far.key].fills.push({ ...damaged.patches[far.key].fills[0], id: 'extra-copy' });
+  expect(isExcavation(damaged)).toBe(false);
+  const triangles = JSON.parse(before);
+  triangles.patches[far.key].fills = Array.from({ length: 17 }, (_, i) => ({
+    ...target(far).fill,
+    id: 'index-copy-' + i,
+    afterCut: 0,
+    material: {
+      origin: far.origin,
+      positions: Array(12).fill(0),
+      indices: Array(8192 * 3).fill(0),
+    },
+  }));
+  expect(17 * 8192).toBeGreaterThan(MAX_FILL_TRIANGLES);
+  expect(isExcavation(triangles)).toBe(false);
 });
 
 it('rejects floating deposits instead of publishing unsupported soil', () => {
@@ -245,5 +306,278 @@ it.each(['north', 'south'] as const)(
     );
     expect(mineral[region.id] ?? 0).toBeLessThan(1e-6);
     expect(restored.removedVolume).toBe(first.state.removedVolume);
+    const redig=applyExcavation(restored,[restored.patches[active.key]],{id:'foreign-redig',center:mapped,radius:2.25},true,[],q=>geologyVoids(restored,q,frame,()=>0));
+    const canonicalAfter=redig.state.patches[source.key];
+    expect(buildVolumePatch(canonicalAfter,geologyVoids(redig.state,canonicalAfter,'raster',()=>0)).volume).toBeLessThanOrEqual(originalVolume+1e-5);
+    const noFreeRepeat=applyExcavation(redig.state,[canonicalAfter],{...brush,id:'canonical-redig'},true,[],q=>geologyVoids(redig.state,q,'raster',()=>0));
+    expect(noFreeRepeat.removedVolume).toBeLessThan(1e-6);
+    expect(noFreeRepeat.regolith).toBe(0);
+    expect(noFreeRepeat.state.filledVolume).toBe(redig.state.filledVolume);
   }
 );
+
+it.each(['north', 'south'] as const)(
+  'keeps successive paid layers after a %s Dig with a different curved native surface',
+  (frame) => {
+    const source = { ...sector(), origin: { x: 32, y: -10, z: 32 } };
+    source.heights = Array.from({ length: 81 }, (_, j) => 0.15 * Math.abs((j % 9) - 4));
+    const originalCut = { id: 'old-cave', center: { x: 36, y: -1, z: 36 }, radius: 2 };
+    let state = applyExcavation(newExcavation(), [source], originalCut, false).state;
+    registerSavedGeology({ excavation: state });
+    const p = state.patches[source.key],
+      mapped = geologyPoint(originalCut.center, p, frame);
+    const active: SavedVolumePatch = {
+      ...sector(),
+      key: 'active-' + frame,
+      frame,
+      origin: { x: mapped.x - 4, y: -10, z: mapped.z - 4 },
+      heights: Array.from(
+        { length: 81 },
+        (_, i) => -1 + 0.3 * Math.sin(((i % 9) - 4) * 0.7) * Math.cos((Math.floor(i / 9) - 4) * 0.6)
+      ),
+    };
+    state = { ...state, patches: { ...state.patches, [active.key]: active } };
+    registerSavedGeology({ excavation: state });
+    const height = (patch: SavedVolumePatch) => (x: number, z: number) =>
+      volumeGridHeight(patch, patch.heights, x - patch.origin.x, z - patch.origin.z);
+    const dig = { id: 'active-dig', center: { x: mapped.x, y: -4, z: mapped.z }, radius: 0.65 };
+    const beforeDig = state.removedVolume;
+    state = applyExcavation(state, [active], dig, false, [], (q) =>
+      geologyVoids(state, q, frame, height(active))
+    ).state;
+    expect(state.removedVolume).toBeGreaterThan(beforeDig);
+    const spent = state.removedVolume;
+    for (let i = 0; i < 2; i++) {
+      const a = state.patches[active.key],
+        canonical = state.patches[p.key];
+      const views = geologyVoids(state, a, frame, height(a)),
+        view = views.find((v) => v.patch.key === p.key)!;
+      const activeFill = target(a, mapped.x, -4.75 + i * 0.35);
+      activeFill.fill.brush.center.z = mapped.z;
+      activeFill.fill.id = 'layer-' + i;
+      activeFill.voids = views;
+      const center = geologyPoint(activeFill.fill.brush.center, a, 'raster');
+      const mirror = target(canonical, center.x, center.y);
+      mirror.fill.brush.center.z = center.z;
+      mirror.fill.id = activeFill.fill.id;
+      mirror.billable = false;
+      mirror.fill.yaw = -view.angle;
+      mirror.fill.heightOffsets = view.targetHeights!.map((h, j) => h - canonical.heights[j]);
+      mirror.voids = geologyVoids(
+        state,
+        canonical,
+        'raster',
+        savedVolumeSurface(
+          Object.values(state.patches).filter((q) => (q.frame ?? 'raster') === 'raster'),
+          canonical
+        )
+      );
+      const canonicalBefore = buildVolumePatch(canonical, mirror.voids).volume;
+      const filled = prepareExcavationFill(state, [activeFill, mirror]);
+      expect(filled.addedVolume).toBeGreaterThan(0.01);
+      const c = filled.state.patches[p.key];
+      const canonicalGain =
+        buildVolumePatch(
+          c,
+          geologyVoids(
+            filled.state,
+            c,
+            'raster',
+            savedVolumeSurface(
+              Object.values(filled.state.patches).filter((q) => (q.frame ?? 'raster') === 'raster'),
+              c
+            )
+          )
+        ).volume - canonicalBefore;
+      expect(canonicalGain).toBeCloseTo(filled.addedVolume, 3);
+      state = { ...filled.state, filledVolume: (state.filledVolume ?? 0) + filled.addedVolume };
+      const activeSaved = state.patches[a.key],
+        canonicalSaved = state.patches[p.key];
+      const surface = (patch: SavedVolumePatch, chart: 'raster' | 'north' | 'south') => {
+        const sample = savedVolumeSurface(
+          Object.values(state.patches).filter((q) => (q.frame ?? 'raster') === chart),
+          patch
+        );
+        const mesh = buildVolumePatch(patch, geologyVoids(state, patch, chart, sample));
+        return {
+          sample,
+          query: excavationSurfaceQuery(
+            [
+              {
+                ...mesh,
+                origin: patch.origin,
+                width: patch.width,
+                depth: patch.depth,
+                normals: [],
+                depths: [],
+              },
+            ],
+            sample
+          ),
+        };
+      };
+      const activeSurface = surface(activeSaved, frame),
+        canonicalSurface = surface(canonicalSaved, 'raster');
+      for (const dx of [-0.1, 0, 0.1])
+        for (const dz of [-0.1, 0, 0.1])
+          for (const y of [-4.9, -4.6, -4.4, -4.2, -3.8]) {
+            const q = { x: mapped.x + dx, y, z: mapped.z + dz },
+              other = geologyPoint(q, activeSaved, 'raster');
+            other.y += canonicalSurface.sample(other.x, other.z) - activeSurface.sample(q.x, q.z);
+            expect(canonicalSurface.query.solid(other.x, other.y, other.z)).toBe(
+              activeSurface.query.solid(q.x, q.y, q.z)
+            );
+          }
+      const before = buildVolumePatch(
+        state.patches[a.key],
+        geologyVoids(state, state.patches[a.key], frame, height(a))
+      ).volume;
+      const restored = JSON.parse(JSON.stringify(state));
+      clearVolumeKernelCache();
+      expect(
+        buildVolumePatch(
+          restored.patches[a.key],
+          geologyVoids(restored, restored.patches[a.key], frame, height(a))
+        ).volume
+      ).toBeCloseTo(before, 5);
+      expect(restored.removedVolume).toBe(spent);
+      expect(restored.patches[p.key].cuts).toEqual(p.cuts);
+      state = restored;
+    }
+  }
+);
+
+it('uses neighboring saved triangles and extrapolates edge slopes at rotated foreign grid nodes', () => {
+  const p = sector();
+  p.heights = Array.from({ length: 81 }, (_, i) => i % 9);
+  const adjacent = sector(8);
+  adjacent.heights = Array.from({ length: 81 }, (_, i) => 8 + (i % 9) * 2);
+  const surface = savedVolumeSurface([p, adjacent], p);
+  expect(surface(-2, 4)).toBe(-2);
+  expect((surface(-2, 4) + surface(2, 4)) / 2).toBe(0);
+  expect(surface(10, 4)).toBe(12);
+  expect(volumeGridHeight(p, p.heights, -2, 4)).toBe(0);
+});
+
+it('reuses continuous support skins through16 paid fill and re-dig cycles without a growing prism workface', () => {
+  const p = sector();
+  let state = applyExcavation(newExcavation(), [p], cut(), false).state;
+  const original = buildVolumePatch(state.patches[p.key]),
+    baseline = original.volume;
+  const neighbor=sector(8);neighbor.cuts=[cut(12,'neighbor-cave')];
+  const neighborVolume=buildVolumePatch(neighbor).volume;
+  let paid = 0,
+    received = 0;
+  for (let i = 0; i < 16; i++) {
+    const request = target(state.patches[p.key]);
+    request.fill.id = 'repeat-' + i;
+    const measure = captureTerrainWork(() => prepareExcavationFill(state, [request]));
+    expect(measure.timings['fill.support.prism']).toBeUndefined();
+    expect(measure.timings['fill.support.shell']?.calls ?? 0).toBeLessThanOrEqual(8);
+    const fill = measure.value,
+      payment = backfillPayment(state.manualRemainder, fill.addedVolume);
+    paid += payment.regolith;
+    state = {
+      ...fill.state,
+      manualRemainder: payment.remainder,
+      filledVolume: (state.filledVolume ?? 0) + fill.addedVolume,
+    };
+    const redig = applyExcavation(state, [p], cut(4, 'repeat-dig-' + i), true);
+    received += redig.regolith;
+    state = redig.state;
+    expect(buildVolumePatch(state.patches[p.key]).volume).toBeCloseTo(baseline, 5);
+    expect(paid * 4 - received * 4 - state.manualRemainder).toBeCloseTo(0, 5);
+  }
+  const mesh = buildVolumePatch(state.patches[p.key]);
+  expect(mesh.indices.length).toBeLessThan(original.indices.length * 8);
+  const retained=captureTerrainWork(()=>buildVolumePatch(neighbor));
+  expect(retained.timings['history.replay']).toBeUndefined();
+  expect(retained.value.volume).toBe(neighborVolume);
+  clearVolumeKernelCache();
+  expect(buildVolumePatch(JSON.parse(JSON.stringify(state.patches[p.key]))).volume).toBeCloseTo(
+    baseline,
+    5
+  );
+});
+
+it('fills both upward decks of a thin-roof cave with valid skin geometry or refuses atomically', () => {
+  const p = sector();
+  p.cuts = [
+    { id: 'upper-room', center: { x: 4, y: -1.5, z: 4 }, radius: 1.4 },
+    { id: 'lower-room', center: { x: 4, y: -4.4, z: 4 }, radius: 1.4 },
+  ];
+  let state = { ...newExcavation(), patches: { [p.key]: p } };
+  for (const y of [-3, -5.9]) {
+    const before = JSON.stringify(state),
+      request = target(state.patches[p.key], 4, y);
+    request.fill.id = 'deck-' + y;
+    try {
+      const result = prepareExcavationFill(state, [request]);
+      expect(isExcavation(result.state)).toBe(true);
+      expect(result.addedVolume).toBeGreaterThan(0.01);
+      const volume = buildVolumePatch(result.state.patches[p.key]).volume;
+      clearVolumeKernelCache();
+      expect(
+        buildVolumePatch(JSON.parse(JSON.stringify(result.state.patches[p.key]))).volume
+      ).toBeCloseTo(volume, 5);
+      expect(JSON.stringify(state)).toBe(before);
+      state = result.state;
+    } catch (error) {
+      // An unsupported/self-intersecting sweep is a refusal, never a hull bridge
+      // or partly committed layer. Assertion failures must remain failures.
+      if (!(error instanceof Error) || !/geometry|supported|detailed|shape/i.test(error.message))
+        throw error;
+      expect(JSON.stringify(state)).toBe(before);
+    }
+  }
+});
+
+
+it('refuses backfill over cross-chart settled history without changing either record',()=>{
+ const p=sector();p.cuts=[cut()];p.settlements=[{id:'old-fall',afterCut:1,origin:p.origin,
+  positions:[0,0,0,1,0,0,0,1,0,0,0,1],indices:[0,2,1,0,1,3,0,3,2,1,2,3],drop:.2}];
+ const foreign={...sector(),key:'foreign',frame:'north' as const,cuts:[cut()]};
+ const state={...newExcavation(),patches:{[p.key]:p,[foreign.key]:foreign}},before=JSON.stringify(state);
+ const request=target(p);request.voids=[{patch:foreign,origin:foreign.origin,angle:0,targetHeights:foreign.heights}];
+ expect(()=>prepareExcavationFill(state,[request])).toThrow(/Backfill unavailable/);
+ expect(JSON.stringify(state)).toBe(before);
+});
+
+it.each([false,true])('keeps soil-workface gravity safe with registered air=%s',registered=>{
+ const p=sector();
+ for(const [i,dx,dz] of [[0,-2,0],[1,2,0],[2,0,-2],[3,0,2]])p.cuts.push({id:'trench-'+i,center:{x:4+dx,y:-1,z:4+dz},radius:1.5,axis:{x:0,y:2,z:0}});
+ const foreign={...sector(),key:'old-foreign',frame:'north' as const,cuts:[p.cuts[0]]};
+ const view={patch:foreign,origin:foreign.origin,angle:0,targetHeights:foreign.heights};
+ const initial={...newExcavation(),patches:{[p.key]:p,[foreign.key]:foreign}};
+ const request=target(p,4,-4.6);request.fill.brush.center.z=6;request.voids=registered?[view]:[];
+ const filled=prepareExcavationFill(initial,[request]);expect(filled.addedVolume).toBeGreaterThan(.01);
+ const before=JSON.stringify(filled.state),undercut={id:'release-island',center:{x:4,y:-2.5,z:4},radius:1.5};
+ if(registered){
+  expect(()=>applyExcavation(filled.state,[filled.state.patches[p.key]],undercut,true,[],()=>[view])).toThrow(/Ground support blocks this cut/);
+ }else{
+  const raw=previewVolumeCut(filled.state.patches[p.key],undercut);
+  const result=applyExcavation(filled.state,[filled.state.patches[p.key]],undercut,true);
+  expect(result.state.patches[p.key].settlements?.length).toBeGreaterThan(0);
+  expect(buildVolumePatch(result.state.patches[p.key]).volume).toBeCloseTo(raw.volume,3);
+  expect(result.removedVolume).toBeCloseTo(raw.removedVolume,6);
+ }
+ expect(JSON.stringify(filled.state)).toBe(before);
+});
+
+it('includes an adjacent registered soil sector when an unfilled seed severs their shared roof',()=>{
+ const left=sector(),right=sector(8);
+ for(const [i,dx,dz] of [[0,-2,0],[1,2,0],[2,0,-2],[3,0,2]]){
+  const trench={id:'shared-trench-'+i,center:{x:8+dx,y:-1,z:4+dz},radius:1.5,axis:{x:0,y:2,z:0}};
+  left.cuts.push(trench);right.cuts.push(trench);
+ }
+ right.cuts.push({id:'old-right-undercut',center:{x:8,y:-2.5,z:4},radius:1.5});
+ const foreign={...sector(8),key:'registered-north-trench',frame:'north' as const,cuts:[right.cuts[2]]};
+ const view={patch:foreign,origin:foreign.origin,angle:0,targetHeights:foreign.heights};
+ const initial={...newExcavation(),patches:{[left.key]:left,[right.key]:right,[foreign.key]:foreign}};
+ const request=target(right,10,-4.6);request.voids=[view];
+ const filled=prepareExcavationFill(initial,[request]);expect(filled.addedVolume).toBeGreaterThan(.01);
+ expect(filled.state.patches[left.key].fills).toBeUndefined();
+ const before=JSON.stringify(filled.state);
+ expect(()=>applyExcavation(filled.state,[filled.state.patches[left.key]],{id:'new-left-undercut',center:{x:8,y:-2.5,z:4},radius:1.5},true,[],q=>q.key===right.key?[view]:[])).toThrow(/Ground support blocks this cut/);
+ expect(JSON.stringify(filled.state)).toBe(before);
+});

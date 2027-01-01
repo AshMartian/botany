@@ -1,3 +1,4 @@
+import { ExcavationRefused } from '@/models/terrain/ExcavationErrors';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { Mesh, NullEngine, PickingInfo, Scene, Vector3 } from '@babylonjs/core';
 
@@ -245,6 +246,22 @@ it('routes cavity digging through the worker and gates an empty-hand stroke on p
   expect(test.inv.items.find((i: any) => i.id === 'regolith').quantity).toBe(2);
 });
 
+it('keeps both ledgers and feedback unchanged when the durable fill save fails, then retries once',async()=>{
+  await quote();
+  const transact=test.production.transact, before=JSON.stringify({items:test.inv.items,data:test.production.data});
+  test.production.transact=vi.fn(async(operation:(draft:any)=>string)=>{
+    const draft=JSON.parse(before);operation({items:draft.items,production:draft.data});
+    test.production.message='Save failed · terrain retained.';return false;
+  });
+  await handler.onInteract(hit,'F',test.report);
+  expect(JSON.stringify({items:test.inv.items,data:test.production.data})).toBe(before);
+  expect(test.report).not.toHaveBeenCalled();
+  test.production.transact=transact;test.time+=1500;handler.getActions(hit);
+  await handler.onInteract(hit,'F',test.report);
+  expect(test.inv.items.find((i:any)=>i.id==='regolith').quantity).toBe(1);
+  expect(test.report).toHaveBeenCalledExactlyOnceWith([{itemId:'regolith',delta:-1}]);
+});
+
 it('keeps one provider and one grade through a native-to-cavity stroke without a competing native preview', async () => {
   test.inv.shovelMode = 'Flatten';
   mesh.metadata = { isTerrainChunk: true };
@@ -316,4 +333,15 @@ it('cancels a queued pickaxe terrain cut when the immediate Ore-only setting cha
   await pending;
   expect(test.production.transact).not.toHaveBeenCalled();
   expect(JSON.stringify(test.production.data)).toBe(before);
+});
+
+
+it('latches structural refusal at unchanged aim, then quotes a new terrain generation',async()=>{
+ test.service.prepareBackfill.mockRejectedValueOnce(new ExcavationRefused('Backfill unavailable here · choose another face.'));
+ await quote();expect(handler.getActions(hit)[0].disabled).toBe(true);
+ for(let i=0;i<4;i++){test.time+=2000;handler.getActions(hit);await flush();}
+ expect(test.service.prepareBackfill).toHaveBeenCalledTimes(1);
+ mesh.metadata.terrainNormalRevision=1;await quote();
+ expect(test.service.prepareBackfill).toHaveBeenCalledTimes(2);
+ expect(handler.getActions(hit)[0].disabled).toBe(false);
 });

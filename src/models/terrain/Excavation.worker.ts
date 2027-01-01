@@ -1,3 +1,4 @@
+import { ExcavationRefused } from './ExcavationErrors';
 import { initVolumeKernel, buildVolumePatch } from './VolumeKernel';
 import { computeExcavation } from './ExcavationCompute';
 import { captureTerrainWork } from './TerrainWork';
@@ -29,6 +30,6 @@ scope.onmessage = ({ data: { id, job } }) => {
       scope.postMessage({ id, value, timings, elapsedMs: performance.now() - start }, transfer);
     })
     .catch((error: unknown) =>
-      scope.postMessage({ id, error: error instanceof Error ? error.message : String(error) })
+      scope.postMessage({ id, error: error instanceof Error ? error.message : String(error), refused: error instanceof ExcavationRefused })
     );
 };

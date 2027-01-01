@@ -35,6 +35,7 @@ export type ExcavationJobReply = {
   id: number;
   value?: ExcavationJobValues[keyof ExcavationJobValues];
   error?: string;
+  refused?: boolean;
   elapsedMs?: number;
   timings?: TerrainWorkTimings;
 };
