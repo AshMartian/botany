@@ -16,8 +16,7 @@ A processor whose active queue changes can accept a compatible ingredient that
 was already loaded for its previous recipe. That finite delivery uses its
 reserved physical buffer slot and frees the final shared route for the new
 recipe. New pickups still use only current demand. Processors without active
-work and paused queues keep
-their physical cargo wait, and full buffers, offline ports and standing-target
+work and paused queues keep their physical cargo wait, and full buffers, offline ports and standing-target
 limits still apply. This delivery policy is a class capability hook, separate
 from the new-pickup demand calculation.
 
@@ -48,10 +47,15 @@ a live gameplay trial.
 
 Both are prepared feature fixtures. Their complete starting buildings, graph,
 finite stored stock and pack grants are declared before input begins. They do
-not establish a funded fresh-save construction strategy. The larger trial has
+not establish a funded fresh-save construction strategy. The larger trial has 36 structures, 19 junctions and 72 initial connections:
 eight shared factory consumers, one initially unconnected consumer, a finite
 input warehouse and a full output warehouse. A preloaded full factory buffer
-avoids a long warm-up. All queue changes, pauses, manual crafting, unloading and
+avoids a long warm-up. Eight 12 kW generators provide 96 kW before weather-dependent
+wind. Their five initial fuel cycles each and four full fuel depots provide
+45 minutes of finite fuel; eight Auto belts replenish only missing fuel cycles.
+The worst enabled load after the paid repair is 84.5 kW. The material ledger
+counts combustion charges independently from elapsed colony time and saved burn
+phase, alongside crafting and the paid belt. All queue changes, pauses, manual crafting, unloading and
 the final paid connection use ordinary controls and natural simulation time.
 The runner records resolved graph setup, world views, distances, UI measurements,
 save checkpoints and reload results. No late grants or injected ticks are allowed.
@@ -93,6 +97,24 @@ Recovery budgets must include travel and the other producers' turns; a short
 timeout alone cannot establish starvation. The wider fixture is intentionally
 available to measure this limit. Pipelining would be a separate transport change
 requiring cycle/deadlock, priority and conservation verification.
+
+## Power and recovery feedback
+
+Every live external belt consumes 1 kW, including an idle belt. Each enabled,
+wired Replicator consumes 4.5 kW. Explicit grid wiring opts out of auxiliary
+power. The retained wind-only trial reached 69 kW demand against approximately
+10.36 kW generation: its remaining parcel was progressing at 15% speed when the
+480-second peer-completion wait expired. This is an underpowered trial, not proof
+of starvation. Its save and failure evidence remain available for an exact-save
+power-readout continuation with no added fuel or late stock grant.
+
+Station power now distinguishes **Auxiliary capacity** from its active/inactive
+state and reports the percentage actually supplied by the grid. The embedded
+Queue uses the inspector's existing **Resume building** action, eliminating a
+second Power on button. A single-route ingredient guide omits its redundant
+route choice; selecting the current route preserves the batch draft. The solo
+trial measures one Resume activation through processing and separately records
+return to movement control on desktop and touch.
 
 ## Verification record
 

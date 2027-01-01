@@ -17,6 +17,7 @@ import {
   STORAGE_ACCESS_RADIUS,
   materialCounts,
   manualMaterialCounts,
+  availableCraftBuffer,
   planManualMaterials,
   consumeItems,
   materialId,
@@ -108,6 +109,16 @@ export const useMaterialStore = defineStore('materials', {
         ).items;
       } catch {
         return null;
+      }
+    },
+    reservedCraft(name: string, stationId?: string): number {
+      if (!stationId || !this.craftStation(stationId)) return 0;
+      try {
+        const id = materialId(name);
+        const unit = useProductionStore().data.units[stationId];
+        return Math.max(0, (unit?.stock[id] ?? 0) - (availableCraftBuffer(unit)[id] ?? 0));
+      } catch {
+        return 0;
       }
     },
     count(name: string, stationId?: string): number {

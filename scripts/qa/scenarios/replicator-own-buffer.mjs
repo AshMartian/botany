@@ -139,8 +139,79 @@ export default {
       state.production.units[id].stock.wire === 3,
       state.production.units[id]
     );
+    await ui.pause('replicator', true);
+    await ui.queue('replicator', 'craft_wire', 1);
+    await ui.task('replicator', 'queue');
+    qa.check(
+      'one-inspector-resume-action',
+      (await ui.panel.getByRole('button', { name: 'Resume building', exact: true }).count()) ===
+        1 && (await ui.panel.getByRole('button', { name: 'Power on', exact: true }).count()) === 0,
+      await ui.panel.innerText()
+    );
+    await ui.capture('paused-queue-single-recovery');
+    const recoveryStart = await qa.page.evaluate(() => ({ ...window.__factoryInputs }));
+    qa.log('recovery-count-start', {
+      state: 'Paused Queue open, funded buffer',
+      counts: recoveryStart,
+    });
+    await qa.activate(ui.panel.getByRole('button', { name: 'Resume building', exact: true }));
+    await qa.waitFor((s) => s.production.units[id].progress > 0, 10000);
+    const processingCounts = await qa.page.evaluate(() => ({ ...window.__factoryInputs }));
+    await ui.capture('single-resume-processing');
+    await qa.activate(
+      ui.panel.getByRole('button', { name: 'Close building inspector', exact: true })
+    );
+    await qa.walk();
+    const worldBefore = await qa.state();
+    const joystick = qa.page.getByLabel('Movement joystick');
+    let control = 'keyboard';
+    if (qa.touch && (await joystick.isVisible())) {
+      const r = await joystick.boundingBox();
+      await qa.drag(r.x + r.width / 2, r.y + r.height / 2, 0, -45);
+      control = 'touch joystick';
+    } else await qa.holdKey('KeyW', 180);
+    const moved = await qa.waitFor(
+      (s) =>
+        Math.hypot(
+          s.game.playerPosition.x - worldBefore.game.playerPosition.x,
+          s.game.playerPosition.z - worldBefore.game.playerPosition.z
+        ) > 0.01,
+      5000
+    );
+    const recoveryEnd = await qa.page.evaluate(() => ({ ...window.__factoryInputs }));
+    qa.log('recovery-count-end', {
+      start: recoveryStart,
+      processing: processingCounts,
+      end: recoveryEnd,
+      worldControl: control,
+    });
+    qa.check('recovery-returns-to-world-control', moved.camera.name !== 'construction-view', {
+      control,
+      position: moved.game.playerPosition,
+    });
+    await qa.checkpoint('recovered-world-control');
     await ui.task('replicator', 'orders');
+    await ui.panel.getByLabel('Station power').scrollIntoViewIfNeeded();
+    await ui.capture('wired-station-power-capacity');
     await qa.activate(ui.panel.getByRole('button', { name: 'Repeat when idle', exact: true }));
+    await ui.task('replicator', 'craft');
+    await qa.activate(ui.panel.getByRole('button', { name: 'Craft Wire details', exact: true }));
+    await qa.waitFor(
+      (s) => s.production.units[id].stock.iron === 2 && s.production.units[id].progress > 0,
+      180000
+    );
+    const reserved = await qa.state();
+    const detail = qa.page.getByRole('dialog', { name: 'Craft Wire', exact: true });
+    qa.check(
+      'active-batch-reservation-explains-unavailable-buffer',
+      reserved.production.units[id].stock.iron === 2 &&
+        reserved.production.units[id].progress > 0 &&
+        (await craft.isDisabled()) &&
+        (await detail.innerText()).includes('2 in use'),
+      reserved.production.units[id]
+    );
+    await ui.capture('active-batch-iron-in-use');
+    await ui.task('replicator', 'orders');
     await qa.waitFor((s) => (s.production.completed.craft_wire ?? 0) >= 5, 180000);
     await ui.capture('repeat-buffer-exhausted');
     state = await qa.state();

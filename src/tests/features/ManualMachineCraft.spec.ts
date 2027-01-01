@@ -220,3 +220,18 @@ it.each(['finite', 'repeat'])('runs %s automation from only its own buffer', asy
   expect(wire()).toBe(0);
   expect(unitFor(state, station.id).status).toMatch(/Waiting for ingredients/);
 });
+
+it('reports only the selected buffer items held by a started batch as in use', async () => {
+  const unit = unitFor(useProductionStore().data, station.id);
+  Object.assign(unit, { stock: { iron: 8 }, recipeId: 'craft_wire', batches: 4, progress: 5 });
+  unit.upcoming = [{ recipeId: 'craft_wire', batches: 9 }];
+  const materials = useMaterialStore();
+  expect(materials.count('Iron', station.id)).toBe(6);
+  expect(materials.reservedCraft('Iron', station.id)).toBe(2);
+  expect(materials.reservedCraft('Iron')).toBe(0);
+  expect(materials.reservedCraft('Iron', 'other')).toBe(0);
+  expect(materials.reservedCraft('Silicon', station.id)).toBe(0);
+  unit.progress = 0;
+  expect(materials.count('Iron', station.id)).toBe(8);
+  expect(materials.reservedCraft('Iron', station.id)).toBe(0);
+});

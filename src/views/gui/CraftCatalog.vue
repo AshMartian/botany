@@ -361,7 +361,12 @@ defineExpose({ reveal, blocked });
               ><ResourceItemIcon :item="ingredientId(String(name))" decorative />{{ name }}</span
             >
             <span
-              >{{ q }} / batch · {{ materials.count(String(name), stationId) }} available ·
+              >{{ q }} / batch · {{ materials.count(String(name), stationId) }} available<template
+                v-if="materials.reservedCraft(String(name), stationId) > 0"
+              >
+                · {{ materials.reservedCraft(String(name), stationId) }} in use</template
+              >
+              ·
               <template v-if="check(info).ok && check(info).amount < count"
                 >{{ q * check(info).amount }} now · {{ q * count }} requested</template
               >

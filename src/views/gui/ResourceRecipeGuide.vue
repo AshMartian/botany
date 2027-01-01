@@ -131,12 +131,19 @@ const inputs = computed(() =>
     ? Object.entries(recipe.value.inputs).map(([name, quantity]) => {
         const need = quantity * current.value.batches,
           have = materials.count(name, props.stationId);
-        return { name, id: ingredientId(name), need, have, missing: Math.max(0, need - have) };
+        return {
+          name,
+          id: ingredientId(name),
+          need,
+          have,
+          reserved: materials.reservedCraft(name, props.stationId),
+          missing: Math.max(0, need - have),
+        };
       })
     : []
 );
 function choose(id: string) {
-  if (!current.value || saving.value) return;
+  if (!current.value || saving.value || current.value.recipe === id) return;
   current.value.recipe = id;
   const r = routes.value.find((r) => r.id === id);
   if (r)
@@ -241,7 +248,7 @@ async function craft() {
     </p>
     <p v-if="notice" role="status">{{ notice }}</p>
     <template v-if="recipe && current">
-      <div class="routes" aria-label="Ingredient recipe choices">
+      <div v-if="routes.length > 1" class="routes" aria-label="Ingredient recipe choices">
         <button
           v-for="r in routes"
           :key="r.id"
@@ -306,7 +313,9 @@ async function craft() {
                 </button>
               </th>
               <td>{{ i.need }}</td>
-              <td>{{ i.have }}</td>
+              <td>
+                {{ i.have }}<span v-if="i.reserved > 0"> · {{ i.reserved }} in use</span>
+              </td>
               <td :class="{ short: i.missing }">{{ i.missing || 'Ready' }}</td>
             </tr>
           </tbody>

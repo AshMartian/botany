@@ -217,3 +217,24 @@ it('includes the inspected buffer when making an ingredient in the recipe guide'
     expect(guide.textContent).toContain('Crafted 3x');
   });
 });
+
+it('explains the last buffer inputs held by a running batch in Craft details', async () => {
+  const target = site();
+  useBuildingStore().placedBuildings = [target];
+  Object.assign(unitFor(useProductionStore().data, target.id), {
+    stock: { iron: 2 },
+    recipeId: 'craft_wire',
+    batches: 1,
+    progress: 5,
+  });
+  const view = render(BuildingCraftPanel, { props: { site: target } });
+  await fireEvent.click(view.getByRole('button', { name: 'Craft Wire details' }));
+  const details = await view.findByRole('dialog', { name: 'Craft Wire' });
+  expect(details.textContent).toMatch(/0 available\s*· 2 in use/);
+  expect((view.getByTestId('craft-button-craft_wire') as HTMLButtonElement).disabled).toBe(true);
+  unitFor(useProductionStore().data, target.id).progress = 0;
+  await waitFor(() => {
+    expect(details.textContent).toContain('2 available');
+    expect(details.textContent).not.toContain('in use');
+  });
+});

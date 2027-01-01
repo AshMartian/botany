@@ -8,6 +8,7 @@ export default function scenario(options = {}) {
     outside = spread ? 30 : 16;
   const collectorZ = spread ? 84 : 38;
   const names = Array.from({ length: 8 }, (_, i) => 'factory' + i);
+  const generators = Array.from({ length: 8 }, (_, i) => 'generator' + i);
   const recipes = names.map((_, i) =>
     i % 3 === 0 ? 'craft_rotor_blade' : i % 2 ? 'craft_silicon_wafer' : 'craft_wire'
   );
@@ -24,6 +25,20 @@ export default function scenario(options = {}) {
     ...[-12, 20].flatMap((x, i) =>
       [-24, -44].map((z, j) => ({ name: `wind${i}${j}`, blueprint: 'wind_turbine_01', x, z }))
     ),
+    { name: 'generationLeft', blueprint: 'power_pylon_01', x: -12, z: -32 },
+    { name: 'generationRight', blueprint: 'power_pylon_01', x: 20, z: -32 },
+    ...generators.map((name, i) => ({
+      name,
+      blueprint: 'methane_generator_01',
+      x: [-20, -4, 12, 28][i % 4],
+      z: i < 4 ? -18 : -50,
+    })),
+    ...[-20, -4, 12, 28].map((x, i) => ({
+      name: 'fuel' + i,
+      blueprint: 'storage_depot_01',
+      x,
+      z: -42,
+    })),
     ...Array.from({ length: 7 }, (_, i) => ({
       name: 'pylon' + i,
       blueprint: 'power_pylon_01',
@@ -43,6 +58,10 @@ export default function scenario(options = {}) {
   const belt = (from, to) => ({ kind: 'belt', from, to, auto: true });
   const wire = (from, to) => ({ kind: 'wire', from, to });
   const lines = [
+    wire('generationLeft', 'pylon0'),
+    wire('generationRight', 'pylon0'),
+    ...generators.map((name, i) => wire(name, i % 4 < 2 ? 'generationLeft' : 'generationRight')),
+    ...generators.map((name, i) => belt('fuel' + (i % 4), name)),
     ...['wind00', 'wind01', 'wind10', 'wind11'].map((n) => wire(n, 'pylon0')),
     ...Array.from({ length: 6 }, (_, i) => wire('pylon' + i, 'pylon' + (i + 1))),
     wire('pylon1', 'isolated'),
@@ -76,6 +95,8 @@ export default function scenario(options = {}) {
         supply: { iron: 76, silicon: 80, regolith: 20, enriched_soil: 20 },
         products: { enriched_soil: 240 },
         factory2: { wire: 60, iron: 4 },
+        ...Object.fromEntries(generators.map((name) => [name, { methane: 5, oxygen: 10 }])),
+        ...Object.fromEntries([0, 1, 2, 3].map((i) => ['fuel' + i, { methane: 80, oxygen: 160 }])),
       },
     },
     async run(qa) {
@@ -118,6 +139,40 @@ export default function scenario(options = {}) {
         }
         add('iron', -paidSections);
         add('wire', -paidSections);
+        const elapsed = s.colony.clock - baseline.colony.clock;
+        const fuel = generators.map((name) => {
+          const start = baseline.production.units[ids[name]],
+            now = s.production.units[ids[name]];
+          const phases = elapsed + (now.burnSeconds ?? 0) - (start.burnSeconds ?? 0);
+          const charges = Math.round(phases / 60);
+          const runtime =
+            (now.burnSeconds ?? 0) +
+            60 * Math.floor(Math.min(now.stock.methane ?? 0, (now.stock.oxygen ?? 0) / 2));
+          add('methane', -charges);
+          add('oxygen', -2 * charges);
+          return {
+            name,
+            charges,
+            runtime,
+            phaseError: Math.abs(phases - 60 * charges),
+            elapsed,
+            oxygen: now.stock.oxygen,
+            methane: now.stock.methane,
+          };
+        });
+        qa.check(
+          label + '-finite-generator-fuel',
+          fuel.every(
+            (f) =>
+              f.charges >= 0 &&
+              f.charges <= Math.ceil(f.elapsed / 60) + 1 &&
+              f.phaseError <= 2 &&
+              f.methane >= 0 &&
+              f.oxygen >= 0 &&
+              f.runtime > 0
+          ),
+          fuel
+        );
         qa.check(
           label,
           [...new Set([...Object.keys(expected), ...Object.keys(actual)])].every(
@@ -147,6 +202,14 @@ export default function scenario(options = {}) {
       await ui.pause('factory1', true);
       await ui.pause('factory0', false);
       await qa.waitFor((s) => s.production.conveyorParcels?.some((p) => p.to === ids.factory0));
+      const powerState = await qa.state();
+      const moving = powerState.production.conveyorParcels.find((p) => p.to === ids.factory0);
+      const activeLine = powerState.production.lines.find((l) => l.id === moving.path[moving.leg]);
+      qa.check(
+        'declared-generation-runs-live-cargo-at-full-speed',
+        activeLine.drive >= 0.99,
+        activeLine
+      );
       await ui.pause('factory0', true);
       const committed = (await qa.state()).production.conveyorParcels.filter(
         (p) => p.to === ids.factory0
@@ -222,6 +285,13 @@ export default function scenario(options = {}) {
       );
       conserved(state, 'large-colony-conserves-materials-through-recovery');
       const world = await qa.world();
+      qa.check(
+        'unconnected-order-remains-unfunded-through-peer-production',
+        !stock(state, 'isolated', 'iron') &&
+          !stock(state, 'isolated', 'wire') &&
+          state.production.units[ids.isolated].batches === 1,
+        state.production.units[ids.isolated]
+      );
       await qa.tool('Conveyor');
       await ui.pick(world.getByRole('combobox', { name: 'Line source', exact: true }), ids.supply);
       await ui.pick(
@@ -244,7 +314,7 @@ export default function scenario(options = {}) {
       await qa.activate(ui.panel.getByRole('tab', { name: 'Connections', exact: true }));
       await ui.capture('large-colony-recovered');
       qa.note(
-        'Prepared powered network and finite stock, including 60 preloaded Wire and 4 Iron in factory2 to exercise an already-full buffer without a long warm-up. All orders, edits, pauses, storage recovery and final paid connection use normal controls. Eight shared consumers plus one initially isolated consumer. No fresh-save construction or economy claim.'
+        'Prepared network and finite stock: factory2 has 60 Wire and 4 Iron; eight generators start with 5 Methane + 10 Oxygen each, and four fuel depots hold 80 Methane + 160 Oxygen each. Auto fuel belts replenish only a missing cycle. The 96 kW reserve exceeds 84.5 kW worst-case demand; declared fuel funds 45 minutes. Combustion charges are derived from elapsed clock and saved burn phase for the material ledger. All post-setup actions use normal controls; no fresh-save economy claim.'
       );
     },
     async afterReload(qa, before, after) {
