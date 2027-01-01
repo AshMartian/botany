@@ -133,10 +133,10 @@ The immediate task is collecting visible feedstock or changing nearby terrain. E
 | --- | --- | --- |
 | Equipped and aimed → Scoop/Dig/pickup | One F key | One native action tap |
 | Repeat equipped action | One F key | One tap |
-| Select assigned shovel or empty hands | One existing digit binding; shovel repeat count is code-traced, Digit0 was exercised | One measured 44×44 field-hotbar centre tap; three equip/clear receipts in touch13 |
+| Select assigned shovel or empty hands | One measured digit binding in desktop16; Digit0 also exercised after reload | One measured 44×44 field-hotbar centre tap; repeated in touch16 |
 | Backpack shovel → equipped and back in world | I plus three clicks: select, Wield, close | Five taps: Menu, Inventory, select, Wield, close |
 
-Aiming drags, movement and animation/save waits are separate. Desktop12 used Inventory for repeat shovel selection; the shorter digit path is an existing supported control, not a new desktop12 measurement. Boundary correction distance varies. Prepared grants and deliberate oblique inspection inputs are excluded from ordinary action counts.
+Aiming drags, movement and animation/save waits are separate. Desktop12 used Inventory for repeat shovel selection; desktop16 exercises the shorter existing digit path. Boundary correction distance varies. Prepared grants and deliberate oblique inspection inputs are excluded from ordinary action counts.
 
 ### Desktop action surface
 
@@ -167,3 +167,11 @@ Each final contact export contains 56 raw frames. Desktop evidence is under `pla
 This Pass is bounded to prepared fixtures and the reviewed views/actions. Chromium touch emulation does not certify a physical iPad, Safari performance, multiplayer, every body preset or attachment. Browser-only pointer-lock release assistance was disclosed; native Escape unlock remains unverified. Foreground ore and predicate/unit wall regressions support depth handling, but live wall-specific occlusion was not exercised. Move and world undo/redo were unchanged. The separate Inventory alternative remains Revise and is not concealed by the field path.
 
 The first-view priority remains world target → current tool/action → visible contact → actual resource or terrain result. Camera choice stays behind mobile Menu or desktop V, and optional settings/tool details remain disclosed on demand.
+
+## Combined-main input verification
+
+The completed feature draft `bb2fc8de` merged cleanly with local main `80d60a52` (gamepad controls), producing `e4320451`. The merge retains own-body exclusion and the camera/pose code unchanged. Gamepad ownership moves to one global handler; TouchDock and the field hotbar use the shared world-UI blocker, and Inventory receives keyboard/controller semantics without a layout change. Independent source review found no demonstrated camera/reach conflict.
+
+Combined TypeScript and 62 tests in nine camera/body/pinch/keyboard/gamepad/Inventory suites passed. Desktop16 passed 259 checks and touch16 passed 271, with no reported errors. Both profiles repeat native equipment selection, all action outcomes and range rejection, exact vertical views, saved inventory/terrain/preference/depot checks and collection 11→12 after reload. Counts differ from earlier runs because the shorter equipment path removes redundant Inventory/gesture checks; outcome gates remain unchanged. The shorter desktop digit path is now measured rather than only code-traced. Native merged stills supplement the retained raw pose clips; no unchanged anatomy suite or video export was repeated.
+
+The independent reviewer read both completed reports and inspected new first-person near-Scoop/Dig, third-person touch Scoop and reload stills. Final merged-input confirmation is **Pass**: no demonstrated framing, HUD or action regression. Both profiles record three one-input repeat equipment selections. Prior raw-contact approval remains applicable to unchanged pose code; the separate Inventory alternative remains Revise. This review does not establish physical-gamepad, physical-device, Safari or performance behavior.

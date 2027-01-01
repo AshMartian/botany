@@ -1,6 +1,6 @@
 # Player camera acceptance
 
-**Current verdict: prepared-fixture camera/reach gameplay passed on desktop and touch; release integration belongs to root.** Desktop12 passed269 checks and touch13 passed274, including exact vertical aim, native action/range rejection, inventory/terrain/camera/three-depot reload persistence and repeat collection. Revised motion passed169 measured tests, types and15 live failed-pose/repeat checks. Camera baseline96 and isolated feedback UI15 passes remain retained for their original scope. Embedded29px Inventory Remove overlap is separate unresolved UI debt; accepted field hotbar controls measured44px. No funded strategy or physical-device performance claim is made.
+**Current verdict: prepared-fixture camera/reach gameplay and independent UI review passed, including the latest-main input integration; publication remains a separate release gate.** Combined revision `e4320451` passed types, 62 focused tests, 259 desktop checks and 271 touch checks, including exact vertical aim, native action/range rejection, inventory/terrain/camera/three-depot reload persistence and repeat collection. Earlier desktop12/touch13 contact clips remain accepted for the unchanged pose. Revised motion passed 169 measured tests and 15 live failed-pose/repeat checks. Camera baseline96 and isolated feedback UI15 passes remain retained for their original scope. The embedded29px Inventory Remove overlap is separate unresolved UI debt; accepted field hotbar controls measured44px. No funded strategy or physical-device performance claim is made.
 
 The camera trial is a **prepared fixture**, not a funded progression or strategy claim. One QA owner runs the scenario, inspects the live scene and artifacts, checks the resulting inventory and repeats play after reload. The working tree is `codex/player-first-person`. Earlier trials were based on local main `9d2fe53c`; the admitted resume starts from `60bef19a`, which merges canonical main `bd2e2727`, plus the recorded dirty source. Each run's `provenance.json` records the exact source hashes and copied scenario.
 
@@ -313,3 +313,21 @@ Actual13 launcher uses the recorded canonical wait3600000/runtime1200000/ext4TMP
 Guarded migration15 completed exit0 in149.063s, 2027-01-01T08:09:42.910000+00:00–2027-01-01T08:12:11.843417+00:00. All2460 files/10,998,382,104 bytes were copied at an80MiB/s cap to `/mnt/TeeBee/agent-sandboxes/terraform-qa-player-camera/evidence`, then every destination size/SHA256 and unchanged source metadata/path inventory was verified before any original removal. The original worktree `playtest-results` is now a symlink to that durable directory, preserving all old paths, profiles/saves, failed artifacts and partial ENOSPC frames. No unrelated data was reclaimed. /mnt/sammy regained about12GB free.
 
 Full per-file hash receipt: `/mnt/TeeBee/agent-sandboxes/terraform-qa-player-camera/logs/evidence-migration.json`; receipt SHA256 `b87456f87d106627c0c2d5ba4ef7e7eeabfd131bb7e2fee9b13053909622b717`. Log/exit: evidence-migration.log/.exit in the same directory. Scope82c04c1f-67aa-406f-b3e5-1a44f5aa11fb closed inactive/dead/empty. The independent reviewer can read final14 frames directly from ext4 during/after relocation. No QA job remains active or queued. Root may now finish current-main integration/release; this report is feature acceptance, not a served-revision claim.
+
+
+### Combined-main validation16: gamepad/input integration passed
+
+Draftbb2fc8de merged cleanly with canonical80d60a52 to taske4320451fc6ea2722c3d7608defa2ecf681b0a63. Incoming GamepadInput lifecycle, shared UI blockers, Crosshair observer removal and Inventory role/tab semantics were inspected before dispatch. Camera/ToolMotion/body-target geometry remained unchanged. Matching dependencies/ext4 evidence symlink used; no install/source mutation during play.
+
+ONE canonical guard(wait3600000/runtime1200000/ext4TMPDIR) ran reach-validation-16.py. Combined types passed, then62 tests/nine suites passed(max2/min1 workers): PlayerCamera, VerticalBoom, Preference, BodyTarget, CameraPinch, GameplayKeyboard, GamepadInput, GamepadCabButtons and Inventory. No unchanged169 motion repeat or clip decode.
+
+| Merged profile | UTC interval | Outcome |
+| --- | --- | --- |
+| desktop16 | 2027-01-01T08:18:26.310Z–2027-01-01T08:21:12.957Z | Pass259, errors[] |
+| touch16 | 2027-01-01T08:21:38.968Z–2027-01-01T08:24:17.947Z | Pass271, errors[] |
+
+Both profiles completed exact vertical up/down in both modes, initial backpackWield, actual native field hotbar/Digit selection/Emptyhands, Scoop/actual loose pickup/Dig and inside/outside reach outcomes. Regolith11/IronOre2/Shovel1/Soil1/SoySeed48, finite terrain changes, first-person preference and all three unique depot IDs/anchors/yaws survived reload. Repeated collection11→12 and terrain lowering succeeded after the explicit bare-hand precondition. Different counts from earlier trials reflect helper/gesture checks, not weakened output gates.
+
+I reviewed merged native stills: desktopFPnear/TPfar strokes and touchFPnear/Dig. Body/aim framing matches accepted geometry; no new app issue observed. Prior accepted raw pose clips are retained. This trial measures native keyboard/touch paths; it makes no physical-controller gameplay or deviceFPS claim. Existing prepared-fixture, pointer-unlock, no-funded-strategy and separate embeddedInventoryRevise limits remain.
+
+Launcherexit0 after390.875 admitted seconds, finished2027-01-01T08:24:27.923456Z. Scopeterraform-qa-2473dd29-9de1-4570-aaad-55c5dd3c7de9 confirmed inactive/dead/empty. Receipts under ext4logs: reach-validation-16.log/.exit/-events.jsonl/-source.json. Evidence under evidence/colony/player-camera-reach-desktop-16 and player-camera-reach-touch-16; oldworktreepaths resolve by symlink. No active/pending QA job. Only acceptance docs changed after the run; root owns release/served verification, no QA commit.
