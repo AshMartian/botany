@@ -10,6 +10,19 @@ import { Spawner } from './Spawner';
 import { pickWorldRay } from './TerrainRayPicker';
 import { crosshairService, type InteractionHandler } from '@/services/CrosshairService';
 
+interface NativeResources {
+  id: string;
+  owner: Mesh;
+  meshes: Set<Mesh>;
+  release(): void;
+}
+
+// Numeric visibility is a reversible flight fade. Only the native placement flag
+// and enabled state determine whether this surface can own resources.
+function activeSurface(mesh: AbstractMesh): boolean {
+  return !mesh.isDisposed() && mesh.isEnabled() && mesh.isVisible;
+}
+
 /**
  * TerrainProcGen handles procedural generation of terrain features
  * and spawning of resources in the world.
@@ -17,6 +30,8 @@ import { crosshairService, type InteractionHandler } from '@/services/CrosshairS
 export default class TerrainProcGen {
   private scene: Scene;
   private resourceMeshes: Map<string, Mesh> = new Map();
+  private readonly nativeResources = new Map<string, NativeResources>();
+  private disposed = false;
   private terrainStore = useTerrainStore();
   private inventoryStore = useInventoryStore();
   private spawnerInstances: Map<string, Spawner> = new Map();
@@ -158,17 +173,53 @@ export default class TerrainProcGen {
     crosshairService.registerInteractionHandler(this.handler);
   }
 
+  // Resource positions are engine-local. Track their lifetime without changing their parent.
+  private bindSurface(id: string, owner: Mesh): NativeResources {
+    const current = this.nativeResources.get(id);
+    if (current?.owner === owner) return current;
+    current?.release();
+
+    const group: NativeResources = {
+      id,
+      owner,
+      meshes: new Set(),
+      release: () => {
+        if (this.nativeResources.get(id) !== group) return;
+        this.nativeResources.delete(id);
+        disposal.remove(true);
+        enabled.remove(true);
+        for (const mesh of group.meshes) this.releaseMesh(mesh);
+      },
+    };
+    const disposal = owner.onDisposeObservable.addOnce(group.release);
+    const enabled = owner.onEffectiveEnabledStateChangedObservable.add((active) => {
+      if (!active) group.release();
+    });
+    this.nativeResources.set(id, group);
+    return group;
+  }
+
+  private canSpawn(group?: NativeResources): boolean {
+    return (
+      !this.disposed &&
+      !this.scene.isDisposed &&
+      (!group || (this.nativeResources.get(group.id) === group && activeSurface(group.owner)))
+    );
+  }
+
   /**
    * Process a terrain chunk - check if it exists in the store,
    * if not, generate new data and save it.
    */
   public async processChunk(x: number, y: number, owner?: Mesh): Promise<void> {
     try {
+      if (!this.canSpawn() || (owner && !activeSurface(owner))) return;
+      const group = owner ? this.bindSurface(`${x}_${y}`, owner) : undefined;
       // Get or create chunk data using the terrainStore
       const chunkData = await this.terrainStore.getOrCreateChunk(x, y);
 
       // After ensuring chunk data exists, spawn any unmined resources for this chunk
-      await this.spawnResourceNodes(chunkData.resourceNodes, x, y, owner);
+      await this.spawnResourceNodes(chunkData.resourceNodes, x, y, group);
     } catch (error) {
       console.error(`Failed to process chunk ${x},${y}:`, error);
     }
@@ -181,13 +232,13 @@ export default class TerrainProcGen {
     nodes: ResourceNode[],
     chunkX: number,
     chunkY: number,
-    owner?: Mesh
+    group?: NativeResources
   ): Promise<void> {
     // Filter for unmined nodes only
     const unminedNodes = nodes.filter((node) => !node.mined);
 
     for (const node of unminedNodes) {
-      if (this.scene.isDisposed || owner?.isDisposed()) return;
+      if (!this.canSpawn(group)) return;
       // Skip if already spawned
       if (this.resourceMeshes.has(node.nodeId)) continue;
 
@@ -209,7 +260,7 @@ export default class TerrainProcGen {
       const enginePos = WorldManager.terrainToEngine(globalPos);
 
       try {
-        await this.spawnResourceNode(node, enginePos, owner);
+        await this.spawnResourceNode(node, enginePos, group);
       } catch (error) {
         console.error(`Failed to spawn resource node ${node.nodeId}:`, error);
       }
@@ -222,7 +273,7 @@ export default class TerrainProcGen {
   private async spawnResourceNode(
     node: ResourceNode,
     position: Vector3,
-    owner?: Mesh
+    group?: NativeResources
   ): Promise<void> {
     // Get the appropriate spawner for this resource type
     const spawner = this.spawnerInstances.get(node.type);
@@ -238,9 +289,15 @@ export default class TerrainProcGen {
       rayStart.y = 1000; // Start from high up
       const ray = new Ray(rayStart, Vector3.Down(), 2000); // Ray length of 2000 units
 
-      const hit = pickWorldRay(this.scene, ray, (mesh) => {
-        return mesh.metadata?.isTerrainChunk === true && mesh.isEnabled();
-      });
+      // Other native tiles can still overlap the origin while loading their material.
+      const hit = pickWorldRay(
+        this.scene,
+        ray,
+        (mesh) =>
+          (!group || mesh === group.owner) &&
+          mesh.metadata?.isTerrainChunk === true &&
+          activeSurface(mesh)
+      );
 
       if (!hit?.pickedPoint) {
         console.warn(`No terrain found for resource at position ${position.toString()}`);
@@ -254,18 +311,20 @@ export default class TerrainProcGen {
       const mesh = await spawner.spawn(node, finalPosition);
 
       if (mesh) {
-        if (this.scene.isDisposed || owner?.isDisposed()) {
+        if (!this.canSpawn(group) || this.resourceMeshes.has(node.nodeId) || mesh.isDisposed()) {
           this.releaseMesh(mesh);
           return;
         }
+        group?.meshes.add(mesh);
         mesh.onDisposeObservable.addOnce(() => {
+          group?.meshes.delete(mesh);
           if (this.resourceMeshes.get(node.nodeId) === mesh)
             this.resourceMeshes.delete(node.nodeId);
         });
         // Store reference to the mesh
         mesh.metadata = {
           ...mesh.metadata,
-          nativeChunkId: owner?.name.replace('terrain_chunk_', ''),
+          nativeChunkId: group?.id,
         };
         this.resourceMeshes.set(node.nodeId, mesh);
       }
@@ -311,17 +370,16 @@ export default class TerrainProcGen {
   }
 
   public cleanupChunk(chunkX: number, chunkY: number): void {
-    const chunkId = `${chunkX}_${chunkY}`;
-    for (const mesh of this.resourceMeshes.values()) {
-      if (mesh.metadata?.nativeChunkId === chunkId) this.releaseMesh(mesh);
-    }
+    this.nativeResources.get(`${chunkX}_${chunkY}`)?.release();
   }
 
   public dispose(): void {
+    this.disposed = true;
     if (TerrainProcGen.instances.get(this.scene) === this)
       TerrainProcGen.instances.delete(this.scene);
     if (this.handler) crosshairService.unregisterInteractionHandler(this.handler);
     this.handler = undefined;
+    for (const group of this.nativeResources.values()) group.release();
     for (const mesh of this.resourceMeshes.values()) this.releaseMesh(mesh);
     this.resourceMeshes.clear();
     for (const spawner of this.spawnerInstances.values()) spawner.dispose();

@@ -19,6 +19,8 @@ This cinematic remains in Babylon.js. The temporary scene must own its environme
 | Assembly, graphics and contact | Visible stage gaps, shuttle floating above struts, blocked nozzle interiors, parented discarded stages and a pose reset at release | Measured interfaces, load-bearing collars, nested open interstages, folded wings within a fairing, world-pose-preserving releases and actual per-bell exhaust |
 | Camera, effects and sequencing | Cuts conceal attachments, rigid needle plumes, opaque-looking entry bubble, supports extending during the hot phase | Readable holds and reveals, stable reference frames, restrained effects, gear after upright transition, correct skip and lifecycle behavior |
 
+Astra's subsequent vertex audit found that enlarged hardware intersected the Earth parking limb and the Mars periapsis limb. The revised local diagram keeps a pip at the real orbital position and links it to an enlarged craft symbol outside the limb. Captions identify the scale convention. Sampled projected-clearance checks and fresh rendered review remain required; the real trajectory is not displaced to make the hardware fit.
+
 ## Required evidence before approval
 
 The single gameplay QA owner should first capture the difficult assembly and release shots at a small render size, then record the integrated flow. Do not substitute seeked diagnostic captures for normal-input gameplay evidence.

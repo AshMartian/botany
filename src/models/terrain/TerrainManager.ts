@@ -422,7 +422,6 @@ export default class TerrainManager {
               this.trackRegularChunk(chunk);
               this.fullyLoadedChunks.add(key);
               const [x, z] = key.split('_').map(Number);
-              mesh.onDisposeObservable.addOnce(() => this.procGen.cleanupChunk(x, z));
               this.stitchChunkSeams(chunk, x, z);
             }
             this.lastPlayerChunkX = cx;
@@ -651,10 +650,7 @@ export default class TerrainManager {
         chunk.dispose();
         return null;
       }
-      // Bind cleanup to the exact mesh that owns the resources. This also
-      // covers direct disposal during a rebase or scene teardown.
       const mesh = chunk.getMesh()!;
-      mesh.onDisposeObservable.addOnce(() => this.procGen.cleanupChunk(x, y));
 
       // --- Position the chunk AFTER it's fully generated and ready ---
       const globalChunkPos = new Vector3(x * this.chunkSize, 0, y * this.chunkSize);

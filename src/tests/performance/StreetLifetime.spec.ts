@@ -8,6 +8,7 @@ import { collectPrompt, crosshairService } from '@/services/CrosshairService';
 import TerrainProcGen from '@/models/terrain/TerrainProcGen';
 import TerrainManager from '@/models/terrain/TerrainManager';
 import TerrainChunk from '@/models/terrain/TerrainChunk';
+import WorldManager from '@/models/terrain/WorldManager';
 
 vi.mock('@/models/terrain/spawners', () => ({
   IronSpawner: class {
@@ -68,7 +69,7 @@ it('owns one generator per scene and releases its reticle handler on teardown', 
   other.dispose();
 });
 
-it('retires resources on chunk unload and rejects late results from the old mesh', async () => {
+function resourceFixture() {
   const gen = TerrainProcGen.getInstance(scene);
   const spawn = vi.spyOn(gen.getSpawner('iron')!, 'spawn');
   const store = useTerrainStore();
@@ -85,20 +86,23 @@ it('retires resources on chunk unload and rejects late results from the old mesh
   vi.spyOn(store, 'getOrCreateChunk').mockResolvedValue({ resourceNodes: [node] } as Awaited<
     ReturnType<typeof store.getOrCreateChunk>
   >);
-  const tile = () => {
+  const tile = (height = 0) => {
     const m = MeshBuilder.CreateGround('terrain_chunk_0_0', { width: 256, height: 256 }, scene);
     m.metadata = { isTerrainChunk: true };
+    m.position.y = height;
     m.computeWorldMatrix(true);
     return m;
   };
+  vi.spyOn(WorldManager, 'terrainToEngine').mockReturnValue(new Vector3(2, 1, 1));
+  return { gen, spawn, tile, node };
+}
+
+it('retires resources on chunk unload and rejects late results from the old mesh', async () => {
+  const { gen, spawn, tile } = resourceFixture();
   const chunk = tile();
   const ore = MeshBuilder.CreateBox('ore', {}, scene);
   ore.metadata = { chunkId: '0_0' };
   spawn.mockResolvedValueOnce(ore);
-  vi.spyOn(
-    (await import('@/models/terrain/WorldManager')).default,
-    'terrainToEngine'
-  ).mockReturnValue(new Vector3(2, 1, 1));
   await gen.processChunk(0, 0, chunk);
   expect(spawn).toHaveBeenCalledOnce();
   gen.cleanupChunk(0, 0);
@@ -117,3 +121,80 @@ it('retires resources on chunk unload and rejects late results from the old mesh
   expect(spawn).toHaveBeenCalledTimes(3);
   expect(fresh.isDisposed()).toBe(false);
 });
+
+it('grounds ore on its native surface during overlapping terrain loads', async () => {
+  const { gen, spawn, tile } = resourceFixture();
+  const owner = tile(7);
+  // A regular chunk awaiting material compilation is enabled but still hidden at the origin.
+  const loading = tile(32);
+  loading.isVisible = false;
+  loading.isPickable = false;
+  const ore = MeshBuilder.CreateBox('ore', {}, scene);
+  spawn.mockImplementationOnce(async (_, position) => {
+    ore.position.copyFrom(position);
+    return ore;
+  });
+  await gen.processChunk(0, 0, owner);
+  expect(ore.position.asArray()).toEqual([2, 7, 1]);
+  expect(ore.parent).toBeNull();
+  expect(ore.metadata.nativeChunkId).toBe('0_0');
+  owner.dispose();
+  expect(ore.isDisposed()).toBe(true);
+});
+
+it('retires disabled native resources without consuming or removing a replacement', async () => {
+  const { gen, spawn, tile, node } = resourceFixture();
+  const original = tile();
+  const observers = original.onEffectiveEnabledStateChangedObservable.observers;
+  const before = observers.length;
+  const ore = MeshBuilder.CreateBox('ore', {}, scene);
+  const fresh = MeshBuilder.CreateBox('fresh', {}, scene);
+  spawn.mockResolvedValueOnce(ore).mockResolvedValueOnce(fresh);
+  await gen.processChunk(0, 0, original);
+  await gen.processChunk(0, 0, original);
+  expect(observers).toHaveLength(before + 1);
+  original.setEnabled(false);
+  expect(ore.isDisposed()).toBe(true);
+  expect(node).toMatchObject({ quantity: 1, mined: false });
+  await gen.processChunk(0, 0, original);
+  expect(spawn).toHaveBeenCalledOnce();
+  const replacement = tile();
+  await gen.processChunk(0, 0, replacement);
+  original.dispose();
+  await gen.processChunk(0, 0, replacement);
+  expect(spawn).toHaveBeenCalledTimes(2);
+  expect(fresh.isDisposed()).toBe(false);
+  replacement.dispose();
+  expect(fresh.isDisposed()).toBe(true);
+});
+
+it.each(['hidden', 'disabled', 'replaced'])(
+  'discards a delayed spawn when its native owner is %s',
+  async (state) => {
+    const { gen, spawn, tile } = resourceFixture();
+    const owner = tile();
+    const late = MeshBuilder.CreateBox('late', {}, scene);
+    const fresh = MeshBuilder.CreateBox('fresh', {}, scene);
+    let current = owner;
+    spawn.mockImplementationOnce(async () => {
+      if (state === 'hidden') owner.isVisible = false;
+      if (state === 'disabled') owner.setEnabled(false);
+      if (state === 'replaced') {
+        current = tile();
+        await gen.processChunk(0, 0, current);
+      }
+      return late;
+    });
+    spawn.mockResolvedValueOnce(fresh);
+    await gen.processChunk(0, 0, owner);
+    expect(late.isDisposed()).toBe(true);
+    if (state === 'replaced') owner.dispose();
+    current.isVisible = true;
+    current.setEnabled(true);
+    await gen.processChunk(0, 0, current);
+    expect(spawn).toHaveBeenCalledTimes(2);
+    expect(fresh.isDisposed()).toBe(false);
+    current.dispose();
+    expect(fresh.isDisposed()).toBe(true);
+  }
+);

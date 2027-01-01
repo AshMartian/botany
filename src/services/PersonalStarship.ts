@@ -2465,6 +2465,10 @@ export function startPersonalStarship(scene: Scene): PersonalStarship {
         }
         if (!at) return false;
         if (!(await saveLanding(at, initialPose)) || !current() || signal?.aborted) return false;
+        if (state.replacementPending) {
+          state.contactSpeed = null;
+          state.landingOutcome = null;
+        }
         app.setWorldLoading(wasLoading);
         // Skipping the movie must not cancel the required native terrain load.
         // Only the presentation phase consumes the separate skip signal.

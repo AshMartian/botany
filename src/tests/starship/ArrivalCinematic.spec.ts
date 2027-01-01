@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { CubeTexture, NullEngine, Scene, Vector3, type TransformNode } from '@babylonjs/core';
+import { CubeTexture, NullEngine, Scene, Vector3, VertexBuffer, type TransformNode } from '@babylonjs/core';
 import { ARRIVAL_TIMES as t, arrivalFrameAt } from '@/models/starship/ArrivalTimeline';
 import { createArrivalStage, playArrivalCinematic } from '@/services/ArrivalCinematic';
 import { createArrivalVehicle } from '@/services/ArrivalVehicle';
@@ -139,4 +139,45 @@ it.each(['finish', 'skip'])('pauses hidden playback, then cleans up its own loop
   expect(stopped).toHaveBeenCalledWith(next);
   expect(movie.isDisposed).toBe(true);
   expect(engine.scenes).toEqual([gameplay]);
+});
+
+it('plots true orbital positions and keeps the entire enlarged symbol outside each limb', () => {
+  const scene = new Scene(engine);
+  const stage = createArrivalStage(scene);
+  const { rocket, ship } = stage.vehicle;
+  const dot = scene.getMeshByName('Orbit position')!;
+  const pointer = scene.getMeshByName('Craft pointer')!;
+  const vertex = Vector3.Zero();
+  for (const time of [19.65, 21.4, 23.7, 26.99, 55, 55.1, 56.99, 57, 58.4, 59.9, 59.999]) {
+    const frame = stage.show(time, time < t.survey ? 'launch' : 'entry');
+    const orbit = frame.local!;
+    const earth = orbit.body === 'earth';
+    const planet = scene.getTransformNodeByName('arrival-' + orbit.body)!;
+    const radius = planet.scaling.x;
+    expect(dot.isEnabled()).toBe(true);
+    expect(dot.position.x).toBeCloseTo(orbit.ship.x * radius);
+    expect(dot.position.y).toBeCloseTo(orbit.ship.y * radius);
+    const body = earth ? rocket.root : ship.root;
+    const symbol = point(body, earth ? 90 : 4.6);
+    const end = Vector3.TransformCoordinates(Vector3.Right(), pointer.computeWorldMatrix(true));
+    expect(end.x).toBeCloseTo(symbol.x, 3);
+    expect(end.y).toBeCloseTo(symbol.y, 3);
+
+    // The projection on the radial axis bounds entire triangles, including edges.
+    const radial = new Vector3(orbit.ship.x, orbit.ship.y, 0).normalize();
+    let closest = Infinity;
+    for (const mesh of body.getChildMeshes()) {
+      if (!mesh.isEnabled() || mesh.metadata?.exhaust) continue;
+      const points = mesh.getVerticesData(VertexBuffer.PositionKind)!;
+      const world = mesh.computeWorldMatrix(true);
+      for (let i = 0; i < points.length; i += 3) {
+        Vector3.TransformCoordinatesFromFloatsToRef(points[i], points[i + 1], points[i + 2], world, vertex);
+        closest = Math.min(closest, Vector3.Dot(vertex, radial));
+      }
+    }
+    expect(Number.isFinite(closest)).toBe(true);
+    expect(closest).toBeGreaterThan(radius * (earth ? 1.011 : 1.006));
+  }
+  stage.show(t.entry, 'entry');
+  expect(dot.isEnabled()).toBe(false);
 });

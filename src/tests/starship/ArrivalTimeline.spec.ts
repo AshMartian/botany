@@ -32,6 +32,7 @@ describe('Pioneer arrival chronology', () => {
     expect(arrivalPhaseAt(NaN)).toBe(ARRIVAL_PHASES[0]);
     const held = arrivalFrameAt(ARRIVAL_SURVEY_TIME, 'launch');
     expect(held.phase.id).toBe('captured');
+    expect(held.detail).toContain('Craft enlarged');
     expect(held.burn).toBeNull();
     expect(held.local).toEqual(arrivalFrameAt(t.orbitHold).local);
     expect(arrivalFrameAt(1000, 'launch')).toEqual(held);
@@ -39,6 +40,7 @@ describe('Pioneer arrival chronology', () => {
     expect(confirmed.local).toEqual(held.local);
     expect(confirmed.burn).toBe('deorbit');
     expect(confirmed.phase.id).toBe('deorbit');
+    expect(confirmed.detail).toContain('Craft enlarged');
   });
 
   it('leaves a coast between stages and releases the shuttle only after injection', () => {
@@ -90,6 +92,7 @@ describe('Pioneer arrival chronology', () => {
     expect(angle).toBeCloseTo(6 * Math.PI, 9);
     expect(((finish.local!.spinRad - start.local!.spinRad) * 180) / Math.PI).toBeCloseTo(66.22);
     expect(start.detail).toContain('1/3');
+    expect(start.detail).toContain('Craft enlarged');
     expect(arrivalFrameAt((t.parking + t.tmi) / 2).detail).toContain('2/3');
     expect(arrivalFrameAt(t.tmi - 0.01).detail).toContain('3/3');
   });
@@ -117,7 +120,7 @@ describe('Pioneer arrival chronology', () => {
     expect(hit.transfer).toEqual(arrivalFrameAt(t.approach - 0.001).transfer);
     expect(hit.transfer.ship).toEqual(hit.transfer.mars);
     expect(hit.detail).toContain('8.5 months · 259 days');
-    expect(hit.detail).toContain('Bodies enlarged');
+    expect(hit.detail).toContain('Bodies and craft enlarged');
   });
 
   it('uses one monotonic mission clock with the local close-ups inside the transfer', () => {

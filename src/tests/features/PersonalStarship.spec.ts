@@ -13,10 +13,13 @@ import WorldManager from '@/models/terrain/WorldManager';
 import { chartAt } from '@/models/terrain/PlanetTopology';
 import { flightPositionToScene, flightPositionFromScene } from '@/models/starship/FlightSceneFrame';
 import {
+  flightTerrainRadius,
   localPositionToPlanet,
+  planetPositionToLocal,
   planetVectorToGlobe,
   planetVectorToAddress,
 } from '@/models/starship/PlanetFlight';
+import { LANDING_CONTACT_LIMITS } from '@/models/starship/LandingContacts';
 import { usePlayerStore } from '@/stores/playerStore';
 import { useMaterialStore } from '@/stores/materialStore';
 import { useInventoryStore } from '@/stores/inventoryStore';
@@ -559,6 +562,32 @@ it.each([false, true])(
     }
   }
 );
+
+it('clears the destroyed ship’s hard-contact display only after the replacement lands', async () => {
+  const r = await runtimeShip();
+  try {
+    expect(await r.state.write((ship) => {
+      ship.replacementPending = true;
+      ship.arrivalSeen = false;
+    })).toBe(true);
+    r.state.landingOutcome = 'impact';
+    r.state.contactSpeed = 12;
+    vi.spyOn(window.terrainManager!, 'prepareFlightRegion').mockRejectedValueOnce(
+      Error('native terrain unavailable')
+    );
+    const point = { x: 4000, z: 4000 };
+    const skip = new AbortController();
+    skip.abort();
+    expect(await r.handle.arriveAt(point, undefined, skip.signal)).toBe(false);
+    expect(r.state.landingOutcome).toBe('impact');
+    expect(r.state.contactSpeed).toBe(12);
+    expect(await r.handle.arriveAt(point, undefined, skip.signal)).toBe(true);
+    expect(r.state.landingOutcome).toBeNull();
+    expect(r.state.contactSpeed).toBeNull();
+  } finally {
+    r.dispose();
+  }
+});
 
 it('restores loading controls after a rejected first landing so another site can be selected', async () => {
   const r = await runtimeShip();
@@ -1522,6 +1551,25 @@ it('preserves the full aerodynamic body frame and physical spin through an actua
   }
 });
 
+// Set the hull 0.4 physical metres above its supports on a new native patch.
+// Keeping the launch tangent's Y hundreds of units south would leave the ship
+// dozens of metres up after the inertial rebase, causing a real ballistic crash.
+function stageEmptyFuelApproach(r: Awaited<ReturnType<typeof runtimeShip>>) {
+  const e = r.state.flightEnvironment!;
+  const angle = (260 * Math.PI) / e.planet.addressHeight;
+  const radius = flightTerrainRadius(e, 20 + LANDING_CONTACT_LIMITS.hullClearance) + 0.4;
+  const up = { x: 0, y: Math.cos(angle), z: Math.sin(angle) };
+  Object.assign(r.state.flight!, {
+    position: planetPositionToLocal({ x: 0, y: radius * up.y, z: radius * up.z }, e),
+    velocity: { x: 0, y: -0.4 * up.y, z: -0.4 * up.z },
+    pitch: angle,
+    yaw: 0,
+    roll: 0,
+  });
+  r.state.landed = false;
+  vi.spyOn(r.engine, 'getDeltaTime').mockReturnValue(20);
+}
+
 it('atomically persists a stairs-side avatar recovery at empty-fuel touchdown before Exit or an explicit Game checkpoint', async () => {
   let r = await runtimeShip(undefined, undefined, 'profile');
   const id = r.player.selfPlayerId!;
@@ -1530,15 +1578,12 @@ it('atomically persists a stairs-side avatar recovery at empty-fuel touchdown be
     await r.state.burn(0.3);
     r.handle.pilot();
     const start = r.state.anchor!;
-    r.state.flight!.position = flightPositionFromScene(
-      { x: start.x - 3744, y: 20.04, z: start.z - 3744 + 215 },
-      r.state.flightEnvironment!
-    );
-    r.state.flight!.velocity = { x: 0, y: -1, z: 0 };
-    r.state.landed = false;
-    vi.spyOn(r.engine, 'getDeltaTime').mockReturnValue(20);
+    stageEmptyFuelApproach(r);
     await advanceUntil(r, () => r.state.landed, 1200);
     expect(r.state.landed).toBe(true);
+    expect(r.state.landingOutcome).toBe('controlled');
+    expect(r.state.contactSpeed).toBeLessThan(LANDING_CONTACT_LIMITS.maxTouchdownSpeed);
+    expect(WorldManager.getSpatialOrigin().z).toBeCloseTo(start.z + 260, 2);
     const saved = await gameSaves().database(inventorySchema).readJSON(STARSHIP_STORAGE_KEY);
     const player = await gameSaves().database(inventorySchema).readJSON('playerGlobalPosition');
     expect(saved.anchor.z - start.z).toBeGreaterThan(180);
@@ -1598,13 +1643,7 @@ it('rolls back both the touchdown anchor and avatar recovery if their joint chec
     await r.player.setPlayerGlobalPosition({ x: 3744 / 18432, z: 3744 / 9216 }, true);
     await r.state.burn(0.3);
     r.handle.pilot();
-    r.state.flight!.position = flightPositionFromScene(
-      { x: original.x - 3744, y: 20.04, z: original.z - 3744 + 215 },
-      r.state.flightEnvironment!
-    );
-    r.state.flight!.velocity.y = -1;
-    r.state.landed = false;
-    vi.spyOn(r.engine, 'getDeltaTime').mockReturnValue(20);
+    stageEmptyFuelApproach(r);
     const fail = failRecord('playerGlobalPosition');
     await advanceUntil(r, () => r.state.error.includes('Landing checkpoint'), 1200);
     expect(r.state.error).toContain('Landing checkpoint');
@@ -1631,13 +1670,7 @@ it('recovers the same touchdown and avatar checkpoint after a lost joint commit 
     await r.player.setPlayerGlobalPosition({ x: 3744 / 18432, z: 3744 / 9216 }, true);
     await r.state.burn(0.3);
     r.handle.pilot();
-    r.state.flight!.position = flightPositionFromScene(
-      { x: original.x - 3744, y: 20.04, z: original.z - 3744 + 215 },
-      r.state.flightEnvironment!
-    );
-    r.state.flight!.velocity.y = -1;
-    r.state.landed = false;
-    vi.spyOn(r.engine, 'getDeltaTime').mockReturnValue(20);
+    stageEmptyFuelApproach(r);
     const acknowledgement = loseShipAcknowledgement(
       (ship) =>
         !ship.airborne &&

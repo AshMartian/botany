@@ -33,7 +33,14 @@ export const SHOTS = {
   capture: t.captured,
   entry: t.entry,
 } as const;
-export const CHART = { au, earth: 100, mars: 42 } as const;
+export const CHART = { au, earth: 100, mars: 42, pointer: { earth: 10, mars: 13 } } as const;
+
+// Only the enlarged symbol is displaced. The chart's dot and orbit use true body radii.
+function chartSymbol(local: NonNullable<ArrivalFrame['local']>) {
+  const { body, ship } = local;
+  const scale = CHART[body] + CHART.pointer[body] / Math.hypot(ship.x, ship.y);
+  return new Vector3(ship.x * scale, ship.y * scale, -7);
+}
 export const padRise = (time: number) => 1.65 * Math.max(0, time - t.liftoff) ** 2.45;
 
 /** Put a known station at the origin of each tracking shot. Distances remain model metres. */
@@ -47,8 +54,7 @@ function poseStack(root: TransformNode, time: number, frame: ArrivalFrame) {
     const local = frame.local!;
     const q = roll(local.headingRad - Math.PI / 2);
     root.rotationQuaternion = q;
-    root.position.set(local.ship.x * CHART.earth, local.ship.y * CHART.earth, -7)
-      .subtractInPlace(up(90, q));
+    root.position.copyFrom(chartSymbol(local)).subtractInPlace(up(90, q));
     return;
   }
   // A tracking camera keeps local vertical up and holds attitude through each clearance.
@@ -204,8 +210,7 @@ export function createArrivalVehicle(scene: Scene) {
       pioneer.scaling.setAll(1);
       pioneer.rotationQuaternion = local ? attitudeAtMars(time, local.headingRad) : entryAttitude(time);
       pioneer.position.setAll(0);
-      if (local && time >= SHOTS.capture)
-        pioneer.position.set(local.ship.x * CHART.mars, local.ship.y * CHART.mars, -6);
+      if (local && time >= SHOTS.capture) pioneer.position.copyFrom(chartSymbol(local));
       pioneer.position.subtractInPlace(up(centreY, pioneer.rotationQuaternion));
     }
   }

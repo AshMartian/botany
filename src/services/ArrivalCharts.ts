@@ -130,7 +130,11 @@ export function createArrivalCharts(scene: Scene, high: boolean) {
     circle(1 + ARRIVAL_ORBIT.parkingAltitudeM / ARRIVAL_ORBIT.earthRadiusM), '#78c4df');
   const captured = orbitLine(mars.root, 'Capture orbit', ellipse(false), '#d6b494');
   const descending = orbitLine(mars.root, 'Entry corridor', ellipse(true), '#89e3e7', true);
+  const dot = MeshBuilder.CreateDisc('Orbit position', { radius: 1.05, tessellation: 20 }, scene);
+  dot.material = paint;
+  const pointer = orbitLine(dot, 'Craft pointer', [Vector3.Zero(), Vector3.Right()], '#77ebe4');
   function reset() {
+    dot.setEnabled(false);
     earth.root.setEnabled(false);
     mars.root.setEnabled(false);
     solar.setEnabled(false);
@@ -146,6 +150,11 @@ export function createArrivalCharts(scene: Scene, high: boolean) {
     const orbit = frame.local!;
     const isEarth = orbit.body === 'earth';
     place(isEarth ? earth : mars, Vector3.Zero(), CHART[orbit.body], orbit.spinRad);
+    const radius = CHART[orbit.body];
+    dot.setEnabled(true);
+    dot.position.set(orbit.ship.x * radius, orbit.ship.y * radius, -2);
+    dot.rotation.z = Math.atan2(orbit.ship.y, orbit.ship.x);
+    pointer.scaling.x = CHART.pointer[orbit.body];
     parking.setEnabled(isEarth);
     captured.setEnabled(!isEarth);
     descending.setEnabled(frame.phase.id === 'deorbit');
