@@ -24,7 +24,7 @@ import {
 import { BATTERY_KWH, BAY_KW, IDLE_KW } from '@/models/machines/FactoryEnergy';
 import WorldBuildIcon from './WorldBuildIcon.vue';
 import ResourceItemIcon from './ResourceItemIcon.vue';
-import { computed, onBeforeUnmount, ref, watch } from 'vue';
+import { computed, onBeforeUnmount, ref, watch, watchEffect } from 'vue';
 import { recipeOutputs, CraftingRegistry } from '@/models/building/CraftingRecipe';
 import { getItemDisplayName as name } from '@/models/inventory/ItemIconRegistry';
 import {
@@ -69,11 +69,19 @@ const entry = useBuildingStore().worldBuild;
 const focusBelt = entry?.focusId === props.siteId ? entry.floorBelt : undefined;
 const editing = ref(props.layout || (retained?.editing ?? !!focusBelt));
 const starter = ref<FactoryStarter>(retained?.starter ?? 'ore');
+const groundReadiness = ref(0);
 const expansionQuote = computed(() => {
+  groundReadiness.value;
   terrain.lastUpdated;
   return editing.value && moduleCount(expanded.value) < MAX_FLOOR_MODULES
     ? production.factoryExpansionQuote(props.siteId)
-    : { cost: EXPANSION_COST, fill: 0, yieldQty: 0, issue: undefined };
+    : { cost: EXPANSION_COST, fill: 0, yieldQty: 0, issue: undefined, loading: false };
+});
+// Terrain readiness is outside Pinia; retry only while its existing blocker is shown.
+watchEffect((cleanup) => {
+  if (!expansionQuote.value.loading) return;
+  const timer = window.setTimeout(() => groundReadiness.value++, 500);
+  cleanup(() => window.clearTimeout(timer));
 });
 const line = computed(() => starterLine(starter.value, expanded.value, unit.value?.residue));
 const quantities = (record: Record<string, number>, byId = false) =>
@@ -843,9 +851,7 @@ function move(item: string, quantity: number, direction: 'deposit' | 'withdraw')
       "
       @disconnect="(b) => submit(() => production.removeBelt(props.siteId, b.from, b.to, b.item))"
     />
-    <small class="hint"
-      >Edit floor &amp; belts to move machines, connect ports or add two bays. Feed and Send link
-      buildings.</small
+    <small class="hint">Edit floor &amp; belts to move machines, connect ports or expand.</small
     >
   </section>
 </template>

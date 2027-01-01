@@ -1,3 +1,4 @@
+import { flatteningBlockMessage } from '@/models/terrain/TerrainEarthworks';
 import TerrainModificationManager from '@/models/terrain/TerrainModificationManager';
 import WorldDropService from '@/services/WorldDropService';
 import { Vector3 } from '@babylonjs/core';
@@ -186,6 +187,7 @@ interface FactoryEarthworks {
   yieldQty: number;
   radius: number;
   issue?: string;
+  loading?: boolean;
   flatten?: (room?: RoomOwner) => void;
 }
 function quoteFactoryEarthworks(site: ProductionSite, expanded: FactoryExpansion): FactoryEarthworks {
@@ -197,12 +199,18 @@ function quoteFactoryEarthworks(site: ProductionSite, expanded: FactoryExpansion
   const ground = globalThis.terrainManager.sampleHeightAtEngine(x, z);
   if (!ground || !globalThis.scene || globalThis.scene.isDisposed) {
     result.issue = 'Wait for the ground beside the factory to load.';
+    result.loading = true;
     return result;
   }
   const terrain = TerrainModificationManager.getInstance();
   terrain.setScene(globalThis.scene);
   const footprint = { footprint: shape, yaw: rotationYaw(site.rotation) };
   const plan = terrain.previewFlattenAtPoint(ground.chunkId, x, z, y, radius, radius + 2.5, footprint);
+  if (plan.blocked) {
+    result.issue = flatteningBlockMessage(plan.blocked);
+    result.loading = plan.blocked === 'loading';
+    return result;
+  }
   result.fill = plan.regolithNeeded;
   result.yieldQty = plan.regolithYield;
   if (result.fill) result.cost.Regolith = result.fill;
@@ -824,7 +832,7 @@ export const useProductionStore = defineStore('production', {
       const plan = quoteFactoryEarthworks(
         this.site(id), moduleCount(this.data.units[id]?.expanded) + 1
       );
-      return { cost: plan.cost, fill: plan.fill, yieldQty: plan.yieldQty, issue: plan.issue };
+      return { cost: plan.cost, fill: plan.fill, yieldQty: plan.yieldQty, issue: plan.issue, loading: plan.loading };
     },
     async expandFactory(
       id: string, expected?: number, expectedFill?: number, expectedYield?: number

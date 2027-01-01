@@ -1,3 +1,4 @@
+import { flatteningBlockMessage } from '@/models/terrain/TerrainEarthworks';
 import { factoryFootprint } from '@/models/building/FactoryLayout';
 import { type RoomOwner } from '@/services/shared/SharedActions';
 import { performanceService } from '@/services/PerformanceService';
@@ -175,6 +176,7 @@ export default class BuildingPlacementService {
   private lastEarthworks = { regolithNeeded: 0, regolithYield: 0 };
   private earthworksDebounceTimer: number | null = null;
   private isEarthworksSettled = false;
+  private earthworksBlock = '';
   private lastScheduledEarthworksPoint: Vector3 = new Vector3(Infinity, Infinity, Infinity);
   private lastScheduledEarthworksChunkId: string | null = null;
   private cachedCanAffordEarthworks = true;
@@ -856,10 +858,12 @@ export default class BuildingPlacementService {
     }
 
     let earthworks = { regolithNeeded: 0, regolithYield: 0 };
+    this.earthworksBlock = '';
+    let loadingBorder = false;
 
     // A compact pipe fitting rests on the existing surface and never flattens it.
     const pipeFitting = this.currentBlueprint.id === 'pipe_joint_01';
-    if (this.lastHitChunkId && !pipeFitting) {
+    if (this.lastHitChunkId && !pipeFitting && !this.foundationId) {
       const innerRadius = this.currentBlueprint.footprintRadius ?? 2.2;
       const blendRadius = innerRadius + 2.5;
       const modManager = TerrainModificationManager.getInstance();
@@ -880,6 +884,8 @@ export default class BuildingPlacementService {
           this.buildingStore.worldBuild?.moving?.id
         )
       );
+      this.earthworksBlock = flatteningBlockMessage(plan.blocked);
+      loadingBorder = plan.blocked === 'loading';
       earthworks = {
         regolithNeeded: plan.regolithNeeded,
         regolithYield: plan.regolithYield,
@@ -903,6 +909,14 @@ export default class BuildingPlacementService {
     this.buildingStore.canPlan = this.lastWithinPlayerRange && this.validatePosition();
     const isValid = this.buildingStore.canPlan && this.cachedCanAffordEarthworks;
     this.syncPlacementFeedback(isValid);
+    if (loadingBorder) {
+      this.isEarthworksSettled = false;
+      this.clearEarthworksDebounce();
+      this.earthworksDebounceTimer = window.setTimeout(() => {
+        this.earthworksDebounceTimer = null;
+        this.evaluateEarthworksNow();
+      }, 500);
+    }
   }
 
   private canAffordCurrentPlacement(extraRegolith = 0): boolean {
@@ -1028,6 +1042,9 @@ export default class BuildingPlacementService {
     if (!bp) {
       return false;
     }
+
+    if (!completing && probeExclusion === undefined && target === this.targetGhostPosition && this.earthworksBlock)
+      return this.blocked(this.earthworksBlock);
 
     const candidateX = target.x;
     const candidateZ = target.z;
@@ -1290,7 +1307,7 @@ export default class BuildingPlacementService {
     const ground = window.terrainManager?.sampleHeightAtEngine(x, z);
     if (!ground || b.foundationId) return;
     if (b.blueprintId === 'pipe_joint_01')
-      return { change: undefined, yieldQty: 0, flatten: undefined };
+      return { change: undefined, issue: '', yieldQty: 0, flatten: undefined };
     const boundary = siteBoundary(b, useProductionStore().data, WorldManager.getSpatialOrigin());
     const radius = boundary.radius;
     const terrain = TerrainModificationManager.getInstance();
@@ -1308,6 +1325,7 @@ export default class BuildingPlacementService {
       change.levelY = ground.y;
     return {
       change,
+      issue: flatteningBlockMessage(quote.blocked),
       yieldQty: quote.regolithYield,
       flatten: (room?: RoomOwner) =>
         terrain.flattenTerrainAtPoint(ground.chunkId, x, z, y, radius, radius + 2.5, shape, room),
@@ -1368,6 +1386,7 @@ export default class BuildingPlacementService {
     }
     const plan = this.siteEarthworks(site);
     if (!plan) return 'Return to site';
+    if (plan.issue) return plan.issue;
     if (plan.change) return plan.change;
     await this.buildingStore.saveFinishedSite(b, plan.flatten, plan.yieldQty);
     return '';

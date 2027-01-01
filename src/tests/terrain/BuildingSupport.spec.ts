@@ -347,7 +347,7 @@ it('quotes and funds expansion grading once, rejecting a shortage or changed fil
   expect(quote.fill).toBeGreaterThan(0);
   expect(quote.cost.Regolith).toBe(quote.fill);
   expect(await production.expandFactory('factory', 0, quote.fill)).toBe(false);
-  expect(production.message).toMatch(/Regolith/i);
+  expect(production.message).toMatch(/Not enough materials/i);
   expect(mesh.getVerticesData('position')![index(64, 64) + 1]).toBe(10);
   await inventory.addItem(player, createCraftedItem('regolith', quote.fill));
   expect(await production.expandFactory('factory', 0, quote.fill + 1)).toBe(false);
@@ -367,4 +367,57 @@ it('quotes and funds expansion grading once, rejecting a shortage or changed fil
   });
   expect(await production.load()).toBe(true);
   expect(production.data.units.factory.expanded).toBe(true);
+});
+
+it('refuses an expansion whose level border would alter protected ground beneath a nearby structure', async () => {
+  const { useProductionStore } = await import('@/stores/productionStore');
+  const { useInventoryStore } = await import('@/stores/inventoryStore');
+  const { usePlayerStore } = await import('@/stores/playerStore');
+  const { BuildRegistry } = await import('@/models/building/BuildRegistry');
+  const player = 'factory-neighbour';
+  usePlayerStore().setPlayerId(player);
+  const inventory = useInventoryStore();
+  inventory.maxInventorySize = 100;
+  for (const [id, q] of [['iron', 30], ['wire', 20], ['power_core', 4], ['regolith', 100]] as const)
+    await inventory.addItem(player, createCraftedItem(id, q));
+  const factory = {
+    id: 'factory', blueprintId: 'industrial_factory_01', factoryLayout: 1 as const,
+    position: { x: center, y: 10.3, z: center },
+    rotation: { x: 0, y: 0, z: 0, w: 1 }, placedByPlayerId: player,
+  };
+  const radius = BuildRegistry.getById('water_tank_01')?.footprintRadius ?? 2;
+  const neighbour = {
+    id: 'nearby', blueprintId: 'water_tank_01',
+    position: { x: center + factoryFootprint(true).width / 2 + radius + 0.31, y: 10, z: center },
+    rotation: { x: 0, y: 0, z: 0, w: 1 }, placedByPlayerId: player,
+  };
+  useBuildingStore().placedBuildings = [factory, neighbour];
+  vi.stubGlobal('terrainManager', { sampleHeightAtEngine: () => ({ y: 10, chunkId: '0_0' }) });
+  const production = useProductionStore();
+  expect(production.factoryExpansionQuote('factory').issue).toMatch(/clear ground/);
+  expect(await production.expandFactory('factory')).toBe(false);
+  expect(production.message).toMatch(/clear ground/);
+  expect(inventory.items.filter((i) => i.id === 'iron').reduce((n, i) => n + i.quantity, 0)).toBe(30);
+  expect(production.data.units.factory?.expanded).toBeUndefined();
+  expect(mesh.getVerticesData('position')![index(72, 64) + 1]).toBe(10);
+  useBuildingStore().placedBuildings = [factory];
+  expect(production.factoryExpansionQuote('factory').issue).toBeUndefined();
+  expect(production.factoryExpansionQuote('factory').fill).toBeGreaterThan(0);
+});
+
+
+it('keeps a cross-chunk border blocked until both terrain grids are ready', () => {
+  useBuildingStore().placedBuildings = [];
+  const neighbour = mesh.clone('terrain_chunk_1_0');
+  if (!neighbour) throw Error('Could not create loading seam fixture');
+  neighbour.makeGeometryUnique();
+  neighbour.position.x = 128;
+  let ready = false;
+  neighbour.metadata = { terrainChunk: { isFullyReady: () => ready } };
+  const terrain = TerrainModificationManager.getInstance();
+  expect(terrain.previewFlattenAtPoint('0_0', 127, center, 12, 4, 6.5).blocked).toBe('loading');
+  ready = true;
+  const quote = terrain.previewFlattenAtPoint('0_0', 127, center, 12, 4, 6.5);
+  expect(quote.blocked).toBeUndefined();
+  expect(quote.regolithNeeded).toBeGreaterThan(0);
 });

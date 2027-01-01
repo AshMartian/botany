@@ -12,12 +12,20 @@ export interface FlattenVertexDelta {
 
 export interface EarthworksPlan {
   targetHeight: number;
+  blocked?: 'loading' | 'foundation' | 'excavation';
   fillVolume: number;
   cutVolume: number;
   netVolume: number;
   regolithNeeded: number;
   regolithYield: number;
   vertexDeltas: FlattenVertexDelta[];
+}
+
+export function flatteningBlockMessage(blocked: EarthworksPlan['blocked']): string {
+  if (blocked === 'loading') return 'Ground loading · wait for the floor border.';
+  if (blocked === 'foundation') return 'Leave clear ground around the structure before leveling its border.';
+  if (blocked === 'excavation') return 'Existing excavation reaches the floor border. Move the structure.';
+  return '';
 }
 
 export interface ComputeFlattenPlanParams {

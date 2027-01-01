@@ -417,9 +417,13 @@ export async function runColonyScenario(scenario, options = {}) {
         .click();
     const button = ui.getByTestId('world-place');
     await button.waitFor({ state: 'visible' });
-    if (!(await button.isEnabled()))
-      throw Error('Placement rejected; inspect preview costs, terrain and clearance');
-    await button.click();
+    // Wait for the normal priced/validated affordance, including streamed borders.
+    // Locator input remains the only confirmation and cannot click a disabled build.
+    try {
+      await button.click({ timeout: 10000 });
+    } catch (error) {
+      throw Error('Placement rejected; inspect preview costs, terrain and clearance', { cause: error });
+    }
     const next = await waitFor((s) => s.sites.length > prior.sites.length);
     const placed = next.sites.find((s) => !prior.sites.some((old) => old.id === s.id));
     if (placed.blueprintId !== blueprint) throw Error('Unexpected blueprint placed');

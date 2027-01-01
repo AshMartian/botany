@@ -161,7 +161,7 @@ it('rotates and nudges a new machine, prevents invalid placement and moves idle 
   expect(move).toHaveBeenCalledWith(site.id, 1, { x: -3.863, z: 1.4 - 2.4, turn: 1 });
   await waitFor(() => expect(button('expand').disabled).toBe(false));
   await fireEvent.click(button('expand'));
-  expect(expand).toHaveBeenCalledWith(site.id);
+  expect(expand).toHaveBeenCalledWith(site.id, 0, 0, 0);
   await waitFor(() => expect(button('bay-7').disabled).toBe(false));
   await fireEvent.click(button('bay-7'));
   for (let i = 0; i < 3; i++)
@@ -279,4 +279,35 @@ it('keeps a collected trace product accessible between lithium thresholds', asyn
   expect(collect.parentElement?.textContent).toContain('Partial · 1 here');
   await fireEvent.click(collect);
   expect(transfer).toHaveBeenCalledWith(site.id, 'lithium', 1, 'withdraw');
+});
+
+
+it('refreshes a loading expansion quote and recovers its displayed Regolith shortage without another confirmation', async () => {
+  const production = useProductionStore();
+  unitFor(production.data, site.id).bays = emptyBays();
+  supplyFactory();
+  let loaded = false;
+  vi.spyOn(production, 'factoryExpansionQuote').mockImplementation(() => ({
+    cost: { Iron: 6, Wire: 3, 'Power Core': 1, Regolith: 2 },
+    fill: 2, yieldQty: 0,
+    issue: loaded ? undefined : 'Wait for the ground beside the factory to load.',
+    loading: !loaded,
+  }));
+  const expand = vi.spyOn(production, 'expandFactory').mockResolvedValue(true);
+  const view = render(WorldStation, { props: { site } });
+  await fireEvent.click(view.getByTestId('factory-floor-toggle'));
+  const button = view.getByTestId('factory-expand') as HTMLButtonElement;
+  expect(button.disabled).toBe(true);
+  expect(view.getByText('Wait for the ground beside the factory to load.')).toBeTruthy();
+  loaded = true;
+  await waitFor(() => expect(view.queryByText('Wait for the ground beside the factory to load.')).toBeNull(), { timeout: 2000 });
+  expect(view.getByText('Regolith 0 / 2')).toBeTruthy();
+  expect(button.disabled).toBe(true);
+  expect(expand).not.toHaveBeenCalled();
+  const inventory = useInventoryStore();
+  inventory.items = planInventoryAddition(inventory.items, productionItem('regolith', 2), inventory.maxInventorySize).items;
+  await waitFor(() => expect(button.disabled).toBe(false));
+  expect(view.getByText('Regolith 2 / 2')).toBeTruthy();
+  await fireEvent.click(button);
+  expect(expand).toHaveBeenCalledExactlyOnceWith(site.id, 0, 2, 0);
 });

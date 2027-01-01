@@ -532,14 +532,15 @@ export default class TerrainModificationManager {
       this.scene = globalThis.scene;
     }
 
+    let blocked: EarthworksPlan['blocked'];
     const primaryMesh = this.findChunkMesh(chunkId);
     if (!primaryMesh) {
-      return { combinedPlan: emptyPlan, chunkPlans: [] };
+      return { combinedPlan: { ...emptyPlan, blocked: 'loading' }, chunkPlans: [] };
     }
 
     const [chunkX, chunkY] = chunkId.split('_').map(Number);
     if (isNaN(chunkX) || isNaN(chunkY)) {
-      return { combinedPlan: emptyPlan, chunkPlans: [] };
+      return { combinedPlan: { ...emptyPlan, blocked: 'loading' }, chunkPlans: [] };
     }
 
     const localX = engineX - primaryMesh.position.x;
@@ -575,7 +576,7 @@ export default class TerrainModificationManager {
           chunkY: neighbor.chunkY,
           mesh: neighborMesh,
         });
-      }
+      } else blocked = 'loading';
     }
 
     // While quoting a move the original structure still occupies its old footprint.
@@ -590,7 +591,10 @@ export default class TerrainModificationManager {
 
     for (const candidate of candidates) {
       const positions = candidate.mesh.getVerticesData(VertexBuffer.PositionKind);
-      if (!positions) continue;
+      if (!positions || candidate.mesh.metadata?.terrainChunk?.isFullyReady?.() === false) {
+        blocked = 'loading';
+        continue;
+      }
 
       const plan = computeFlattenPlan({
         positions,
@@ -606,13 +610,17 @@ export default class TerrainModificationManager {
         supportMargin: spacing * Math.SQRT2,
       });
 
-      plan.vertexDeltas = plan.vertexDeltas.filter(
-        (delta) =>
-          !protectedSurface(
-            positions[delta.vertexIndex * 3] + candidate.mesh.position.x,
-            positions[delta.vertexIndex * 3 + 2] + candidate.mesh.position.z
-          )
-      );
+      plan.vertexDeltas = plan.vertexDeltas.filter((delta) => {
+        const x = positions[delta.vertexIndex * 3] + candidate.mesh.position.x;
+        const z = positions[delta.vertexIndex * 3 + 2] + candidate.mesh.position.z;
+        const protectedAt = protectedSurface(x, z);
+        if (!protectedAt) return true;
+        const inSupport = footprint
+          ? foundationContains(footprint.footprint, x - engineX, z - engineZ, footprint.yaw, spacing * Math.SQRT2)
+          : Math.hypot(x - engineX, z - engineZ) <= innerRadius + spacing * Math.SQRT2;
+        if (inSupport && Math.abs(delta.delta) > 1e-6) blocked ??= protectedAt;
+        return false;
+      });
       plan.fillVolume = plan.vertexDeltas.reduce((n, d) => n + Math.max(0, d.delta), 0);
       plan.cutVolume = plan.vertexDeltas.reduce((n, d) => n + Math.max(0, -d.delta), 0);
       Object.assign(plan, computeRegolithBalance(plan.fillVolume, plan.cutVolume));
@@ -640,6 +648,7 @@ export default class TerrainModificationManager {
     return {
       combinedPlan: {
         targetHeight,
+        blocked,
         fillVolume: totalFill,
         cutVolume: totalCut,
         netVolume,

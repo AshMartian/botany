@@ -1,7 +1,9 @@
 import { chooseOption } from '../ui-select.mjs';
-import { exerciseExpandedMove } from './factory-move.mjs';
+import { exerciseExpandedMove, observedRegolith } from './factory-move.mjs';
 import { readFile } from 'node:fs/promises';
 import { transform } from 'esbuild';
+import { uiAuditHelper } from '../ui-audit-helper.mjs';
+import path from 'node:path';
 
 async function readGrade(page, id) {
   return page.evaluate(async (siteId) => {
@@ -72,7 +74,9 @@ export default function scenario(options = {}) {
     inventory: { iron: 64, wire: 32, power_core: 8, regolith: 128 },
     layout: [],
     async run(qa) {
-      const { page } = qa;
+      const { page, activate } = qa;
+      const { captureUi } = await uiAuditHelper();
+      const info = { project: { metadata: { uiAudit: true } }, outputPath: (name) => path.join(qa.out, name) };
       await qa.view('overview');
       const world = await qa.world();
       for (let i = 0; i < 2; i++)
@@ -85,15 +89,24 @@ export default function scenario(options = {}) {
       await qa.place('industrial_factory_01', { name: 'factory', x: 0, z: 12, turns: rotated ? 3 : 0 });
       qa.log('factory-placement-input-count', { clicks: await placementClicks(), rotationSteps: rotated ? 3 : 0 });
       await verifyGrade(qa, 'factory', 'paid-factory');
+      await qa.place('replicator_01', { name: 'processor', x: -8, z: -8 });
+      await verifyGrade(qa, 'processor', 'paid-processor');
       const ui = await qa.inspect('factory');
-      await ui.getByTestId('open-factory-routing').click();
+      if (!(await page.getByTestId('factory-routing').isVisible())) await activate(ui.getByTestId('open-factory-routing'));
       await chooseOption(page.getByRole('combobox', { name: 'Factory task', exact: true }), 'layout');
       for (const bays of [8, 16]) {
         const costs = await page.locator('.expansion .cost').allTextContents();
         const before = await qa.state();
+        const funds = await observedRegolith(qa);
+        const fill = Number(costs.find((s) => s.trim().startsWith('Regolith'))?.match(/\/\s*(\d+)/)?.[1] ?? 0);
+        const returns = Number((await page.locator('.expansion').innerText()).match(/Leveling returns\s+(\d+)\s+Regolith/)?.[1] ?? 0);
         const clicks = await countUiClicks(page);
-        await page.getByTestId('factory-expand').click();
-        const after = await qa.waitFor((s) => s.production.units[qa.aliases.factory]?.bays?.length === bays);
+        await activate(page.getByTestId('factory-expand'));
+        await qa.waitFor((s) => s.production.units[qa.aliases.factory]?.bays?.length === bays);
+        await page.getByText('Floor expanded. ' + bays + ' machine slots available.', { exact: true }).first().waitFor();
+        const after = await qa.state();
+        const paid = await observedRegolith(qa);
+        qa.check('section-' + bays + '-matches-visible-regolith', paid.total - funds.total === returns - fill, { fill, returns, shownCosts: costs, before: funds, after: paid });
         qa.log('floor-section-input-count', { bays, clicks: await clicks(), costs });
         const qty = (state, item) => state.inventory.filter((i) => i.id === item).reduce((n, i) => n + i.quantity, 0);
         qa.check('section-' + bays + '-module-payment-once',
@@ -103,17 +116,17 @@ export default function scenario(options = {}) {
           { before: before.inventory, after: after.inventory, shownCosts: costs });
         await verifyGrade(qa, 'factory', 'factory-' + bays + '-bays');
       }
-      await page.getByTestId('factory-bay-8').click();
-      await page.getByTestId('factory-kind-press').click();
-      await page.getByTestId('factory-install').click();
+      await activate(page.getByTestId('factory-bay-8'));
+      await activate(page.getByTestId('factory-kind-press'));
+      await activate(page.getByTestId('factory-install'));
       await qa.waitFor((s) => s.production.units[qa.aliases.factory]?.bays?.[8]?.kind === 'press');
       qa.check('expanded-floor-supports-next-machine', true, true);
       await qa.checkpoint('machine-on-expanded-floor');
-      await exerciseExpandedMove(qa);
-      await qa.place('replicator_01', { name: 'processor', x: -8, z: -8 });
-      await verifyGrade(qa, 'processor', 'paid-processor');
+      await exerciseExpandedMove(qa, 'processor');
+      await exerciseExpandedMove(qa, 'processor', true);
+      await verifyGrade(qa, 'factory', 'accepted-move-ground');
       await qa.inspect('factory');
-      await ui.getByTestId('open-factory-routing').click();
+      if (!(await page.getByTestId('factory-routing').isVisible())) await activate(ui.getByTestId('open-factory-routing'));
       await chooseOption(page.getByRole('combobox', { name: 'Factory task', exact: true }), 'layout');
       for (const [name, width, height] of [
         ['desktop', 1280, 800], ['landscape', 844, 390],
@@ -127,6 +140,7 @@ export default function scenario(options = {}) {
           amounts.length >= 3 && button && button.y >= 0 && button.y + button.height <= height,
           { amounts, button, width, height });
         await qa.checkpoint('factory-ground-' + name);
+        await captureUi(page, info, 'floor-cost-' + name + '.png');
       }
     },
     async afterReload(qa) {
