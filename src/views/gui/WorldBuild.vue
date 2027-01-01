@@ -2,7 +2,7 @@
 import { floorExtension } from '@/models/building/FactoryLayout';
 import FloodlightAim from './FloodlightAim.vue';
 import { useFloodlightStore } from '@/stores/floodlightStore';
-import { floodlightPose } from '@/models/building/FloodlightModel';
+import { beamEndpoints, gripPosition } from '@/services/FloodlightGizmo';
 import { FLOODLIGHT } from '@/models/building/FloodlightSpec';
 import { climateAt } from '@/models/MarsClimate';
 import { useMineStore } from '@/stores/mineStore';
@@ -1306,6 +1306,26 @@ watch(
   },
   { flush: 'post' }
 );
+const aimControl = computed(() => {
+  revision.value;
+  const site = station.value;
+  const camera = window.scene?.activeCamera;
+  if (!aimingLamp.value || !site || !view || !camera) return;
+  const beam = beamEndpoints(site, beamEditor.settings(site));
+  const head = view.screenPoint(beam.head, 0, beam.head.y);
+  const target = view.screenPoint(beam.target, 0, beam.target.y);
+  if (!head || !target) return;
+  const root = surfaceElement.value?.parentElement;
+  const obstacles = [toolbar.value, commandPanel.value, root?.querySelector('.flow-toggle'), root?.querySelector('.navigation')]
+    .map(el => el?.getBoundingClientRect());
+  for (const [dx,dy] of [[0,-44],[-44,0],[44,0],[0,44]]) {
+    const x = head.x + dx, y = head.y + dy;
+    if (x < 23 || x > view.viewportWidth - 23 || y < 23 || y > innerHeight - 23 ||
+        Math.hypot(x-target.x,y-target.y) < 34 ||
+        obstacles.some(r => r?.width && x > r.left-23 && x < r.right+23 && y > r.top-23 && y < r.bottom+23)) continue;
+    return { ...beam, grip: gripPosition(camera, beam.head, innerHeight, dx, dy), x, y };
+  }
+});
 const callouts = computed(() => {
   revision.value;
   const markers: Marker[] = [];
@@ -1332,19 +1352,16 @@ const callouts = computed(() => {
     // A post's footing is much smaller than its silhouette. Reserve the
     // projected head and beam centre too, especially in an oblique view.
     if (site.blueprintId === FLOODLIGHT.id) {
-      const { origin, aim } = floodlightPose(beamEditor.settings(site));
-      const yaw = rotationYaw(site.rotation);
-      const along = ({x,z}: Point2) => ({
-        x: p.x + Math.cos(yaw) * x + Math.sin(yaw) * z,
-        z: p.z - Math.sin(yaw) * x + Math.cos(yaw) * z,
-      });
-      const head = view?.screenPoint(along(origin), origin.y, p.y);
-      const target = view?.screenPoint(along(aim), 0, p.y);
-      if (head && target && station.value?.id === site.id && inspectorSession.value?.tab === 'manage') {
+      const beam = beamEndpoints(site, beamEditor.settings(site));
+      const head = view?.screenPoint(beam.head, 0, beam.head.y);
+      const target = view?.screenPoint(beam.target, 0, beam.target.y);
+      const grip = aimControl.value;
+      if (head && target && grip && station.value?.id === site.id) {
+        const left = Math.min(head.x, target.x, grip.x), right = Math.max(head.x, target.x, grip.x);
+        const top = Math.min(head.y, target.y, grip.y), bottom = Math.max(head.y, target.y, grip.y);
         aiming = {
-          x: (head.x + target.x) / 2, y: (head.y + target.y) / 2,
-          rx: Math.abs(head.x - target.x) / 2 + 24,
-          ry: Math.abs(head.y - target.y) / 2 + 24,
+          x: (left + right) / 2, y: (top + bottom) / 2,
+          rx: (right - left) / 2 + 24, ry: (bottom - top) / 2 + 24,
         };
       }
       extent.push(head, target);
@@ -1397,7 +1414,7 @@ const callouts = computed(() => {
     ? { x: (Math.min(...xs)+Math.max(...xs))/2, y: (Math.min(...ys)+Math.max(...ys))/2,
         rx: (Math.max(...xs)-Math.min(...xs))/2, ry: (Math.max(...ys)-Math.min(...ys))/2 }
     : undefined;
-  return layoutLabels(
+  const labels = layoutLabels(
     markers,
     width,
     upper,
@@ -1418,8 +1435,21 @@ const callouts = computed(() => {
           rx: flow.width / 2,
           ry: flow.height / 2,
         }
-      : undefined
+      : undefined,
+    aimControl.value
   );
+  // On a crowded screen even the best available slot can cover the handle.
+  // Suppress just the colliding label until the camera or beam moves.
+  if (aiming) {
+    for (const marker of markers) {
+      const label = labels.get(marker.id);
+      if (label && Math.abs(label.end.x - aiming.x) < marker.width / 2 + aiming.rx &&
+          Math.abs(label.end.y - aiming.y) < 22 + aiming.ry) {
+        labels.delete(marker.id);
+      }
+    }
+  }
+  return labels;
 });
 // Count only projected labels. Keep task-specific targets available while
 // tracing supplies, choosing ports or assigning a rover.
@@ -1451,6 +1481,7 @@ const linked = computed(() => {
   return related;
 });
 function muted(id: string) {
+  if (aimingLamp.value && !callouts.value.has(id)) return true;
   return crowded.value && focusId.value !== id && !linked.value.has(id);
 }
 
@@ -3364,6 +3395,10 @@ const featureInspector = computed(
 const inspectorSession = computed(() =>
   station.value ? inspector.session(station.value.id) : undefined
 );
+const aimingLamp = computed(() =>
+  sharedInspector.value && station.value?.blueprintId === FLOODLIGHT.id &&
+  inspectorSession.value?.tab === 'manage' && !inspectorSession.value.collapsed && !inspectorSession.value.expanded
+);
 function expandInspector(expanded: boolean) {
   dockExpanded.value = expanded;
   minimized.value = false;
@@ -4067,11 +4102,11 @@ onBeforeUnmount(() => {
       </template>
     </div>
     <FloodlightAim
-      v-if="sharedInspector && view && station?.blueprintId === FLOODLIGHT.id && inspectorSession?.tab === 'manage' && !inspectorSession.collapsed && !inspectorSession.expanded"
+      v-if="aimingLamp && view && station"
       :key="station.id"
       :site="station"
       :camera="view"
-      :revision="revision"
+      :control="aimControl"
     />
     <ConstructionIce
       v-if="surveyingIce"
