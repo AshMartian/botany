@@ -15,7 +15,7 @@ import { outputPaths } from './FactoryFlow';
 import { acceptsLoad } from './FactoryJunctions';
 import { gasPipe, gases } from './PipeMedia';
 import { planetIndustry, TARGET_MET } from './PlanetIndustry';
-import { AWAIT_NUTRIENTS, LAB, DOME, MAT, COMPOSTER, GLASSHOUSE } from '../biology/Biosphere';
+import { AWAIT_NUTRIENTS, LAB, DOME, MAT, COMPOSTER, COMPOST_SECONDS, GLASSHOUSE } from '../biology/Biosphere';
 import { POWERPACK, powerpackModules } from './Powerpack';
 import { beltKey, isModular } from './FactoryEnergy';
 import { CraftingRegistry, recipeOutputs } from '@/models/building/CraftingRecipe';
@@ -663,7 +663,7 @@ export function automationFlow({
         soil + ' soil ready',
         status,
         undefined,
-        (unit?.progress ?? 0) / 8
+        (unit?.progress ?? 0) / COMPOST_SECONDS
       );
       if (r.state === 'blocked' && !unit?.stock.regolith) {
         r.need = { itemId: 'regolith', quantity: 1 };
