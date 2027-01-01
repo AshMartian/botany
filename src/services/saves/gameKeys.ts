@@ -7,6 +7,7 @@ export const COLONY_KEY = 'terraform-colony-v1';
 export const deviceKeys = new Set([
   'terraform-performance-v1',
   'terraform-supersample-v1',
+  'terraform-player-camera-v1',
   'terraform-native-resume',
   'settings',
   'terraform.machine-controls.v1',
@@ -20,6 +21,7 @@ const keys: Record<string, string> = {
   [WRECKS_STORAGE_KEY]: 'pioneerWrecks',
   'terraform-performance-v1': 'quality',
   'terraform-supersample-v1': 'flag',
+  'terraform-player-camera-v1': 'flag',
   'terraform-native-resume': 'flag',
   terraform_together_player_id: 'identity',
   completedLevelsIds: 'levels',

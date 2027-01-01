@@ -75,34 +75,44 @@ export async function collectionRig(
   const bones = skeleton.bones
     .filter((b) => b.getIndex() >= 0)
     .sort((a, b) => a.getIndex() - b.getIndex());
-  const handVertices = asset.meshes.flatMap((mesh) => {
+  const skinVertices = asset.meshes.flatMap((mesh) => {
     const positions = mesh.getVerticesData(VertexBuffer.PositionKind);
     const joints = mesh.getVerticesData(VertexBuffer.MatricesIndicesKind);
     if (!positions || !joints) return [];
     const vertices: { bind: Vector3; joint: number }[] = [];
     for (let i = 0; i < positions.length / 3; i++)
-      if (bones[joints[i * 4]]?.name.includes('Hand'))
+      if (bones[joints[i * 4]])
         vertices.push({ bind: Vector3.FromArray(positions, i * 3), joint: joints[i * 4] });
     return vertices;
   });
-  const handClearanceDetails = () => {
+  const handVertices = skinVertices.filter(({ joint }) => bones[joint].name.includes('Hand'));
+  const torsoVertices = skinVertices.filter(({ joint }) =>
+    /:(Hips|Spine\d*)$/.test(bones[joint].name)
+  );
+  const clearanceDetails = (vertices: typeof skinVertices) => {
+    const normal = Vector3.TransformNormal(
+      Vector3.Up(),
+      floor.computeWorldMatrix(true)
+    ).normalize();
     const skins = bones.map((b) =>
       b.getAbsoluteInverseBindMatrix().multiply(b.getTransformNode()!.computeWorldMatrix(true))
     );
     let closest = { distance: Infinity, bone: '', point: [] as number[] };
-    for (const { bind, joint } of handVertices) {
+    for (const { bind, joint } of vertices) {
       const p = Vector3.TransformCoordinates(bind, skins[joint]);
-      const distance = p.y + grade * p.z;
+      const distance = Vector3.Dot(p.subtract(floor.getAbsolutePosition()), normal);
       if (distance < closest.distance)
         closest = { distance, bone: bones[joint].name, point: p.asArray() };
     }
     return closest;
   };
+  const handClearanceDetails = () => clearanceDetails(handVertices);
+  const torsoClearanceDetails = () => clearanceDetails(torsoVertices);
   const handClearance = () => handClearanceDetails().distance;
-  function reset() {
+  function reset(frame = idle.from) {
     root.position.set(0, -0.06, 0);
     for (const { animation, target } of idle.targetedAnimations)
-      target[animation.targetProperty] = animation.evaluate(idle.from).clone();
+      target[animation.targetProperty] = animation.evaluate(frame).clone();
   }
   reset();
   return {
@@ -117,6 +127,7 @@ export async function collectionRig(
     palm,
     handClearance,
     handClearanceDetails,
+    torsoClearanceDetails,
     reset,
     request: (scoop = false) => collectResource(hit, scoop),
     snapshot: () => actionMotionSnapshot(scene),

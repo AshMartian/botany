@@ -92,11 +92,56 @@ async function nativeZoom(qa, origin) {
   }
 }
 
+// Acquisition is observed after releasing input; geometry acceptance below stays exact.
+export async function observeStableInstrument(observe, {
+  expectedTarget,
+  now = () => performance.now(),
+  sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+} = {}) {
+  const start = now(), samples = [];
+  let consecutive = [];
+  const policy = { positionMetres: 0.0001, rotationRadians: 0.00001, matrix: 0.00001, footMetres: 0.001, samples: 3, spanMs: 250, timeoutMs: 2000 };
+  const close = (a,b,eps) => a.length === b.length && a.every((v,i) => Number.isFinite(v) && Number.isFinite(b[i]) && Math.abs(v-b[i]) <= eps);
+  const same = (a,b) => a.target === b.target && a.indicator === b.indicator && a.near === b.near && a.connection === b.connection &&
+    close(Object.values(a.cameraPosition), Object.values(b.cameraPosition), policy.positionMetres) &&
+    close(Object.values(a.cameraRotation), Object.values(b.cameraRotation), policy.rotationRadians) &&
+    close(a.cameraMatrix,b.cameraMatrix,policy.matrix) &&
+    Math.hypot(a.foot.x-b.foot.x,a.foot.y-b.foot.y,a.foot.z-b.foot.z) <= policy.footMetres;
+  const finish = (stable,timedOut) => ({ stable,timedOut,hit: stable && consecutive.every((s) => s.actualInstrument && s.idle), samples, stableSamples: stable ? consecutive : [], policy,elapsedMs:now()-start });
+  while(now()-start < policy.timeoutMs) {
+    let timer;
+    const expired=Symbol('deadline');
+    let seen;
+    try {
+      seen=await Promise.race([observe(),new Promise((resolve)=>{timer=setTimeout(()=>resolve(expired),policy.timeoutMs-(now()-start));})]);
+    } finally { clearTimeout(timer); }
+    if(seen===expired || now()-start>=policy.timeoutMs) break;
+    const forward=seen.move?.forward;
+    const idle=!!forward && !['front','back','left','right','isMoving'].some((key) => forward[key]) && seen.move.speed===0 && seen.move.rollSpeed===0;
+    const sample={atMs:now()-start,actualInstrument:seen.target===expectedTarget&&seen.near&&seen.indicator&&!seen.connection,idle,seen};
+    samples.push(sample);
+    if(consecutive.length && consecutive[0].idle === idle && same(consecutive[0].seen,seen)) consecutive.push(sample); else consecutive=[sample];
+    if(consecutive.length>3) consecutive.shift();
+    if(consecutive.length===3 && sample.atMs-consecutive[0].atMs>=250) return finish(true,false);
+    await sleep(Math.min(125,Math.max(0,policy.timeoutMs-(now()-start))));
+  }
+  return finish(false,true);
+}
+
+// A carried-over real hit may already be settled; never perturb it just to test it.
+export async function observeCarriedInstrument(observe, options = {}) {
+  const initial = await observe();
+  if (initial.target !== options.expectedTarget || !initial.near || !initial.indicator || initial.connection)
+    return { attempted: false, initial, hit: false };
+  return { attempted: true, initial, ...(await observeStableInstrument(observe, options)) };
+}
+
 export async function reachInstrument(qa, targetId, optionsForReach = {}) {
   const page = qa.page;
   const trace = [];
   const observe = () =>
-    page.evaluate((id) => {
+    page.evaluate(async (id) => {
+      await new Promise((resolve) => requestAnimationFrame(resolve));
       const store = window.__colonyStores(),
         glance = store.get('machineGlance'),
         s = window.scene,
@@ -123,9 +168,19 @@ export async function reachInstrument(qa, targetId, optionsForReach = {}) {
       const dx = t.x - p.x,
         dy = t.y - p.y,
         dz = t.z - p.z;
+      const rawHit = s.pickWithRay(ray);
+      const picked = rawHit?.pickedMesh;
+      const players = store.get('player');
+      const self = players.selfPlayer ?? players.getPlayer(players.selfPlayerId);
       let yaw = Math.atan2(dx, dz) - Math.atan2(f.x, f.z);
       yaw = Math.atan2(Math.sin(yaw), Math.cos(yaw));
       return {
+        rawScenePick: picked ? { name: picked.name, id: picked.id, distance: rawHit.distance,
+          buildingId: picked.metadata?.buildingId, stationBuildingId: picked.metadata?.station?.buildingId,
+          siteLineId: picked.metadata?.siteLineId, terrain: !!(picked.metadata?.isTerrainChunk || picked.metadata?.volumetricTerrain) } : null,
+        pickScope: 'Default scene ray pick diagnostic; actual target/indicator come from game crosshair store, which has additional filters.',
+        cameraMatrix: [...c.getTransformationMatrix().m],
+        move: JSON.parse(JSON.stringify(self.move)),
         target: glance.target,
         near: glance.near,
         indicator: glance.indicator,
@@ -149,6 +204,9 @@ export async function reachInstrument(qa, targetId, optionsForReach = {}) {
     stalled = 0,
     zooms = 0;
   for (let approach = 0; approach < 18 && !reached; approach++) {
+    const carried = await observeCarriedInstrument(observe, { expectedTarget: targetId });
+    qa.log('carried-over-instrument-acquisition', { approach, ...carried });
+    if (carried.hit) { reached = true; break; }
     const start = await page.evaluate((touch) => {
       for (const [fx, fy] of [
         [0.52, 0.48],
@@ -218,7 +276,15 @@ export async function reachInstrument(qa, targetId, optionsForReach = {}) {
         await session.detach();
       } else await page.mouse.up({ button: 'right' });
     }
-    if (reached) break;
+    if (reached) {
+      const acquisition = await observeStableInstrument(observe, { expectedTarget: targetId });
+      qa.log('post-release-instrument-acquisition', { approach, ...acquisition });
+      reached = acquisition.hit;
+      if (reached) break;
+      // Input is released. A transient old hit never qualifies the next UI action.
+      // Continue existing native aim budget without walking from a stale near hit.
+      continue;
+    }
     const last = await observe();
     if (
       optionsForReach?.['native-zoom'] === 'true' &&

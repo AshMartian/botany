@@ -805,6 +805,7 @@ export async function runColonyScenario(scenario, options = {}) {
     report.capabilities = await installTelemetry(page, {
       allowAtlasTravel: true,
       allowSurfaceHandover,
+      allowSourceImports: !publicUrl,
     });
     const baseline = await checkpoint('ready-to-play');
     report.setupDistances = measureLayout(
@@ -877,7 +878,7 @@ export async function runColonyScenario(scenario, options = {}) {
       }
     );
     if (scenario.afterReload) {
-      await installTelemetry(page, { allowAtlasTravel: true, allowSurfaceHandover });
+      await installTelemetry(page, { allowAtlasTravel: true, allowSurfaceHandover, allowSourceImports: !publicUrl });
       await scenario.afterReload(qa, before, after);
       await checkpoint('reload-verified');
       const forbidden = await page.evaluate(() => window.__lateForbiddenCalls ?? []);

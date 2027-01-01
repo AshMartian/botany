@@ -20,7 +20,7 @@ import { useStarshipStore } from '@/stores/starshipStore';
 import { collectionReach } from '@/models/common/character/ToolMotion';
 import { collectionMotion } from '@/models/common/character/ActionMotion';
 import { useMachineGlanceStore } from '@/stores/machineGlanceStore';
-import { centerViewRay } from '@/models/scene/ViewRay';
+import { centerViewRay, isPlayerViewMesh } from '@/models/scene/ViewRay';
 import { pickWorldRay } from '@/models/terrain/TerrainRayPicker';
 import performanceService from '@/services/PerformanceService';
 // src/services/CrosshairService.ts
@@ -261,6 +261,7 @@ class CrosshairService {
         const ship = useStarshipStore();
         if (ship.pendingCrash || ship.replacementPending) return false;
       }
+      if (isPlayerViewMesh(mesh, playerStore.selfPlayerId)) return false;
       // These meshes are visible to the reticle only. Keep ordinary geometry
       // in the same depth comparison so a wall still obscures the controls.
       if (

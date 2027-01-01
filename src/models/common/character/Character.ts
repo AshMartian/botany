@@ -14,6 +14,8 @@ import {
   PBRMaterial,
 } from '@babylonjs/core';
 import Animation from './Animation';
+import { mountHeadLook } from './HeadLook';
+import { usePlayerCameraStore } from '@/stores/playerCameraStore';
 import ContainerManager from '@/models/scene/ContainerManager';
 import Rotation from './Rotation';
 import PlayerIKController from './PlayerIKController';
@@ -35,6 +37,7 @@ export default class Character {
   rotation?: Rotation;
   ikController?: PlayerIKController;
   private fitShell?: (roll?: number, fall?: number) => void;
+  private look?: () => void;
   offsetY: number;
   statePlayer: Player;
   particleSystem: ParticleSystem;
@@ -141,6 +144,13 @@ export default class Character {
           container.skeletons[0],
           container.animationGroups
         );
+      if (
+        this.playerId === store.selfPlayerId &&
+        this.meshHead &&
+        this.meshBody &&
+        container.skeletons[0]
+      )
+        this.look = mountHeadLook(container.skeletons[0], this.meshHead, this.meshBody);
       this.setAnimations();
       this.setIK(container.skeletons[0]);
       this.setSounds();
@@ -343,6 +353,11 @@ export default class Character {
         this.meshRoot.position.y += this.ikController?.getPelvisOffsetY() ?? 0;
       }
       this.fitShell?.(roll, this.animation?.falling);
+      if (this.playerId === usePlayerStore().selfPlayerId) {
+        if (usePlayerCameraStore().mode === 'first-person' && this.meshBody)
+          this.meshBody.rotation.y = this.meshFoot.rotation.y;
+        this.look?.();
+      }
 
       if (this.particleSystem.isAlive()) {
         this.particleEmitterPos.set(
@@ -368,6 +383,7 @@ export default class Character {
     this.isDisposed = true;
     this.ikController?.dispose();
     this.ikController = undefined;
+    this.look = undefined;
     this.rotation?.dispose();
     this.animation?.dispose();
 

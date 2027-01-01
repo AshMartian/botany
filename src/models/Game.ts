@@ -408,7 +408,7 @@ export default class Game {
         const targetZ = footMesh.position.z + offsetZ;
         const sampled = window.terrainManager?.sampleHeightAtEngine(targetX, targetZ);
         const targetY = sampled ? sampled.y : footMesh.position.y;
-        const id = `e2e_${blueprintId}_${Date.now()}_${Math.floor(Math.random() * 1000)}`;
+        const id = `e2e_${blueprintId}_${uuidv4()}`;
         const buildingStore = useBuildingStore();
         buildingStore.placedBuildings.push({
           id,
