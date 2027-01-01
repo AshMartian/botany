@@ -60,13 +60,14 @@ vi.mock('@/models/starship/StarshipModel', () => ({
 
 // Controller tests isolate the shared height overview/GPU detail service. Native
 // transaction and real globe rendering contracts have their own focused suites.
+const overview = vi.hoisted(() => ({ height: 20 }));
 vi.mock('@/services/PioneerPlanetScene', () => ({
   createPioneerPlanetScene: () => ({
     update: vi.fn(),
     restore: vi.fn(),
     dispose: vi.fn(),
     prepareOverview: vi.fn(async () => true),
-    coarseHeightAt: () => 20,
+    coarseHeightAt: () => overview.height,
   }),
 }));
 
@@ -952,6 +953,29 @@ it('shares a saved waypoint redirect with Fly and retains the prior course after
     expect(r.state.error).toContain('Previous course retained');
     expect(r.state.fuel).toBe(fuel);
   } finally {
+    r.dispose();
+  }
+});
+
+it('names terrain when the overview blocks a redirect and retains the accepted course', async () => {
+  const r = await runtimeShip();
+  try {
+    r.handle.pilot();
+    expect(await r.handle.setAutopilot(true, { x: 3804, z: 3744 })).toBe(true);
+    const course = r.state.activeRoutePlan;
+    const target = r.state.commandedLandingTarget;
+    const fuel = r.state.fuel;
+    // The same supported departure now intersects a raised overview sample.
+    overview.height = 100;
+    expect(await r.handle.setAutopilot(true, { x: 3805, z: 3744 })).toBe(false);
+    expect(r.state.routePlan?.abortReason).toBe('surface-intersection');
+    expect(r.state.error).toMatch(/Waypoint.*terrain.*Climb.*Previous course retained/);
+    expect(r.state.error).not.toMatch(/fuel|reserve/i);
+    expect(r.state.activeRoutePlan).toBe(course);
+    expect(r.state.commandedLandingTarget).toBe(target);
+    expect(r.state.fuel).toBe(fuel);
+  } finally {
+    overview.height = 20;
     r.dispose();
   }
 });

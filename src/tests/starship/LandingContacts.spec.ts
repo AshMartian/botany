@@ -12,7 +12,7 @@ import {
   landingPadsInFrame,
   LandingPadReservations,
 } from '@/models/starship/LandingPads';
-import { resolveLandingSite } from '@/models/starship/LandingSites';
+import { landingApproachClear, resolveLandingSite } from '@/models/starship/LandingSites';
 const flat = () => 20;
 const contact = () => assessLandingContacts({ x: 0, z: 0, height: flat });
 const touchdown = (overrides: Partial<Parameters<typeof evaluateLandingTouchdown>[0]> = {}) =>
@@ -108,6 +108,38 @@ describe('independent Pioneer support contacts', () => {
 });
 
 describe('safe landing sites and pad ownership', () => {
+  it.each([0, Math.PI / 2, Math.PI, Math.PI * 1.5])(
+    'checks the ramp edges, full exit and supporting ground at yaw %s',
+    (yaw) => {
+      const contacts = contact();
+      const candidate = { position: contacts.position, yaw, contacts, distance: 0 };
+      const request = { waypoint: { x: 0, z: 0 }, height: flat, obstacles: [] };
+      const along = (x: number, z: number) => x * Math.sin(yaw) + z * Math.cos(yaw);
+      const side = (x: number, z: number) => x * Math.cos(yaw) - z * Math.sin(yaw);
+      const survey = (height: (x: number, z: number) => number | null) =>
+        landingApproachClear(candidate, { ...request, height });
+      expect(survey((x, z) => 20 - along(x, z) * 0.06 + side(x, z) * 0.03)).toBe('ready');
+      expect(survey((x, z) => (Math.abs(along(x, z) - 5.3) < 0.13 ? 19 : 20))).toBe('approach');
+      expect(survey((x, z) => (along(x, z) > 8.8 ? null : 20))).toBe('unloaded');
+      expect(survey((x, z) => (along(x, z) > 9.1 ? 19 : 20))).toBe('approach');
+      expect(survey((x, z) => (along(x, z) > 5 && side(x, z) < -0.5 ? 19 : 20))).toBe(
+        'approach'
+      );
+      expect(survey((x, z) => 20 - Math.max(0, along(x, z) - 4.9) * 0.4)).toBe('approach');
+      expect(
+        landingApproachClear(candidate, {
+          ...request,
+          submerged: (x, z) => along(x, z) > 8.8 && side(x, z) > 0.5,
+        })
+      ).toBe('water');
+      expect(
+        landingApproachClear(candidate, {
+          ...request,
+          support: (p) => along(p.x, p.z) < 8.7,
+        })
+      ).toBe('approach');
+    }
+  );
   it('keeps the waypoint unchanged and accepts its center when safe', () => {
     const waypoint = { x: 12, z: 20 };
     const result = resolveLandingSite({ waypoint, height: flat, obstacles: [] });

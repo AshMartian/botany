@@ -16,6 +16,7 @@ import type { RocketFlightState, FlightVector } from '@/models/starship/FlightDy
 import { FLIGHT_PREDICTION } from '@/models/starship/PlanetFlightConfig';
 import type { FlightMapTrajectory } from '@/models/navigation/FlightTrajectoryLayer';
 import type { LandingPreview } from '@/services/PersonalStarship';
+import { flightRouteBlocker } from '@/models/starship/FlightRouteFeedback';
 import { GLOBE_RADIUS } from '@/models/navigation/AtlasViewScale';
 
 type RoutePreview = Pick<LandingPreview, 'routePlan' | 'routeEnvironment' | 'routeGeographicAnchor'>;
@@ -35,6 +36,13 @@ export function usePioneerFlightPlan(draft?: Readonly<Ref<RoutePreview | null>>)
   // Browsing the atlas starts a survey, not a change of instrument. Only
   // deliberate player input can switch previews. Guidance always wins.
   const waypointSelected = ref(false);
+  const rejectedWaypoint = computed(() => {
+    const plan = ship.routePlan;
+    return ship.mode === 'manual' && plan && !plan.feasible &&
+      ship.error === flightRouteBlocker(plan.abortReason)
+      ? plan.requestedWaypoint
+      : null;
+  });
   const engaging = ref(false);
   const activeRoute = computed(() =>
     ship.mode === 'autopilot' && !ship.maneuver && !ship.landingPhase
@@ -191,6 +199,7 @@ export function usePioneerFlightPlan(draft?: Readonly<Ref<RoutePreview | null>>)
     refresh,
     engaging,
     activeRoute,
+    rejectedWaypoint,
     forecast,
     selectDestination,
     selectManeuver,

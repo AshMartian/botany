@@ -31,6 +31,14 @@ This document is a draft acceptance record, **not a production completion claim*
 
 Logs are retained on the home disk under `~/.cache/pioneer-safe-*`. The sole gameplay QA owner has prepared normal-input trials in `playtest-results/colony/pioneer-safe-prep/`.
 
+## Current acceptance checkpoint
+
+At draft `ab7dfa1e`, guarded run 13 passed type checking and all 403 affected tests in forty files. Separate prepared daylight and retained nighttime descents passed fourteen and thirteen checks, respectively. Independent Astra review accepted the sampled globe/native transitions; this does not establish every altitude or physical mobile hardware.
+
+The complete journey, fresh funded refill and touch trials then found three blockers. The first shore landing exposed a pit beside the stair exit; polar harvesting rejected live world coordinates; and an airborne autopilot candidate descended too steeply. These failures remain preserved in `pioneer-journey-01`, `pioneer-funded-current-01` and `pioneer-ui-11`. None establishes a completed orbital round trip or a funded refill. The independent UI verdict remains **Revise** pending fresh rendered evidence.
+
+Corrections extend landing certification across the whole stair corridor and exit, choose reachable uphill foot support near the deployed ramp, copy polar harvest coordinates explicitly, distinguish the green LANDING contact from the white SHIP marker, invalidate stale departure quotes, and label altitude ASL. Astra reproduced the unsafe airborne route numerically before proposing a bounded safer candidate; terrain and fuel rejection must remain authoritative. Fresh gameplay verification is required before release.
+
 ## Known coordinate limit
 
 [The explicit scene/physics metric](PIONEER_FLIGHT_TERRAIN_METRIC.md) preserves existing colonies and old flight snapshots. The legacy raster chart still differs from a spherical tangent metric away from the equator. Exact high-latitude globe-to-fine alignment remains unresolved and must not be described as fully seamless. Native height values also have no verified real-Mars metre datum.

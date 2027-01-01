@@ -74,6 +74,16 @@ function obstacleGap(obstacle: LandingObstacle, x: number, z: number): number {
     );
   return Math.hypot(x - obstacle.x, z - obstacle.z) - (obstacle.radius ?? 0);
 }
+
+// Include the hatch, last tread, conforming lip and exit. Stations are
+// at most one foot radius apart and retain the original approach probes.
+const stairStations = [
+  1.1, 1.3, 1.6, 1.9, 2.2, 2.5, 2.8, 3.1, 3.4, 3.7, 4, 4.3, 4.6, 4.9, 5.2, 5.5, 5.8, 6.1,
+  6.4, 6.6, 6.8, 7.1, 7.4, 7.7, 8, 8.2, 8.5, 8.8, 9, 9.3,
+];
+const stairLanes = [-0.63, 0, 0.63];
+const maxApproachGrade = 0.45;
+
 /** Validate hull, elevated fins, supporting feet and the full walking corridor.
  * Only the chosen, independently validated pad can be excluded from solids. */
 export function landingApproachClear(
@@ -85,7 +95,13 @@ export function landingApproachClear(
     { x: 0, z: 0, radius: 1.8, bottom: 0.6, top: 9.2 },
     { x: -3.15, z: -0.32, radius: 1.3, bottom: 0.5, top: 4.8 },
     { x: 3.15, z: -0.32, radius: 1.3, bottom: 0.5, top: 4.8 },
-    ...[2.2, 3.4, 4.9, 6.8, 8.2].map((z) => ({ x: 0, z, radius: 0.85, bottom: -1, top: 2.6 })),
+    ...[1.1, 2.2, 3.4, 4.2, 4.9, 5.8, 6.8, 7.5, 8.2, 9].map((z) => ({
+      x: 0,
+      z,
+      radius: 0.85,
+      bottom: -1,
+      top: 2.6,
+    })),
   ];
   for (const envelope of envelopes) {
     const offset = rotateLandingOffset(envelope.x, envelope.z, yaw),
@@ -116,18 +132,37 @@ export function landingApproachClear(
     if (y > p.y + local.clearance) return 'approach';
     if (r.submerged?.(x, z, y)) return 'water';
   }
-  let previous: { z: number; y: number } | undefined;
-  for (const z of [4.9, 5.8, 6.8, 8.2]) {
-    const offset = rotateLandingOffset(0, z, yaw),
-      x = p.x + offset.x,
-      worldZ = p.z + offset.z;
-    const y = r.height(x, worldZ);
-    if (y === null || !Number.isFinite(y)) return 'unloaded';
-    if (z === 4.9 && y > p.y + 0.07) return 'approach';
-    if (previous && Math.abs(y - previous.y) / (z - previous.z) > 0.45) return 'approach';
-    if (r.support?.({ x, y, z: worldZ }, 0.65, 0.5) === false) return 'approach';
-    if (r.submerged?.(x, worldZ, y)) return 'water';
-    previous = { z, y };
+  const previousHeight: number[] = [];
+  let previousZ = 0;
+  for (const z of stairStations) {
+    for (let lane = 0; lane < stairLanes.length; lane++) {
+      const offset = rotateLandingOffset(stairLanes[lane], z, yaw),
+        x = p.x + offset.x,
+        worldZ = p.z + offset.z;
+      const y = r.height(x, worldZ);
+      if (y === null || !Number.isFinite(y)) return 'unloaded';
+      if (z < 4.9) {
+        // The ship carries the raised treads. Check intrusion only.
+        if (y > p.y + 2.05 - Math.max(0, z - 1.3) * 0.55) return 'approach';
+        continue;
+      }
+      if (z === 4.9 && y > p.y + 0.07) return 'approach';
+      if (
+        previousZ >= 4.9 &&
+        Math.abs(y - previousHeight[lane]) > maxApproachGrade * (z - previousZ)
+      )
+        return 'approach';
+      if (lane && Math.abs(y - previousHeight[lane - 1]) > maxApproachGrade * 0.63)
+        return 'approach';
+      // A gentle valley floor can still demand a steep extension from the
+      // fixed tread to either of the two independent lip contacts.
+      if (z === 6.8 && Math.abs(y + 0.025 - (p.y + 0.07)) > maxApproachGrade * (6.8 - 4.9))
+        return 'approach';
+      if (r.support?.({ x, y, z: worldZ }, 0.36, 0.5) === false) return 'approach';
+      if (r.submerged?.(x, worldZ, y)) return 'water';
+      previousHeight[lane] = y;
+    }
+    previousZ = z;
   }
   return 'ready';
 }

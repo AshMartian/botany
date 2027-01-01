@@ -12,7 +12,7 @@
   >
     <div class="flight-readout" aria-label="Surface flight telemetry">
       <div class="telemetry">
-        <span>ALTITUDE</span
+        <span>ALTITUDE ASL</span
         ><strong>{{ number(telemetry?.altitude ?? ship.altitude, 0) }} <small>m</small></strong>
       </div>
       <div class="telemetry">
@@ -57,7 +57,9 @@
             ? 'Plan in Atlas'
             : autopilotQuote > 1
               ? 'Route unavailable · Open Atlas'
-              : 'Need ≥' + Number((autopilotQuote * 100).toFixed(1)) + '%'
+              : quoteIsCurrent
+                ? 'Last plan ' + flightPercent(autopilotQuote)
+                : 'Replan in Atlas'
         }}</template
       >
       <template v-else>Autopilot destination: choose a waypoint in Atlas</template>
@@ -257,6 +259,7 @@
 import { captureControlPointer } from '@/services/ControlPointer';
 import { computed, onBeforeUnmount, onMounted, watch } from 'vue';
 import FlightAttitudeStick from './FlightAttitudeStick.vue';
+import { flightPercent } from './flightFormat';
 import { Vector3 } from '@babylonjs/core';
 import { inverseFlightAttitudeMatrix } from '@/models/starship/FlightAttitude';
 
@@ -279,6 +282,21 @@ const autopilotQuote = computed(() =>
   navigation.waypoint ? (getPersonalStarship()?.quote(navigation.waypoint) ?? null) : null
 );
 const ship = useStarshipStore();
+// A saved survey is a quote from one departure state. Compare its first SI
+// sample at HUD precision instead of rerunning the route solver every frame.
+const quoteIsCurrent = computed(() => {
+  const start = ship.routePlan?.prediction[0],
+    flight = ship.flight;
+  if (!start || start.time !== 0 || !flight) return false;
+  const { position: p, velocity: v } = flight;
+  return (
+    ship.routeGeographicAnchor?.x === ship.flightGeographicAnchor?.x &&
+    ship.routeGeographicAnchor?.z === ship.flightGeographicAnchor?.z &&
+    Math.hypot(p.x - start.position.x, p.y - start.position.y, p.z - start.position.z) < 1 &&
+    Math.hypot(v.x - start.velocity.x, v.y - start.velocity.y, v.z - start.velocity.z) < 0.1 &&
+    Math.abs(flight.fuel - start.fuel) < 0.001
+  );
+});
 const telemetry = computed(() =>
   ship.flight && ship.flightEnvironment
     ? flightTelemetry(ship.flight, ship.flightEnvironment)

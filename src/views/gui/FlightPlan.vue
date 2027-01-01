@@ -94,7 +94,9 @@
     >
       {{ ship.landingPhase || ship.maneuver ? ship.maneuverPhase || ship.status : plan.warning }}
     </p>
-    <p v-if="ship.error" class="plan-warning" role="alert">{{ ship.error }}</p>
+    <p v-if="ship.error && !flightPlan.rejectedWaypoint.value" class="plan-warning" role="alert">
+      {{ ship.error }}
+    </p>
     <details v-if="!waypointPreview" @toggle="revealDetails">
       <summary>Flight data and estimate limits</summary>
       <dl class="flight-values">
@@ -119,7 +121,7 @@
           <dd>{{ plan.deltaV.toFixed(0) }} m/s</dd>
         </div>
         <div>
-          <dt>Altitude</dt>
+          <dt>Altitude ASL</dt>
           <dd>{{ altitude(telemetry.altitude) }}</dd>
         </div>
         <div>

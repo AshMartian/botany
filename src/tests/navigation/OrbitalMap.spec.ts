@@ -4,10 +4,12 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/vue';
 import type { LandingPreview } from '@/services/PersonalStarship';
 import { COMPRESSED_MARS, PIONEER_VEHICLE } from '@/models/starship/PlanetFlightConfig';
 import { routeFixture } from '../components/flightRouteFixture';
+import { flightRouteBlocker } from '@/models/starship/FlightRouteFeedback';
 import { failRecord } from '../persistence/gameStorage';
 import { gameSaves } from '@/services/GameSaves';
 import ShipPanel from '@/views/gui/ShipPanel.vue';
 import type { MapPoint } from '@/models/navigation/AtlasCoordinates';
+import type { LandingCallout } from '@/models/navigation/PlanetRenderer';
 import { Vector3 } from '@babylonjs/core';
 import OrbitalMap from '@/views/gui/OrbitalMap.vue';
 import { useBuildingStore } from '@/stores/buildingStore';
@@ -20,6 +22,7 @@ import { useStarshipStore } from '@/stores/starshipStore';
 import { useGuidanceStore } from '@/stores/guidanceStore';
 
 const renderer = vi.hoisted(() => ({
+  callout: undefined as undefined | ((value: LandingCallout | null) => void),
   select: null as null | ((point: { x: number; z: number }, id?: string) => void),
   dispose: vi.fn(),
   focus: vi.fn(),
@@ -39,8 +42,12 @@ const shuttle = vi.hoisted(() => ({
 vi.mock('@/services/PersonalStarship', () => ({ getPersonalStarship: () => shuttle }));
 vi.mock('@/models/navigation/PlanetRenderer', () => ({
   default: class {
-    constructor(_canvas: unknown, select: typeof renderer.select) {
+    constructor(
+      _canvas: unknown, select: typeof renderer.select, _detail: unknown, _zoom: boolean,
+      callout: typeof renderer.callout
+    ) {
       renderer.select = select;
+      renderer.callout = callout;
     }
     freezeView() {
       return undefined;
@@ -65,6 +72,7 @@ vi.mock('@/models/navigation/PlanetRenderer', () => ({
       /* Renderer stub. */
     }
     dispose() {
+      renderer.callout = undefined;
       renderer.dispose();
     }
   },
@@ -273,6 +281,49 @@ describe('atlas destination and travel flow', () => {
     }
   );
 
+  it.each([true, false])(
+    'resumes only a rejected command for the selected saved waypoint (matches %s)',
+    async (matches) => {
+      const pin = { x: 801, z: 4608 };
+      useNavigationStore().waypoint = pin;
+      const failed = routeFixture({
+        requestedWaypoint: matches ? pin : { x: 901, z: 4608 },
+        feasible: false,
+        abortReason: 'surface-intersection',
+        fuelRequired: 0.0617,
+      });
+      Object.assign(useStarshipStore(), {
+        piloting: true,
+        fuel: 0.5162,
+        flight: {
+          position: { x: 0, y: 100, z: 0 },
+          velocity: { x: 0, y: 5, z: 0 },
+          pitch: 0, yaw: 0, roll: 0, throttle: 0, fuel: 0.5162,
+        },
+        flightEnvironment: draftFixture(pin).routeEnvironment,
+        flightGeographicAnchor: draftFixture(pin).routeGeographicAnchor,
+        routePlan: failed,
+        error: flightRouteBlocker(failed.abortReason),
+      });
+      shuttle.previewLandingDraft.mockResolvedValueOnce({
+        ...draftFixture(pin),
+        routePlan: { ...failed, requestedWaypoint: pin },
+      });
+      const view = render(OrbitalMap);
+      if (matches) {
+        await view.findByText(/Waypoint route crosses terrain.*Climb/);
+        expect(view.queryByRole('button', { name: 'Launch to orbit' })).toBeNull();
+        expect(view.queryByText('Burn estimate')).toBeNull();
+        expect(view.queryByText('Burn fuel')).toBeNull();
+        expect(view.queryByText(/Refuel/)).toBeNull();
+        expect(view.container.querySelector('.atlas-footer .amber')).toBeNull();
+      } else {
+        await view.findByRole('button', { name: 'Launch to orbit' });
+        expect(view.queryByText(/Waypoint route crosses terrain/)).toBeNull();
+      }
+    }
+  );
+
   it('quotes and gates a live route redirect, then delegates one pin write to navigation', async () => {
     Object.assign(useStarshipStore(), {
       mode: 'autopilot',
@@ -312,6 +363,47 @@ describe('atlas destination and travel flow', () => {
     await fireEvent.click(view.getByRole('button', { name: 'Set waypoint' }));
     expect(save).toHaveBeenCalledOnce();
     expect(shuttle.setAutopilot).not.toHaveBeenCalled();
+  });
+
+  it('keeps the saved contact distinct from SHIP and an alternate draft through Escape and reopen', async () => {
+    const saved = { x: 500, z: 4608 };
+    const target = { x: 510, y: 0, z: 4608 };
+    const other = { x: 800, z: 4608 };
+    const navigation = useNavigationStore();
+    navigation.waypoint = saved;
+    const ship = useStarshipStore();
+    Object.assign(ship, {
+      piloting: true,
+      ...draftFixture(saved),
+      landingTarget: target,
+    });
+    const view = render(OrbitalMap);
+    const legend = view.container.querySelector('.atlas-footer');
+    expect(legend?.textContent).toContain('Ship · Ap / Pe');
+    expect(legend?.textContent).toContain('Landing · Saved target');
+    expect(view.queryByText('LANDING')).toBeNull();
+    renderer.callout?.({ x: 195, y: 150, dx: 26, dy: 26 });
+    const label = await view.findByText('LANDING');
+    expect(label.closest('svg')?.querySelector('line')?.getAttribute('x2')).toBe('26');
+    expect(view.queryByText('Time to approach')).toBeNull();
+    renderer.callout?.(null);
+    await waitFor(() => expect(view.queryByText('LANDING')).toBeNull());
+    renderer.select?.(other);
+    await view.findByText('Time to approach');
+    expect(view.getByText(/Proposed.*Supported ground/).textContent).toContain('X 800.0');
+    expect(view.getByTestId('ship-target').textContent).toContain('Saved target · X 510.0');
+    expect(renderer.setSites.mock.lastCall?.[4]).toEqual(target);
+    await fireEvent.keyDown(document, { key: 'Escape', code: 'Escape' });
+    view.unmount();
+    expect(navigation.waypoint).toEqual(saved);
+    expect(ship.landingTarget).toEqual(target);
+    useAppStore().setMapOpen(true);
+    const reopened = render(OrbitalMap);
+    expect(reopened.getByTestId('ship-target').textContent).toContain('Saved target · X 510.0');
+    expect(reopened.queryByText('Time to approach')).toBeNull();
+    navigation.waypoint = other;
+    await waitFor(() => expect(reopened.queryByTestId('ship-target')).toBeNull());
+    expect(renderer.setSites.mock.lastCall?.[4]).toBeNull();
   });
 
   it('keeps the commanded marker and return action after a failed alternate survey', async () => {

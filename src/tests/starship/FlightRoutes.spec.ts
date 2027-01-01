@@ -40,6 +40,99 @@ const request = (metres: number) => ({
   requestedWaypoint: { x: 42, z: 84 },
   landingTarget: target(metres),
 });
+
+// pioneer-ui-11 pin-command. The final released-left sample plus 50.1 ms
+// of unpowered flight reproduces the rejected 19.75 s rollout at handover.
+const hopEnvironment: FlightEnvironment = {
+  planet: COMPRESSED_MARS,
+  vehicle: PIONEER_VEHICLE,
+  metresPerSceneUnit: 10.226538585904274,
+  anchor: { x: 143.17154020265983, y: 2792.1443911710107, z: 0 },
+  frameRadius: 32792.14439117101,
+};
+const airborne: RocketFlightState = {
+  position: { x: 143.1716188432978, y: 2922.944104156617, z: 0.0002629432104963699 },
+  velocity: { x: 0.00005532683586935121, y: 30.26255959651517, z: 0.0002108676513215583 },
+  yaw: 0.011909567266048552,
+  pitch: 0.08577989882297747,
+  roll: -0.001887854682608665,
+  fuel: 0.5162201839228124,
+  throttle: 0,
+  angularVelocity: { x: -0.004248306741650858, y: -0.006069189019746921, z: -0.012300400733075922 },
+};
+const pin = {
+  requestedWaypoint: { x: 3791, z: 3746 },
+  // Pad (3789, 3744), projected into the launch basis at (3758, 3744).
+  landingTarget: { x: 331.7302845804461, y: 32803.26233335035, z: -0.5088061823826138 },
+};
+
+describe('airborne hop handover', () => {
+  it.each([4, 15, 30, 60])('keeps the safe powered descent in live guidance at %i Hz', (hz) => {
+    const route = createFlightRoute(airborne, hopEnvironment, pin);
+    expect(route).toMatchObject({
+      ...pin,
+      orbital: false,
+      feasible: true,
+      abortReason: null,
+      options: { maximumDescentSpeed: 8, descentProgradeFraction: 1 },
+    });
+    expect(route.prediction[0].velocity).toEqual(airborne.velocity);
+    expect(route.prediction.at(-1)?.phase).toBe('approach');
+    expect(route.fuelRequired).toBeCloseTo(0.09059, 4);
+    const protectedFuel = route.landingReserve + route.options.fuelUncertainty;
+    expect(route.fuelAfter).toBeGreaterThanOrEqual(protectedFuel);
+
+    // The service copies the selected plan. Exercise the normal 120 Hz
+    // integration substeps, independently of the planner's 0.25 s steps.
+    const active = structuredClone(route);
+    let live = airborne;
+    let lowest = Infinity;
+    let guidance = flightRouteGuidance(live, hopEnvironment, active, 0);
+    for (let i = 1; i <= 30 * hz && guidance.phase !== 'approach' && !guidance.abortReason; i++) {
+      live = stepRocketFlight(live, guidance.command, 1 / hz, hopEnvironment);
+      guidance = flightRouteGuidance(live, hopEnvironment, active, i / hz);
+      lowest = Math.min(lowest, guidance.heightAboveTarget);
+    }
+    expect(guidance.abortReason).toBeNull();
+    expect(guidance.phase).toBe('approach');
+    expect(guidance.groundDistance).toBeLessThanOrEqual(route.options.approachDistance);
+    expect(lowest).toBeGreaterThan(40);
+    expect(live.fuel).toBeGreaterThanOrEqual(protectedFuel);
+  });
+
+  it('rejects unavoidable ground contact and insufficient fuel without commanding thrust', () => {
+    const falling = {
+      ...airborne,
+      position: { ...airborne.position, y: 2810 },
+      velocity: { x: 0, y: -45, z: 0 },
+    };
+    for (const [source, reason] of [
+      [falling, 'surface-intersection'],
+      [{ ...airborne, fuel: 0.11 }, 'insufficient-fuel'],
+    ] as const) {
+      const route = createFlightRoute(source, hopEnvironment, pin);
+      expect(route).toMatchObject({ feasible: false, abortReason: reason });
+      expect(flightRouteGuidance(source, hopEnvironment, route)).toMatchObject({
+        phase: 'aborted',
+        command: { throttle: 0 },
+      });
+    }
+  });
+
+  it('keeps the rejection when the alternate would use protected fuel', () => {
+    const route = createFlightRoute(airborne, hopEnvironment, {
+      ...pin,
+      options: { fuelUncertainty: 0.34 },
+    });
+    expect(route).toMatchObject({
+      feasible: false,
+      abortReason: 'surface-intersection',
+      travelSeconds: 19.75,
+    });
+    expect(route.fuelRequired).toBeCloseTo(0.06168107, 7);
+  });
+});
+
 describe('continuous destination flight', () => {
   it('rolls out a finite-thrust near hop without mutating or prepaying the live state', () => {
     const before = JSON.stringify(start),

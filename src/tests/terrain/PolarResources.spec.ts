@@ -6,6 +6,7 @@ import { createPinia, setActivePinia } from 'pinia';
 import { useInventoryStore } from '@/stores/inventoryStore';
 import { polarDepositAt } from '@/models/terrain/PolarBiome';
 import { Iron } from '@/models/inventory/items';
+import { Vector3 } from '@babylonjs/core/Maths/math.vector';
 
 const player = 'polar-harvest';
 const north = { x: 2048, z: 160 };
@@ -37,6 +38,33 @@ beforeEach(async () => {
 afterEach(() => vi.restoreAllMocks());
 
 describe('finite polar extraction and durable inventory grants', () => {
+  it.each([
+    { point: north, kind: 'water_ice' as const },
+    { point: south, kind: 'frozen_co2' as const },
+  ])(
+    'captures native vector coordinates for $kind through commit and reload',
+    async ({ point, kind }) => {
+      const store = useInventoryStore();
+      const source = new Vector3(point.x, 0, point.z);
+      const deposit = polarDepositAt(point, kind);
+      const pending = store.harvestPolar(player, source, kind, 2);
+      source.set(0, 0, 4608);
+      expect(await pending).toEqual({ added: 2, reason: 'collected' });
+      expect(polarDepositAt(point, kind, store.polarSpent).left).toBe(deposit.capacity - 2);
+      expect(
+        store.items.filter((item) => item.id === kind).reduce((n, item) => n + item.quantity, 0)
+      ).toBe(2);
+      setActivePinia(createPinia());
+      const loaded = useInventoryStore();
+      await loaded.initializeInventory(player);
+      await loaded.loadPolarDeposits();
+      expect(polarDepositAt(point, kind, loaded.polarSpent).left).toBe(deposit.capacity - 2);
+      expect(
+        loaded.items.filter((item) => item.id === kind).reduce((n, item) => n + item.quantity, 0)
+      ).toBe(2);
+    }
+  );
+
   it('upgrades old inventories without losing their items', async () => {
     setActivePinia(createPinia());
     const store = useInventoryStore();

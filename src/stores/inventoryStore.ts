@@ -1055,7 +1055,8 @@ export const useInventoryStore = defineStore('inventory', {
       kind: PolarResource,
       quantity = 1
     ): Promise<{ added: number; reason: string }> {
-      point = { ...point };
+      // Native world coordinates may be Babylon Vector3 prototype accessors.
+      point = { x: point.x, z: point.z };
       try {
         return await withInventoryCommand(async (owned) => {
           const resolved = this.resolvePlayerId(playerId);

@@ -67,6 +67,14 @@ import {
 export const ATLAS_TILE_RADIUS = GLOBE_RADIUS + 0.000001;
 export const ATLAS_MARKER_RADIUS = GLOBE_RADIUS + 0.000002;
 
+/** CSS pixels in the globe viewport. Only the label moves off the true contact. */
+export interface LandingCallout {
+  x: number;
+  y: number;
+  dx: number;
+  dy: number;
+}
+
 export interface PlanetSite {
   id: string;
   position: MapPoint;
@@ -358,13 +366,15 @@ export default class PlanetRenderer {
   private consumedPointer = false;
   private visible = true;
   private markerDiameters = new Map<Mesh, number>();
+  private landingCallout: LandingCallout | null = null;
   private altitudeZoom!: AtlasAltitudeZoom;
 
   constructor(
     canvas: HTMLCanvasElement,
     select: (point: MapPoint, siteId?: string) => void,
     private readonly detail: (view?: AtlasView) => boolean | void,
-    externalZoom = false
+    externalZoom = false,
+    private onLandingCallout?: (callout: LandingCallout | null) => void
   ) {
     // Start at the selected pixel budget: avoid allocating a full-resolution back buffer
     // only to resize it immediately in bindQuality. Further resizes follow CSS quality.
@@ -1185,6 +1195,7 @@ export default class PlanetRenderer {
       mesh.dispose(false, true);
     });
     this.sites = [];
+    if (!landingTarget) this.publishLandingCallout(null);
     for (const [name, point, size, color] of [
       ['atlasPlayer', player, 0.05, '#ffffff'],
       ['atlasWaypoint', waypoint, 0.055, '#ffcf72'],
@@ -1415,6 +1426,55 @@ export default class PlanetRenderer {
     });
     return site ?? { point: fromGlobe(pick.pickedPoint) };
   }
+  /** Use the same camera and CSS dimensions as marker sizing, even on a scaled GPU buffer. */
+  getLandingCallout(width: number, height: number): LandingCallout | null {
+    const target = this.sites.find((mesh) => mesh.metadata.navigationMarker === 'landing-target');
+    if (!target || !target.isEnabled() || !width || !height) return null;
+    const eye = this.camera.position;
+    const visible = (p: Vector3) => Vector3.Dot(p, eye) > p.lengthSquared();
+    if (!visible(target.position)) return null;
+    const transform = this.camera.getTransformationMatrix();
+    const anchor = Vector3.TransformCoordinates(target.position, transform);
+    if (Math.abs(anchor.x) > 1 || Math.abs(anchor.y) > 1 || Math.abs(anchor.z) > 1) return null;
+    const projected = new Vector3();
+    const overlaps = (p: Vector3, gap: number) => {
+      if (!visible(p)) return false;
+      Vector3.TransformCoordinatesToRef(p, transform, projected);
+      const dx = (projected.x - anchor.x) * width / 2;
+      const dy = (projected.y - anchor.y) * height / 2;
+      return dx * dx + dy * dy < gap * gap;
+    };
+    // Check the few individual pins first. A coincident destination avoids
+    // scanning any structure instances, even on a fully built planet.
+    let crowded = false;
+    for (const mesh of this.markerDiameters.keys()) {
+      if (mesh === target || !mesh.isEnabled() || mesh.isDisposed()) continue;
+      if (overlaps(mesh.position, mesh.metadata?.flightTrajectoryMarker === 'SHIP' ? 26 : 16)) {
+        crowded = true;
+        break;
+      }
+    }
+    if (!crowded) {
+      for (const batch of this.markerBatches.values()) {
+        if (batch.mesh.isEnabled() && batch.points.some((p) => overlaps(p, 16))) {
+          crowded = true;
+          break;
+        }
+      }
+    }
+    if (!crowded) return null;
+    const x = Math.round((1 + anchor.x) * width / 2);
+    const y = Math.round((1 - anchor.y) * height / 2);
+    // The white SHIP label sits above the craft. Prefer the space below it.
+    return { x, y, dx: x + 128 <= width ? 26 : -26, dy: y + 72 <= height ? 26 : -26 };
+  }
+  private publishLandingCallout(next: LandingCallout | null): void {
+    const last = this.landingCallout;
+    if (last?.x === next?.x && last?.y === next?.y && last?.dx === next?.dx && last?.dy === next?.dy)
+      return;
+    this.landingCallout = next;
+    this.onLandingCallout?.(next);
+  }
   private scaleMarkers(): void {
     this.camera.getViewMatrix(true);
     const { verticalFov } = cameraProjection(this.camera);
@@ -1443,9 +1503,15 @@ export default class PlanetRenderer {
     for (const [mesh, baseDiameter] of this.markerDiameters) {
       if (mesh.isDisposed() || !mesh.isEnabled()) continue;
       const depth = Vector3.Dot(mesh.position.subtract(this.camera.position), forward);
+      const pixels = mesh.metadata?.navigationMarker === 'landing-target' ? 16 : 9;
       const diameter =
-        (2 * Math.max(0.0000001, depth) * Math.tan(verticalFov / 2) * 9) / Math.max(1, height);
+        (2 * Math.max(0.0000001, depth) * Math.tan(verticalFov / 2) * pixels) / Math.max(1, height);
       mesh.scaling.setAll(diameter / baseDiameter);
+    }
+    if (this.onLandingCallout) {
+      const width = this.engine.getRenderingCanvas()?.clientWidth ||
+        this.engine.getRenderWidth() * this.engine.getHardwareScalingLevel();
+      this.publishLandingCallout(this.getLandingCallout(width, height));
     }
   }
   focus(point: MapPoint): void {
@@ -1480,6 +1546,8 @@ export default class PlanetRenderer {
     };
   }
   dispose(): void {
+    this.publishLandingCallout(null);
+    this.onLandingCallout = undefined;
     this.flightTrajectory?.dispose();
     this.reliefRequest?.abort();
     this.reliefSource = null;

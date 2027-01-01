@@ -519,7 +519,7 @@ function createFlightRouteCandidate(
   p.abortReason = 'prediction-timeout';
   return p;
 }
-/** Bounded shooting over entry geometry. Every candidate is accepted only
+/** Bounded shooting over hop guidance or orbital entry geometry. Every candidate is accepted only
  * after a complete actual-force rollout into protected final approach. */
 export function createFlightRoute(
   s: RocketFlightState,
@@ -527,9 +527,23 @@ export function createFlightRoute(
   request: FlightRouteRequest
 ): FlightRoutePlan {
   let best = createFlightRouteCandidate(s, e, request);
-  if (!best.orbital || best.abortReason === 'invalid-target' || best.abortReason === 'plane-change')
-    return best;
   const base = best.options;
+  if (!best.orbital) {
+    // Parked previews start at rest. On a moving handover, suppressing forward
+    // thrust during descent can strand the ship short of the pad. Try one
+    // shallower powered approach with the same fuel and terrain constraints.
+    if (best.abortReason !== 'surface-intersection' || length(s.velocity) === 0) return best;
+    const candidate = createFlightRouteCandidate(s, e, {
+      ...request,
+      options: {
+        ...base,
+        maximumDescentSpeed: Math.min(base.maximumDescentSpeed, 8),
+        descentProgradeFraction: 1,
+      },
+    });
+    return candidate.feasible ? candidate : best;
+  }
+  if (best.abortReason === 'invalid-target' || best.abortReason === 'plane-change') return best;
   const variants = [0, -1, 1];
   let count = 1;
   for (const a of variants)

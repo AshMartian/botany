@@ -60,7 +60,7 @@
     <p class="survey-status" role="status">
       {{ status }}
       <span v-if="water"> · Blue shows planning water only</span>
-      <span v-if="landingTarget"> · ▴ SHIP · {{ landingTargetLabel }}</span>
+      <span v-if="landingTarget"> · ▴ Landing · {{ landingTargetLabel }}</span>
       <span v-if="mapDiagnostics.unavailable"> · Dark areas unmapped</span>
     </p>
   </div>
@@ -599,8 +599,8 @@ function drawMeasured(): void {
       ctx.stroke();
       ctx.font = 'bold 10px sans-serif';
       ctx.textAlign = 'center';
-      ctx.strokeText('SHIP', p.x, p.y + 20);
-      ctx.fillText('SHIP', p.x, p.y + 20);
+      ctx.strokeText('LANDING', p.x, p.y + 20);
+      ctx.fillText('LANDING', p.x, p.y + 20);
     }
   }
   if (props.player) {

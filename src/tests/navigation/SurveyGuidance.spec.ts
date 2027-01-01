@@ -163,7 +163,7 @@ test('keeps hazards and the selected ship target visible with the full key folde
   });
   const status = view.getByRole('status').textContent ?? '';
   expect(status).toContain('planning water only');
-  expect(status).toContain('Active target');
+  expect(status).toContain('Landing · Active target');
   expect(status).not.toContain('Cyan');
   expect(status.trim().split(/\s+/).length).toBeLessThanOrEqual(20);
   const summary = view.getByText('Legend');

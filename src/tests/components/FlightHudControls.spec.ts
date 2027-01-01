@@ -43,6 +43,7 @@ beforeEach(() => {
 afterEach(cleanup);
 it('replaces pitch/yaw pads with one thumb stick while retaining independent roll and throttle', async () => {
   const v = render(FlightHud);
+  expect(v.getByText('ALTITUDE ASL')).toBeTruthy();
   expect(v.getByRole('group', { name: 'Pitch and yaw joystick' })).toBeTruthy();
   expect(v.queryByRole('button', { name: 'Pitch forward' })).toBeNull();
   expect(v.queryByRole('button', { name: 'Yaw right' })).toBeNull();
@@ -107,6 +108,34 @@ it('shows spherical metres to the commanded landing target across the seam regar
   await fireEvent.click(view.getByRole('button', { name: 'Cancel flight' }));
   expect(service.setAutopilot).toHaveBeenCalledExactlyOnceWith(false);
 });
+it('retires the saved fuel quote after climbing, accelerating or burning fuel without replanning', async () => {
+  const ship = useStarshipStore();
+  const route = routeFixture();
+  const start = route.prediction[0];
+  const flight = ship.flight!;
+  Object.assign(flight, {
+    position: { ...start.position }, velocity: { ...start.velocity }, fuel: start.fuel,
+  });
+  ship.routePlan = route;
+  useNavigationStore().waypoint = route.requestedWaypoint;
+  service.quote.mockReturnValue(0.212);
+  const target = render(FlightHud).container.querySelector('.flight-target');
+  expect(target).toHaveTextContent('Last plan 21.2%');
+  flight.position.y += 20;
+  await nextTick();
+  expect(target).toHaveTextContent('Replan in Atlas');
+  expect(target).not.toHaveTextContent('21.2%');
+  flight.position.y = start.position.y;
+  flight.velocity.x += 5;
+  await nextTick();
+  expect(target).toHaveTextContent('Replan in Atlas');
+  flight.velocity.x = start.velocity.x;
+  flight.fuel -= 0.01;
+  await nextTick();
+  expect(target).toHaveTextContent('Replan in Atlas');
+  expect(service.quote).toHaveBeenCalledOnce();
+});
+
 it('gives an actionable unavailable-route state instead of displaying a fictional 200% fuel requirement', () => {
   useNavigationStore().waypoint = { x: 42, z: 84 };
   service.quote.mockReturnValue(2);

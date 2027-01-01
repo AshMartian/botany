@@ -29,6 +29,7 @@ import {
   flightRouteGuidance,
   type FlightRoutePlan,
 } from '@/models/starship/FlightRoutes';
+import { flightRouteBlocker } from '@/models/starship/FlightRouteFeedback';
 import { resolveLandingSite, type LandingCandidate } from '@/models/starship/LandingSites';
 import {
   assessLandingContacts,
@@ -545,18 +546,25 @@ export function startPersonalStarship(scene: Scene): PersonalStarship {
     const origin = WorldManager.getSpatialOrigin();
     return `${id ?? ''}:${p?.x}:${p?.y}:${p?.z}:${origin.x}:${origin.z}:${origin.chart}`;
   }
-  function waterAt(x: number, z: number, y: number, origin = WorldManager.getSpatialOrigin()) {
+  function waterMeshes() {
+    return scene.meshes.filter((m) =>
+      /water.*(?:surface|pool)|(?:surface|pool).*water|_pool$/i.test(m.name)
+    );
+  }
+  function waterAt(
+    x: number,
+    z: number,
+    y: number,
+    origin = WorldManager.getSpatialOrigin(),
+    water = waterMeshes()
+  ) {
+    if (!water.length) return false;
     const p = localPosition(
       worldPosition({ position: { x, y, z } }, origin),
       WorldManager.getSpatialOrigin()
     );
-    return scene.meshes.some((m) => {
-      if (
-        !m.isEnabled() ||
-        !m.isVisible ||
-        !/water.*(?:surface|pool)|(?:surface|pool).*water|_pool$/i.test(m.name)
-      )
-        return false;
+    return water.some((m) => {
+      if (!m.isEnabled() || !m.isVisible) return false;
       const b = m.getBoundingInfo().boundingBox;
       return (
         p.x >= b.minimumWorld.x &&
@@ -597,6 +605,9 @@ export function startPersonalStarship(scene: Scene): PersonalStarship {
     const colony = useColonyStore();
     const wrecks = wreckObstacles(origin);
     if (!wrecks) return null;
+    // One survey includes many stair and foot probes. Reuse the candidate
+    // list within it while still reading live visibility and world bounds.
+    const water = waterMeshes();
     const sites = buildings.placedBuildings.map((b) => ({
       b,
       p: localPosition(worldPosition(b, WorldManager.getSpatialOrigin()), origin),
@@ -636,7 +647,7 @@ export function startPersonalStarship(scene: Scene): PersonalStarship {
       reservations: padReservations,
       owner: padOwner,
       now: Date.now(),
-      submerged: (x: number, z: number, y: number) => waterAt(x, z, y, origin),
+      submerged: (x: number, z: number, y: number) => waterAt(x, z, y, origin, water),
       support: landingSupport(origin),
     };
   }
@@ -2809,10 +2820,7 @@ export function startPersonalStarship(scene: Scene): PersonalStarship {
         const plan = state.routePlan,
           target = state.landingTarget;
         if (!plan?.feasible || !target) {
-          state.error =
-            plan?.abortReason === 'plane-change'
-              ? 'Destination lies outside the current orbital plane. Choose a point along the orbit or maneuver manually.'
-              : 'This route cannot reach safe approach with the landing reserve. Refuel or choose a nearer destination.';
+          state.error = flightRouteBlocker(plan?.abortReason);
           if (state.mode === 'autopilot' && state.activeRoutePlan)
             state.error += ' Previous course retained.';
           return false;
