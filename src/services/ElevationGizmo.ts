@@ -175,7 +175,12 @@ export function createElevationGizmo(
       if (control.direction > 0 && depth <= camera.minZ + 0.01) {
         at.set(anchor.position.x, anchor.position.y, anchor.position.z);
         depth = Vector3.TransformCoordinates(at, camera.getViewMatrix()).z;
-        const base = Vector3.Project(at, MatrixIdentity, camera.getTransformationMatrix(), viewport);
+        const base = Vector3.Project(
+          at,
+          MatrixIdentity,
+          camera.getTransformationMatrix(),
+          viewport
+        );
         offset = viewport.y + 26 - base.y;
       }
       const units = Math.abs((2 * depth) / (height * camera.getProjectionMatrix().m[5]));

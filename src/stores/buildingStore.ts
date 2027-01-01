@@ -1803,7 +1803,7 @@ export const useBuildingStore = defineStore('building', {
               ? await import('@/services/BuildingPlacementService')
               : null;
             const validateDestination = () => {
-              const block = placement?.historyPlacementIssue({ ...source, ...pose });
+              const block = placement?.historyPlacementIssue({ ...source, ...pose }, true);
               if (block) throw Error(block);
             };
             if (move.planned) {

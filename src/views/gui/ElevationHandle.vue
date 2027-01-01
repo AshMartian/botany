@@ -14,6 +14,7 @@ const props = withDefaults(
     disabled?: boolean;
     step?: number;
     label: string;
+    overlay?: boolean;
   }>(),
   { step: 0.1 }
 );
@@ -37,7 +38,7 @@ const observed = new Set<Element>();
 function measurePanels() {
   const controls = [
     ...document.querySelectorAll(
-      '.world-toolbar header,.navigation,.command-panel,.gameplay-action-dock,.pin.handle.chosen'
+      '.world-toolbar header,.navigation,.command-panel,.gameplay-action-dock,.pin.handle.chosen,#top_bar,.guidance-hud,.hotbar-container,.touch-actions,#controller_box_move'
     ),
   ];
   panels.value = controls
@@ -138,7 +139,7 @@ onBeforeUnmount(() => {
     :key="point.direction"
     type="button"
     class="height-hit"
-    :class="{ grabbing: drag?.direction === point.direction }"
+    :class="{ grabbing: drag?.direction === point.direction, overlay }"
     :data-elevating="drag ? true : undefined"
     :data-testid="point.direction > 0 ? 'height-handle-up' : 'height-handle-down'"
     :aria-label="(point.direction > 0 ? 'Raise ' : 'Lower ') + label"
@@ -179,6 +180,10 @@ onBeforeUnmount(() => {
   touch-action: none;
   cursor: grab;
   -webkit-tap-highlight-color: transparent;
+}
+.height-hit.overlay {
+  position: fixed;
+  z-index: 104;
 }
 .height-hit.grabbing {
   cursor: grabbing;

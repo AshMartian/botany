@@ -92,9 +92,9 @@ export function activePlacement() {
   return currentPlacementServiceInstance;
 }
 
-/** History restores exact poses. Never snap or silently choose a substitute site. */
-export function historyPlacementIssue(site: PlacedBuildingData): string {
-  return activePlacement()?.historyPlacementIssue(site) ?? 'Return to the construction site';
+/** History needs existing support; a funded Move applies its quoted grading after validation. */
+export function historyPlacementIssue(site: PlacedBuildingData, paidGrading = false): string {
+  return activePlacement()?.historyPlacementIssue(site, paidGrading) ?? 'Return to the construction site';
 }
 
 const MAX_CAMERA_RAY_DISTANCE = 35;
@@ -354,7 +354,7 @@ export default class BuildingPlacementService {
 
   public heightControl() { return this.heightPose.value; }
 
-  public historyPlacementIssue(site: PlacedBuildingData) {
+  public historyPlacementIssue(site: PlacedBuildingData, paidGrading = false) {
     const player = this.playerPosition();
     const source = BuildRegistry.getById(site.blueprintId);
     const position = site.globalPosition
@@ -386,7 +386,7 @@ export default class BuildingPlacementService {
       const snap = snapFoundation(this.buildingStore.placedBuildings, bp, target);
       if (snap?.id !== site.foundationId || Vector3.Distance(snap.point, target) > 0.01)
         return 'Original support changed. Choose Move.';
-    } else if (Math.abs(ground.y - y) > 0.05) {
+    } else if (paidGrading !== true && Math.abs(ground.y - y) > 0.05) {
       return 'Ground height changed. Choose Move.';
     }
     return this.probe(bp, target, yaw, site.foundationId, site.id);

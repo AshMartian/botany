@@ -156,48 +156,7 @@ async function prepare(qa, blueprint, x, z) {
   else await card.hover();
   await activate(market.getByTestId('build-blueprint-' + blueprint));
   await market.waitFor({ state: 'hidden' });
-  const project = () =>
-    page.evaluate(
-      async ({ x, z }) => {
-        // Projection observes camera and player; UI supplies the pick.
-        const state = window.__GAME_DEBUG__.getState(),
-          c = window.scene.activeCamera,
-          V = c.position.constructor,
-          M = window.scene.getTransformMatrix().constructor;
-        const p = new V(state.playerPosition.x + x, 0, state.playerPosition.z + z);
-        p.y = window.terrainManager.sampleHeightAtEngine(p.x, p.z)?.y ?? 0;
-        const out = V.Project(
-          p,
-          M.Identity(),
-          c.getTransformationMatrix(),
-          c.viewport.toGlobal(innerWidth, innerHeight)
-        );
-        return { x: out.x, y: out.y };
-      },
-      { x, z }
-    );
-  const clear = (p) =>
-    page.evaluate(
-      (p) => !!document.elementFromPoint(p.x, p.y)?.closest('[data-testid=world-ground]'),
-      p
-    );
-  let point = await project();
-  for (let step = 0; step < 8 && !(await clear(point)); step++) {
-    await activate(ui.getByRole('button', { name: 'Zoom out', exact: true }));
-    await page.waitForTimeout(100);
-    point = await project();
-    qa.log('height-placement-reframe', {
-      blueprint,
-      step: step + 1,
-      input: 'normal camera Zoom out',
-    });
-  }
-  if (!(await clear(point)))
-    throw Error(
-      'Placement projection covered after bounded camera reframing: ' + JSON.stringify(point)
-    );
-  if (qa.touch) await page.touchscreen.tap(point.x, point.y);
-  else await page.mouse.click(point.x, point.y);
+  await tapOffset(qa, x, z, 'height-placement');
   await page.waitForFunction(async (id) => {
     const { activePlacement } = await import('/src/services/BuildingPlacementService.ts');
     const root = activePlacement()?.getGhostMesh();
@@ -210,38 +169,103 @@ async function prepare(qa, blueprint, x, z) {
   await page.waitForFunction(() => !window.__colonyStores().get('build-height').quoting);
   return ui;
 }
-async function tapOffset(qa, x, z) {
-  const project = () => qa.page.evaluate(
-    ({ x, z }) => {
-      const s = window.scene,
-        c = s.activeCamera,
-        V = c.position.constructor,
-        M = s.getTransformMatrix().constructor,
-        player = window.__GAME_DEBUG__.getState().playerPosition;
-      const p = new V(player.x + x, 0, player.z + z);
-      p.y = window.terrainManager.sampleHeightAtEngine(p.x, p.z).y;
-      const q = V.Project(
-        p,
-        M.Identity(),
-        c.getTransformationMatrix(),
-        c.viewport.toGlobal(innerWidth, innerHeight)
-      );
-      return {
-        x: q.x,
-        y: q.y,
-        clear: !!document.elementFromPoint(q.x, q.y)?.closest('[data-testid=world-ground]'),
-      };
-    },
-    { x, z }
-  );
-  let point=await project();
-  for(let step=0;step<8 && !point.clear;step++) {
-    await qa.activate(qa.page.getByTestId('world-build-view').getByRole('button',{name:'Zoom out',exact:true}));
+async function tapOffset(qa, x, z, label = 'utility-ground') {
+  const project = () =>
+    qa.page.evaluate(
+      ({ x, z }) => {
+        const s = window.scene,
+          c = s.activeCamera,
+          V = c.position.constructor,
+          M = s.getTransformMatrix().constructor,
+          player = window.__GAME_DEBUG__.getState().playerPosition;
+        const p = new V(player.x + x, 0, player.z + z);
+        p.y = window.terrainManager.sampleHeightAtEngine(p.x, p.z).y;
+        const q = V.Project(
+          p,
+          M.Identity(),
+          c.getTransformationMatrix(),
+          c.viewport.toGlobal(innerWidth, innerHeight)
+        );
+        return {
+          x: q.x,
+          y: q.y,
+          clear: !!document.elementFromPoint(q.x, q.y)?.closest('[data-testid=world-ground]'),
+        };
+      },
+      { x, z }
+    );
+  let point = await project();
+  for (let step = 0; step < 8 && !point.clear; step++) {
+    await qa.activate(
+      qa.page.getByTestId('world-build-view').getByRole('button', { name: 'Zoom out', exact: true })
+    );
     await qa.page.waitForTimeout(100);
-    point=await project();
-    qa.log('utility-ground-reframe',{step:step+1,input:'normal camera Zoom out'});
+    point = await project();
+    qa.log(label + '-reframe', { step: step + 1, input: 'normal camera Zoom out' });
   }
-  if(!point.clear) throw Error('Ground tap covered after bounded camera reframing: '+JSON.stringify(point));
+  if (!point.clear) {
+    // At the zoom limit a bottom panel still covers some ground. Use the same
+    // real right-drag/two-finger pan as inspection to expose the prescribed site.
+    for (let step = 0; step < 4; step++) {
+      const pan = await qa.page.evaluate(
+        ({ point, touch }) => {
+          const panel = document.querySelector('.command-panel')?.getBoundingClientRect();
+          const bottomPanel = panel && panel.width > innerWidth * 0.6;
+          const left = 8,
+            top = 76,
+            right = bottomPanel
+              ? innerWidth - 8
+              : Math.min(innerWidth - 8, panel?.left ?? innerWidth),
+            bottom = bottomPanel ? panel.top - 70 : innerHeight - 80;
+          const targetX = (left + right) / 2,
+            targetY = top + (bottom - top) * 0.55;
+          const dx = Math.max(-150, Math.min(150, targetX - point.x)),
+            dy = Math.max(-150, Math.min(150, targetY - point.y));
+          const clear = (x, y) =>
+            (touch
+              ? [
+                  [0, 0],
+                  [-16, -16],
+                  [16, 16],
+                ]
+              : [[0, 0]]
+            ).every(
+              ([ox, oy]) =>
+                !!document.elementFromPoint(x + ox, y + oy)?.closest('[data-testid=world-ground]')
+            );
+          for (const fx of [0.2, 0.35, 0.5, 0.65, 0.8])
+            for (const fy of [0.7, 0.55, 0.4]) {
+              const x = left + (right - left) * fx,
+                y = top + (bottom - top) * fy;
+              for (const scale of [1, 0.5, 0.25])
+                if (clear(x, y) && clear(x + dx * scale, y + dy * scale))
+                  return {
+                    x,
+                    y,
+                    dx: dx * scale,
+                    dy: dy * scale,
+                    error: Math.hypot(targetX - point.x, targetY - point.y),
+                  };
+            }
+          return null;
+        },
+        { point, touch: qa.touch }
+      );
+      if (!pan) break;
+      if (point.clear && pan.error < 25) break;
+      await qa.drag(pan.x, pan.y, pan.dx, pan.dy, true);
+      await qa.page.waitForTimeout(120);
+      point = await project();
+      qa.log(label + '-pan', {
+        step: step + 1,
+        gesture: pan,
+        point,
+        input: qa.touch ? 'two-finger pan' : 'right-mouse pan',
+      });
+    }
+  }
+  if (!point.clear)
+    throw Error('Ground tap covered after bounded camera reframing: ' + JSON.stringify(point));
   if (qa.touch) await qa.page.touchscreen.tap(point.x, point.y);
   else await qa.page.mouse.click(point.x, point.y);
 }
@@ -258,12 +282,22 @@ async function pipeTrial(qa) {
   );
   await tapOffset(qa, 17, 12);
   await tapOffset(qa, 17, 16);
-  for(let n=0;n<2;n++) await activate(page.getByTestId('world-build-view').getByRole('button',{name:'Zoom out',exact:true}));
-  await activate(page.getByRole('button',{name:'Select bend 2',exact:true}));
-  const otherHeight=page.getByRole('spinbutton',{name:'Pipe bend height relative to A (m)',exact:true});
+  for (let n = 0; n < 2; n++)
+    await activate(
+      page.getByTestId('world-build-view').getByRole('button', { name: 'Zoom out', exact: true })
+    );
+  await activate(page.getByRole('button', { name: 'Select bend 2', exact: true }));
+  const otherHeight = page.getByRole('spinbutton', {
+    name: 'Pipe bend height relative to A (m)',
+    exact: true,
+  });
   await otherHeight.fill('2');
   await otherHeight.blur();
-  qa.log('multi-bend-pipe-setup',{additionalGroundPoints:1,cameraZoomOut:2,otherBendHeight:2});
+  qa.log('multi-bend-pipe-setup', {
+    additionalGroundPoints: 1,
+    cameraZoomOut: 2,
+    otherBendHeight: 2,
+  });
   await activate(page.getByRole('button', { name: 'Select bend 1', exact: true }));
   const field = page.getByRole('spinbutton', {
     name: 'Pipe bend height relative to A (m)',
@@ -286,9 +320,13 @@ async function pipeTrial(qa) {
     Math.abs(Number(await field.inputValue()) - 3) < 0.002,
     await field.inputValue()
   );
-  await activate(page.getByRole('button',{name:'Select bend 2',exact:true}));
-  qa.check('pipe-local-escape-preserves-other-bend',Math.abs(Number(await field.inputValue())-2)<0.002,await field.inputValue());
-  await activate(page.getByRole('button',{name:'Select bend 1',exact:true}));
+  await activate(page.getByRole('button', { name: 'Select bend 2', exact: true }));
+  qa.check(
+    'pipe-local-escape-preserves-other-bend',
+    Math.abs(Number(await field.inputValue()) - 2) < 0.002,
+    await field.inputValue()
+  );
+  await activate(page.getByRole('button', { name: 'Select bend 1', exact: true }));
   await capture(qa, 'raised-pipe-draft');
   await activate(page.getByTestId('height-handle-up'));
   qa.check(
@@ -312,7 +350,13 @@ async function pipeTrial(qa) {
   const ironAfter = after.inventory
     .filter((i) => i.id === 'iron')
     .reduce((n, i) => n + i.quantity, 0);
-  qa.check('paid-pipe-retains-bend-height', line.bends.length===2 && Math.abs(line.bends[0].y-3.1)<0.002 && Math.abs(line.bends[1].y-2)<0.002, line);
+  qa.check(
+    'paid-pipe-retains-bend-height',
+    line.bends.length === 2 &&
+      Math.abs(line.bends[0].y - 3.1) < 0.002 &&
+      Math.abs(line.bends[1].y - 2) < 0.002,
+    line
+  );
   qa.check('paid-pipe-sections-charge-once', ironBefore - ironAfter === line.sections, {
     ironBefore,
     ironAfter,
@@ -339,7 +383,9 @@ async function beltTrial(qa) {
   await activate(page.getByTestId('edit-route'));
   await tapOffset(qa, -6, 22);
   // Adding a conveyor bend selects it already; the precision field is ready.
-  await page.getByRole('spinbutton',{name:'Conveyor bend height relative to A (m)',exact:true}).waitFor();
+  await page
+    .getByRole('spinbutton', { name: 'Conveyor bend height relative to A (m)', exact: true })
+    .waitFor();
   const field = page.getByRole('spinbutton', {
     name: 'Conveyor bend height relative to A (m)',
     exact: true,
@@ -405,7 +451,7 @@ async function tallAndSuitTrial(qa) {
   await capture(qa, 'tall-preview-height-handles');
 }
 async function suitTrial(qa) {
-  const {page,activate}=qa;
+  const { page, activate } = qa;
   await prepare(qa, 'replicator_01', 0, 8);
   const number = page.getByRole('spinbutton', { name: 'Build height offset in metres' });
   await number.fill('0.2');
@@ -467,16 +513,59 @@ async function suitTrial(qa) {
   await capture(qa, 'suit-height-controls');
   const suitViewport = page.viewportSize();
   await page.setViewportSize({ width: 320, height: 844 });
-  await capture(qa, 'suit-height-320x844');
-  const fit=await page.locator('.on-foot-height').evaluate(el=>{
-    const summary=el.querySelector('summary').getBoundingClientRect(), unit=el.querySelector('.height-number span:last-child').getBoundingClientRect(), r=el.getBoundingClientRect();
-    return {summaryHeight:summary.height,unitRight:unit.right,right:r.right,scrollWidth:el.scrollWidth,width:el.clientWidth};
+  await page.waitForFunction(() => {
+    const hits = [...document.querySelectorAll('.height-hit')].filter(
+      (el) => el.getClientRects().length > 0
+    );
+    return (
+      hits.length === 2 &&
+      hits.every((el) => {
+        const r = el.getBoundingClientRect();
+        return document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2) === el;
+      })
+    );
   });
-  qa.check('suit-precision-fits-320px',fit.summaryHeight>=44 && fit.summaryHeight<=48 && fit.unitRight<=fit.right+1 && fit.scrollWidth<=fit.width+1,fit);
+  const arrowBefore = await heights(qa);
+  await activate(page.getByTestId('height-handle-up'));
+  await settle(qa);
+  qa.check(
+    'suit-320-real-raise-tap',
+    Math.abs((await heights(qa)).target - arrowBefore.target - 0.1) < 0.002,
+    await heights(qa)
+  );
+  await activate(page.getByTestId('height-handle-down'));
+  await settle(qa);
+  qa.check(
+    'suit-320-real-lower-tap-restores-unpaid-height',
+    Math.abs((await heights(qa)).target - arrowBefore.target) < 0.002 &&
+      (await observedRegolith(qa)).total === funds.total,
+    await heights(qa)
+  );
+  await capture(qa, 'suit-height-320x844');
+  const fit = await page.locator('.on-foot-height').evaluate((el) => {
+    const summary = el.querySelector('summary').getBoundingClientRect(),
+      unit = el.querySelector('.height-number span:last-child').getBoundingClientRect(),
+      r = el.getBoundingClientRect();
+    return {
+      summaryHeight: summary.height,
+      unitRight: unit.right,
+      right: r.right,
+      scrollWidth: el.scrollWidth,
+      width: el.clientWidth,
+    };
+  });
+  qa.check(
+    'suit-precision-fits-320px',
+    fit.summaryHeight >= 44 &&
+      fit.summaryHeight <= 48 &&
+      fit.unitRight <= fit.right + 1 &&
+      fit.scrollWidth <= fit.width + 1,
+    fit
+  );
   await activate(page.locator('.on-foot-height summary'));
-  const compact=await page.locator('.gameplay-action-dock').boundingBox();
-  qa.check('collapsed-suit-height-stays-compact',compact.width<=160,compact);
-  await capture(qa,'suit-height-collapsed-320x844');
+  const compact = await page.locator('.gameplay-action-dock').boundingBox();
+  qa.check('collapsed-suit-height-stays-compact', compact.width <= 160, compact);
+  await capture(qa, 'suit-height-collapsed-320x844');
   await page.setViewportSize(suitViewport);
   await activate(page.getByRole('button', { name: 'Cancel', exact: true }));
   await page.waitForFunction(() => !window.__colonyStores().get('building').isPlacing);
@@ -565,6 +654,60 @@ async function moveHeightTrial(qa) {
     }
   );
   await verifyGrade(qa, 'refinery', 'moved-height-grade');
+  const undo = ui.getByTestId('construction-undo');
+  const targetsMove = await page.evaluate((id) => {
+    const entry = window.__colonyStores().get('building').undoStack.at(-1);
+    return !!entry?.before && entry.after.id === id;
+  }, qa.aliases.refinery);
+  const undoAvailable = (await undo.count()) > 0 && (await undo.isEnabled());
+  qa.log('height-move-world-history', { undoAvailable, targetsMove });
+  if (undoAvailable && targetsMove) {
+    const paid = await observedRegolith(qa);
+    await activate(undo);
+    await page.waitForFunction(
+      ({ id, original }) => {
+        const site = window
+          .__colonyStores()
+          .get('building')
+          .placedBuildings.find((s) => s.id === id);
+        return (
+          Math.abs(site.position.y - original) < 0.001 ||
+          document.body.innerText.includes('Choose Move')
+        );
+      },
+      { id: qa.aliases.refinery, original: prior.position.y }
+    );
+    const reversed = (await qa.state()).sites.find((s) => s.id === qa.aliases.refinery);
+    if (Math.abs(reversed.position.y - prior.position.y) < 0.001) {
+      await activate(ui.getByTestId('construction-redo'));
+      await qa.waitFor(
+        (state) =>
+          Math.abs(
+            state.sites.find((s) => s.id === qa.aliases.refinery).position.y - moved.position.y
+          ) < 0.001
+      );
+      qa.check(
+        'height-move-world-redo-restores-paid-pose-and-funds',
+        (await observedRegolith(qa)).total === paid.total,
+        { paid, after: await observedRegolith(qa) }
+      );
+      await verifyGrade(qa, 'refinery', 'redone-height-grade');
+    } else {
+      qa.check(
+        'height-move-world-undo-refuses-without-spending',
+        Math.abs(reversed.position.y - moved.position.y) < 0.001 &&
+          (await observedRegolith(qa)).total === paid.total,
+        { message: 'Choose Move', paid, after: await observedRegolith(qa), reversed }
+      );
+      qa.note(
+        'Paid grading Move retained its existing world-undo restriction and Choose Move recovery; draft height Undo/Redo is verified separately.'
+      );
+      await capture(qa, 'paid-height-undo-recovery');
+    }
+  } else
+    qa.note(
+      'World Move undo is unavailable for this target; no paid terrain undo capability is claimed.'
+    );
 }
 async function heights(qa) {
   return qa.page.evaluate(() => {
@@ -874,8 +1017,14 @@ export default function scenario(options = {}) {
             if (qa.touch) {
               const release = await page.context().newCDPSession(page);
               try {
-                try { await release.send('Input.dispatchTouchEvent', {type:'touchEnd',touchPoints:[]}); }
-                catch(error) { if(!String(error).includes('Must send a TouchStart')) throw error; }
+                try {
+                  await release.send('Input.dispatchTouchEvent', {
+                    type: 'touchEnd',
+                    touchPoints: [],
+                  });
+                } catch (error) {
+                  if (!String(error).includes('Must send a TouchStart')) throw error;
+                }
               } finally {
                 await release.detach();
               }

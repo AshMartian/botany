@@ -38,6 +38,7 @@ function cancel() {
   <Teleport to="body"
     ><ElevationHandle
       :anchor="anchor"
+      overlay
       :value="height.target"
       label="building"
       :disabled="buildings.isPlacementPending"
