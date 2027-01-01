@@ -516,7 +516,7 @@ function applyFill(
   solid: Manifold,
   patch: ReplayPatch,
   fill: VolumeFill,
-  depositOnly = false
+  depositOnly: boolean | 'space' = false
 ): Manifold {
   if (fill.material) {
     const m = fill.material;
@@ -536,12 +536,11 @@ function applyFill(
       throw new Error('Invalid saved soil geometry.');
     assertFinite([...m.positions, m.origin.x, m.origin.y, m.origin.z], 'saved soil');
     const { Manifold: Solid, Mesh } = runtime();
-    const body = new Solid(
+    let body = new Solid(
       new Mesh({
         numProp: 3,
         vertProperties: Float32Array.from(m.positions),
         triVerts: Uint32Array.from(m.indices),
-        tolerance: m.tolerance ?? 0,
         mergeFromVert: m.mergeFromVert ? Uint32Array.from(m.mergeFromVert) : undefined,
         mergeToVert: m.mergeToVert ? Uint32Array.from(m.mergeToVert) : undefined,
       })
@@ -549,6 +548,14 @@ function applyFill(
     let placed: Manifold | undefined;
     try {
       assertSolidStatus(body);
+      if (m.tolerance !== undefined) {
+        // The installed JS Mesh constructor drops tolerance despite its type
+        // declaration. Restore it on the solid before any further Boolean.
+        const reconstructed = body.setTolerance(m.tolerance);
+        body.delete();
+        body = reconstructed;
+        assertSolidStatus(body);
+      }
       placed = body.translate([
         m.origin.x - patch.origin.x,
         m.origin.y - patch.origin.y,
@@ -607,6 +614,11 @@ function applyFill(
     }
     column = createColumn(patch.fillHeights ? { ...patch, heights: patch.fillHeights } : patch);
     clipped = (warped ?? top ?? oriented ?? shape).intersect(column);
+    if (depositOnly === 'space') {
+      const available = clipped.subtract(solid);
+      available.volume();
+      return available;
+    }
     supported = terrainWork('fill.support', () => supportedFill(solid, clipped!));
     const result = depositOnly
       ? supported.translate([0, 0, 0])
@@ -629,6 +641,24 @@ function applyFill(
   }
 }
 
+/** Upper bound on NEW soil before support extrusion. Summing active-sector
+ * bounds can cheaply refuse a saturated stroke without hundreds of tiny skins. */
+export function backfillSpaceVolume(patch: VolumePatch, fill: VolumeFill, voids: readonly VolumeVoid[] = []) {
+  const before = solidWithVoids(patch, voids);
+  let space: Manifold | undefined;
+  try {
+    space = applyFill(before, patch, { ...fill, material: undefined }, 'space');
+    assertSolidStatus(space);
+    const available = space.volume();
+    if (!Number.isFinite(available) || available < -1e-6)
+      throw new Error('Invalid backfill space.');
+    return Math.max(0, available);
+  } finally {
+    space?.delete();
+    before.delete();
+  }
+}
+
 /** Prepare a positive stamp against the PRE-edit physical body, exactly once.
  * Literal stamps are idempotent when a registered foreign copy already contains
  * the same edit; a support calculation against that copy would add two layers. */
@@ -647,7 +677,8 @@ export function prepareVolumeFillMaterial(
     );
     assertSolidStatus(deposit);
     const mesh = terrainWork('fill.stamp.export', () => deposit!.getMesh());
-    if (!Number.isFinite(mesh.tolerance) || mesh.tolerance > 0.001)
+    const tolerance = deposit.tolerance();
+    if (!Number.isFinite(tolerance) || tolerance < 0 || tolerance > 0.001)
       throw new Error('Soil precision limit reached · aim at a simpler floor.');
     if (mesh.vertProperties.length > 12288 || mesh.triVerts.length > 24576)
       throw new Error('Soil layer is too detailed · aim at a simpler floor.');
@@ -655,8 +686,8 @@ export function prepareVolumeFillMaterial(
       origin: { ...patch.origin },
       positions: Array.from(mesh.vertProperties),
       indices: Array.from(mesh.triVerts),
-      tolerance: mesh.tolerance,
-      ...(mesh.mergeFromVert.length ? {
+      tolerance,
+      ...(mesh.mergeFromVert?.length ? {
         mergeFromVert: Array.from(mesh.mergeFromVert),
         mergeToVert: Array.from(mesh.mergeToVert),
       } : {}),

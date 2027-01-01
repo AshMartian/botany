@@ -216,7 +216,7 @@ Compiled-06 passed all three auger and all three held native→CSG/reload cases.
 Its three blend cases failed while trying to force a bag debit by repeatedly
 raising an almost restored cavity. That premise was wrong: all manually removed
 soil remained available fractionally, and backfill stops at the native envelope.
-The corrected declared fixture starts with 3.5 m³ recovered soil, records the
+The corrected declared fixture starts with 3.4 m³ recovered soil, records the
 first Bore's threshold grant, and requires a later meaningful quoted bag debit.
 
 Repeated nearly saturated fills also exposed a real numerical/kernel edge:
@@ -231,3 +231,19 @@ Independent compiled-06 review requested a phone-only two-column shovel choice
 grid and one-word auger qualifier. The prospective layout keeps the same four
 immediate mode actions and 44 px touch height. Overall acceptance remains
 Unverified until the stability, payment and final rendered checks pass.
+
+The first frozen model replay confirmed an old accepted 0.002659 m³ deposit and
+306 support shells/491 ms for one nearly saturated saved-phone stamp (uncalibrated
+Node CPU diagnostic). It did not reproduce the browser's native WASM trap.
+The first candidate batch passed458 cases, including worker recovery, but failed
+22 fill cases because the installed JS Mesh binding omits its declared tolerance
+field. That draft failure is retained. The next candidate uses the live solid's
+tolerance API and has not yet passed qualification.
+
+The candidate now checks a global available-air upper bound before constructing
+support shells. An insufficient bound returns the original state with no charge;
+small corners of a meaningful multi-sector stroke are retained. The final exact
+persisted geometry still determines support and payment. A trapped worker is
+retired, queued work is rejected without publication, and later safe requests use
+a fresh instance. Retired handlers/timers are owner-guarded and the worker itself
+latches the trap before processing another queued request.

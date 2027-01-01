@@ -675,7 +675,9 @@ it('does not persist or bill sub-display saturated backfill, even on repeated co
     clearVolumeKernelCache();
     const request = target(state.patches[p.key], 4, -0.02);
     request.fill.id = 'saturated-' + i;
-    const result = prepareExcavationFill(state, [request]);
+    const work = captureTerrainWork(() => prepareExcavationFill(state, [request]));
+    expect(work.timings['fill.support']).toBeUndefined();
+    const result = work.value;
     expect(result.addedVolume).toBe(0);
     expect(result.state).toBe(state);
     expect(backfillPayment(state.manualRemainder, result.addedVolume)).toEqual({
@@ -704,4 +706,21 @@ it('persists bounded reconstruction metadata and rejects corrupted metadata befo
     expect(isExcavation(copy)).toBe(false);
     expect(() => buildVolumePatch(copy.patches[p.key])).toThrow(/saved soil geometry/);
   }
+});
+
+it('keeps small sector corners when their combined stroke is meaningful', () => {
+  const patches = [[0, 0], [8, 0], [0, 8], [8, 8]].map(([x,z]) => {
+    const p = sector(x); p.origin.z = z; p.key = `${x}:${z}`; return p;
+  });
+  const first = applyExcavation(newExcavation(), patches,
+    {id:'tiny-shared-crown',center:{x:8,y:-0.02,z:8},radius:0.17},true);
+  expect(first.removedVolume).toBeGreaterThan(0.005);
+  expect(first.removedVolume).toBeLessThan(0.02);
+  const targets = patches.map(p => {
+    const request = target(first.state.patches[p.key], 8, -0.02);
+    request.fill.brush.center.z = 8; return request;
+  });
+  const result = prepareExcavationFill(first.state, targets);
+  expect(result.addedVolume).toBeGreaterThan(0.005);
+  expect(Object.values(result.state.patches).every(p => p.fills?.length === 1)).toBe(true);
 });

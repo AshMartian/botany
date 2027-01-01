@@ -91,7 +91,9 @@ export class ExcavationJobs {
       } catch {
         throw new Error('Terrain worker unavailable · existing terrain retained.');
       }
-      this.worker.onmessage = ({ data }: MessageEvent<ExcavationJobReply>) => {
+      const owner = this.worker;
+      owner.onmessage = ({ data }: MessageEvent<ExcavationJobReply>) => {
+        if (this.worker !== owner) return;
         const entry = [...this.entries.values()].find((e) => e.id === data.id);
         if (!entry || entry.error || entry.value !== undefined) return;
         clearTimeout(entry.timer);
@@ -99,9 +101,20 @@ export class ExcavationJobs {
         this.latest = {
           id: data.id,
           error: data.error,
+          fatal: data.fatal,
           elapsedMs: data.elapsedMs,
           timings: data.timings,
         };
+        if (data.fatal) {
+          // Latch this failed geometry, retire the damaged worker and reject
+          // queued requests atomically. Other work may retry on a fresh instance.
+          entry.failedAt = Date.now();
+          entry.error = new ExcavationRefused('Terrain geometry refused · existing terrain retained.');
+          this.diagnostics.failed++;
+          entry.reject(entry.error);
+          this.fail(new Error('Terrain worker restarted · existing terrain retained.'));
+          return;
+        }
         if (data.elapsedMs !== undefined) {
           this.diagnostics.completed++;
           this.diagnostics.lastElapsedMs = data.elapsedMs;
@@ -125,10 +138,12 @@ export class ExcavationJobs {
           entry.resolve(data.value);
         }
       };
-      this.worker.onerror = () =>
-        this.fail(new Error('Terrain worker failed · existing terrain retained.'));
-      this.worker.onmessageerror = () =>
-        this.fail(new Error('Terrain worker response unreadable · existing terrain retained.'));
+      owner.onerror = () => {
+        if (this.worker === owner) this.fail(new Error('Terrain worker failed · existing terrain retained.'));
+      };
+      owner.onmessageerror = () => {
+        if (this.worker === owner) this.fail(new Error('Terrain worker response unreadable · existing terrain retained.'));
+      };
     }
     let resolve!: Entry['resolve'], reject!: Entry['reject'];
     const promise = new Promise<unknown>((yes, no) => {
@@ -145,10 +160,11 @@ export class ExcavationJobs {
       if (!oldest) break;
       this.entries.delete(oldest[0]);
     }
-    entry.timer = setTimeout(
-      () => this.fail(new Error('Terrain calculation timed out · existing terrain retained.')),
-      30000
-    );
+    const owner = this.worker;
+    entry.timer = setTimeout(() => {
+      if (this.worker === owner && !entry.error && entry.value === undefined)
+        this.fail(new Error('Terrain calculation timed out · existing terrain retained.'));
+    }, 30000);
     try {
       // The canonical key also provides a detached, proxy-free immutable snapshot.
       // Pinia payloads cannot be sent directly through structured clone.

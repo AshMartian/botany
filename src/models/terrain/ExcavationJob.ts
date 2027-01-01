@@ -36,6 +36,8 @@ export type ExcavationJobReply = {
   value?: ExcavationJobValues[keyof ExcavationJobValues];
   error?: string;
   refused?: boolean;
+  /** Retire a trapped kernel; no prepared result or authoritative state was accepted. */
+  fatal?: boolean;
   elapsedMs?: number;
   timings?: TerrainWorkTimings;
 };

@@ -1,4 +1,4 @@
-import { measureFilledChange, prepareVolumeFillMaterial } from './VolumeKernel';
+import { backfillSpaceVolume, measureFilledChange, prepareVolumeFillMaterial } from './VolumeKernel';
 import {
   isExcavation,
   isSavedVolumePatch,
@@ -8,6 +8,7 @@ import {
   type ExcavationState,
   type SavedVolumePatch,
 } from './ExcavationState';
+import { terrainWork } from './TerrainWork';
 import type { VolumeFill, VolumeVoid } from './VolumeTypes';
 
 /** Five litres is below the displayed 0.01 m³ soil increment. This is an
@@ -47,7 +48,7 @@ export function prepareExcavationFill(state: ExcavationState, targets: readonly 
   const patches = { ...state.patches };
   const seen = new Set<string>();
   let alreadyCommitted = false;
-  for (const { patch, fill, voids } of targets) {
+  for (const { patch, fill } of targets) {
     if (!isSavedVolumePatch(patch) || seen.has(patch.key))
       throw new Error('Invalid backfill sector.');
     seen.add(patch.key);
@@ -68,6 +69,21 @@ export function prepareExcavationFill(state: ExcavationState, targets: readonly 
     }
     if (fill.afterCut !== source.cuts.length || (source.fills?.length ?? 0) >= MAX_EXCAVATION_FILLS)
       throw new Error('Backfill history capacity reached.');
+  }
+  if (alreadyCommitted) return { state, addedVolume: 0 };
+  let available = 0;
+  for (const { patch, fill, voids, billable } of targets) {
+    if (!billable) continue;
+    available += terrainWork('fill.space', () =>
+      backfillSpaceVolume(state.patches[patch.key] ?? patch, fill, voids)
+    );
+    if (available >= MIN_BACKFILL_VOLUME) break;
+  }
+  // This is a GLOBAL upper bound. Never discard small sector corners during
+  // an otherwise meaningful stroke, which would leave a seam at the join.
+  if (available < MIN_BACKFILL_VOLUME) return { state, addedVolume: 0 };
+  for (const { patch, fill, voids } of targets) {
+    const source = state.patches[patch.key] ?? patch;
     const material = prepareVolumeFillMaterial(source, fill, voids);
     if (!material.indices.length) continue;
     const next = {
@@ -77,7 +93,6 @@ export function prepareExcavationFill(state: ExcavationState, targets: readonly 
     if (!isSavedVolumePatch(next)) throw new Error('Invalid backfill shape.');
     patches[patch.key] = next;
   }
-  if (alreadyCommitted) return { state, addedVolume: 0 };
   if (Object.keys(patches).length > MAX_EXCAVATION_PATCHES)
     throw new Error('Backfill save capacity reached.');
   const addedVolume = measureFilledChange(

@@ -116,7 +116,7 @@ async function soil(page: Page) {
   });
 }
 
-// Owned tools, two bag units, 3.5 m³ recovered soil and flat RAW are declared engineering setup.
+// Owned tools, two bag units, 3.4 m³ recovered soil and flat RAW are declared engineering setup.
 // All cuts/fill/payment/contact and saved ledgers use the compiled runtime.
 test('shovel digs and blends a real auger cavity across native sectors with conserved fill and reload', async ({
   page,
@@ -162,7 +162,7 @@ test('shovel digs and blends a real auger cavity across native sectors with cons
     // genuinely requires bag material, without repeatedly filling a closed top.
     await s.get('production').transact(({ production }: any) => {
       production.excavation = {
-        version: 1, patches: {}, removedVolume: 3.5, manualRemainder: 3.5, autoOrdinal: {},
+        version: 1, patches: {}, removedVolume: 3.4, manualRemainder: 3.4, autoOrdinal: {},
       };
       return 'Prepared owned recovered soil';
     });
@@ -216,6 +216,18 @@ test('shovel digs and blends a real auger cavity across native sectors with cons
   const options = page.getByRole('group', { name: 'Shovel mode' });
   if (!(await options.isVisible())) await page.locator('.tool-overlay .tool-title').tap();
   if (touch) await expect(page.locator('.tool-overlay')).not.toContainText('Hold F');
+  if (touch && (page.viewportSize()?.width ?? 999) < 620) {
+    const bounds = await options.getByRole('button').evaluateAll(nodes => nodes.map(node => {
+      const b = node.getBoundingClientRect();
+      return { x: b.x, y: b.y, width: b.width, height: b.height, fits: node.scrollWidth <= node.clientWidth };
+    }));
+    expect(bounds).toHaveLength(4);
+    expect(Math.abs(bounds[0].y - bounds[1].y)).toBeLessThan(1);
+    expect(Math.abs(bounds[2].y - bounds[3].y)).toBeLessThan(1);
+    expect(bounds[2].y).toBeGreaterThan(bounds[0].y);
+    expect(bounds.every(b => b.width >= 44 && b.height >= 44 && b.fits)).toBe(true);
+    fs.writeFileSync(info.outputPath('phone-shovel-grid.json'), JSON.stringify(bounds, null, 2));
+  }
   const raise = options.getByRole('button', { name: 'Raise', exact: true });
   if (touch) await raise.tap();
   else await raise.click();
@@ -232,6 +244,7 @@ test('shovel digs and blends a real auger cavity across native sectors with cons
     const s = (document.querySelector('#app') as any).__vue_app__.config.globalProperties.$pinia._s;
     return s.get('player').interactions.find((a: any) => a.key === 'F')?.resourceDelta ?? 0;
   });
+  if (quotedFill < 0) await captureUi(page, info, 'shovel-paid-fill-quote.png');
   await beginTerrainLatency(page, 'Raise', 'filledVolume');
   await press(page, info, /^Raise\b/);
   await expect

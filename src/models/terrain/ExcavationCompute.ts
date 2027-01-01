@@ -50,6 +50,8 @@ export function computeExcavation<J extends ExcavationJob>(job: J): ExcavationJo
   try {
     return computeJob(job);
   } catch (error) {
+    // A trapped WASM instance must not be reused for another geometry request.
+    if (error instanceof WebAssembly.RuntimeError) throw error;
     throw error instanceof ExcavationRefused
       ? error
       : new ExcavationRefused(error instanceof Error ? error.message : String(error));
