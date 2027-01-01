@@ -140,6 +140,62 @@ export default class TerrainManager {
   private regularNativeChunks = new Set<TerrainChunk>();
   private stagedNativeChunks = new Set<TerrainChunk>();
   private flightReservedSlots = 0;
+  private committedResources: {
+    key: string;
+    x: number;
+    z: number;
+    chunk: TerrainChunk;
+    reset: number;
+  }[] = [];
+  private resourceWorkers = 0;
+  private resourceTimer?: ReturnType<typeof setTimeout>;
+
+  private clearCommittedResources(): void {
+    this.committedResources = [];
+    clearTimeout(this.resourceTimer);
+    this.resourceTimer = undefined;
+  }
+
+  /** Commit remains synchronous. Only published native chunks may enter this queue;
+   * ProcGen also checks owner disposal before each spawn and after asynchronous spawning. */
+  private scheduleCommittedResources(): void {
+    if (
+      this.resourceTimer !== undefined ||
+      !this.committedResources.length ||
+      this.scene.isDisposed
+    )
+      return;
+    this.resourceTimer = setTimeout(() => {
+      this.resourceTimer = undefined;
+      if (this.scene.isDisposed) {
+        this.clearCommittedResources();
+        return;
+      }
+      while (this.resourceWorkers < 2 && this.committedResources.length) {
+        const job = this.committedResources.shift()!;
+        const mesh = job.chunk.getMesh();
+        if (
+          job.reset !== this.resetVersion ||
+          this.loadedChunks.get(job.key) !== job.chunk ||
+          !mesh ||
+          mesh.isDisposed() ||
+          !mesh.isEnabled() ||
+          !job.chunk.isFullyReady()
+        )
+          continue;
+        this.resourceWorkers++;
+        void this.procGen
+          .processChunk(job.x, job.z, mesh)
+          .catch((error) => {
+            console.error('Failed to process committed flight terrain', error);
+          })
+          .finally(() => {
+            this.resourceWorkers--;
+            this.scheduleCommittedResources();
+          });
+      }
+    }, 0);
+  }
 
   private regularResidentCount(): number {
     // Includes retired-generation IO after clear/rebase; loaded/loading collections alone
@@ -205,6 +261,7 @@ export default class TerrainManager {
     this.renderDistance = renderDistance;
 
     this.procGen = TerrainProcGen.getInstance(scene);
+    scene.onDisposeObservable.addOnce(() => this.clearCommittedResources());
 
     console.log(
       `TerrainManager initialized with chunk size ${chunkSize} and render distance ${renderDistance}`
@@ -375,6 +432,12 @@ export default class TerrainManager {
             this.lastUpdateTime = 0;
             releaseReservation();
             committed = true;
+            this.clearCommittedResources();
+            this.committedResources = [...chunks].map(([key, chunk]) => {
+              const [x, z] = key.split('_').map(Number);
+              return { key, x, z, chunk, reset: this.resetVersion };
+            });
+            this.scheduleCommittedResources();
             return {
               previousOrigin,
               previousChart,
@@ -774,6 +837,7 @@ export default class TerrainManager {
     console.log('Clearing all terrain chunks...');
 
     this.resetVersion++;
+    this.clearCommittedResources();
     this.loadGeneration++;
     // Dispose all chunks
     for (const chunk of this.loadedChunks.values()) {

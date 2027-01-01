@@ -414,6 +414,11 @@ it('flies local autopilot to its actual support marker and settles without endle
     vi.spyOn(r.engine, 'getDeltaTime').mockReturnValue(1000 / 60);
     r.handle.pilot();
     expect(await r.handle.setAutopilot(true, { x: 3804, z: 3744 })).toBe(true);
+    const commanded = r.state.activeRoutePlan,
+      quotedFuel = r.state.fuel;
+    expect(await r.handle.setAutopilot(true, { x: 3804, z: 3744 })).toBe(true);
+    expect(r.state.activeRoutePlan).toBe(commanded);
+    expect(r.state.fuel).toBe(quotedFuel);
     const target = {
       x: r.state.landingTarget!.x,
       y: r.state.landingTarget!.y,

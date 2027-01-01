@@ -347,16 +347,22 @@
           <p v-if="selectedRoute && !selectedRoute.feasible" class="notice" role="status">
             {{ routeBlocker }}
           </p>
-          <p v-if="!starship.piloting" class="help">
+          <p v-if="!starship.piloting && !starship.autonomousFlight" class="help">
             Summon needs {{ routePercent(summonQuote) }} fuel · Board to depart.
           </p>
           <button
             v-if="!starship.piloting"
             class="summon-action"
-            :disabled="starship.busy || summonQuote > starship.fuel"
+            :disabled="starship.busy || (!starship.autonomousFlight && summonQuote > starship.fuel)"
             @click="summonShip"
           >
-            {{ starship.landingCheckpointPending ? 'Retry landing save' : 'Summon ship to me' }}
+            {{
+              starship.landingCheckpointPending
+                ? 'Retry landing save'
+                : starship.autonomousFlight
+                  ? 'Redirect ship to me'
+                  : 'Summon ship to me'
+            }}
           </button>
           <label v-if="risk === 'lowland' || risk === 'shore' || risk === 'unknown'" class="toggle"
             ><input type="checkbox" v-model="acceptRisk" />
@@ -1141,12 +1147,18 @@ async function transfer(): Promise<void> {
     if (!ship) throw new Error('Shuttle is not ready');
     const destination = { ...selected.value };
     starship.pendingDestination = destination;
-    const saved = await navigation.setWaypoint(destination);
-    if (saved === false) throw Error(navigation.storageMessage || 'Waypoint could not be saved.');
-    close();
-    const success = starship.piloting
-      ? await ship.setAutopilot(true, destination)
-      : await ship.travel(destination);
+    let command: Promise<boolean>;
+    if (starship.piloting) {
+      const saved = await navigation.setWaypoint(destination);
+      if (saved === false) throw Error(navigation.storageMessage || 'Waypoint could not be saved.');
+      close();
+      command = ship.setAutopilot(true, destination);
+    } else {
+      close();
+      // Enter the real player command during this click; persistence belongs to it.
+      command = ship.travel(destination);
+    }
+    const success = await command;
     if (!ship.current()) return;
     if (!success) {
       transferError.value =

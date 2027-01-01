@@ -11,8 +11,11 @@ const state = vi.hoisted(() => ({
   gate: null as Promise<void> | null,
   fail: false,
 }));
+const resources = vi.hoisted(() => ({
+  process: vi.fn(async (_x: number, _z: number, _owner?: import('@babylonjs/core').Mesh) => {}),
+}));
 vi.mock('@/models/terrain/TerrainProcGen', () => ({
-  default: { getInstance: () => ({ cleanupChunk: vi.fn(), processChunk: vi.fn(async () => {}) }) },
+  default: { getInstance: () => ({ cleanupChunk: vi.fn(), processChunk: resources.process }) },
 }));
 vi.mock('@/services/BuildingSpawnService', () => ({ default: { reconcileCapGround: vi.fn() } }));
 vi.mock('@/models/terrain/TerrainChunk', async () => {
@@ -70,6 +73,7 @@ beforeEach(() => {
   state.active = state.peak = 0;
   state.gate = null;
   state.fail = false;
+  resources.process.mockReset().mockResolvedValue(undefined);
   origin = WorldManager.getGlobalPlayerPosition();
   WorldManager.setGlobalPlayerPosition(new Vector3(3744, 55, 3744));
   engine = new NullEngine();
@@ -85,6 +89,7 @@ afterEach(() => {
   engine.dispose();
   WorldManager.setGlobalPlayerPosition(origin);
   vi.restoreAllMocks();
+  vi.useRealTimers();
 });
 
 it('prepares nine hidden chunks without changing the active origin, then commits synchronously', async () => {
@@ -188,4 +193,62 @@ it('counts in-flight native jobs after a reset and refuses staging that would ev
   release();
   await Promise.all([a, b]);
   expect(manager.nativeChunkBudget.resident).toBe(0);
+});
+
+it('runs normal resource processing only after a synchronous commit, never for hidden or canceled preparation', async () => {
+  vi.useFakeTimers();
+  const hidden = await manager.prepareFlightRegion({ x: 5000, z: 4500 });
+  expect(resources.process).not.toHaveBeenCalled();
+  hidden.dispose();
+  await vi.runAllTimersAsync();
+  expect(resources.process).not.toHaveBeenCalled();
+  const committed = await manager.prepareFlightRegion({ x: 5000, z: 4500 });
+  committed.commit();
+  expect(resources.process).not.toHaveBeenCalled();
+  await vi.runAllTimersAsync();
+  expect(resources.process).toHaveBeenCalledTimes(9);
+  for (const [, , owner] of resources.process.mock.calls) {
+    expect(owner!.isDisposed()).toBe(false);
+    expect(owner!.isEnabled()).toBe(true);
+    expect(owner!.name).toMatch(/^terrain_chunk_/);
+  }
+});
+
+it('drops queued old generations and lets disposed owners fence late results, retaining two post-commit workers', async () => {
+  vi.useFakeTimers();
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let active = 0,
+    peak = 0;
+  const published: import('@babylonjs/core').Mesh[] = [];
+  resources.process.mockImplementation(async (_x, _z, owner) => {
+    active++;
+    peak = Math.max(peak, active);
+    await gate;
+    // Mirrors TerrainProcGen's existing post-await owner-disposal publication fence.
+    if (owner && !owner.isDisposed()) published.push(owner);
+    active--;
+  });
+  const first = await manager.prepareFlightRegion({ x: 5000, z: 4500 });
+  first.commit();
+  const oldOwners = [...manager.loadedChunks.values()].map((chunk) => chunk.getMesh()!);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(resources.process).toHaveBeenCalledTimes(2);
+  const next = await manager.prepareFlightRegion({ x: 6000, z: 4500 });
+  next.commit();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(resources.process).toHaveBeenCalledTimes(2);
+  release();
+  await vi.runAllTimersAsync();
+  expect(peak).toBe(2);
+  expect(resources.process).toHaveBeenCalledTimes(11);
+  expect(published).toHaveLength(9);
+  expect(published.every((mesh) => !oldOwners.includes(mesh))).toBe(true);
+  const abandoned = await manager.prepareFlightRegion({ x: 7000, z: 4500 });
+  abandoned.commit();
+  await manager.clearAllChunks();
+  await vi.runAllTimersAsync();
+  expect(resources.process).toHaveBeenCalledTimes(11);
 });

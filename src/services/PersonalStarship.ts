@@ -875,7 +875,7 @@ export function startPersonalStarship(scene: Scene): PersonalStarship {
         new Vector3(candidate.position.x, candidate.position.y, candidate.position.z)
       );
       const route = createFlightRoute(state.flight, environment(), {
-        requestedWaypoint: wanted,
+        requestedWaypoint: state.activeRoutePlan?.requestedWaypoint ?? wanted,
         landingTarget: geographicPlanetPoint(proposed),
       });
       if (route.feasible) {
@@ -919,7 +919,6 @@ export function startPersonalStarship(scene: Scene): PersonalStarship {
     autoTarget = physicalPoint(target);
     autoDescending = true;
     activeRoute = null;
-    publishActiveRoute(null);
     publishLanding(candidate, activeLanding);
     state.commandedLandingTarget = { x: activeLanding.x, y: activeLanding.y, z: activeLanding.z };
     state.landingPhase = 'descent';
@@ -2141,6 +2140,20 @@ export function startPersonalStarship(scene: Scene): PersonalStarship {
     },
     quote(point) {
       if (unconfirmedLanding) return 0;
+      if (!point && autonomous) {
+        if (!activeRoute || !state.flight) return 2;
+        const remaining = flightRouteGuidance(
+          state.flight,
+          environment(),
+          activeRoute,
+          state.flightElapsedSeconds - routeStartedSeconds
+        );
+        return remaining.abortReason
+          ? 2
+          : remaining.remainingFuel +
+              remaining.reservedLandingFuel +
+              activeRoute.options.fuelUncertainty;
+      }
       const destination = point ?? WorldManager.toGlobal(foot()?.position ?? Vector3.Zero());
       let plan = state.routePlan;
       if (!point) {
@@ -2404,6 +2417,14 @@ export function startPersonalStarship(scene: Scene): PersonalStarship {
         state.error = 'Set a waypoint in the atlas before engaging autopilot.';
         return false;
       }
+      const commanded = state.activeRoutePlan?.requestedWaypoint;
+      if (
+        state.mode === 'autopilot' &&
+        commanded &&
+        Math.abs(commanded.x - point.x) < 0.01 &&
+        Math.abs(commanded.z - point.z) < 0.01
+      )
+        return true;
       const generation = landingGeneration;
       if (
         !(await handle.previewLanding(point)) ||
@@ -2624,6 +2645,15 @@ export function startPersonalStarship(scene: Scene): PersonalStarship {
     },
     async travel(point) {
       if (!current() || state.busy) return false;
+      if (![point.x, point.z].every(Number.isFinite)) {
+        state.error = 'Choose a destination on the map.';
+        return false;
+      }
+      const navigation = useNavigationStore();
+      if ((await navigation.setWaypoint(point)) === false || !current()) {
+        if (current()) state.error = navigation.storageMessage || 'Waypoint could not be saved.';
+        return false;
+      }
       if (!state.piloting && !(await handle.board())) return false;
       return handle.setAutopilot(true, point);
     },
