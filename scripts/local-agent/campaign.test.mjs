@@ -31,6 +31,9 @@ test('incidents and no-progress hold even across later healthy ticks', () => {
 test('ledger distinguishes useful time-budget walking from blocked actions', () => {
   assert.equal(ledgerConstraint([{ kind: 'action', value: { source: 'agent', unchanged: 0, result: { status: 'progress', metresCloser: 6.1 } } }]), null);
   assert.equal(ledgerConstraint([{ kind: 'action', value: { source: 'agent', result: { status: 'blocked' } } }]), 'no-progress-action');
+  const blocked = { kind: 'action', value: { source: 'agent', result: { status: 'blocked' } } };
+  assert.equal(ledgerConstraint([blocked, { kind: 'action', value: { source: 'agent', result: { status: 'progress', gained: 1 } } }]), null);
+  assert.equal(ledgerConstraint([blocked, { kind: 'action', value: { source: 'agent', result: { status: 'progress' } } }]), 'no-progress-action');
 });
 test('operator actions cannot create agent no-progress, but every new incident needs review', () => {
   assert.equal(ledgerConstraint([{ kind: 'action', value: { source: 'operator', unchanged: 9, result: { status: 'blocked' } } }]), null);

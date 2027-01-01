@@ -42,6 +42,7 @@ export function measuredProgress(state) {
 
 export function ledgerConstraint(events) {
   let idle = 0;
+  let blockedAction = false;
   for (const event of events) {
     const value = typeof event.value === 'string' ? JSON.parse(event.value) : event.value;
     if (event.kind === 'incident' || event.kind === 'startup-error') return 'new-incident';
@@ -50,9 +51,16 @@ export function ledgerConstraint(events) {
       idle = value.actions === 0 ? idle + 1 : 0;
       if (idle >= 3) return 'no-progress-turns';
     }
-    if (event.kind === 'action' && value.source !== 'operator' && (value.unchanged >= 3 || value.result?.status === 'blocked')) return 'no-progress-action';
+    if (event.kind === 'action' && value.source !== 'operator') {
+      if (value.unchanged >= 3) return 'no-progress-action';
+      const result = value.result;
+      if (result?.status === 'blocked') blockedAction = true;
+      else if (['progress', 'arrived'].includes(result?.status) &&
+          (result.gained > 0 || result.metresCloser > 0 || result.reached === true || result.changed === true))
+        blockedAction = false;
+    }
   }
-  return null;
+  return blockedAction ? 'no-progress-action' : null;
 }
 
 async function privateDirectory(data) {
