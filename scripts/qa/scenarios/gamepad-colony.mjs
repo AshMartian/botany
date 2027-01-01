@@ -263,7 +263,7 @@ export default function (options = {}) {
         ['garden2', 'hydroponics_01', ice.x + 13, ice.z + 8],
         ['home', 'habitat_dome_01', -18, 23],
         ['commons', 'commons_01', -28, 23],
-        ['landing', 'landing_pad_01', 0, 28],
+        ['landing', 'landing_pad_01', -4, 44],
       ])
         if (!qa.aliases[name]) await qa.place(blueprint, { name, ...offset(x, z) });
       await qa.checkpoint('base-constructed');
