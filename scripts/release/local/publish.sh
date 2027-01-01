@@ -67,18 +67,21 @@ if [[ ${1:-} == --rollback ]]; then
   exit 0
 fi
 mode=${1:-}
+requeue_current() {
+  # Never replace a newer submission that arrived while this one was waiting.
+  if [[ -n "$tip" ]]; then
+    local key
+    key=$(printf '%s' "$branch" | git -C "$repo" hash-object --stdin)
+    ln "$tmp/request" "$home/pending/$key" 2>/dev/null || test -f "$home/pending/$key"
+  elif [[ ! -e "$home/request" ]]; then
+    (set -o noclobber; printf '%s\n' refs/heads/main > "$home/request") || test -f "$home/request"
+  fi
+}
 check_current() {
   [[ "$mode" == --queued ]] || return 0
   if [[ $(main_head) != "$base" || -e "$home/request" ]]; then
     echo "Superseded $rev before $1"
-    if [[ -n "$tip" ]]; then
-      # A different main commit won. Retry on the new base unless a newer tip is queued.
-      local key
-      key=$(printf '%s' "$branch" | git -C "$repo" hash-object --stdin)
-      ln "$tmp/request" "$home/pending/$key" 2>/dev/null || test -f "$home/pending/$key"
-    elif [[ ! -e "$home/request" ]]; then
-      (set -o noclobber; printf '%s\n' refs/heads/main > "$home/request") || true
-    fi
+    requeue_current
     exit 0
   fi
   if [[ -n "$tip" && $(git -C "$repo" rev-parse --verify "$branch") != "$tip" ]]; then
@@ -93,6 +96,24 @@ require_space() {
     echo "Release needs at least $minimum MiB available on $target" >&2
     exit 1
   fi
+}
+# Use the installed launcher even for older archives and --artifact. Each
+# expensive phase yields the shared lane before the next one queues.
+admitted() {
+  local kind=$1 status
+  shift
+  # Reserve at most 15 minutes of the hour for five waits. Only a pre-launch
+  # queue timeout (75) may retry. Failed checks must still fail the release.
+  if node "$home/tools/host-resources.mjs" run --kind="$kind" --wait-ms=180000 -- "$@"; then
+    return 0
+  else
+    status=$?
+  fi
+  if [[ "$mode" != --queued || "$status" != 75 ]]; then return "$status"; fi
+  check_current "$kind"
+  requeue_current
+  echo "Requeued $rev waiting for host capacity before $kind"
+  exit 0
 }
 paths=(src public index.html package.json package-lock.json tsconfig.json)
 if [[ "$mode" == --queued && -n "$old" && -s "$old/build-info.json" && -f "$old/index.html" ]]; then
@@ -142,7 +163,9 @@ else
     fi
     mkdir "$install_dir"
     cp package*.json "$install_dir/"
-    (cd "$install_dir" && npm ci --include=dev --ignore-scripts --no-audit --no-fund --prefer-offline)
+    cd "$install_dir"
+    admitted install npm ci --include=dev --ignore-scripts --no-audit --no-fund --prefer-offline
+    cd "$scratch"
     node "$home/tools/dependency-cache.cjs" "$scratch" "$install_dir"
     if [[ "$install_dir" == "$tmp/deps" ]]; then
       if [[ -d "$home/deps" ]]; then mv -T "$home/deps" "$home/deps.previous"; fi
@@ -174,18 +197,19 @@ else
   fi
   # Run against the exact archive, with no access to uncommitted dependencies.
   check_current validation
-  node_modules/.bin/tsc --noEmit --project tsconfig.json
+  admitted types node_modules/.bin/tsc --noEmit --project tsconfig.json
+  check_current tests
   checks=()
   for test in components/{WorksiteMaterials,WorksiteRecipe,ReleaseNotice} input/WorldActions features/{Worksite,MaterialAccess,ConstructionSupply,DirectConstructionPersistence}; do
     if [[ -f "src/tests/$test.spec.ts" ]]; then checks+=("src/tests/$test.spec.ts"); fi
   done
   if [[ -n "$tip" ]]; then
-    node_modules/.bin/vitest run --minWorkers=1 --maxWorkers=3 src/tests
+    admitted test node_modules/.bin/vitest run --minWorkers=1 --maxWorkers=2 src/tests
   elif (( ${#checks[@]} )); then
-    node_modules/.bin/vitest run --minWorkers=1 --maxWorkers=2 "${checks[@]}"
+    admitted test node_modules/.bin/vitest run --minWorkers=1 --maxWorkers=2 "${checks[@]}"
   fi
   check_current compilation
-  TERRAFORM_ARCHIVE_REV="$rev" GITHUB_SHA="$rev" node_modules/.bin/vite build --config "$config"
+  TERRAFORM_ARCHIVE_REV="$rev" GITHUB_SHA="$rev" admitted build node_modules/.bin/vite build --config "$config"
   node -e 'const info = require("./dist-app/build-info.json");
     if (info.revision !== process.argv[1] || info.version !== require("./package.json").version)
       throw Error("Release identity mismatch")' "$rev"
@@ -211,7 +235,7 @@ if [[ -d node_modules ]]; then
   cp "$check" "$scratch/check.mjs"
   check="$scratch/check.mjs"
 fi
-timeout 120 node "$check" http://127.0.0.1:14176/
+admitted browser timeout 120 node "$check" http://127.0.0.1:14176/
 kill "$pid"
 wait "$pid" || true
 pid=''
