@@ -524,6 +524,12 @@ export class GamepadInput {
       else if (pressed(8) && useInventoryStore().isOpen && !gamepadUI.editing) {
         if (!key(document.activeElement ?? window, 'Escape', 'Escape'))
           useInventoryStore().toggleInventory();
+      } else if (closeButton !== undefined && pressed(closeButton)) {
+        this.closeConsole();
+        // A mapped B/bumper/trigger belongs to dismissal, not Back, focus
+        // traversal or pointer drag in the screen that is closing.
+        this.previous = down;
+        return;
       } else if (
         pressed(1) ||
         (pressed(15) &&
@@ -531,7 +537,6 @@ export class GamepadInput {
           !!gamepadUI.scope)
       )
         this.back();
-      else if (closeButton !== undefined && pressed(closeButton)) this.closeConsole();
       else if (pressed(selectButton)) {
         const target = gamepadUI.pointer
           ? (document.elementFromPoint(gamepadUI.x, gamepadUI.y) as HTMLElement)

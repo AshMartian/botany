@@ -8,6 +8,7 @@ export class GamepadDriver {
   page: Page;
   actions: number;
   family: 'xbox' | 'playstation';
+  avoidNavigationButton: 4 | 5 | null;
   install(): Promise<void>;
   button(index: number, pressed: boolean): Promise<void>;
   tap(index: number): Promise<void>;

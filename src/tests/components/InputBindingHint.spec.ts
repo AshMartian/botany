@@ -4,6 +4,7 @@ import { nextTick } from 'vue';
 import { afterEach, beforeEach, expect, it } from 'vitest';
 import InputBindingHint from '@/views/gui/InputBindingHint.vue';
 import ActionBindingHint from '@/views/gui/ActionBindingHint.vue';
+import GamepadOverlay from '@/views/gui/GamepadOverlay.vue';
 import { gamepadUI } from '@/services/GamepadState';
 import { useMachineControlsStore } from '@/stores/machineControlsStore';
 import { useMachineStore } from '@/stores/machineStore';
@@ -12,12 +13,14 @@ import { useBuildingStore } from '@/stores/buildingStore';
 beforeEach(() => {
   setActivePinia(createPinia());
   useAppStore().currentPage = 'LevelPage';
+  gamepadUI.pointer = false;
   gamepadUI.opener = null;
   gamepadUI.active = false;
   gamepadUI.family = 'xbox';
   gamepadUI.editing = null;
 });
 afterEach(() => {
+  gamepadUI.pointer = false;
   gamepadUI.opener = null;
   gamepadUI.active = false;
   gamepadUI.family = 'xbox';
@@ -101,4 +104,31 @@ it('draws the physical D-pad direction with an accessible standalone label', () 
   expect(view.container.querySelector('path[transform]')?.getAttribute('transform')).toBe(
     'rotate(90 12 12)'
   );
+});
+
+it('uses owned-world selection in the mission and pointer shortcut footer', async () => {
+  gamepadUI.active = true;
+  const buildings = useBuildingStore();
+  buildings.enterWorldBuild('connection');
+  gamepadUI.opener = { menu: buildings.worldBuild!, pad: 0 };
+  useAppStore().menuOpen = true;
+  const view = render(GamepadOverlay);
+  const hints = view.getByLabelText('Controller shortcuts');
+  expect(hints.querySelector('[data-button=RT]')).not.toBeNull();
+  expect(hints.querySelector('[data-button=A]')).toBeNull();
+  gamepadUI.pointer = true;
+  gamepadUI.family = 'playstation';
+  await nextTick();
+  expect(hints.querySelector('[data-label=R2]')).not.toBeNull();
+  expect(hints.querySelector('[data-label=L2]')).not.toBeNull();
+});
+it('does not advertise a separate Back action when B is the console close binding', () => {
+  gamepadUI.active = true;
+  useMachineStore().isOpen = true;
+  useMachineControlsStore().bindings.pad.F = 'B';
+  const view = render(GamepadOverlay);
+  const hints = view.getByLabelText('Controller shortcuts');
+  expect(hints.querySelectorAll('[data-button=B]')).toHaveLength(1);
+  expect(hints.textContent).toContain('Close console');
+  expect(hints.textContent).not.toContain('Back');
 });

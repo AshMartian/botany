@@ -5,6 +5,7 @@ import { gamepadUI as pad, finishGamepadText } from '@/services/GamepadInput';
 import { useMachineStore } from '@/stores/machineStore';
 import { useMachineControlsStore } from '@/stores/machineControlsStore';
 import InputBindingHint from './InputBindingHint.vue';
+import ActionBindingHint from './ActionBindingHint.vue';
 const consoleButton = computed(() => useMachineControlsStore().bindings.pad.F);
 const consoleOpen = computed(() => useMachineStore().isOpen);
 const app = useAppStore();
@@ -32,15 +33,21 @@ function append(letter: string) {
   <span v-if="pad.active" class="gamepad-focus-mode" hidden aria-hidden="true" />
   <div v-if="pad.active && showHints" class="gamepad-hint" aria-label="Controller shortcuts">
     <template v-if="consoleOpen && !pad.editing">
-      <span><InputBindingHint device="gamepad" :gamepad="consoleButton === 'A' ? 'RT' : 'A'" /> Select</span>
-      <span><InputBindingHint device="gamepad" :gamepad="consoleButton || 'B'" /> Close console</span>
-      <span><InputBindingHint device="gamepad" gamepad="B" /> Back</span>
+      <span><ActionBindingHint /> Select</span>
+      <span
+        ><InputBindingHint device="gamepad" :gamepad="consoleButton || 'B'" /> Close console</span
+      >
+      <span v-if="consoleButton !== 'B'"
+        ><InputBindingHint device="gamepad" gamepad="B" /> Back</span
+      >
     </template>
-    <template v-else-if="pad.pointer"
-      >L stick Pointer · A Select · LT Drag · R stick Scroll · B Back</template
-    >
+    <template v-else-if="pad.pointer">
+      <span>L stick Pointer</span><span><ActionBindingHint /> Select</span>
+      <span><InputBindingHint device="gamepad" gamepad="LT" /> Drag</span>
+      <span>R stick Scroll</span><span><InputBindingHint device="gamepad" gamepad="B" /> Back</span>
+    </template>
     <template v-else>
-      <span><InputBindingHint device="gamepad" gamepad="A" /> Select</span>
+      <span><ActionBindingHint /> Select</span>
       <span><InputBindingHint device="gamepad" gamepad="B" /> Back</span>
       <span><InputBindingHint device="gamepad" gamepad="R3" /> Pointer</span>
     </template>
@@ -68,11 +75,21 @@ function append(letter: string) {
       </button>
     </div>
     <div class="keyboard-actions">
-      <button :aria-pressed="upper" @click="upper = !upper">Shift<InputBindingHint device="gamepad" gamepad="A" /></button>
-      <button @click="pad.draft += ' '">Space<InputBindingHint device="gamepad" gamepad="A" /></button>
-      <button @click="pad.draft = pad.draft.slice(0, -1)">Delete<InputBindingHint device="gamepad" gamepad="A" /></button>
-      <button @click="finishGamepadText(false)">Cancel<InputBindingHint device="gamepad" gamepad="B" /></button>
-      <button @click="finishGamepadText(true)">Done<InputBindingHint device="gamepad" gamepad="A" /></button>
+      <button :aria-pressed="upper" @click="upper = !upper">
+        Shift<InputBindingHint device="gamepad" gamepad="A" />
+      </button>
+      <button @click="pad.draft += ' '">
+        Space<InputBindingHint device="gamepad" gamepad="A" />
+      </button>
+      <button @click="pad.draft = pad.draft.slice(0, -1)">
+        Delete<InputBindingHint device="gamepad" gamepad="A" />
+      </button>
+      <button @click="finishGamepadText(false)">
+        Cancel<InputBindingHint device="gamepad" gamepad="B" />
+      </button>
+      <button @click="finishGamepadText(true)">
+        Done<InputBindingHint device="gamepad" gamepad="A" />
+      </button>
     </div>
   </div>
 </template>
@@ -82,11 +99,11 @@ html:has(.gamepad-focus-mode) :focus {
   outline-offset: 2px;
 }
 .gamepad-hint {
-  display:flex;
-  flex-wrap:wrap;
-  align-items:center;
-  justify-content:center;
-  gap:4px 12px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 4px 12px;
   position: fixed;
   bottom: 2px;
   left: 50%;
@@ -101,7 +118,11 @@ html:has(.gamepad-focus-mode) :focus {
   font: 11px/1.4 system-ui;
   pointer-events: none;
 }
-.gamepad-hint > span {display:inline-flex;align-items:center;gap:4px;}
+.gamepad-hint > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
 .gamepad-pointer {
   position: fixed;
   z-index: 2147483647;
@@ -159,13 +180,17 @@ html:has(.gamepad-focus-mode) :focus {
 }
 .gamepad-keyboard .keyboard-actions button {
   flex: 1;
-  display:inline-flex;
-  align-items:center;
-  justify-content:center;
-  gap:4px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
 }
 @media (max-width: 480px) {
-  .gamepad-keyboard .keyboard-actions button {flex-direction:column;gap:0;padding:2px 4px;}
+  .gamepad-keyboard .keyboard-actions button {
+    flex-direction: column;
+    gap: 0;
+    padding: 2px 4px;
+  }
   .gamepad-keyboard .letters {
     grid-template-columns: repeat(6, minmax(0, 1fr));
   }

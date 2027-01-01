@@ -5,6 +5,7 @@ export class GamepadDriver {
     this.log = log;
     this.actions = 0;
     this.family = family;
+    this.avoidNavigationButton = null;
   }
   async install() {
     await this.page.addInitScript((family) => {
@@ -171,7 +172,11 @@ export class GamepadDriver {
       });
       if (route.done) return;
       if (route.error) throw Error(route.error + ' layer=' + route.root);
-      await this.tap(route.next ? 5 : 4);
+      let button = route.next ? 5 : 4;
+      // A remapped console opener may own one bumper while its menu is open.
+      // Traverse using the remaining real bumper, even if the route is longer.
+      if (button === this.avoidNavigationButton) button = button === 4 ? 5 : 4;
+      await this.tap(button);
     }
     throw Error(
       'Controller navigation did not reach ' + (await control.getAttribute('aria-label'))

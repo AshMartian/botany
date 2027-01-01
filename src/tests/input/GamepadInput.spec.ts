@@ -14,6 +14,7 @@ import {
   finishGamepadText,
   navigateMenu,
 } from '@/services/GamepadInput';
+import { padButtons } from '@/models/ControlBindings';
 import { usePlayerStore } from '@/stores/playerStore';
 import { useAppStore } from '@/stores/appStore';
 import { useInventoryStore } from '@/stores/inventoryStore';
@@ -288,6 +289,36 @@ it('dismisses a covering catalog before using the world Done action', () => {
   tap(0);
   expect(done).toHaveBeenCalledTimes(1);
   expect(buildings.worldBuild).toBeNull();
+});
+it.each(padButtons)('consumes mapped %s close before Back, navigation or pointer drag', (name) => {
+  const index = padButtons.indexOf(name);
+  const buildings = useBuildingStore();
+  buildings.enterWorldBuild('connection');
+  gamepadUI.opener = { menu: buildings.worldBuild!, pad: index };
+  document.body.innerHTML =
+    '<canvas id="canvas" tabindex="0"></canvas><button id="outside">Unrelated</button><section data-testid="world-build-view"><button data-gamepad-close>Done</button></section>';
+  const canvas = document.getElementById('canvas')!;
+  const world = document.querySelector('section')!;
+  const done = vi.fn(() => {
+    buildings.exitWorldBuild();
+    world.remove();
+    canvas.focus();
+  });
+  world.querySelector<HTMLButtonElement>('button')!.onclick = done;
+  const pointer = vi.spyOn(input as any, 'point');
+  gamepadUI.pointer = true;
+  pad.buttons[index].pressed = true;
+  sample();
+  expect(done).toHaveBeenCalledTimes(1);
+  expect(document.activeElement).toBe(canvas);
+  expect(pointer).not.toHaveBeenCalled();
+  gamepadUI.pointer = false;
+  sample();
+  sample();
+  expect(done).toHaveBeenCalledTimes(1);
+  expect(usePlayerStore().selfPlayer?.move.jump).toBe(false);
+  pad.buttons[index].pressed = false;
+  sample();
 });
 it('keeps selection tied to its world object and restores text and placement ownership', () => {
   const buildings = useBuildingStore();
