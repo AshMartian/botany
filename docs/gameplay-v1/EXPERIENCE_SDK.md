@@ -55,3 +55,5 @@ Listeners run synchronously **after** a successful SDK save. A failing listener 
 ## Transaction-owned awards
 
 When XP must commit with another colony state change, keep it in that owner's single `savePatch` or existing transaction. Examples are quest receipts in `guidanceStore`, water outbox settlement in `utilityStore`, worksite delivery records in `colonyStore`, construction placement and undo/redo offsets in `ColonyExperience`, and resident/moss simulation. Do not call `gainExperience` a second time after these commits: that would split the atomic update or double award. Document the source and test the receipt/failure path in the owning subsystem. Never directly mutate XP for a new independent action.
+
+Inventory movement into or out of a production buffer is not an XP event, including construction supply loading. Credit productive work at its own committed source instead; delivering materials to a construction worksite retains its separate delivery reward.
