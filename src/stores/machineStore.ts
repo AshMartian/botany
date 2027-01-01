@@ -1,3 +1,4 @@
+import { solarOperation } from '@/models/machines/SolarArray';
 import { effectiveDisabled, inActiveHours, overlapsNight, supportsActiveHours } from '@/models/machines/ActiveHours';
 import { FLOODLIGHT } from '@/models/building/FloodlightSpec';
 import { crewPower } from '@/services/Residents';
@@ -235,7 +236,7 @@ export const useMachineStore = defineStore('machine', {
         const weather = climateAt(
           site.globalPosition ?? worldPosition(site, WorldManager.getSpatialOrigin())
         );
-        factors.set(site.id, solar ? weather.solarFactor : weather.windFactor);
+        factors.set(site.id, solar ? solarOperation(weather).powerFactor : weather.windFactor);
       }
       return factors;
     },
