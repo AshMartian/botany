@@ -363,7 +363,7 @@ class CrosshairService {
       hit.hit &&
       (hit.distance <= this.maxDistance ||
         ((tool === 'shovel' || tool === 'pickaxe') &&
-          hit.pickedMesh?.metadata?.isTerrainChunk &&
+          (hit.pickedMesh?.metadata?.isTerrainChunk || hit.pickedMesh?.metadata?.volumetricTerrain) &&
           hit.distance <= range) ||
         (tool === 'pickaxe' &&
           ['iron', 'aluminium'].includes(hit.pickedMesh?.metadata?.resourceType) &&
@@ -603,6 +603,7 @@ class CrosshairService {
       const handCollection =
         !inv.loadout.hand &&
         (this.currentHit?.pickedMesh?.metadata?.isTerrainChunk ||
+          this.currentHit?.pickedMesh?.metadata?.volumetricTerrain ||
           isTapPickup(this.currentHit?.pickedMesh) ||
           ['iron', 'aluminium'].includes(this.currentHit?.pickedMesh?.metadata?.resourceType));
       // A late rendered recovery must not consume another full input cooldown.

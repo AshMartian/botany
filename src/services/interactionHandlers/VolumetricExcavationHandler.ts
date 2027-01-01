@@ -14,6 +14,7 @@ import { useProductionStore } from '@/stores/productionStore';
 import { useInventoryStore, planInventoryAddition } from '@/stores/inventoryStore';
 import { productionItem } from '@/models/machines/Production';
 import { gainExperience } from '@/services/Experience';
+import { showAuger } from '../ToolPreview';
 
 export class VolumetricExcavationHandler implements InteractionHandler {
   readonly icon = 'auger' as const;
@@ -37,6 +38,8 @@ export class VolumetricExcavationHandler implements InteractionHandler {
     if (remainingMs > 0 && this.cooling?.readyAt !== readyAt)
       this.cooling = { readyAt, durationMs: remainingMs };
     const pending = this.pending || !useProductionStore().ready;
+    if (hit && this.canInteract(hit))
+      showAuger(hit, useExcavationToolStore().radius, pending || remainingMs > 0);
     const warning = hit?.pickedPoint
       ? rootWarning(
           excavationRoots(
@@ -52,7 +55,7 @@ export class VolumetricExcavationHandler implements InteractionHandler {
         displayText: 'Bore',
         icon: this.icon,
         resourceIntent: 'auger',
-        detail: warning || undefined,
+        detail: warning || 'Approximate cut envelope',
         disabled: pending || remainingMs > 0,
         cooldown: pending
           ? { readyAt: 0, durationMs: 0, pending: true }

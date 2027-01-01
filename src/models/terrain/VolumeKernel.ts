@@ -13,6 +13,7 @@ import type {
   VolumePatch,
   VolumeProtectedColumn,
   VolumeSettlement,
+  VolumeFill,
 } from './VolumeTypes';
 
 let module: ManifoldModule | undefined;
@@ -29,7 +30,8 @@ export function clearVolumeKernelCache(): void {
   materialSolids.clear();
 }
 
-function geometryKey(patch: VolumePatch): string {
+type ReplayPatch=VolumePatch & {fillHeights?:number[]};
+function geometryKey(patch: ReplayPatch): string {
   return JSON.stringify({
     key: patch.key,
     origin: patch.origin,
@@ -40,6 +42,8 @@ function geometryKey(patch: VolumePatch): string {
     heights: patch.heights,
     cuts: patch.cuts,
     settlements: patch.settlements,
+    fills: patch.fills?.length ? patch.fills : undefined,
+    fillHeights:patch.fillHeights,
   });
 }
 
@@ -321,7 +325,7 @@ function applySettlement(
   }
 }
 
-function solidFor(patch: VolumePatch): Manifold {
+function solidFor(patch: ReplayPatch): Manifold {
   validatePatch(patch);
   for (const cut of patch.cuts) validateBrush(cut);
   const key = geometryKey(patch);
@@ -330,6 +334,18 @@ function solidFor(patch: VolumePatch): Manifold {
     solids.delete(key);
     solids.set(key, cached);
     return cached.translate([0, 0, 0]);
+  }
+  // A live shovel adds one paid layer. Reuse its already cached prefix instead
+  // of replaying the complete excavation/fill history for every small deposit.
+  const lastFill = patch.fills?.at(-1);
+  if (lastFill && lastFill.afterCut === patch.cuts.length &&
+      lastFill.afterFall === (patch.settlements?.length ?? 0)) {
+    const prior = solids.get(geometryKey({...patch,fills:patch.fills!.slice(0,-1)}));
+    if (prior) {
+      const filled = applyFill(prior,patch,lastFill);
+      rememberSolid(patch,filled);
+      return filled;
+    }
   }
   let solid = createColumn(patch);
   try {
@@ -342,21 +358,77 @@ function solidFor(patch: VolumePatch): Manifold {
   }
 }
 
+function applyFill(solid: Manifold, patch: ReplayPatch, fill: VolumeFill): Manifold {
+  validateBrush(fill.brush);
+  if (!Number.isFinite(fill.verticalScale) || fill.verticalScale < 0.001 || fill.verticalScale > 1 ||
+      (fill.ceilingY !== undefined && !Number.isFinite(fill.ceilingY)))
+    throw new Error('Invalid backfill shape.');
+  const h = fill.brush.center.y - patch.origin.y;
+  const raw = cutterFor(patch, fill.brush);
+  let moved: Manifold | undefined, scaled: Manifold | undefined, shape: Manifold | undefined;
+  let clipped: Manifold | undefined, top: Manifold | undefined, column: Manifold | undefined, warped: Manifold | undefined;
+  let centered: Manifold | undefined, rotated: Manifold | undefined, oriented: Manifold | undefined;
+  try {
+    moved = raw.translate([0, -h, 0]);
+    scaled = moved.scale([1, fill.verticalScale, 1]);
+    shape = scaled.translate([0, h, 0]);
+    if (fill.yaw !== undefined) {
+      if (!Number.isFinite(fill.yaw) || Math.abs(fill.yaw)>2*Math.PI) throw new Error('Invalid fill rotation.');
+      const x=fill.brush.center.x-patch.origin.x,z=fill.brush.center.z-patch.origin.z;
+      centered=shape.translate([-x,0,-z]);
+      rotated=centered.rotate([0,fill.yaw*180/Math.PI,0]);
+      oriented=rotated.translate([x,0,z]);
+    }
+    if (fill.ceilingY !== undefined) {
+      top = (oriented ?? shape).trimByPlane([0, -1, 0], -(fill.ceilingY - patch.origin.y));
+    }
+    // Backfill restores the saved terrain envelope, rather than mutating its
+    // immutable native grid or growing through an adjacent sector's mask.
+    if (fill.heightOffsets) {
+      if (fill.heightOffsets.length !== patch.nx * patch.nz) throw new Error('Invalid backfill registration.');
+      assertFinite(fill.heightOffsets, 'backfill registration');
+      warped = (top ?? oriented ?? shape).warp(vertex => {
+        vertex[1] -= gridTop(patch, fill.heightOffsets!, vertex[0], vertex[2]);
+      });
+    }
+    column = createColumn(patch.fillHeights ? {...patch,heights:patch.fillHeights} : patch);
+    clipped = (warped ?? top ?? oriented ?? shape).intersect(column);
+    const result = solid.add(clipped);
+    result.volume();
+    return result;
+  } finally {
+    clipped?.delete(); column?.delete(); warped?.delete(); top?.delete(); shape?.delete();
+    scaled?.delete(); moved?.delete(); raw.delete();
+    oriented?.delete(); rotated?.delete(); centered?.delete();
+  }
+}
+
 /** Historical falls must occur after the air/cuts that released them. */
-function replayPatch(solid: Manifold, patch: VolumePatch): Manifold {
+function replayPatch(solid: Manifold, patch: ReplayPatch): Manifold {
   const original = solid;
   try {
     // Replay bounded groups between fall events. A batch difference avoids
     // repeatedly rebuilding an ever-growing boundary after every historical cut.
     for (let index = 0; index <= patch.cuts.length; ) {
-      for (const event of patch.settlements ?? []) {
-        if (event.afterCut !== index) continue;
+      const fills = (patch.fills ?? []).filter(f => f.afterCut === index);
+      let filled = 0;
+      const deposit = (beforeFall: number) => {
+        while (filled < fills.length && fills[filled].afterFall <= beforeFall) {
+          const next = applyFill(solid,patch,fills[filled++]);
+          if (solid !== original) solid.delete();
+          solid = next;
+        }
+      };
+      (patch.settlements ?? []).forEach((event,fall) => {
+        if (event.afterCut !== index) return;
+        deposit(fall);
         const next = applySettlement(solid, patch, event, true);
         if (solid !== original) solid.delete();
         solid = next;
-      }
+      });
+      deposit(Infinity);
       if (index === patch.cuts.length) break;
-      const nextEvent = (patch.settlements ?? []).reduce(
+      const nextEvent = [...(patch.settlements ?? []), ...(patch.fills ?? [])].reduce(
         (end, e) => (e.afterCut > index ? Math.min(end, e.afterCut) : end),
         patch.cuts.length
       );
@@ -378,6 +450,45 @@ function replayPatch(solid: Manifold, patch: VolumePatch): Manifold {
   } catch (error) {
     if (solid !== original) solid.delete();
     throw error;
+  }
+}
+
+/** Bill unique material and reject a newly floating component across sector
+ * joins. This bounded Boolean/support work is called only in the terrain worker. */
+export function measureFilledChange(cases: readonly {
+  before: VolumePatch; after: VolumePatch; beforeVoids: readonly VolumeVoid[]; afterVoids: readonly VolumeVoid[];
+}[]) {
+  if (!cases.length) return 0;
+  const origin = [...cases].sort((a,b) => a.before.key.localeCompare(b.before.key))[0].before.origin;
+  const before: Manifold[] = [], after: Manifold[] = [];
+  let a: Manifold | undefined, b: Manifold | undefined;
+  const pieces: Manifold[] = [];
+  try {
+    for (const item of cases) {
+      for (const [patch, voids, list] of [[item.before,item.beforeVoids,before],[item.after,item.afterVoids,after]] as const) {
+        const body = solidWithVoids(patch, voids);
+        try { list.push(body.translate([patch.origin.x-origin.x,patch.origin.y-origin.y,patch.origin.z-origin.z])); }
+        finally { body.delete(); }
+      }
+    }
+    a = runtime().Manifold.union(before);
+    b = runtime().Manifold.union(after);
+    const added = b.volume() - a.volume();
+    if (added < -1e-5) throw new Error('Backfill cannot remove existing terrain.');
+    if (added <= 1e-6) return 0;
+    pieces.push(...b.decompose());
+    for (const piece of pieces) {
+      const contact = piece.intersect(a);
+      try {
+        if (piece.volume() > 1e-6 && contact.volume() <= 1e-6)
+          throw new Error('Backfill needs supported ground · aim at the floor.');
+      } finally { contact.delete(); }
+    }
+    return added;
+  } finally {
+    for (const p of pieces) p.delete();
+    b?.delete(); a?.delete();
+    for (const p of [...before,...after]) p.delete();
   }
 }
 
@@ -410,6 +521,9 @@ function solidWithVoids(patch: VolumePatch, voids: readonly VolumeVoid[] = []): 
       // The footprint/floor and protected supports still bound every saved cut.
       const source = {
         ...view.patch,
+        // Hoisting an old mouth must not grow paid fill above its original
+        // saved surface. Keep that immutable envelope for positive edits.
+        fillHeights:view.patch.fills?.length ? view.patch.heights : undefined,
         heights: view.patch.heights.map(() => Math.max(...view.patch.heights) + 64),
       };
       const column = createColumn(source),
@@ -565,7 +679,9 @@ export function validateVolumeCutRegions(
 }
 
 function materialKey(patch: VolumePatch, region: VolumeCutRegion): string {
-  return `${geometryKey(patch)}|${JSON.stringify(region)}`;
+  // Regolith deposits never introduce mineral; retain provenance caches when
+  // only backfill changes. Subsequent cuts/falls still invalidate normally.
+  return `${geometryKey({...patch,fills:undefined})}|${JSON.stringify(region)}`;
 }
 function cacheMaterial(patch: VolumePatch, region: VolumeCutRegion, solid: Manifold) {
   const key = materialKey(patch, region);
@@ -631,9 +747,16 @@ export function measureVolumeCutRegions(
   const before = solidWithVoids(patch, voids);
   let cutter: Manifold | undefined;
   let removed: Manifold | undefined;
+  let natural: Manifold | undefined;
   try {
     cutter = cutterFor(patch, brush);
     removed = before.intersect(cutter);
+    if (patch.fills?.length || voids.some(v => v.patch.fills?.length)) {
+      natural = solidWithVoids({...patch,fills:undefined},
+        voids.map(v => ({...v,patch:{...v.patch,fills:undefined}})));
+      const originalMaterial = removed.intersect(natural);
+      removed.delete(); removed = originalMaterial;
+    }
     const amounts: Record<string, number> = {};
     for (const [index, region] of regions.entries()) {
       // Gravity changes only Y. This conservative swept bound keeps unrelated
@@ -680,6 +803,7 @@ export function measureVolumeCutRegions(
     }
     return amounts;
   } finally {
+    natural?.delete();
     removed?.delete();
     cutter?.delete();
     before.delete();

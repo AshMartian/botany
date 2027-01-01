@@ -93,7 +93,7 @@ export function applyExcavation(
     const voids = voidsFor(source);
     const preview = previewVolumeCutSummary(source, brush, voids);
     if (preview.updatedPatch === source) continue;
-    const barrier = Math.max(0, ...(source.settlements ?? []).map((e) => e.afterCut));
+    const barrier = Math.max(0, ...[...(source.settlements ?? []), ...(source.fills ?? [])].map((e) => e.afterCut));
     const cuts = brush.quarryColumn
       ? compactQuarryColumns(preview.updatedPatch.cuts, barrier)
       : preview.updatedPatch.cuts;

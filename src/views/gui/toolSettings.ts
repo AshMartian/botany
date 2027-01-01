@@ -89,7 +89,7 @@ export const toolSettings: Partial<Record<EquipmentId, () => ToolPanel>> = {
         stock +
         ' regolith' +
         (inv.shovelMode === 'Raise'
-          ? ' · −1 per stroke'
+          ? ' · Fill cost shown at aim'
           : inv.shovelMode === 'Flatten'
             ? ' · Hold to keep grade'
             : ''),

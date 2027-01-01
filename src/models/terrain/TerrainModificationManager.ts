@@ -5,7 +5,7 @@ import { planRadius } from '@/models/building/FloorPlan';
 import { DOME } from '@/models/biology/Biosphere';
 import { domeProfile } from '@/models/biology/DomeProfile';
 import { activeOreFrame, engineToOre } from './OreCoordinates';
-import { isExcavatedSector } from './ExcavationSupport';
+import { isExcavatedSector, excavatedSectorGuard } from './ExcavationSupport';
 import { useProductionStore } from '@/stores/productionStore';
 import { brushRadius, shovelPlan, type EarthSample, type ShovelMode } from './ShovelBrush';
 import { foundationContains, rotationYaw } from '../building/FoundationFootprint';
@@ -73,11 +73,15 @@ export default class TerrainModificationManager {
    */
   private protectedSurface(
     ignoreCenter?: { x: number; z: number; relocating?: string },
-    dig = false
+    dig = false,
+    brush?: {x: number; z: number; radius: number}
   ): (x: number, z: number) => false | 'excavation' | 'foundation' {
     const margin = this.chunkSize / (this.resolution - 1);
     const excavation = useProductionStore().data.excavation;
     const origin = engineToOre({ x: 0, y: 0, z: 0 });
+    const excavated = excavatedSectorGuard(excavation, activeOreFrame(), brush && {
+      x: brush.x + origin.x, z: brush.z + origin.z, radius: brush.radius + margin,
+    });
     const footprints = useBuildingStore()
       .placedBuildings.filter(
         (site) =>
@@ -99,7 +103,7 @@ export default class TerrainModificationManager {
                 (structureUpgrade(site)?.width ?? 1)) + margin,
       }));
     return (x, z) => {
-      if (isExcavatedSector(excavation, x + origin.x, z + origin.z, margin, activeOreFrame()))
+      if (excavated(x + origin.x, z + origin.z, margin))
         return 'excavation';
       const supported = footprints.some((site) =>
         site.footprint
@@ -138,7 +142,9 @@ export default class TerrainModificationManager {
       radiusInVertices: radius / spacing,
       resolution: this.resolution,
     });
-    const protectedAt = this.protectedSurface(undefined, mode === 'Dig');
+    const protectedAt = this.protectedSurface(undefined, mode === 'Dig', {
+      x: point.x, z: point.z, radius,
+    });
     const obstruction = protectedAt(point.x, point.z);
     if (obstruction) return obstruction;
     type Copy = { id: string; mesh: Mesh; index: number; x: number; z: number };

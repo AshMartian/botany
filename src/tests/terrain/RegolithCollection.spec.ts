@@ -118,6 +118,23 @@ it('collects a real native scoop with empty hands and retains non-digging tool r
   expect(useColonyStore().data.xp).toBe(xpBefore + 1);
 });
 
+it('reuses a stationary hover quote but checks fresh ground again before a paid stroke', async () => {
+  vi.spyOn(performance,'now').mockReturnValue(100);
+  const manager=TerrainModificationManager.getInstance(), quote=vi.spyOn(manager,'quoteShovel');
+  const target=hit();
+  for(let i=0;i<1000;i++) collector.getActions(target);
+  expect(quote).toHaveBeenCalledTimes(1);
+  mesh.metadata.terrainNormalRevision=1;
+  collector.getActions(target);
+  expect(quote).toHaveBeenCalledTimes(2);
+  useBuildingStore().placedBuildings.push({id:'late-hover-support',blueprintId:'solar_array_01',
+    position:{x:center,y:10,z:center},rotation:{x:0,y:0,z:0,w:1},placedByPlayerId:player});
+  await collector.onInteract(target);
+  expect(quote).toHaveBeenCalledTimes(3);
+  expect(height()).toBe(10);
+  expect(quantity()).toBe(0);
+});
+
 it('provides compact signed item captions for digging and an unaffordable raise without changing its quote', async () => {
   const pack = useInventoryStore();
   await pack.addItem(player, createCraftedItem('shovel'));

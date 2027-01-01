@@ -156,6 +156,38 @@ describe('ExcavationService real NullEngine integration', () => {
     clearVolumeKernelCache();
   });
 
+  it('backfills and re-digs a four-sector cavity with exact soil accounting and immutable native support', async () => {
+    const state=newProduction();
+    useProductionStore().data=state;
+    const native=chunks.get('0:0')!.getMutablePositions().slice();
+    const center={x:8,y:-1,z:8};
+    const excavated=service.cut(state,center,2,true,'initial-cave');
+    state.excavation={...excavated.state,manualRemainder:0};
+    state.ore=excavated.ore;
+    const cutIDs=Object.values(state.excavation.patches).flatMap(p => p.cuts.map(c => c.id));
+    const reserves=JSON.stringify(state.ore);
+    const request={id:'paid-fill',center:{x:8,y:-2.8,z:8},radius:1.65,verticalScale:0.35/1.65};
+    const quote=await service.prepareBackfill(state,request);
+    const filled=service.backfill(state,request);
+    expect(filled.addedVolume).toBeGreaterThan(0.01);
+    expect(filled.addedVolume).toBeCloseTo(quote.addedVolume,6);
+    expect(filled.regolith).toBe(quote.regolith);
+    expect(filled.regolith*4-filled.addedVolume).toBeCloseTo(filled.state.manualRemainder,6);
+    expect(Object.values(filled.state.patches).flatMap(p => p.cuts.map(c => c.id))).toEqual(cutIDs);
+    expect(JSON.stringify(state.ore)).toBe(reserves);
+    state.excavation=filled.state;
+    expect(service.backfill(state,request).addedVolume).toBe(0);
+    const restored=restoreProduction(JSON.parse(JSON.stringify(state)));
+    expect(restored.excavation).toEqual(state.excavation);
+    clearVolumeKernelCache();
+    const removed=service.cut(restored,center,2,true,'redig-fill');
+    expect(removed.removedVolume).toBeCloseTo(filled.addedVolume,5);
+    expect(removed.regolith*4+removed.state.manualRemainder).toBeCloseTo(filled.regolith*4,5);
+    expect(removed.ore).toEqual(state.ore);
+    expect(Array.from(chunks.get('0:0')!.getMutablePositions())).toEqual(Array.from(native));
+    expect(Object.keys(filled.state.patches)).toHaveLength(4);
+  });
+
   it('breaches the surface and joins paid lift sections without a terrain cap or duplicate spoil', () => {
     const state = newProduction(),
       unit = unitFor(state, 'shaft');

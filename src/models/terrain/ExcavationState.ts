@@ -21,6 +21,8 @@ export interface ExcavationState {
   autoRemainder?: Record<string, number>;
   /** Durable scoop cooldown in milliseconds; absent in older saves. */
   manualReadyAt?: number;
+  /** Cumulative uniquely paid/backfilled cubic metres; does not rewind extraction. */
+  filledVolume?: number;
 }
 
 export const MAX_EXCAVATION_PATCHES = 4096;
@@ -34,6 +36,7 @@ export function withinExcavationCutBudget(cuts: readonly VolumeBrush[]) {
 }
 const MAX_COORDINATE = 1e9;
 export const MAX_EXCAVATION_VOLUME = 1e12;
+export const MAX_EXCAVATION_FILLS = 128;
 const SECTOR_CELLS = 8;
 export const REGOLITH_VOLUME = 4;
 
@@ -157,6 +160,33 @@ export function isSavedVolumePatch(value: unknown): value is SavedVolumePatch {
     )
   )
     return false;
+  if (value.fills !== undefined) {
+    if (!Array.isArray(value.fills) || value.fills.length > MAX_EXCAVATION_FILLS) return false;
+    const ids = new Set<string>();
+    let lastCut = -1, lastFall = -1;
+    const fallCuts: number[] = [];
+    for (const fall of Array.isArray(value.settlements) ? value.settlements : []) {
+      if (!record(fall) || !integer(fall.afterCut,0,Array.isArray(value.cuts) ? value.cuts.length : 0)) return false;
+      fallCuts.push(fall.afterCut);
+    }
+    for (const fill of value.fills) {
+      if (!record(fill) || !key(fill.id) || ids.has(fill.id) ||
+          !integer(fill.afterCut, 0, Array.isArray(value.cuts) ? value.cuts.length : 0) ||
+          !integer(fill.afterFall, 0, Array.isArray(value.settlements) ? value.settlements.length : 0) ||
+          !isVolumeBrush(fill.brush) || !finite(fill.verticalScale, 0.001, 1) ||
+          (fill.ceilingY !== undefined && !finite(fill.ceilingY))) return false;
+      if (fill.yaw !== undefined && !finite(fill.yaw,-2*Math.PI,2*Math.PI)) return false;
+      if (fill.heightOffsets !== undefined && (!Array.isArray(fill.heightOffsets) ||
+          fill.heightOffsets.length !== value.heights.length ||
+          !fill.heightOffsets.every((h: unknown) => finite(h, -4096, 4096)))) return false;
+      if (fill.afterCut < lastCut || fill.afterFall < lastFall) return false;
+      if (fill.afterFall < fallCuts.filter(c => c < Number(fill.afterCut)).length ||
+          (Number(fill.afterFall) > 0 && fallCuts[Number(fill.afterFall)-1] > Number(fill.afterCut)))
+        return false;
+      ids.add(fill.id);
+      lastCut = fill.afterCut as number; lastFall = fill.afterFall as number;
+    }
+  }
   if (value.settlements !== undefined) {
     if (!Array.isArray(value.settlements) || value.settlements.length > 128) return false;
     const ids = new Set<string>();
@@ -208,6 +238,8 @@ export function isExcavation(value: unknown): value is ExcavationState {
   )
     return false;
   if (value.manualReadyAt !== undefined && !finite(value.manualReadyAt, 0, Number.MAX_SAFE_INTEGER))
+    return false;
+  if (value.filledVolume !== undefined && !finite(value.filledVolume, 0, MAX_EXCAVATION_VOLUME))
     return false;
   if (
     value.autoRemainder !== undefined &&

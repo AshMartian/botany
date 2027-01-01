@@ -33,21 +33,31 @@ class RegolithCollector implements InteractionHandler {
   }
   private lastCollectionTime = 0;
   private grade?: number;
+  private preview?: {mesh:PickingInfo['pickedMesh'];x:number;y:number;z:number;mode:string;
+    revision:number;state:unknown;at:number;plan:ReturnType<TerrainModificationManager['quoteShovel']>};
   public endStroke() {
     this.grade = undefined;
   }
-  private plan(hit: PickingInfo) {
+  private plan(hit: PickingInfo, preview=false) {
     const mode = this.mode ?? 'Dig',
       mesh = hit.pickedMesh,
       point = hit.pickedPoint;
     if (!mesh || !point) return;
+    const y=mode === 'Flatten' ? (this.grade ?? point.y) : point.y;
+    const revision=mesh.metadata?.terrainNormalRevision ?? 0,state=useProductionStore().data.excavation;
+    const previous=this.preview,at=performance.now();
+    if (preview && previous?.mesh === mesh && previous.mode === mode && previous.revision === revision &&
+        previous.state === state && at-previous.at < 100 &&
+        Math.hypot(point.x-previous.x,y-previous.y,point.z-previous.z) <= 0.08) return previous.plan;
     const id = mesh.name.split('_').slice(-2).join('_');
     this.modificationManager.setScene(mesh.getScene());
-    return this.modificationManager.quoteShovel(
+    const plan=this.modificationManager.quoteShovel(
       id,
-      { x: point.x, y: mode === 'Flatten' ? (this.grade ?? point.y) : point.y, z: point.z },
+      { x: point.x, y, z: point.z },
       mode
     );
+    if (preview) this.preview={mesh,x:point.x,y,z:point.z,mode,revision,state,at,plan};
+    return plan;
   }
   private scoop(hit?: PickingInfo | null): {
     item: Regolith | Soil;
@@ -159,7 +169,7 @@ class RegolithCollector implements InteractionHandler {
   } {
     const mode = this.mode;
     const inv = useInventoryStore();
-    const plan = hit && this.plan(hit);
+    const plan = hit && this.plan(hit,true);
     const blocked = (text: string, detail?: string) => {
       if (mode && hit && inv.loadout.hand?.id === 'shovel') showBrush(hit, mode, true);
       return { text, detail, disabled: true };
@@ -168,7 +178,9 @@ class RegolithCollector implements InteractionHandler {
       return blocked('Ground loading', 'Wait for the terrain to load.');
     if (plan === 'busy') return blocked('Ground changing', 'Try again in a moment.');
     if (plan === 'foundation') return blocked('Foundation nearby', 'Aim away from the structure.');
-    if (plan === 'excavation') return blocked('Excavation nearby', 'Aim beyond the dig site.');
+    // The higher-priority solid provider owns the cave-edge envelope. A lower
+    // native refusal must not overwrite that preview while offers are merged.
+    if (plan === 'excavation') return {text:'Excavation nearby',detail:'Aim beyond the dig site.',disabled:true};
     if (!plan.changed) return blocked(mode === 'Flatten' ? 'Already level' : 'Try another spot');
     if (!mode && !inv.hasSpaceForItem(this.scoop(hit).item))
       return blocked('Inventory full', 'Store resources to collect more.');

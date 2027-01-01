@@ -459,7 +459,22 @@ export async function failureState(page: Page, info: TestInfo) {
       .evaluate(() => {
         const stores = (document.querySelector('#app') as any)?.__vue_app__?.config.globalProperties
           .$pinia._s;
+        const scene = window.scene, camera = scene?.activeCamera;
+        const engine = scene?.getEngine() as any;
+        const canvas = engine?.getRenderingCanvas(), rect = canvas?.getBoundingClientRect();
+        const vector = (v: any) => v?.asArray?.().map((n: number) => Number.isFinite(n) ? n : String(n));
         return {
+          rendering: {
+            camera: camera && {name: camera.name, position: vector(camera.position),
+              rotation: vector((camera as any).rotation), minZ: camera.minZ, maxZ: camera.maxZ,
+              view: Array.from(camera.getViewMatrix().asArray()).map((n: any) => Number.isFinite(n) ? n : String(n))},
+            controller: {distance: (window as any).camera?.actualDistance,
+              head: vector((window as any).camera?.meshHead?.position),
+              headRotation: vector((window as any).camera?.meshHead?.rotation)},
+            canvas: rect && {x:rect.x,y:rect.y,width:rect.width,height:rect.height,
+              display:getComputedStyle(canvas).display, visibility:getComputedStyle(canvas).visibility},
+            lostContext: engine?._gl?.isContextLost(), frame: scene?.getFrameId(),
+          },
           terrain: window.terrainManager?.debugStatus(),
           game: (window as any).__GAME_DEBUG__?.getState(),
           actionMotion: (window as any).__GAME_DEBUG__?.getActionMotion?.(),

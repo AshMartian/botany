@@ -10,6 +10,7 @@ import type { applyExcavation } from './ExcavationOperations';
 import type { TerrainWorkTimings } from './TerrainWork';
 export type ExcavationJob =
   | import('./ExcavationView').ViewJob
+  | {kind:'fill'; state:ExcavationState; targets:import('./ExcavationFill').FillTarget[]}
   | {
       kind: 'cut';
       state: ExcavationState;
@@ -23,6 +24,7 @@ export type ExcavationJob =
   | { kind: 'support'; state: ExcavationState; seeds: string[]; id: string }
   | { kind: 'meshes'; patches: SavedVolumePatch[]; voids: Record<string, VolumeVoid[]> };
 export interface ExcavationJobValues {
+  fill: ReturnType<typeof import('./ExcavationFill').prepareExcavationFill>;
   view: import('./ExcavationView').ViewResult;
   cut: ReturnType<typeof applyExcavation> & { rootVolumes?: Record<string, number> };
   support: ExcavationState;

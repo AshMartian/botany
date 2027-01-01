@@ -1,6 +1,7 @@
 import { PioneerInteractionHandler } from './interactionHandlers/PioneerInteractionHandler';
 import { WorksiteInteractionHandler } from './interactionHandlers/WorksiteInteractionHandler';
 import { VolumetricExcavationHandler } from './interactionHandlers/VolumetricExcavationHandler';
+import { VolumeShovelHandler } from './interactionHandlers/VolumeShovelHandler';
 import crosshairService from '@/services/CrosshairService';
 import regolithCollector from '@/services/RegolithCollector';
 import {
@@ -19,6 +20,7 @@ export default class CrosshairInitService {
     await crosshairService.init();
     crosshairService.registerInteractionHandler(new PioneerInteractionHandler());
     crosshairService.registerInteractionHandler(new VolumetricExcavationHandler());
+    crosshairService.registerInteractionHandler(new VolumeShovelHandler());
     crosshairService.registerInteractionHandler(new WorksiteInteractionHandler());
     crosshairService.registerInteractionHandler(regolithCollector);
     crosshairService.registerInteractionHandler(polarIceCollector);
