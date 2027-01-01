@@ -32,34 +32,36 @@ async function aimCavity(page: Page, mode: string, info: TestInfo) {
           head.rotation.set(pitch, yaw, 0);
           // Body.follow owns head yaw. This declared view/facing assistance
           // keeps the intended review direction; no position or ledger changes.
-          window.scene.getMeshByName(head.name.replace('playerHead_', 'playerFoot_'))!.rotation.y = yaw;
+          window.scene.getMeshByName(head.name.replace('playerHead_', 'playerFoot_'))!.rotation.y =
+            yaw;
         },
         { yaw: yaw + offset, pitch }
       );
       await page.waitForTimeout(500);
-      const read = () => page.evaluate((mode) => {
-        const w = window as any,
-          scene = w.scene;
-        const hit = scene.pickWithRay(
-          w.camera.babylonCamera.getForwardRay(12),
-          (m: any) => m.metadata?.isTerrainChunk || m.metadata?.volumetricTerrain
-        );
-        const actions = (
-          document.querySelector('#app') as any
-        ).__vue_app__.config.globalProperties.$pinia._s.get('player').interactions;
-        return {
-          volume: !!hit?.pickedMesh?.metadata?.volumetricTerrain,
-          point: hit?.pickedPoint?.asArray(),
-          normal: hit?.getNormal(true, true)?.asArray(),
-          actions: actions.map((a: any) => ({
-            text: a.text,
-            disabled: a.disabled,
-            detail: a.detail,
-          })),
-          offered: actions.some((a: any) => a.displayText === mode && !a.disabled),
-          preparing: actions.some((a: any) => /Preparing ground/.test(a.text)),
-        };
-      }, mode);
+      const read = () =>
+        page.evaluate((mode) => {
+          const w = window as any,
+            scene = w.scene;
+          const hit = scene.pickWithRay(
+            w.camera.babylonCamera.getForwardRay(12),
+            (m: any) => m.metadata?.isTerrainChunk || m.metadata?.volumetricTerrain
+          );
+          const actions = (
+            document.querySelector('#app') as any
+          ).__vue_app__.config.globalProperties.$pinia._s.get('player').interactions;
+          return {
+            volume: !!hit?.pickedMesh?.metadata?.volumetricTerrain,
+            point: hit?.pickedPoint?.asArray(),
+            normal: hit?.getNormal(true, true)?.asArray(),
+            actions: actions.map((a: any) => ({
+              text: a.text,
+              disabled: a.disabled,
+              detail: a.detail,
+            })),
+            offered: actions.some((a: any) => a.displayText === mode && !a.disabled),
+            preparing: actions.some((a: any) => /Preparing ground/.test(a.text)),
+          };
+        }, mode);
       let probe = await read();
       const deadline = Date.now() + 5000;
       while (probe.preparing && Date.now() < deadline) {
@@ -187,13 +189,13 @@ test('shovel digs and blends a real auger cavity across native sectors with cons
   expect('failed' in aim).toBe(false);
   const beforeDig = await soil(page);
   await captureUi(page, info, 'shovel-cavity-before.png');
-  await beginTerrainLatency(page,'Dig');
+  await beginTerrainLatency(page, 'Dig');
   await press(page, info, /^Dig\b/);
   await expect
     .poll(async () => (await soil(page)).excavation.removedVolume)
     .toBeGreaterThan(beforeDig.excavation.removedVolume);
   await ready(page);
-  await finishTerrainLatency(page,info,'shovel-dig');
+  await finishTerrainLatency(page, info, 'shovel-dig');
   log.push({ phase: 'dig', before: beforeDig, after: await soil(page) });
   const options = page.getByRole('group', { name: 'Shovel mode' });
   if (!(await options.isVisible())) await page.locator('.tool-overlay .tool-title').tap();
@@ -209,13 +211,13 @@ test('shovel digs and blends a real auger cavity across native sectors with cons
   else await raise.click();
   expect(await soil(page)).toEqual(beforeFill);
   await captureUi(page, info, 'shovel-fill-quote.png');
-  await beginTerrainLatency(page,'Raise','filledVolume');
+  await beginTerrainLatency(page, 'Raise', 'filledVolume');
   await press(page, info, /^Raise\b/);
   await expect
     .poll(async () => (await soil(page)).excavation.filledVolume ?? 0)
     .toBeGreaterThan(beforeFill.excavation.filledVolume ?? 0);
   await ready(page);
-  await finishTerrainLatency(page,info,'shovel-fill');
+  await finishTerrainLatency(page, info, 'shovel-fill');
   const afterFill = await soil(page),
     added = afterFill.excavation.filledVolume - (beforeFill.excavation.filledVolume ?? 0);
   expect(
@@ -244,7 +246,13 @@ test('shovel digs and blends a real auger cavity across native sectors with cons
       .poll(async () => JSON.stringify((await soil(page)).excavation))
       .not.toBe(JSON.stringify(before.excavation));
     await ready(page);
-    log.push({ phase: mode, before, after: await soil(page) });
+    const after=await soil(page);
+    const worldSoil=(after.excavation.filledVolume??0)-(before.excavation.filledVolume??0)-
+      (after.excavation.removedVolume-before.excavation.removedVolume);
+    expect((before.regolith-after.regolith)*4+before.excavation.manualRemainder-
+      after.excavation.manualRemainder).toBeCloseTo(worldSoil,5);
+    expect(after.ore).toEqual(before.ore);
+    log.push({ phase: mode, before, after, worldSoil });
   }
   await assertTerrainAlbedo(page, info, 'shovel-blended');
   const final = await soil(page),

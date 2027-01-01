@@ -157,3 +157,20 @@ latency and 365.8/73.5 ms on emulated tablet, measured from trusted input to the
 updated mesh's rendered frame. They are uncalibrated RTX 3060 diagnostics, not a
 paired performance baseline or physical-tablet result. All six cut/overlap/reload
 texture observations had zero suspicious-red samples and 63–105 palette colors.
+
+Compiled-03 verified all 986 runtime files identical to the compiled-02 artifact
+and passed types. Its three desktop cases failed (six others not run). The
+settled fill probes exposed a real implementation bug: spreading a Babylon
+`Vector3` copied its backing fields, losing public x/z brush coordinates. Raise
+and both blending directions now construct explicit x/y/z objects. A real-vector
+brush regression and faithful handler mock prevent the plain-object-only test
+gap. This fix requires a new production artifact; the failed run is not relabeled.
+
+The auger preview assertion also sampled before the range change reached the
+render loop; it now polls the actual mesh scale. Held input completed the native
+stroke but did not reach a CSG stroke. Its cause is not yet established. The next
+trial uses a closer reachable path and records target/cooldown/input events,
+without changing hold cancellation rules or weakening the one-press assertion.
+The native provider now tags its own loading/busy classifications with the
+existing pending cooldown, instead of making the hybrid provider infer state
+from UI wording. Foundation, capacity and reach refusals retain cancellation.

@@ -16,7 +16,11 @@ async function aimPhysicalSurface(page: Page, tool: string) {
   // for supported ground instead of requiring a downhill target to be reachable.
   for (const yawOffset of [0, Math.PI / 2, -Math.PI / 2, Math.PI]) {
     await page.evaluate(
-      (yaw) => ((window as any).camera.meshHead.rotation.y = yaw),
+      (yaw) => {
+        const head=(window as any).camera.meshHead;
+        head.rotation.y=yaw;
+        window.scene.getMeshByName(head.name.replace('playerHead_', 'playerFoot_'))!.rotation.y=yaw;
+      },
       initialYaw + yawOffset
     );
     for (let i = 0; startPitch + i * 0.025 <= 1.501; i++) {

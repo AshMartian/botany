@@ -118,6 +118,7 @@ test('one held shovel command crosses native and saved-cave ground without anoth
         manualRemainder: 0,
         autoOrdinal: {},
       };
+      production.ore ??= {version:1,deposits:{},loose:{},delivered:{iron_ore:0,silica_ore:0}};
       return 'Prepared covered cave';
     });
     const inv = s.get('inventory');
@@ -145,20 +146,21 @@ test('one held shovel command crosses native and saved-cave ground without anoth
   let native: any, volume: any;
   const initialYaw = await page.evaluate(() => (window as any).camera.meshHead.rotation.y);
   // View-only fixture search happens before the held gameplay action.
-  for (const pitch of [0.65, 0.8, 0.95, 1.1, 1.25, 1.4]) {
+  for (const pitch of [0.95, 1.1, 1.25, 0.8, 0.65, 1.4]) {
     for (const offset of [0, 0.25, -0.25, 0.5, -0.5, 0.75, -0.75, 1, -1, 1.25, -1.25, 1.5, -1.5]) {
       await page.evaluate(
         ({ pitch, yaw }) => {
-          const head=(window as any).camera.meshHead;
-          head.rotation.set(pitch,yaw,0);
-          window.scene.getMeshByName(head.name.replace('playerHead_', 'playerFoot_'))!.rotation.y=yaw;
+          const head = (window as any).camera.meshHead;
+          head.rotation.set(pitch, yaw, 0);
+          window.scene.getMeshByName(head.name.replace('playerHead_', 'playerFoot_'))!.rotation.y =
+            yaw;
         },
         { pitch, yaw: initialYaw + offset }
       );
       await page.waitForTimeout(300);
       const p = await probe(page);
       views.push(p);
-      if (p.enabled && p.distance! <= 1.3) {
+      if (p.enabled && p.distance! <= 1.1) {
         if (p.gap! > 2.6 && p.gap! < 3.4 && !native) native = p;
         if (p.gap! > 1.5 && p.gap! < 2.4 && !volume) volume = p;
       }
@@ -196,14 +198,11 @@ test('one held shovel command crosses native and saved-cave ground without anoth
     }
     await page.waitForTimeout(100);
   }
-  await page.evaluate(
-    (p) => {
-      const head=(window as any).camera.meshHead;
-      head.rotation.set(p.pitch,p.yaw,0);
-      window.scene.getMeshByName(head.name.replace('playerHead_', 'playerFoot_'))!.rotation.y=p.yaw;
-    },
-    native
-  );
+  await page.evaluate((p) => {
+    const head = (window as any).camera.meshHead;
+    head.rotation.set(p.pitch, p.yaw, 0);
+    window.scene.getMeshByName(head.name.replace('playerHead_', 'playerFoot_'))!.rotation.y = p.yaw;
+  }, native);
   await page.waitForTimeout(200);
   const pre = await probe(page);
   await drag(16, 16);
@@ -211,14 +210,11 @@ test('one held shovel command crosses native and saved-cave ground without anoth
     rate = { yaw: (calibrated.yaw - pre.yaw) / 16, pitch: (calibrated.pitch - pre.pitch) / 16 };
   expect(Math.abs(rate.yaw)).toBeGreaterThan(0.00001);
   expect(Math.abs(rate.pitch)).toBeGreaterThan(0.00001);
-  await page.evaluate(
-    (p) => {
-      const head=(window as any).camera.meshHead;
-      head.rotation.set(p.pitch,p.yaw,0);
-      window.scene.getMeshByName(head.name.replace('playerHead_', 'playerFoot_'))!.rotation.y=p.yaw;
-    },
-    native
-  );
+  await page.evaluate((p) => {
+    const head = (window as any).camera.meshHead;
+    head.rotation.set(p.pitch, p.yaw, 0);
+    window.scene.getMeshByName(head.name.replace('playerHead_', 'playerFoot_'))!.rotation.y = p.yaw;
+  }, native);
   await page.waitForTimeout(300);
   const before = await state(page);
   await page.screenshot({ path: info.outputPath('held-native-before.png') });
@@ -227,6 +223,22 @@ test('one held shovel command crosses native and saved-cave ground without anoth
     .getByRole('button', { name: /^Dig/ })
     .first();
   await expect(action).toBeEnabled();
+  await page.evaluate(() => {
+    const w=window as any, rows:any[]=[];
+    const stores=(document.querySelector('#app') as any).__vue_app__.config.globalProperties.$pinia._s;
+    const key=(e:KeyboardEvent)=>{
+      if(e.code==='KeyF')rows.push({at:performance.now(),event:e.type,trusted:e.isTrusted});
+    };
+    document.addEventListener('keydown',key,true);document.addEventListener('keyup',key,true);
+    const observer=w.scene.onAfterRenderObservable.add(()=>{
+      if(rows.length>=600)return;
+      rows.push({at:performance.now(),yaw:w.camera.meshHead.rotation.y,pitch:w.camera.meshHead.rotation.x,
+        actions:stores.get('player').interactions.map((a:any)=>({text:a.text,disabled:a.disabled,cooldown:a.cooldown?{...a.cooldown}:undefined})),
+        removed:stores.get('production').data.excavation?.removedVolume});
+    });
+    w.__heldTimeline={stop:()=>{w.scene.onAfterRenderObservable.remove(observer);
+      document.removeEventListener('keydown',key,true);document.removeEventListener('keyup',key,true);return rows;}};
+  });
   if (session) {
     const r = await action.boundingBox();
     if (!r) throw Error('No touch action');
@@ -264,6 +276,8 @@ test('one held shovel command crosses native and saved-cave ground without anoth
       await session.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
       await session.detach();
     } else await page.keyboard.up('KeyF');
+    const timeline=await page.evaluate(()=>(window as any).__heldTimeline.stop());
+    fs.writeFileSync(info.outputPath('held-target-timeline.json'),JSON.stringify(timeline,null,2));
   }
   await ready(page);
   const after = await state(page);

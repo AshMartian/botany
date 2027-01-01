@@ -189,9 +189,7 @@ export class VolumeShovelHandler implements InteractionHandler {
   getActions(hit: PickingInfo | null) {
     if (hit && !this.volumeTarget(hit)) {
       const actions = regolithCollector.getActions(hit);
-      return !this.pending
-        ? actions
-        : actions.map((a) => ({
+      return !this.pending ? actions : actions.map((a) => ({
             ...a,
             text: 'Preparing ground',
             disabled: true,

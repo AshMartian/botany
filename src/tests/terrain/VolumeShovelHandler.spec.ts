@@ -39,7 +39,7 @@ vi.mock('@/models/terrain/WorldManager', () => ({
 }));
 vi.mock('@/models/terrain/OreCoordinates', () => ({
   activeOreFrame: () => test.frame,
-  engineToOre: (p: any) => ({ x: p.x, y: p.y, z: p.z }),
+  engineToOre: (p: any) => new Vector3(p.x, p.y, p.z),
   orePointToEngine: (p: any) => new Vector3(p.x, p.y, p.z),
 }));
 vi.mock('@/models/machines/Production', () => ({
@@ -285,6 +285,18 @@ it('keeps one provider and one grade through a native-to-cavity stroke without a
   expect(test.native.getActions).toHaveBeenCalledTimes(1);
   handler.endStroke();
   expect(test.native.strokeGrade).toBeUndefined();
+});
+
+it('preserves native publication waiting without treating capacity refusals as pending', () => {
+  mesh.metadata={isTerrainChunk:true};hit.pickedPoint!.x=20;
+  for(const text of ['Ground changing','Ground loading']) {
+    test.native.getActions.mockReturnValue([{text,disabled:true,icon:'terrain',cooldown:{readyAt:0,durationMs:0,pending:true}}]);
+    expect(handler.getActions(hit)[0]).toMatchObject({text,disabled:true,cooldown:{pending:true}});
+  }
+  test.native.getActions.mockReturnValue([{text:'Inventory full',disabled:true,icon:'terrain'}]);
+  expect(handler.getActions(hit)[0]).toEqual({text:'Inventory full',disabled:true,icon:'terrain'});
+  test.native.getActions.mockReturnValue([{text:'Dig',disabled:false,icon:'terrain'}]);
+  expect(handler.getActions(hit)[0]).toEqual({text:'Dig',disabled:false,icon:'terrain'});
 });
 
 it('automatically retries a transient preparation error at the same aim after a bounded delay', async () => {

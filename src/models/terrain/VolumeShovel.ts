@@ -28,6 +28,8 @@ export function volumeShovelPlan(
     throw new Error('Aim at loaded ground.');
   const length = Math.hypot(normal.x, normal.y, normal.z);
   if (length < 0.5) throw new Error('Aim at loaded ground.');
+  // Live contacts may be Babylon Vector3 instances. Their public axes are
+  // accessors, so object spread would lose x/z instead of making a saved point.
   if (mode === 'Dig')
     return {
       kind: 'cut',
@@ -48,7 +50,7 @@ export function volumeShovelPlan(
     return {
       kind: 'cut',
       radius: 1.65,
-      center: { ...point, y: floor + 0.175 },
+      center: { x: point.x, y: floor + 0.175, z: point.z },
       axis: { x: 0, y: 0.175, z: 0 },
       column: { quarryColumn: true },
     };
@@ -57,7 +59,7 @@ export function volumeShovelPlan(
     kind: 'fill',
     radius: 1.65,
     verticalScale: 0.45 / 1.65,
-    center: { ...point, y: point.y - 0.1 },
+    center: { x: point.x, y: point.y - 0.1, z: point.z },
     ceilingY: mode === 'Raise' ? undefined : goal,
   };
 }

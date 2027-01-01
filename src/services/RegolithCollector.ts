@@ -19,7 +19,7 @@ import { planResourceConsumption, hasRequiredResources } from '@/models/inventor
 import { PickingInfo, Scene, type Observer, type Node } from '@babylonjs/core';
 import { InteractionHandler } from '@/services/CrosshairService';
 import { useInventoryStore, planInventoryAddition } from '@/stores/inventoryStore';
-import { usePlayerStore } from '@/stores/playerStore';
+import { usePlayerStore, type WorldAction } from '@/stores/playerStore';
 import { Regolith, Soil } from '@/models/inventory/items';
 import TerrainModificationManager from '@/models/terrain/TerrainModificationManager';
 
@@ -198,17 +198,19 @@ class RegolithCollector implements InteractionHandler {
     resourceDelta?: number;
     detail?: string;
     disabled?: boolean;
+    cooldown?: WorldAction['cooldown'];
   } {
     const mode = this.mode;
     const inv = useInventoryStore();
     const plan = hit && this.plan(hit, true);
-    const blocked = (text: string, detail?: string) => {
+    const blocked = (text: string, detail?: string, waiting = false) => {
       if (mode && hit && inv.loadout.hand?.id === 'shovel') showBrush(hit, mode, true);
-      return { text, detail, disabled: true };
+      return { text, detail, disabled: true,
+        ...(waiting ? {cooldown:{readyAt:0,durationMs:0,pending:true}} : {}) };
     };
     if (!plan || plan === 'loading')
-      return blocked('Ground loading', 'Wait for the terrain to load.');
-    if (plan === 'busy') return blocked('Ground changing', 'Try again in a moment.');
+      return blocked('Ground loading', 'Wait for the terrain to load.', true);
+    if (plan === 'busy') return blocked('Ground changing', 'Try again in a moment.', true);
     if (plan === 'foundation') return blocked('Foundation nearby', 'Aim away from the structure.');
     // The higher-priority solid provider owns the cave-edge envelope. A lower
     // native refusal must not overwrite that preview while offers are merged.

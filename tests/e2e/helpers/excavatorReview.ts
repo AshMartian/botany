@@ -459,30 +459,64 @@ export async function failureState(page: Page, info: TestInfo) {
       .evaluate(() => {
         const stores = (document.querySelector('#app') as any)?.__vue_app__?.config.globalProperties
           .$pinia._s;
-        const scene = window.scene, camera = scene?.activeCamera;
+        const scene = window.scene,
+          camera = scene?.activeCamera;
         const engine = scene?.getEngine() as any;
-        const canvas = engine?.getRenderingCanvas(), rect = canvas?.getBoundingClientRect();
-        const vector = (v: any) => v?.asArray?.().map((n: number) => Number.isFinite(n) ? n : String(n));
+        const canvas = engine?.getRenderingCanvas(),
+          rect = canvas?.getBoundingClientRect();
+        const vector = (v: any) =>
+          v?.asArray?.().map((n: number) => (Number.isFinite(n) ? n : String(n)));
         return {
           rendering: {
-            camera: camera && {name: camera.name, position: vector(camera.position),
-              rotation: vector((camera as any).rotation), minZ: camera.minZ, maxZ: camera.maxZ,
-              view: Array.from(camera.getViewMatrix().asArray()).map((n: any) => Number.isFinite(n) ? n : String(n))},
-            controller: {distance: (window as any).camera?.actualDistance,
+            camera: camera && {
+              name: camera.name,
+              position: vector(camera.position),
+              rotation: vector((camera as any).rotation),
+              minZ: camera.minZ,
+              maxZ: camera.maxZ,
+              view: Array.from(camera.getViewMatrix().asArray()).map((n: any) =>
+                Number.isFinite(n) ? n : String(n)
+              ),
+            },
+            controller: {
+              distance: (window as any).camera?.actualDistance,
               head: vector((window as any).camera?.meshHead?.position),
-              headRotation: vector((window as any).camera?.meshHead?.rotation)},
-            canvas: rect && {x:rect.x,y:rect.y,width:rect.width,height:rect.height,
-              display:getComputedStyle(canvas).display, visibility:getComputedStyle(canvas).visibility},
-            lostContext: engine?._gl?.isContextLost(), frame: scene?.getFrameId(),
-            layers: [[.5,.5],[.25,.25],[.75,.75]].map(([x,y]) => ({
-              at: [innerWidth*x,innerHeight*y],
-              elements: document.elementsFromPoint(innerWidth*x,innerHeight*y).slice(0,8).map(el => {
-                const s=getComputedStyle(el), r=el.getBoundingClientRect();
-                return {tag:el.tagName,id:el.id,classes:el.className,
-                  opacity:s.opacity,background:s.backgroundColor,zIndex:s.zIndex,
-                  pointerEvents:s.pointerEvents,display:s.display,
-                  rect:{x:r.x,y:r.y,width:r.width,height:r.height}};
-              }),
+              headRotation: vector((window as any).camera?.meshHead?.rotation),
+            },
+            canvas: rect && {
+              x: rect.x,
+              y: rect.y,
+              width: rect.width,
+              height: rect.height,
+              display: getComputedStyle(canvas).display,
+              visibility: getComputedStyle(canvas).visibility,
+            },
+            lostContext: engine?._gl?.isContextLost(),
+            frame: scene?.getFrameId(),
+            layers: [
+              [0.5, 0.5],
+              [0.25, 0.25],
+              [0.75, 0.75],
+            ].map(([x, y]) => ({
+              at: [innerWidth * x, innerHeight * y],
+              elements: document
+                .elementsFromPoint(innerWidth * x, innerHeight * y)
+                .slice(0, 8)
+                .map((el) => {
+                  const s = getComputedStyle(el),
+                    r = el.getBoundingClientRect();
+                  return {
+                    tag: el.tagName,
+                    id: el.id,
+                    classes: el.className,
+                    opacity: s.opacity,
+                    background: s.backgroundColor,
+                    zIndex: s.zIndex,
+                    pointerEvents: s.pointerEvents,
+                    display: s.display,
+                    rect: { x: r.x, y: r.y, width: r.width, height: r.height },
+                  };
+                }),
             })),
           },
           terrain: window.terrainManager?.debugStatus(),
@@ -513,6 +547,11 @@ export async function failureState(page: Page, info: TestInfo) {
     ),
   ]);
   fs.writeFileSync(info.outputPath('failure-state.json'), JSON.stringify(state, null, 2));
+  const save=await Promise.race([
+    page.context().storageState({indexedDB:true}).catch(error=>({error:String(error)})),
+    new Promise(resolve=>setTimeout(()=>resolve({error:'Failure save export timed out'}),5000)),
+  ]);
+  fs.writeFileSync(info.outputPath('failure-save.json'),JSON.stringify(save,null,2));
 }
 
 /** A detached object-ID render excludes GUI, thin blended edges and intact

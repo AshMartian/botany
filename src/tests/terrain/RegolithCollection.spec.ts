@@ -229,6 +229,7 @@ it('does not grant free material from a protected foundation, unloaded target or
   useBuildingStore().placedBuildings = [];
   const edge = collector.getActions(hit(0.1))[0];
   expect(edge).toMatchObject({ text: 'Ground loading', disabled: true });
+  expect(edge.cooldown).toMatchObject({pending:true});
   expect(edge.resourceDelta).toBeUndefined();
   mesh.metadata = { volumetricTerrain: true };
   await collector.onInteract(hit());
