@@ -29,7 +29,11 @@ async function diagnosticView(qa) {
       // cues, including any recreated selection layer, while keeping picking.
       for (const layer of scene.effectLayers ?? []) {
         const kind = layer.getClassName();
-        if (layer.name === 'drone-outline' || kind === 'SelectionOutlineLayer' || kind === 'HighlightLayer') {
+        if (
+          layer.name === 'drone-outline' ||
+          kind === 'SelectionOutlineLayer' ||
+          kind === 'HighlightLayer'
+        ) {
           layer.isEnabled = false;
           disabledLayers.add(layer.name + ':' + kind);
         }
@@ -58,8 +62,11 @@ async function diagnosticView(qa) {
       body: point.asArray(),
       outlines,
       disabledLayers: [...disabledLayers],
-      activeSelectionLayers: (scene.effectLayers ?? []).filter(layer =>
-        (layer.name === 'drone-outline' || layer.getClassName() === 'SelectionOutlineLayer') && layer.isEnabled).length,
+      activeSelectionLayers: (scene.effectLayers ?? []).filter(
+        (layer) =>
+          (layer.name === 'drone-outline' || layer.getClassName() === 'SelectionOutlineLayer') &&
+          layer.isEnabled
+      ).length,
       terrainHidden: false,
       preserve: 'terrain,collision,navigation,picking,clock,save,inventory,player',
     };
