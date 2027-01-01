@@ -3,6 +3,8 @@ import type { FlightEnvironment } from './PlanetFlight';
 
 // Shared with the save worker. Keep the scene, Pinia and Babylon out of this graph.
 export const STARSHIP_STORAGE_KEY = 'terraform-personal-starship-v1';
+/** Match the transaction's full-tank tolerance in every player action. */
+export const isPropellantFull = (fuel: number) => fuel >= 1 - 1e-8;
 export interface StarshipAnchor {
   x: number;
   y: number;

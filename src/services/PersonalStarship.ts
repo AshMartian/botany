@@ -59,7 +59,7 @@ import {
   planBurn,
   type ManeuverPlan,
 } from '@/models/starship/FlightPlanning';
-import type { FlightSnapshot } from '@/models/starship/ShipState';
+import { isPropellantFull, type FlightSnapshot } from '@/models/starship/ShipState';
 import { createPioneerPlanetScene } from './PioneerPlanetScene';
 import { flightAttitudeQuaternion, reframeFlightAttitude } from '@/models/starship/FlightAttitude';
 import {
@@ -1303,7 +1303,7 @@ export function startPersonalStarship(scene: Scene): PersonalStarship {
           !(Vector3.Distance(actor.position, position(ship.anchor)) < 17)
         )
           throw Error('Refuel beside the landed ship.');
-        if (pending || ship.fuel >= 1 - 1e-8) throw Error('Propellant tank is full.');
+        if (pending || isPropellantFull(ship.fuel)) throw Error('Propellant tank is full.');
         for (const [id, amount] of [
           ['methane', 1],
           ['oxygen', 4],
@@ -1311,7 +1311,8 @@ export function startPersonalStarship(scene: Scene): PersonalStarship {
           if (draft.items.reduce((n, i) => n + (i.id === id ? i.quantity : 0), 0) < amount)
             throw Error(id === 'methane' ? 'Missing Methane.' : 'Missing Oxygen.');
         draft.items = consumeItems(draft.items, { methane: 1, oxygen: 4 });
-        ship.fuel = Math.min(1, ship.fuel + 0.1);
+        const filled = Math.min(1, ship.fuel + 0.1);
+        ship.fuel = isPropellantFull(filled) ? 1 : filled;
       });
       if (!current()) return false;
       if (!result.success || !result.ship || !result.production) {

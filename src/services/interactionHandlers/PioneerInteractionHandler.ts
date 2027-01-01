@@ -5,6 +5,7 @@ import { PIONEER_TARGET_ID } from '@/services/PioneerTarget';
 import { useStarshipStore } from '@/stores/starshipStore';
 import { useBuildingStore } from '@/stores/buildingStore';
 import type { WorldAction } from '@/stores/playerStore';
+import { isPropellantFull } from '@/models/starship/ShipState';
 
 export class PioneerInteractionHandler implements InteractionHandler {
   readonly priority = 10;
@@ -27,6 +28,7 @@ export class PioneerInteractionHandler implements InteractionHandler {
     if (!service) return [];
     const ship = useStarshipStore();
     const pending = this.refuelling === service;
+    const full = isPropellantFull(ship.fuel);
     const boardable = service.canBoard();
     const gain = Math.min(10, Math.round((1 - ship.fuel) * 1000) / 10);
     return [
@@ -44,9 +46,15 @@ export class PioneerInteractionHandler implements InteractionHandler {
         key: 'E',
         repeat: false,
         icon: 'load',
-        text: pending ? 'Refuelling…' : ship.fuel >= 1 ? 'Propellant full' : `Refuel +${gain}%`,
-        detail: '1 Methane · 4 Oxygen',
-        disabled: pending || ship.busy || !ship.landed || !ship.nearby || ship.fuel >= 1,
+        text: pending
+          ? 'Refuelling…'
+          : full
+            ? 'Propellant full'
+            : gain > 0
+              ? `Refuel +${gain}%`
+              : 'Refuel <0.1%',
+        detail: full ? undefined : '1 Methane · 4 Oxygen',
+        disabled: pending || ship.busy || !ship.landed || !ship.nearby || full,
         cooldown: pending ? { readyAt: 0, durationMs: 0, pending: true } : undefined,
       },
     ];
