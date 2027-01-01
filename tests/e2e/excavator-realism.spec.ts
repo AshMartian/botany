@@ -75,8 +75,7 @@ test('backhoe executes separate shallow powered strokes, pauses and restores its
       };
     }
     // Persist the explicitly seeded engineering structures, without paying/claiming a build.
-    const seedModule = '/scripts/qa/seed-sites.ts';
-    await (await import(seedModule)).seedSites(stores.get('building'), sites.map((s: any) => s.id));
+    await (window as any).__GAME_DEBUG__.savePreparedBuildings(sites.map((s: any) => s.id));
     const site = sites.find((s: any) => s.id === id),
       scene = window.scene,
       V = scene.activeCamera!.position.constructor as any;

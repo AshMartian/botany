@@ -21,9 +21,10 @@ import { addEntranceAnchor } from '@/models/navigation/EntranceMarkers';
 import { registerObjectShadow } from '@/models/scene/ObjectShadows';
 import type { FactoryBay } from '@/models/machines/FactoryBays';
 import {
-  extension,
+  floorExtension,
+  moduleCount,
+  type FactoryExpansion,
   machinePose,
-  EXPANDED_COUNT,
   compactPose,
   type MachinePose,
 } from './FactoryLayout';
@@ -676,6 +677,7 @@ const kits = new WeakMap<Scene, Kit>();
 // A factory can also own live signals and workcells. Only the shell belongs
 // to the resize operation, even if other systems attach meshes to this root.
 const factoryShells = new WeakSet<AbstractMesh>();
+export function isFactoryShell(mesh: AbstractMesh) { return factoryShells.has(mesh); }
 
 function assemble(
   parent: TransformNode,
@@ -698,7 +700,7 @@ function assemble(
   }
   for (const source of sources) {
     const instance = source.createInstance(parent.name + source.name.slice(name.length));
-    if (key === 'factory' || key === 'empty_factory' || key === 'expanded_factory')
+    if (key === 'factory' || key === 'empty_factory' || key.startsWith('expanded_factory'))
       factoryShells.add(instance);
     instance.parent = parent;
     instance.isPickable = instance.isVisible = true;
@@ -791,14 +793,18 @@ export function mountFactoryParts(parent: TransformNode, meshes: AbstractMesh[])
 
 // Replace only the slab, wall and roof batches. The console, doors, fittings
 // and their interaction identities all survive the floor upgrade.
-function resizeFloor(root: TransformNode, kit: Kit, expanded: boolean) {
-  if (!!root.metadata?.expanded === expanded) return;
+function resizeFloor(root: TransformNode, kit: Kit, expanded: FactoryExpansion) {
+  if (moduleCount(root.metadata?.expanded) === moduleCount(expanded)) return;
   const retired = new Set(root.getChildMeshes(true).filter((m) => factoryShells.has(m)));
   unregister(retired);
   for (const mesh of retired) mesh.dispose(false, false);
   root.metadata.expanded = expanded;
-  assemble(root, expanded ? 'expanded_factory' : 'empty_factory', kit, (node) =>
-    shell(node, root.name, 'industrial_factory', kit.palette, true, expanded ? extension : 0)
+  assemble(
+    root,
+    expanded ? 'expanded_factory_' + moduleCount(expanded) : 'empty_factory',
+    kit,
+    (node) =>
+      shell(node, root.name, 'industrial_factory', kit.palette, true, floorExtension(expanded))
   );
   mountFactoryParts(
     root,
@@ -811,7 +817,7 @@ function resizeFloor(root: TransformNode, kit: Kit, expanded: boolean) {
 export function arrangeFactory(
   root: TransformNode,
   bays: readonly (FactoryBay | null)[],
-  expanded = false
+  expanded: FactoryExpansion = false
 ) {
   const scene = root.getScene();
   const kit = kits.get(scene);
@@ -820,7 +826,11 @@ export function arrangeFactory(
   const installed = workcells.get(root) ?? new Map<number, TransformNode>();
   workcells.set(root, installed);
   const mills: (MachinePose & { index: number })[] = [];
-  for (let i = 0; i < EXPANDED_COUNT; i++) {
+  for (
+    let i = 0;
+    i < Math.max(bays.length, installed.size ? Math.max(...installed.keys()) + 1 : 0);
+    i++
+  ) {
     const bay = bays[i];
     let cell = installed.get(i);
     if (cell && cell.metadata.kind !== bay?.kind) {

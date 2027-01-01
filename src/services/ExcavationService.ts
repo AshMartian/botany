@@ -28,7 +28,13 @@ import {
   rubbleWorkKey,
 } from '@/models/terrain/BackhoeWorkPlan';
 import { groundDeposit, type ExcavationWorkResult } from '@/models/machines/Production';
-import { prepareView, type ViewJob, type ViewResult } from '@/models/terrain/ExcavationView';
+import {
+  prepareView,
+  viewSectorAffected,
+  viewWorkset,
+  type ViewJob,
+  type ViewResult,
+} from '@/models/terrain/ExcavationView';
 import { stabilizeExcavation } from '@/models/terrain/ExcavationOperations';
 import { toolTarget, type Aim, type ToolResult } from '@/models/machines/ToolControl';
 import { remoteHeight, remoteGrid } from './RemoteTerrain';
@@ -1371,6 +1377,21 @@ export class ExcavationService {
         const index = new Map<Mesh, number>();
         const point = ({ x, y, z }: Vector3) => ({ x, y, z });
         const origins = plans.map(({ patch }) => point(orePointToEngine(patch.origin)));
+        const changes: Pick<SavedVolumePatch, 'origin' | 'width' | 'depth'>[] = plans
+          .filter(({ patch, sig }) => this.meshes.get(patch.key)?.signature !== sig)
+          .map(({ patch }) => patch);
+        // Removed surfaces can expose a neighbor too. Their metadata is canonical,
+        // not an engine-origin coordinate from a different chart.
+        for (const [key, entry] of this.meshes)
+          if (!live.has(key)) {
+            const m = entry.mesh.metadata;
+            changes.push({
+              origin: { x: m.volumeOriginX, y: 0, z: m.volumeOriginZ },
+              width: m.volumeWidth,
+              depth: m.volumeDepth,
+            });
+          }
+        const refreshAll = chunks !== this.lastChunks || originKey !== this.lastOrigin;
         const bases = new Set(plans.map((p) => p.base));
         // AO rays travel at most 3 m plus bias. Include adjacent uncut grids at seams.
         for (const chunk of manager.loadedChunks.values()) {
@@ -1409,6 +1430,7 @@ export class ExcavationService {
             grid: index.get(base)!,
             origin: origins[i],
             sealed,
+            refresh: refreshAll || viewSectorAffected(patch, changes),
             existing: m
               ? {
                   positions: m.getVerticesData('position') as Float32Array,
@@ -1440,7 +1462,7 @@ export class ExcavationService {
             })),
           });
         }
-        return { kind: 'view', grids, sectors, masks };
+        return { kind: 'view', grids, sectors: viewWorkset(sectors), masks };
       };
       try {
         const identity = JSON.stringify([

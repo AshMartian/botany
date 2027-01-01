@@ -85,10 +85,10 @@ export function obstacles(
   sites: readonly PlacedBuildingData[],
   lines: readonly SiteLine[] = [],
   ground?: Ground,
-  expanded?: (id: string) => boolean
+  expanded?: (id: string) => boolean | number
 ): Obstacle[] {
   const result: Obstacle[] = [];
-  for (const site of sites) addStructure(result, site);
+  for (const site of sites) addStructure(result, site, expanded?.(site.id));
   if (lines.length) {
     const endpoints = new Map(sites.map((s) => [s.id, s]));
     const decks = lines.some(explicitConveyor)

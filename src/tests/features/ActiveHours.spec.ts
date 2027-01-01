@@ -1,3 +1,4 @@
+import { newSoyTray } from '@/models/biology/Soy';
 import 'fake-indexeddb/auto';
 import '@/stores/terrainStore';
 import { createPinia, setActivePinia } from 'pinia';
@@ -145,6 +146,68 @@ it('persists schedules and lamp controls, gates live jobs and meters only operat
     expect(buildings.sitesById.get('post')?.floodlight).toEqual(lens);
     expect(machines.scheduledOff.has('post')).toBe(false);
     expect(machines.isMachineEnabled('post')).toBe(false);
+  } finally {
+    clear();
+  }
+});
+
+it('ages warm food and holds the harvester off shift without flipping manual switches', async () => {
+  setActivePinia(createPinia());
+  usePlayerStore().setPlayerId('lighting');
+  await useInventoryStore().initializeInventory('lighting');
+  const production = useProductionStore();
+  const buildings = useBuildingStore();
+  const machines = useMachineStore();
+  const garden = site('farm', 'hydroponics_01');
+  const chest = site('cold', 'freezer_01');
+  await seedSites([garden, chest, site('bank', 'powerpack_01')]);
+  await buildings.initializeBuildingStore();
+  await production.load();
+  expect(
+    await production.transact(({ production }) => {
+      Object.assign(unitFor(production, 'bank'), { reserveKwh: 1, powerpackModules: 1 });
+      unitFor(production, 'cold').stock.food = 1;
+      production.soy = { farm: { ...newSoyTray(14), progress: 29 } };
+      return 'Ready';
+    })
+  ).toBe(true);
+  for (const id of ['farm', 'cold'])
+    expect(await buildings.configureActiveHours(id, day)).toBe(true);
+  const clock = ref((SOL_SECONDS * 7) / 12);
+  const clear = bindClimate({
+    clock: () => clock.value,
+    landing: () => garden.globalPosition,
+    observer: () => garden.globalPosition,
+    dustFactor: () => 0,
+    channel: () => {
+      throw Error('Unexpected terrain query');
+    },
+  });
+  const water = new Map([
+    [
+      'farm',
+      {
+        litresPerMinute: 1,
+        clients: 1,
+        links: [],
+        status: 'Irrigating' as const,
+        storedDelta: 0,
+        drawn: 0,
+      },
+    ],
+  ]);
+  try {
+    expect(machines.scheduledOff.has('farm')).toBe(true);
+    await production.tick(undefined, water);
+    expect(production.data.soy?.farm.harvests).toBe(0);
+    expect(production.data.units.cold.foodAges).toEqual({ 1: 1 });
+    expect(machines.manuallyDisabled.farm).toBeFalsy();
+    expect(machines.manuallyDisabled.cold).toBeFalsy();
+    clock.value += SOL_SECONDS / 2;
+    await production.tick(undefined, water);
+    expect(production.data.soy?.farm.harvests).toBe(1);
+    expect(production.data.units.cold.foodAges).toEqual({ 1: 1 });
+    expect(production.data.units.cold.status).toBe('Frozen');
   } finally {
     clear();
   }

@@ -29,6 +29,18 @@ export abstract class AutomationCapability {
   ): AutomationDemandClass {
     return 'work';
   }
+  /** Ordered alternatives; unlisted base inputs keep their normal arbitration. */
+  preferredCargo(_source: boolean): readonly string[] {
+    return [];
+  }
+  /** Keep this input available for a connected consumer before unrestricted storage. */
+  retainsInput(_item: string): boolean {
+    return false;
+  }
+  /** Deliberate terminal filters can opt into inputs excluded from Auto. */
+  explicitInput(_item: string): boolean {
+    return false;
+  }
   abstract outputs(): readonly string[] | undefined;
   abstract accepts(item: string): boolean;
   abstract requested(

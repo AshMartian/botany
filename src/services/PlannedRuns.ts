@@ -115,7 +115,7 @@ export function plannedRuns(scene: Scene) {
       const deck = explicitConveyor(line)
         ? conveyorPath(line, a, b, {
             ground: (x, z) => window.terrainManager?.sampleHeightAtEngine(x, z)?.y,
-            expanded: (id) => state.units[id]?.expanded === true,
+            expanded: (id) => state.units[id]?.expanded ?? false,
           }).map((p) => new Vector3(p.x, p.y, p.z))
         : undefined;
       const key = JSON.stringify([line, a.position, b.position, fraction, deck]);

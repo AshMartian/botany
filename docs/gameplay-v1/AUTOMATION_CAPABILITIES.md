@@ -47,6 +47,8 @@ Receivers own optional pure `demandClass(site, unit, item, state)`, `priorityDem
 
 Wait readings use the actual allocator gates. Empty sources, no work, paused orders, other required cargo, incoming inputs, source reserves, full buffers and downstream outages have distinct causes. A zero request for one available item does not prove that a recipe has every ingredient. Runtime capability wait hooks must remain conservative about that distinction. A physical parcel retains its destination reservation through queue edits, temporary outages and reload; demand priorities do not reassign or destroy cargo already loaded.
 
+Cargo alternatives and explicit-only inputs also belong to the capability. `preferredCargo(source)` returns an ordered list; other base inputs keep their normal arbitration. `retainsInput(item)` keeps a connected consumer's preferred feed available before unrestricted storage, and `explicitInput(item)` permits a deliberate filtered terminal on an Auto trunk without adding that item to Auto demand. Garden food preference and organic waste/reclaimer preferences implement these hooks; the routing engine does not identify their structure names. Freshness metadata continues to follow food across pickup, delivery, return and in-flight spoilage.
+
 Weighted conveyor counters use saved numeric virtual clocks so a newly active outlet does not demand repayment for its entire idle history. Direct timers settle through the same fair-turn policy, retaining independent timer progress and parallel belt capacity.
 
 

@@ -1,3 +1,4 @@
+import { moveFood } from './Freshness';
 import { METHANE_GENERATOR } from '@/models/machines/MethaneGenerator';
 import { explicitConveyor, resolveConveyorPort } from '../building/ConveyorGeometry';
 import { beltSourceAvailable } from './BeltSource';
@@ -12,6 +13,7 @@ import {
   pickupConveyors,
   conveyorUrgency,
   conveyorReserve,
+  reserveForConsumer,
 } from './ConveyorRouting';
 import { DOME, MAT } from '../biology/Biosphere';
 import { BELT_TRAVEL, beltSpeed, beltAccepts, port, type SiteLine } from '../building/SitePlan';
@@ -61,20 +63,25 @@ export function beltItem(
   line: SiteLine,
   destination: ProductionSite,
   source?: ProductionSite,
-  atTarget?: (id: string) => boolean
+  atTarget?: (id: string) => boolean,
+  sites?: ReadonlyMap<string, ProductionSite>
 ) {
   if (!line.auto) return line.item;
+  const target = automationCapability(destination.blueprintId);
+  const inputs = target.preferredCargo(false);
+  const preferences = inputs.length
+    ? inputs
+    : source
+      ? automationCapability(source.blueprintId).preferredCargo(true)
+      : [];
+  const rank = (item: string) =>
+    preferences.includes(item) ? preferences.length - preferences.indexOf(item) : 0;
   return Object.keys(state.units[line.from]?.stock ?? {})
     .sort((a, b) => {
-      const first =
-        destination.blueprintId === 'soil_reclaimer_01'
-          ? 'nutrients'
-          : source?.blueprintId === 'hydroponics_01' && destination.blueprintId !== 'digester_01'
-            ? 'food'
-            : '';
-      return Number(b === first) - Number(a === first) || (a < b ? -1 : a > b ? 1 : 0);
+      return rank(b) - rank(a) || (a < b ? -1 : a > b ? 1 : 0);
     })
     .find((item) => {
+      if (sites && reserveForConsumer(state, sites, line.from, destination, item)) return false;
       const limits = beltLimits(state, { ...line, item }, goalRoutes(state), source);
       return (
         automationCapability(destination.blueprintId).accepts(item) &&
@@ -171,7 +178,7 @@ export function autoBeltWait(
     };
   return {
     label: 'Stock reserved for work',
-    detail: 'Check the source orders and construction supply.',
+    detail: 'Source orders, construction supply or a connected consumer retain this stock.',
   };
 }
 // Plan one tick, without moving stock. Shares and eligibility are identical in
@@ -250,7 +257,7 @@ export function transferFlow(
       m.status = receiverReason;
       continue;
     }
-    const selected = beltItem(state, l, b, a, atTarget);
+    const selected = beltItem(state, l, b, a, atTarget, live);
 
     if (!selected) {
       m.status = autoBeltWait(state, l, b, a, atTarget).label;
@@ -323,7 +330,7 @@ export function transferFlow(
     const destination = live.get(terminal.to);
     const item =
       destination && line.kind === 'belt'
-        ? beltItem(state, line, destination, live.get(line.from), atTarget)
+        ? beltItem(state, line, destination, live.get(line.from), atTarget, live)
         : line.item;
 
     if (item)
@@ -585,6 +592,7 @@ export function advanceTransfers(...args: Parameters<typeof transferFlow>) {
     line.progress += drive;
     if (line.progress + 1e-9 < BELT_TRAVEL) continue;
     line.progress = Math.max(0, line.progress - BELT_TRAVEL);
+    if (item === 'food') moveFood(state.units[from], receiver, 1);
     src[item]--;
     receiver.stock[item] = (receiver.stock[item] ?? 0) + 1;
     if (gasPipe(line) && (!line.gasDirection || line.gasDirection === 'auto')) {

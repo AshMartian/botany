@@ -8,7 +8,7 @@ import {
   type ProductionSite,
   type ProductionUnit,
 } from '@/models/machines/Production';
-import { advanceTransfers, autoBeltWait } from '@/models/machines/TransferFlow';
+import { advanceTransfers, autoBeltWait, beltItem } from '@/models/machines/TransferFlow';
 import { automationCapability, FixedAutomation } from '@/models/machines/MachineAutomation';
 import { AutomationRegistry } from '@/models/machines/AutomationSDK';
 import { CraftingRegistry, recipeOutputs } from '@/models/building/CraftingRecipe';
@@ -416,5 +416,122 @@ it.each(
         ).meters.get('source-j')?.status
       : autoBeltWait(n.state, line, n.sites[2], n.sites[0]).label;
     expect(label).toBe('Waiting for output');
+  }
+);
+
+it.each([false, true])(
+  'uses runtime cargo preference and retention hooks (shared=%s)',
+  (shared) => {
+    class Consumer extends FixedAutomation {
+      constructor() {
+        super([], { silicon: 1, regolith: 1, iron: 1 });
+      }
+      preferredCargo() {
+        return ['silicon', 'regolith'];
+      }
+      retainsInput(item: string) {
+        return item === 'silicon';
+      }
+    }
+    const blueprint = 'demand-experiment-preferred-consumer';
+    AutomationRegistry.register(blueprint, new Consumer());
+    try {
+      const n = factory(shared);
+      n.sites[2].blueprintId = blueprint;
+      n.unit('source').stock = { silicon: 2, regolith: 1, iron: 1 };
+      const sites = new Map(n.sites.map((site) => [site.id, site]));
+      if (shared) expect(planConveyors(n.state, sites, () => 1, 1).loads[0]?.item).toBe('silicon');
+      else
+        expect(
+          beltItem(
+            n.state,
+            n.state.lines!.find((line) => line.to === 'work')!,
+            n.sites[2],
+            n.sites[0],
+            undefined,
+            sites
+          )
+        ).toBe('silicon');
+      n.tick(100);
+      expect(n.unit('work').stock.silicon).toBe(1);
+      expect(n.unit('overflow').stock.silicon ?? 0).toBe(0);
+      expect(n.unit('source').stock.silicon).toBe(1);
+      const outlet = n.state.lines!.find((line) => line.to === 'overflow')!;
+      if (shared)
+        expect(planConveyors(n.state, sites, () => 1, 1).meters.get(outlet.id)?.status).toBe(
+          'Stock reserved for work'
+        );
+      else
+        expect(autoBeltWait(n.state, outlet, n.sites[1], n.sites[0]).label).toBe(
+          'Stock reserved for work'
+        );
+      expect(n.unit('work').stock.iron).toBe(1);
+    } finally {
+      AutomationRegistry.unregister(blueprint);
+    }
+  }
+);
+
+it('lets a custom receiver explicitly opt into a filtered terminal on an Auto trunk', () => {
+  class Consumer extends FixedAutomation {
+    constructor() {
+      super([], { iron: 1 });
+    }
+    explicitInput(item: string) {
+      return item === 'silica_ore';
+    }
+  }
+  const blueprint = 'demand-experiment-explicit-consumer';
+  AutomationRegistry.register(blueprint, new Consumer());
+  try {
+    const n = factory(true);
+    n.sites[2].blueprintId = blueprint;
+    n.state.lines = n.state.lines!.filter((line) => line.to !== 'overflow');
+    Object.assign(n.state.lines!.find((line) => line.to === 'work')!, {
+      auto: false,
+      item: 'silica_ore',
+    });
+    n.unit('source').stock = { silica_ore: 1 };
+    n.tick(100);
+    expect(n.unit('work').stock.silica_ore).toBe(1);
+    expect(n.unit('source').stock.silica_ore).toBe(0);
+  } finally {
+    AutomationRegistry.unregister(blueprint);
+  }
+});
+
+it.each([false, true])(
+  'honors a custom source cargo preference on direct and shared routes (shared=%s)',
+  (shared) => {
+    class Source extends FixedAutomation {
+      constructor() {
+        super(['iron', 'silicon']);
+      }
+      preferredCargo(source: boolean) {
+        return source ? ['silicon', 'iron'] : [];
+      }
+    }
+    const blueprint = 'demand-experiment-preferred-source';
+    const receiver = 'demand-experiment-source-preference-receiver';
+    AutomationRegistry.register(blueprint, new Source());
+    AutomationRegistry.register(receiver, new FixedAutomation([], { iron: 1, silicon: 1 }));
+    try {
+      const n = factory(shared);
+      n.sites[0].blueprintId = blueprint;
+      n.sites[2].blueprintId = receiver;
+      n.state.lines = n.state.lines!.filter((line) => line.to !== 'overflow');
+      n.unit('source').stock = { iron: 1, silicon: 1 };
+      const sites = new Map(n.sites.map((site) => [site.id, site]));
+      if (shared) expect(planConveyors(n.state, sites, () => 1, 1).loads[0]?.item).toBe('silicon');
+      else
+        expect(beltItem(n.state, n.state.lines![0], n.sites[2], n.sites[0], undefined, sites)).toBe(
+          'silicon'
+        );
+      n.tick(100);
+      expect(n.unit('work').stock).toMatchObject({ iron: 1, silicon: 1 });
+    } finally {
+      AutomationRegistry.unregister(blueprint);
+      AutomationRegistry.unregister(receiver);
+    }
   }
 );

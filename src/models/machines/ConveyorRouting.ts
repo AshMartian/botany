@@ -1,3 +1,4 @@
+import { moveFood } from './Freshness';
 import { v4 as generateUUID } from 'uuid';
 import { resolveConveyorPort } from '../building/ConveyorGeometry';
 import { BELT_TRAVEL, beltSpeed, lineTools, type SiteLine } from '../building/SitePlan';
@@ -87,6 +88,7 @@ export function returnStrandedCargo(
   const line = state.lines?.find((l) => l.id === p.path[p.leg]);
   if (!line) throw Error('Belt unavailable.');
   const stock = state.units[p.from].stock;
+  if (p.item === 'food') moveFood(p, state.units[p.from], 1);
   stock[p.item] = (stock[p.item] ?? 0) + 1;
   state.conveyorParcels = state.conveyorParcels?.filter((other) => other !== p);
   line.progress = 0;
@@ -137,6 +139,28 @@ function spanMeter(
   }
   if (dedicated ? !energy.line(line.id) : grid <= 0) return stop('Belt unpowered');
   return { drive: beltSpeed(line, dedicated ? 1 : grid), status: 'Moving' };
+}
+
+// Consumer-owned input retention precedes unrestricted overflow storage.
+// Explicit cargo still follows its terminal filter.
+export function reserveForConsumer(
+  state: ProductionState,
+  sites: ReadonlyMap<string, ProductionSite>,
+  sourceId: string,
+  destination: ProductionSite,
+  item: string
+) {
+  return (
+    automationCapability(destination.blueprintId).requested(
+      destination,
+      state.units[destination.id],
+      item
+    ) === Infinity &&
+    conveyorPaths(state, sourceId, item).some((path) => {
+      const receiver = sites.get(path[path.length - 1].to);
+      return receiver && automationCapability(receiver.blueprintId).retainsInput(item);
+    })
+  );
 }
 
 export function conveyorDemand(
@@ -287,6 +311,12 @@ function destinationIssue(
     ? bufferCapacity(dest.blueprintId) - usedCapacity(unit)
     : unreservedSpace(state, dest);
   if (space < 1) return 'Destination full';
+  // Food can spoil after pickup. Deliver into its reserved slot even when
+  // this venue only accepts edible food on new orders.
+  if (delivery && item === 'spoiled_food' && target.accepts('food')) return;
+  // Finish old Auto orders already on the belt before the waste-only policy.
+  if (delivery && target.explicitInput(item))
+    return target.manualAllows(dest, unit, item) ? undefined : 'Check receiver';
   if (auto) {
     const requested = delivery
       ? target.requested(dest, unit, item, atTarget)
@@ -319,6 +349,13 @@ function deliveryIssue(
     : 'Port unavailable';
 }
 
+function automaticOrder({ item, destination, path }: ConveyorChoice) {
+  // A filtered terminal leg is an explicit order even on a shared Auto trunk.
+  if (automationCapability(destination.blueprintId).explicitInput(item))
+    return !!path[path.length - 1].auto;
+  return path.some((line) => !!line.auto);
+}
+
 /** One end-to-end check, including Keep and the original goal owner even if
  * several junctions separate the real source and sink. */
 function pickupIssue(state: ProductionState, option: ConveyorChoice, atTarget?: Target) {
@@ -327,7 +364,7 @@ function pickupIssue(state: ProductionState, option: ConveyorChoice, atTarget?: 
     to = destination.id;
   const producer = automationCapability(source.blueprintId),
     unit = state.units[from];
-  const auto = path.some((line) => line.auto);
+  const auto = automaticOrder(option);
   const reserve = Math.max(...path.map((l) => l.reserve));
   const route = { ...path[0], from, to, item, auto, reserve };
   const { keep, supplied } = beltLimits(state, route, goalRoutes(state), source);
@@ -454,6 +491,13 @@ export function planConveyors(
           noteWait(path, issue);
           continue;
         }
+        if (
+          path.every((line) => line.auto) &&
+          reserveForConsumer(state, sites, source.id, destination, item)
+        ) {
+          noteWait(path, 'Stock reserved for work');
+          continue;
+        }
         claims.push(option);
         if (!path.some((line) => managed.has(line.id))) continue;
         if (path.some((line) => occupied.has(line.id) || busy.has(forkKey(line)))) {
@@ -516,7 +560,29 @@ export function planConveyors(
       return false;
     });
     if (!choices.length) break;
-    const option = nextTurn(choices, shares);
+    // Resolve receiver-owned alternatives without suppressing independent base inputs.
+    const preferred = choices.filter((choice) => {
+      const receiverInputs = automationCapability(choice.destination.blueprintId).preferredCargo(
+        false
+      );
+      const receiverOwned = receiverInputs.length > 0;
+      const inputs = receiverOwned
+        ? receiverInputs
+        : automationCapability(choice.source.blueprintId).preferredCargo(true);
+      const rank = inputs.indexOf(choice.item);
+      return (
+        rank <= 0 ||
+        !choices.some(
+          (other) =>
+            (receiverOwned
+              ? other.destination.id === choice.destination.id
+              : other.source.id === choice.source.id) &&
+            inputs.indexOf(other.item) >= 0 &&
+            inputs.indexOf(other.item) < rank
+        )
+      );
+    });
+    const option = nextTurn(preferred, shares);
     const { source, destination, path, item } = option;
     for (const line of path) {
       occupied.add(line.id);
@@ -541,7 +607,7 @@ export function planConveyors(
         from: source.id,
         to: destination.id,
         item,
-        auto: path.some((l) => !!l.auto),
+        auto: automaticOrder(option),
         path: path.map((l) => l.id),
         leg: 0,
         progress: path[0].progress / BELT_TRAVEL,
@@ -562,6 +628,7 @@ export function pickupConveyors(state: ProductionState, plan: ReturnType<typeof 
   if (Object.keys(plan.shares).length) state.conveyorShares = plan.shares;
   if (!plan.loads.length) return;
   for (const p of plan.loads) {
+    if (p.item === 'food') moveFood(state.units[p.from], p, 1);
     state.units[p.from].stock[p.item]--;
     (state.conveyorParcels ??= []).push({ ...p, id: generateUUID() });
   }
@@ -589,6 +656,7 @@ export function advanceParcels(
         return true;
       }
       const unit = (state.units[p.to] ??= { stock: {}, batches: 0, progress: 0 });
+      if (p.item === 'food') moveFood(p, unit, 1);
       unit.stock[p.item] = (unit.stock[p.item] ?? 0) + 1;
       settleGoalDelivery(state, p.from, p.to, p.item, 1);
     }

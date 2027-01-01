@@ -3,7 +3,8 @@ import { computed, ref } from 'vue';
 import {
   beltPath,
   compactPose,
-  extension,
+  floorExtension,
+  type FactoryExpansion,
   floorBounds,
   footprint,
   machinePose,
@@ -20,7 +21,7 @@ import WorldBuildIcon from './WorldBuildIcon.vue';
 const props = defineProps<{
   bays: (FactoryBay | null)[];
   belts: FactoryBelt[];
-  expanded: boolean;
+  expanded: FactoryExpansion;
   index: number;
   count: number;
   pose: MachinePose;
@@ -30,7 +31,7 @@ const props = defineProps<{
 }>();
 const emit = defineEmits<{ select: [i: number]; place: [pose: MachinePose]; move: [] }>();
 const pad = ref<HTMLElement>();
-const width = computed(() => 12.8 + (props.expanded ? 2 * extension : 0));
+const width = computed(() => 12.8 + 2 * floorExtension(props.expanded));
 const height = 10.8;
 const active = computed(() => !!props.bays[props.index]?.batches);
 const initial = computed(() => machinePose(props.index, props.bays[props.index]));
@@ -69,7 +70,7 @@ function position(p: MachinePose) {
 }
 function place(x: number, z: number, snap = false) {
   if (active.value || props.pending) return;
-  const max = floorBounds.maxX + (props.expanded ? extension : 0);
+  const max = floorBounds.maxX + floorExtension(props.expanded);
   x = Math.max(-max, Math.min(max, Math.round(x * 100) / 100));
   z = Math.max(floorBounds.minZ, Math.min(floorBounds.maxZ, Math.round(z * 100) / 100));
   if (snap) {
@@ -284,8 +285,13 @@ function keys(e: KeyboardEvent) {
   gap: 4px;
   flex-wrap: wrap;
 }
+.numbers {
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  max-width: 100%;
+}
 .numbers button {
-  flex: 1 1 44px;
+  flex: 0 0 44px;
   min-height: 44px;
 }
 .tools button {

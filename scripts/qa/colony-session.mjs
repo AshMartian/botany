@@ -38,6 +38,7 @@ export async function runColonyScenario(scenario, options = {}) {
   validateScenario(scenario);
   const root = process.cwd();
   const target = colonyBrowserOptions(scenario, options);
+  const devUrl = target.devUrl;
   const publicUrl = target.url,
     touch = target.touch,
     viewport = target.context.viewport;
@@ -94,7 +95,8 @@ export async function runColonyScenario(scenario, options = {}) {
     retainedStorage = JSON.parse(await fs.readFile(continuation.save, 'utf8'));
     // Isolated QA ports are interchangeable; browser storage is origin-scoped.
     // Preserve every saved record while restoring the one local QA origin.
-    const targetOrigin = new URL(publicUrl ?? `http://127.0.0.1:${options.port ?? 4192}`).origin;
+    const targetOrigin = new URL(publicUrl ?? devUrl ?? `http://127.0.0.1:${options.port ?? 4192}`)
+      .origin;
     const localOrigins = retainedStorage.origins.filter((o) =>
       ['127.0.0.1', 'localhost'].includes(new URL(o.origin).hostname)
     );
@@ -337,8 +339,8 @@ export async function runColonyScenario(scenario, options = {}) {
                 !!document.elementFromPoint(x + ox, y + oy)?.closest('[data-testid="world-ground"]')
             );
           };
-          if (touch) {
-            // Use a real, unobscured two-finger pan above the bottom sheet.
+          {
+            // Pan through an unobscured world area with the active input mode.
             const xs = dx < 0 ? [0.8, 0.65, 0.5, 0.35] : [0.2, 0.35, 0.5, 0.65];
             const ys = dy < 0 ? [0.8, 0.65, 0.5, 0.35] : [0.35, 0.5, 0.65, 0.8];
             for (const fx of xs)
@@ -572,10 +574,11 @@ export async function runColonyScenario(scenario, options = {}) {
         ? 'touchscreen/form input and disclosed keyboard navigation after declared setup'
         : 'keyboard/pointer/UI after declared setup',
       publicUrl: publicUrl?.href ?? null,
+      localDevUrl: devUrl?.href ?? null,
       profile: touch ? 'touch' : 'desktop',
       clockMode: 'real time; no injected ticks',
     });
-    if (!publicUrl)
+    if (!publicUrl && !devUrl)
       server = await createServer({
         root,
         logLevel: 'warn',
@@ -602,7 +605,9 @@ export async function runColonyScenario(scenario, options = {}) {
         },
       });
     if (server) await server.listen();
-    log(publicUrl ? 'public-server' : 'server-ready', { url: publicUrl?.href ?? null });
+    log(publicUrl ? 'public-server' : devUrl ? 'local-dev-server' : 'server-ready', {
+      url: (publicUrl ?? devUrl)?.href ?? null,
+    });
     const renderer = options.renderer ?? 'hardware';
     if (!['hardware', 'software'].includes(renderer))
       throw Error('Renderer must be hardware or software');
@@ -681,7 +686,8 @@ export async function runColonyScenario(scenario, options = {}) {
       log('seed-location', scenario.location);
     }
     await page.goto(
-      new URL('/?quality=low', publicUrl ?? 'http://127.0.0.1:' + (options.port ?? 4192)).href,
+      new URL('/?quality=low', publicUrl ?? devUrl ?? 'http://127.0.0.1:' + (options.port ?? 4192))
+        .href,
       {
         waitUntil: 'domcontentloaded',
       }

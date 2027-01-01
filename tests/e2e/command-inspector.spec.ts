@@ -234,6 +234,7 @@ test.describe('touch command dock', () => {
       await expectRightInspector(panel, 906, 568);
       await page.screenshot({ path: info.outputPath(name + '.png') });
     };
+    await panel.getByTestId('factory-vacant').locator('summary').tap();
     await panel.getByTestId('factory-bay-4').tap();
     await panel.getByTestId('factory-kind-press').tap();
     await expect(panel.getByTestId('factory-kind-press')).toHaveAttribute('aria-pressed', 'true');
