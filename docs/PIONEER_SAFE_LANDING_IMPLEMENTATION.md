@@ -1,0 +1,13 @@
+# Pioneer safe landing implementation notes
+
+The player needs to distinguish a requested destination from the safe ground the shuttle can actually use. That distinction determines the walk after touchdown and whether a route has enough fuel to preserve a landing reserve. The map adds passive feedback and an optional burn disclosure, with no extra confirmation.
+
+Existing control sequence: open M, select a destination, Fly. Proposed sequence remains one key and two pointer actions, plus the asynchronous survey wait. Repetition has the same inputs. Correcting an unsafe location adds one selection and Fly. These are implementation estimates; the sole QA owner must measure actual inputs, persistence and recovery on the rendered game. Opening planned burns is an optional additional action.
+
+The green target has a shuttle silhouette and SHIP label in surface view and the legend, rather than relying on color. The waypoint remains separate. The map groups contact status, contact coordinates/slope, flight duration, burn fuel, reserve and the departure action. Burn timings remain behind a disclosure. Existing controls, coordinate editor, risk acceptance and camera gestures are retained.
+
+Contacts use independent compact pylons inside the existing pad, not the aerodynamic fin tips. Default planning limits are six degrees of slope, 0.16 m residual roughness, 1.2–2.2 m total pylon stroke and at most 0.24 m drill embed. Native-ground roots sit 0.16 m above the highest sampled foot. Concrete contacts do not drill. Height sampling requires loaded fine terrain. Stair egress, elevated fin clearance, solids, water and excavation support are checked independently. Pad heading follows the pad's rotation so stairs and fins pass between its diagonal beacons.
+
+The contact model reports per-leg reactions, friction, COM support margin, actual torque vectors and inertia-derived angular acceleration. The controller must integrate those responses and preserve body attitude; this module alone is not a complete rigid-body solver. Anchors add a bounded shear capacity only after settling. Rendered pylons use the same stroke/embed limits. Stairs transform sampled world ground through the full inverse parent matrix.
+
+Outstanding acceptance: the single gameplay QA owner must inspect contact/topple response, staircase walking, free/occupied pad arbitration, map target visibility and route/manual recovery at desktop and constrained touch sizes. An independent game UI auditor must review rendered evidence before Ready. No physical-device claim is established by these pure or NullEngine regressions.

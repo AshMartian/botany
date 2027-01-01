@@ -10,12 +10,25 @@
   >
     <div class="ship-reading">
       <strong v-if="!state.boarding && !state.disembarking">PIONEER</strong
-      ><span>{{ state.busy ? state.status : `Propellant ${Math.floor(state.fuel * 100)}%` }}</span>
+      ><span>{{
+        state.busy || state.autonomousFlight
+          ? state.status
+          : `Propellant ${Math.floor(state.fuel * 100)}%`
+      }}</span>
     </div>
     <div v-if="state.boarding" class="ship-actions">
       <button @click="service()?.cancelBoarding()">Cancel boarding</button>
     </div>
-    <div v-else-if="state.busy && state.landingTarget && !state.disembarking" class="ship-actions">
+    <div v-else-if="state.landingCheckpointPending" class="ship-actions">
+      <button :disabled="state.busy" @click="service()?.summon()">Retry landing save</button>
+      <button v-if="state.watching" @click="service()?.watch(false)">Return to robot</button>
+    </div>
+    <div
+      v-else-if="
+        (state.busy || state.autonomousFlight) && state.landingTarget && !state.disembarking
+      "
+      class="ship-actions"
+    >
       <button class="watch" :aria-pressed="state.watching" @click="service()?.watch()">
         {{ state.watching ? 'Return to robot' : 'Watch ship' }}
       </button>
@@ -51,8 +64,11 @@ const visible = computed(
     !state.cinematic &&
     !state.piloting &&
     !app.isWorldLoading &&
-    state.busy &&
-    (state.boarding || state.disembarking || !!state.landingTarget)
+    (state.busy || state.autonomousFlight || state.landingCheckpointPending) &&
+    (state.boarding ||
+      state.disembarking ||
+      state.landingCheckpointPending ||
+      !!state.landingTarget)
 );
 </script>
 <style scoped>

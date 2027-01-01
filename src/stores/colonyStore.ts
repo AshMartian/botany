@@ -1,3 +1,4 @@
+import { isPioneerPadReserved } from '@/models/starship/LandingPads';
 import { consumeFood } from '@/models/machines/Freshness';
 import { type RoomOwner } from '@/services/shared/SharedActions';
 import { advancePassiveExperience, residentsWell } from '@/models/PassiveExperience';
@@ -658,6 +659,7 @@ export const useColonyStore = defineStore('colony', {
     },
     canRequestAid(id: string, draft?: ColonyData, production = useProductionStore().data): boolean {
       const d = draft ?? this.data;
+      if (isPioneerPadReserved(id)) return false;
       const trade = production.trades?.[id];
       if (trade?.escrow || (trade?.enabled && trade.phase !== 'complete')) return false;
       return d.aidState === 'available' || (d.aidState === 'reserved' && d.aidPadId === id);
@@ -665,6 +667,10 @@ export const useColonyStore = defineStore('colony', {
     setRoute(id: string, item: Cargo) {
       return this.edit(
         (d, production) => {
+          if (isPioneerPadReserved(id)) {
+            this.message = 'Pioneer is using this landing pad. Choose a free pad.';
+            return false;
+          }
           if (
             !cargo.includes(item) ||
             d.flights[id]?.waiting ||

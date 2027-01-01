@@ -1,6 +1,6 @@
 import { type RoomOwner } from '@/services/shared/SharedActions';
 import WorldManager from './WorldManager';
-import { unprojectTerrain, projectTerrain } from './PlanetTopology';
+import { unprojectTerrain, projectTerrain, type TerrainChart } from './PlanetTopology';
 import { loadPolarHeightRaster, samplePolarHeight } from './PolarHeightSampler';
 import type { VolumeBrush } from './VolumeTypes';
 import {
@@ -48,7 +48,8 @@ import {
 } from './HeightmapParser';
 
 export default class TerrainChunk {
-  private readonly chart = WorldManager.terrainChart;
+  private readonly chart: TerrainChart;
+  private readonly staged: boolean;
   private mesh: Mesh | null = null;
   private scree: Mesh | null = null;
   private screeDirty = true;
@@ -89,11 +90,19 @@ export default class TerrainChunk {
   private heightScale = TERRAIN_HEIGHT_SCALE;
   private terrainStore = useTerrainStore();
 
-  constructor(x: number, y: number, size: number, scene: BabylonScene) {
+  constructor(
+    x: number,
+    y: number,
+    size: number,
+    scene: BabylonScene,
+    options: { chart?: TerrainChart; staged?: boolean } = {}
+  ) {
     this.x = x;
     this.y = y;
     this.size = size;
     this.scene = scene;
+    this.chart = options.chart ?? WorldManager.terrainChart;
+    this.staged = options.staged ?? false;
   }
 
   public getResolution(): number {
@@ -110,7 +119,8 @@ export default class TerrainChunk {
 
   public async generate(): Promise<void> {
     // Create a new mesh for this chunk
-    this.mesh = new Mesh(`terrain_chunk_${this.x}_${this.y}`, this.scene);
+    this.mesh = new Mesh(this.meshName, this.scene);
+    if (this.staged) this.mesh.setEnabled(false);
     // *** HIDE MESH INITIALLY ***
     this.mesh.isVisible = false;
     // Initially disable collisions/picking
@@ -165,6 +175,10 @@ export default class TerrainChunk {
     return this.chart === 'raster'
       ? `${((this.x % 144) + 144) % 144}_${this.y}`
       : `cap-aeqd-v1:${this.chart}:${this.key}`;
+  }
+
+  private get meshName(): string {
+    return `${this.staged ? 'flight_staged' : 'terrain_chunk'}_${this.x}_${this.y}`;
   }
 
   private geographicAt = (point: { x: number; z: number }) => unprojectTerrain(point, this.chart);
@@ -236,7 +250,7 @@ export default class TerrainChunk {
       this.mesh.isVisible = false; // Ensure it starts hidden
       this.mesh.visibility = 1;
       this.mesh.metadata = { isTerrainChunk: true, isInteractable: false, terrainChunk: this };
-      this.mesh.name = `terrain_chunk_${this.x}_${this.y}`;
+      this.mesh.name = this.meshName;
 
       this.mesh.showBoundingBox = false;
       this.mesh.enablePointerMoveEvents = true;

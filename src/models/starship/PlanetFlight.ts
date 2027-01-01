@@ -27,17 +27,25 @@ export interface FlightEnvironment {
   planet: PlanetProfile;
   vehicle: VehicleProfile;
   anchor?: FlightVector;
+  /** Radius represented by the local anchor. Omitted legacy frames use the old launch datum. */
+  frameRadius?: number;
+  /** Physical metres per native Babylon unit; absent on legacy airborne saves. */
+  metresPerSceneUnit?: number;
   burnLimit?: number;
   integrationStep?: number;
 }
+export const flightFrameRadius = (e: FlightEnvironment) => e.frameRadius ?? e.planet.radius;
+/** Native terrain elevations share world Y; keep that datum fixed through floating-origin changes. */
+export const flightTerrainRadius = (e: FlightEnvironment, height: number) =>
+  flightFrameRadius(e) - (e.anchor?.y ?? 0) + height * (e.metresPerSceneUnit ?? 1);
 /** Planet-centred vector in the launch tangent basis: +X east, +Y radial, +Z south. */
 export function localPositionToPlanet(p: FlightVector, e: FlightEnvironment): FlightVector {
   const a = e.anchor ?? { x: 0, y: 0, z: 0 };
-  return { x: p.x - a.x, y: p.y - a.y + e.planet.radius, z: p.z - a.z };
+  return { x: p.x - a.x, y: p.y - a.y + flightFrameRadius(e), z: p.z - a.z };
 }
 export function planetPositionToLocal(p: FlightVector, e: FlightEnvironment): FlightVector {
   const a = e.anchor ?? { x: 0, y: 0, z: 0 };
-  return { x: p.x + a.x, y: p.y + a.y - e.planet.radius, z: p.z + a.z };
+  return { x: p.x + a.x, y: p.y + a.y - flightFrameRadius(e), z: p.z + a.z };
 }
 export function flightAltitude(s: Pick<RocketFlightState, 'position'>, e: FlightEnvironment) {
   return length(localPositionToPlanet(s.position, e)) - e.planet.radius;

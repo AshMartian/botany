@@ -1,3 +1,4 @@
+import { isPioneerPadReserved } from '@/models/starship/LandingPads';
 import type { RoomOwner } from '@/services/saves';
 import { ageStores, moveFood, syncFood, validAges, type Pantry, type PackFood } from './Freshness';
 import {
@@ -1367,6 +1368,11 @@ export function advanceProduction(
         order.status = 'Power both landing pads';
         continue;
       }
+    }
+    if (order.phase === 'waiting' && !order.escrow &&
+        (isPioneerPadReserved(pad.id) || (order.shipment && isPioneerPadReserved(order.shipment.padId)))) {
+      order.status = 'Waiting for Pioneer to clear the pad';
+      continue;
     }
     advanceTrade(order, port(order.sourceId), port(order.destinationId), watts, flightSeconds);
   }

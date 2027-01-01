@@ -89,6 +89,7 @@
           :selected="selected"
           :player="playerPoint"
           :waypoint="guidance.waypointsVisible ? navigation.waypoint : null"
+          :landing-target="starship.commandedLandingTarget ?? starship.landingTarget"
           :sites="sites"
           :entrances="entrances"
           :level="seaLevel"
@@ -299,14 +300,55 @@
         <section v-if="!arrival" class="prototype-section">
           <div class="section-label">03 / PIONEER SHUTTLE</div>
           <p class="help">{{ starship.status }} · Fuel {{ (starship.fuel * 100).toFixed(1) }}%</p>
-          <p class="help">
-            Need {{ Number((flightQuote * 100).toFixed(1)) }}% available{{
-              starship.piloting || starship.nearby ? '' : ' · Summon and board first'
-            }}.
+          <p class="landing-contact" role="status">
+            <span aria-hidden="true">▴</span>
+            {{
+              previewingLanding
+                ? 'Surveying safe landing ground…'
+                : starship.landingTargetStatus || 'Select a destination to survey landing ground.'
+            }}
           </p>
-          <p class="help">Nearby: live autopilot · Distant: prepaid surface transfer</p>
+          <p v-if="starship.landingTarget" class="coords">
+            SHIP {{ starship.landingTargetKind === 'pad' ? 'PAD' : 'GROUND' }} · X
+            {{ starship.landingTarget.x.toFixed(1) }} / Z {{ starship.landingTarget.z.toFixed(1)
+            }}<template v-if="starship.landingTargetSlope !== null">
+              · {{ starship.landingTargetSlope.toFixed(1) }}° slope</template
+            >
+          </p>
+          <dl v-if="selectedRoute" class="route-values">
+            <div>
+              <dt>Flight estimate</dt>
+              <dd>{{ routeDuration(selectedRoute.travelSeconds) }}</dd>
+            </div>
+            <div>
+              <dt>Burn fuel</dt>
+              <dd>{{ routePercent(selectedRoute.fuelRequired) }}</dd>
+            </div>
+            <div>
+              <dt>Landing reserve</dt>
+              <dd>{{ routePercent(selectedRoute.landingReserve) }}</dd>
+            </div>
+            <div>
+              <dt>After approach</dt>
+              <dd>{{ routePercent(Math.max(0, selectedRoute.fuelAfter)) }}</dd>
+            </div>
+          </dl>
+          <details v-if="selectedRoute?.burns.length" class="route-burns">
+            <summary>Planned burns ({{ selectedRoute.burns.length }})</summary>
+            <ol>
+              <li v-for="(burn, index) in selectedRoute.burns" :key="index">
+                {{ burn.phase }} · {{ routeDuration(burn.startSeconds) }}–{{
+                  routeDuration(burn.endSeconds)
+                }}
+                · {{ routePercent(burn.fuelRequired) }}
+              </li>
+            </ol>
+          </details>
+          <p v-if="selectedRoute && !selectedRoute.feasible" class="notice" role="status">
+            {{ routeBlocker }}
+          </p>
           <p v-if="!starship.piloting" class="help">
-            Summon needs {{ Math.ceil(summonQuote * 100) }}% fuel.
+            Summon needs {{ routePercent(summonQuote) }} fuel · Board to depart.
           </p>
           <button
             v-if="!starship.piloting"
@@ -314,7 +356,7 @@
             :disabled="starship.busy || summonQuote > starship.fuel"
             @click="summonShip"
           >
-            Summon ship to me
+            {{ starship.landingCheckpointPending ? 'Retry landing save' : 'Summon ship to me' }}
           </button>
           <label v-if="risk === 'lowland' || risk === 'shore' || risk === 'unknown'" class="toggle"
             ><input type="checkbox" v-model="acceptRisk" />
@@ -330,13 +372,15 @@
               !!coordinateError ||
               starship.busy ||
               transferring ||
+              previewingLanding ||
+              (selectedRoute !== null && !selectedRoute.feasible) ||
               flightQuote > starship.fuel ||
               (!starship.piloting && (!starship.nearby || !starship.landed)) ||
               (!acceptRisk && risk !== 'highland')
             "
             @click="transfer"
           >
-            {{ transferring ? 'In flight…' : 'Fly shuttle to destination' }}
+            {{ transferring ? 'Engaging autopilot…' : 'Fly shuttle to destination' }}
           </button>
           <p v-if="transferError || starship.error" class="notice" role="alert">
             {{ transferError || starship.error }}
@@ -347,14 +391,16 @@
     <footer v-if="!arrival" class="atlas-footer">
       <span v-if="starship.piloting"
         ><i class="cyan"></i> Coast <i class="amber"></i> Selected maneuver
-        <i class="white"></i> Ship · Ap / Pe</span
+        <i class="white"></i> Ship · Ap / Pe
+        <b v-if="starship.landingTarget" class="landing-contact">▴ SHIP target</b></span
       >
       <span v-else
         ><i class="cyan"></i> Structures <i class="white"></i> Active body
-        <i class="green"></i> Moss patches <i class="amber"></i> Destination</span
+        <i class="green"></i> Moss patches <i class="amber"></i> Destination
+        <b v-if="starship.landingTarget" class="landing-contact">▴ SHIP target</b></span
       ><span v-if="!starship.piloting">{{
         mode === 'planet'
-          ? 'Select a place, then inspect or travel'
+          ? 'Select a place, then inspect or fly'
           : 'Procedural elevation · saved terrain edits · real foundation outlines'
       }}</span>
     </footer>
@@ -474,6 +520,7 @@ const landmarkAnchors = computed(() => [
   selected.value,
   playerPoint.value,
   ...(guidance.waypointsVisible && navigation.waypoint ? [navigation.waypoint] : []),
+  ...(starship.landingTarget ? [starship.landingTarget] : []),
   ...(structures.value ? sites.value.slice(0, 48).map((site) => site.position) : []),
   ...(structures.value ? entrances.value.slice(0, 24).map((door) => door.point) : []),
 ]);
@@ -669,7 +716,61 @@ const summonQuote = computed(() => {
   playerPoint.value;
   return getPersonalStarship()?.quote() ?? 1;
 });
-const flightQuote = computed(() => getPersonalStarship()?.quote(selected.value) ?? 1);
+const selectedRoute = computed(() => {
+  const route = starship.routePlan;
+  return route &&
+    Math.abs(route.requestedWaypoint.x - selected.value.x) < 0.0001 &&
+    Math.abs(route.requestedWaypoint.z - selected.value.z) < 0.0001
+    ? route
+    : null;
+});
+const flightQuote = computed(() =>
+  selectedRoute.value
+    ? selectedRoute.value.fuelRequired +
+      selectedRoute.value.landingReserve +
+      selectedRoute.value.options.fuelUncertainty
+    : (getPersonalStarship()?.quote(selected.value) ?? 1)
+);
+const routePercent = (value: number) =>
+  Number.isFinite(value) ? `${(value * 100).toFixed(1)}%` : 'Unavailable';
+const routeDuration = (value: number) =>
+  !Number.isFinite(value)
+    ? 'Unavailable'
+    : value < 60
+      ? `${Math.ceil(value)} s`
+      : `${Math.floor(value / 60)} m ${Math.ceil(value % 60)} s`;
+const routeBlocker = computed(() => {
+  const reasons: Record<string, string> = {
+    'insufficient-fuel': `Need ${routePercent(flightQuote.value)} including landing reserve. Refuel or choose a closer site.`,
+    'plane-change':
+      'Target is outside this orbital plane. Use manual control to align before replanning.',
+    'surface-intersection':
+      'Flight would cross terrain. Choose another site or take manual control.',
+    'prediction-timeout': 'A complete safe flight could not be planned. Choose a closer site.',
+    'invalid-target': 'Landing ground could not be verified. Choose another site.',
+  };
+  return (
+    reasons[selectedRoute.value?.abortReason ?? ''] ??
+    'Flight could not be planned. Choose another site.'
+  );
+});
+const previewingLanding = ref(false);
+let landingPreviewGeneration = 0;
+async function previewLanding(): Promise<void> {
+  if (props.arrival || disposed) return;
+  const service = getPersonalStarship();
+  if (!service) return;
+  const generation = ++landingPreviewGeneration;
+  previewingLanding.value = true;
+  try {
+    await service.previewLanding({ ...selected.value });
+  } catch {
+    if (!disposed && generation === landingPreviewGeneration)
+      transferError.value = 'Landing survey interrupted. Choose a destination to retry.';
+  } finally {
+    if (!disposed && generation === landingPreviewGeneration) previewingLanding.value = false;
+  }
+}
 const patches = ref(true);
 const structures = ref(true);
 const snap = ref(true);
@@ -1040,6 +1141,8 @@ async function transfer(): Promise<void> {
     if (!ship) throw new Error('Shuttle is not ready');
     const destination = { ...selected.value };
     starship.pendingDestination = destination;
+    const saved = await navigation.setWaypoint(destination);
+    if (saved === false) throw Error(navigation.storageMessage || 'Waypoint could not be saved.');
     close();
     const success = starship.piloting
       ? await ship.setAutopilot(true, destination)
@@ -1047,7 +1150,8 @@ async function transfer(): Promise<void> {
     if (!ship.current()) return;
     if (!success) {
       transferError.value =
-        starship.error || 'Flight could not reach the destination. Reopen the atlas to retry.';
+        starship.error ||
+        'Flight could not start. Reopen the atlas to choose another landing area.';
       useNotificationStore().notify('info', 'Flight interrupted', transferError.value);
     }
   } catch (error) {
@@ -1075,7 +1179,8 @@ function updateSites(): void {
     structures.value ? sites.value : [],
     point,
     moss,
-    guidance.waypointsVisible ? navigation.waypoint : null
+    guidance.waypointsVisible ? navigation.waypoint : null,
+    starship.commandedLandingTarget ?? starship.landingTarget
   );
   renderer?.setEntrances?.(entrances.value);
 }
@@ -1122,9 +1227,22 @@ function key(event: KeyboardEvent): void {
     }
   }
 }
+watch(
+  selected,
+  () => {
+    void previewLanding();
+  },
+  { immediate: true }
+);
 watch([sites, structures, patches], updateSites);
 watch(
-  [() => navigation.waypoint, () => guidance.waypointsVisible, () => guidance.entrancesVisible],
+  [
+    () => navigation.waypoint,
+    () => starship.landingTarget,
+    () => starship.commandedLandingTarget,
+    () => guidance.waypointsVisible,
+    () => guidance.entrancesVisible,
+  ],
   updateSites
 );
 watch(mode, (value) => {
@@ -1217,6 +1335,40 @@ onBeforeUnmount(() => {
 </script>
 
 <style scoped>
+.landing-contact {
+  color: #73f5a1;
+  font-weight: 500;
+}
+.route-values {
+  margin: 10px 0;
+  font-size: 12px;
+}
+.route-values div {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 5px 0;
+}
+.route-values dd {
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+}
+.route-burns {
+  font-size: 12px;
+  margin: 10px 0;
+}
+.route-burns summary {
+  min-height: 44px;
+  display: flex;
+  align-items: center;
+  cursor: pointer;
+}
+.route-burns ol {
+  padding-left: 20px;
+}
+.route-burns li {
+  margin: 6px 0;
+}
 .coordinate-entry .coords {
   flex: 1;
 }

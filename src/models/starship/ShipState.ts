@@ -27,7 +27,15 @@ export interface DurableShip {
   arrivalSeen: boolean;
   fuel: number;
   airborne: boolean;
+  crewAboard?: boolean;
   flightSnapshot?: FlightSnapshot | null;
+  landingPose?: {
+    pitch: number;
+    yaw: number;
+    roll: number;
+    outcome: 'controlled' | 'impact';
+    padId?: string;
+  } | null;
   refuelPending: RefuelPending | null;
 }
 export function newShip(): DurableShip {
@@ -38,7 +46,9 @@ export function newShip(): DurableShip {
     arrivalSeen: false,
     fuel: 0.3,
     airborne: false,
+    crewAboard: false,
     flightSnapshot: null,
+    landingPose: null,
     refuelPending: null,
   };
 }
@@ -52,6 +62,7 @@ export function validateShip(value: unknown): DurableShip {
     typeof ship.revision !== 'string' ||
     typeof ship.arrivalSeen !== 'boolean' ||
     typeof ship.airborne !== 'boolean' ||
+    (ship.crewAboard !== undefined && typeof ship.crewAboard !== 'boolean') ||
     !validFuel(ship.fuel)
   )
     throw Error('Invalid saved ship.');
@@ -68,6 +79,19 @@ export function validateShip(value: unknown): DurableShip {
   )
     throw Error('Invalid ship anchor.');
   if (ship.airborne && !p) throw Error('Missing recovery anchor.');
+  if (
+    ship.landingPose != null &&
+    (Object.keys(ship.landingPose).some(
+      (key) => !['pitch', 'yaw', 'roll', 'outcome', 'padId'].includes(key)
+    ) ||
+      ![ship.landingPose.pitch, ship.landingPose.yaw, ship.landingPose.roll].every(
+        Number.isFinite
+      ) ||
+      !['controlled', 'impact'].includes(ship.landingPose.outcome) ||
+      (ship.landingPose.padId !== undefined &&
+        (typeof ship.landingPose.padId !== 'string' || ship.landingPose.padId.length > 240)))
+  )
+    throw Error('Invalid landed attitude.');
   const pending = ship.refuelPending;
   if (
     pending !== null &&
@@ -98,7 +122,12 @@ export function validateShip(value: unknown): DurableShip {
       typeof e.planet.id !== 'string' ||
       !e.planet.id ||
       Object.keys(snapshot).length !== 3 ||
-      Object.keys(e).some((key) => !['planet', 'vehicle', 'anchor'].includes(key)) ||
+      Object.keys(e).some(
+        (key) => !['planet', 'vehicle', 'anchor', 'frameRadius', 'metresPerSceneUnit'].includes(key)
+      ) ||
+      (e.frameRadius !== undefined && !positive(e.frameRadius)) ||
+      (e.metresPerSceneUnit !== undefined && !positive(e.metresPerSceneUnit)) ||
+      (e.planet.sceneMetresPerUnit !== undefined && !positive(e.planet.sceneMetresPerUnit)) ||
       !finiteVector(f.position) ||
       !finiteVector(f.velocity) ||
       ![f.pitch, f.yaw, f.roll, f.throttle].every(Number.isFinite) ||
@@ -106,6 +135,7 @@ export function validateShip(value: unknown): DurableShip {
       Math.abs(f.fuel - ship.fuel) > 1e-10 ||
       !validFuel(f.throttle) ||
       (f.angularVelocity && !finiteVector(f.angularVelocity)) ||
+      (f.contactAngularVelocity && !finiteVector(f.contactAngularVelocity)) ||
       !e.anchor ||
       !finiteVector(e.anchor) ||
       ![

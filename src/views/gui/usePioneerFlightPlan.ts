@@ -119,9 +119,33 @@ export function usePioneerFlightPlan() {
           maneuver: selectedPlan,
         })
       : null;
+    const route = ship.activeRoutePlan ?? ship.routePlan,
+      routeEnvironment = ship.activeRoutePlan ? ship.activeRouteEnvironment : ship.routeEnvironment,
+      routeAnchor = ship.activeRoutePlan
+        ? ship.activeRouteGeographicAnchor
+        : ship.routeGeographicAnchor;
+    const routePoints =
+      route?.feasible && routeEnvironment && routeAnchor && !ship.maneuver
+        ? route.prediction
+            .filter(
+              (_, index) =>
+                index % Math.max(1, Math.ceil(route.prediction.length / 500)) === 0 ||
+                index === route.prediction.length - 1
+            )
+            .map((p) =>
+              scale(
+                planetVectorToGlobe(
+                  localPositionToPlanet(p.position, routeEnvironment),
+                  routeAnchor,
+                  routeEnvironment.planet
+                ),
+                GLOBE_RADIUS / routeEnvironment.planet.radius
+              )
+            )
+        : null;
     return {
       points: predicted.points.map((p) => world(p.position)),
-      planned: planned?.points.map((p) => world(p.position)),
+      planned: routePoints ?? planned?.points.map((p) => world(p.position)),
       ship: world(value.state.position),
       apoapsis: apsis(orbit.apoapsisPosition),
       periapsis: orbit.periapsisAltitude >= 0 ? apsis(orbit.periapsisPosition) : null,

@@ -30,6 +30,13 @@ export const PIONEER_LANDING = {
   terminalSpeed: 0.35,
   terminalHeightGain: 0.6,
   velocityGain: 2.2,
+  responseSeconds: 0.35,
+  horizontalPositionGain: 0.25,
+  alignmentDistance: 1.2,
+  alignmentHeightPerMetre: 2,
+  maximumAlignmentHeight: 35,
+  alignmentHeightGain: 0.6,
+  maximumAlignmentClimb: 3,
   controlledContactSpeed: 3,
   controlledContactTilt: 0.35,
 };
@@ -62,7 +69,11 @@ function aim(
       : 0,
   };
 }
-export function landingAssessment(s: RocketFlightState, e: FlightEnvironment) {
+export function landingAssessment(
+  s: RocketFlightState,
+  e: FlightEnvironment,
+  groundRadius = e.planet.radius
+) {
   const t = flightTelemetry(s, e),
     reserve = landingReserve(s, e),
     up = unit(localPositionToPlanet(s.position, e));
@@ -86,10 +97,10 @@ export function landingAssessment(s: RocketFlightState, e: FlightEnvironment) {
     requiredFuel: reserve.fuelFraction,
     requiredHeight,
     turnSeconds,
-    feasible: enoughFuel && t.altitude > requiredHeight,
+    feasible: enoughFuel && t.altitude - (groundRadius - e.planet.radius) > requiredHeight,
     reason: !enoughFuel
       ? 'Insufficient protected landing propellant. Brake earlier or refuel before the next flight.'
-      : t.altitude <= requiredHeight
+      : t.altitude - (groundRadius - e.planet.radius) <= requiredHeight
         ? 'Too low to align and stop safely. Autoland unavailable; use manual emergency thrust.'
         : null,
   };
@@ -126,18 +137,49 @@ export function landingDescentCommand(
   const t = flightTelemetry(s, e),
     maxA = e.vehicle.thrustN / vehicleMass(s.fuel, e.vehicle),
     h = Math.max(0, s.position.y - target.y);
+  const gap = Math.hypot(target.x - s.position.x, target.z - s.position.z);
+  const alignmentHeight =
+    gap > PIONEER_LANDING.alignmentDistance
+      ? Math.min(
+          PIONEER_LANDING.maximumAlignmentHeight,
+          gap * PIONEER_LANDING.alignmentHeightPerMetre
+        )
+      : 0;
+  const stoppingHeight = Math.max(
+    0,
+    h - Math.max(0, -s.velocity.y) * PIONEER_LANDING.responseSeconds
+  );
   const braking = Math.max(0.5, maxA * PIONEER_LANDING.descentBrakingFraction - t.gravity);
   const desiredDown = Math.max(
     PIONEER_LANDING.terminalSpeed,
     Math.min(
-      Math.sqrt(2 * braking * h) * PIONEER_LANDING.descentSpeedFactor,
+      Math.sqrt(2 * braking * stoppingHeight) * PIONEER_LANDING.descentSpeedFactor,
       h * PIONEER_LANDING.terminalHeightGain
     )
   );
   const horizontalCap = Math.min(8, maxA * 0.25);
-  const ax = clamp((target.x - s.position.x) * 0.08 - s.velocity.x * 1.4, horizontalCap),
-    az = clamp((target.z - s.position.z) * 0.08 - s.velocity.z * 1.4, horizontalCap);
-  const ay = Math.max(0, t.gravity + (-desiredDown - s.velocity.y) * PIONEER_LANDING.velocityGain);
+  const ax = clamp(
+      (target.x - s.position.x) * PIONEER_LANDING.horizontalPositionGain - s.velocity.x * 1.4,
+      horizontalCap
+    ),
+    az = clamp(
+      (target.z - s.position.z) * PIONEER_LANDING.horizontalPositionGain - s.velocity.z * 1.4,
+      horizontalCap
+    );
+  const verticalTarget =
+    alignmentHeight > 0
+      ? Math.max(
+          -desiredDown,
+          Math.min(
+            PIONEER_LANDING.maximumAlignmentClimb,
+            (target.y + alignmentHeight - s.position.y) * PIONEER_LANDING.alignmentHeightGain
+          )
+        )
+      : -desiredDown;
+  const ay = Math.max(
+    0,
+    t.gravity + (verticalTarget - s.velocity.y) * PIONEER_LANDING.velocityGain
+  );
   if (ay < 0.05) return { ...aim(s, { x: 0, y: 1, z: 0 }, e), throttle: 0 };
   return aim(s, { x: ax, y: ay, z: az }, e);
 }

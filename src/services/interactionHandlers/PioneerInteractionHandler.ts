@@ -27,6 +27,17 @@ export class PioneerInteractionHandler implements InteractionHandler {
     const service = this.service(hit);
     if (!service) return [];
     const ship = useStarshipStore();
+    if (ship.landingCheckpointPending)
+      return [
+        {
+          targetId: PIONEER_TARGET_ID,
+          key: 'E',
+          repeat: false,
+          icon: 'load',
+          text: 'Retry landing save',
+          disabled: ship.busy,
+        },
+      ];
     const pending = this.refuelling === service;
     const full = isPropellantFull(ship.fuel);
     const boardable = service.canBoard();
@@ -65,6 +76,10 @@ export class PioneerInteractionHandler implements InteractionHandler {
     const service = this.service(hit);
     const action = this.getActions(hit).find((candidate) => candidate.key === key?.toUpperCase());
     if (!service || !action || action.disabled) return;
+    if (useStarshipStore().landingCheckpointPending) {
+      await service.summon();
+      return;
+    }
     if (action.key === 'F') {
       await service.board();
       return;

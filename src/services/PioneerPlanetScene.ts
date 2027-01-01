@@ -1,7 +1,12 @@
 import {
+  flightTerrainRadius,
+  length,
+  planetVectorToAddress,
+  localPositionToPlanet,
+} from '@/models/starship/PlanetFlight';
+import {
   Color3,
   Color4,
-  MeshBuilder,
   Mesh,
   VertexBuffer,
   StandardMaterial,
@@ -10,32 +15,42 @@ import {
 } from '@babylonjs/core';
 import { flightAltitude, type FlightEnvironment } from '@/models/starship/PlanetFlight';
 import type { RocketFlightState } from '@/models/starship/FlightDynamics';
+import { FlightGlobeSurface } from '@/models/starship/FlightGlobeSurface';
+import { getLiveMapTileAdapter } from '@/models/navigation/LiveMapTileAdapter';
+import WorldManager from '@/models/terrain/WorldManager';
+import { Vector3 } from '@babylonjs/core/Maths/math.vector';
+import { flightMetresPerSceneUnit } from '@/models/starship/FlightSceneFrame';
 
 /** Far-flight reference sphere. Fine, edited terrain remains the landing authority.
  * The launch tangent basis stays fixed during an orbit; only a supported terrain
  * handover may rebase it. This layer never constrains horizontal velocity. */
 export const PIONEER_PLANET_VIEW = {
-  curvedSurfaceAltitude: 180,
-  terrainFadeStart: 1500,
-  terrainFadeRange: 1000,
+  curvedSurfaceAltitude: 70,
+  terrainFadeStart: 80,
+  terrainFadeRange: 120,
   skyFadeStart: 500,
   skyFadeAtmosphereFraction: 0.8,
   fogExitAltitude: 1000,
 };
 export function createPioneerPlanetScene(scene: Scene, view = PIONEER_PLANET_VIEW) {
-  const planet = MeshBuilder.CreateSphere(
-    'Pioneer curved Mars',
-    { diameter: 2, segments: 64 },
-    scene
-  );
-  const material = new StandardMaterial('Pioneer distant regolith', scene);
-  material.diffuseColor = new Color3(0.58, 0.28, 0.14);
-  material.specularColor.setAll(0);
-  material.emissiveColor = new Color3(0.035, 0.012, 0.005);
-  material.fogEnabled = false;
-  planet.material = material;
-  planet.isPickable = false;
-  planet.setEnabled(false);
+  const globe = new FlightGlobeSurface(scene);
+  let connected = false;
+  let disposed = false;
+  const connectOverview = () => {
+    if (disposed || scene.isDisposed) return false;
+    if (connected) return true;
+    try {
+      globe.connect(getLiveMapTileAdapter());
+      connected = true;
+      return true;
+    } catch {
+      // A headless scene can still render the reference globe without game stores.
+      return false;
+    }
+  };
+  const anchorScratch = Vector3.Zero();
+  const spaceColor = new Color4(0.001, 0.002, 0.007, 1);
+  const clearColor = new Color4();
   const stars = new Mesh('Pioneer orbital stars', scene);
   const starMaterial = new StandardMaterial('Pioneer orbital starlight', scene);
   starMaterial.disableLighting = true;
@@ -64,11 +79,13 @@ export function createPioneerPlanetScene(scene: Scene, view = PIONEER_PLANET_VIE
   const terrainVisibility = new Map<Mesh, number>();
   const terrain = new Set(
     scene.meshes.filter(
-      (mesh): mesh is Mesh => mesh instanceof Mesh && /^terrain_chunk_/.test(mesh.name)
+      (mesh): mesh is Mesh =>
+        mesh instanceof Mesh && /^(terrain_chunk|flight_staged)_/.test(mesh.name)
     )
   );
   const added = scene.onNewMeshAddedObservable.add((mesh) => {
-    if (mesh instanceof Mesh && /^terrain_chunk_/.test(mesh.name)) terrain.add(mesh);
+    if (mesh instanceof Mesh && /^(terrain_chunk|flight_staged)_/.test(mesh.name))
+      terrain.add(mesh);
   });
   const removed = scene.onMeshRemovedObservable.add((mesh) => {
     if (mesh instanceof Mesh) {
@@ -81,13 +98,37 @@ export function createPioneerPlanetScene(scene: Scene, view = PIONEER_PLANET_VIE
   const skyVisibility = sky?.visibility ?? 1;
   let active = false;
   return {
-    update(s: RocketFlightState, e: FlightEnvironment, camera: FreeCamera) {
+    update(
+      s: RocketFlightState,
+      e: FlightEnvironment,
+      camera: FreeCamera,
+      geographicAnchor?: { x: number; z: number }
+    ) {
       const h = flightAltitude(s, e),
-        a = e.anchor ?? { x: 0, y: 0, z: 0 };
-      planet.position.set(a.x, a.y - e.planet.radius - 2, a.z);
-      planet.scaling.setAll(e.planet.radius);
-      planet.setEnabled(h > view.curvedSurfaceAltitude);
-      const fade = Math.min(1, Math.max(0, (h - view.terrainFadeStart) / view.terrainFadeRange));
+        k = flightMetresPerSceneUnit(e);
+      const geographic =
+        geographicAnchor ??
+        WorldManager.toGlobal(
+          new Vector3((e.anchor?.x ?? 0) / k, (e.anchor?.y ?? 0) / k, (e.anchor?.z ?? 0) / k)
+        );
+      const radial = localPositionToPlanet(s.position, e),
+        address = planetVectorToAddress(radial, geographic, e.planet);
+      const ground = globe.heightAt(address) ?? (e.anchor?.y ?? 0) / k;
+      const groundAltitude = flightTerrainRadius(e, ground) - e.planet.radius;
+      const clearance = Math.max(0, length(radial) - flightTerrainRadius(e, ground)),
+        sceneHeight = clearance / k;
+      const skyStart = Math.max(view.skyFadeStart, groundAltitude + 500);
+      const skyRange = Math.max(500, e.planet.atmosphere.top - skyStart);
+      if (sceneHeight > view.curvedSurfaceAltitude && !connected) {
+        connectOverview();
+      }
+      anchorScratch.set((e.anchor?.x ?? 0) / k, (e.anchor?.y ?? 0) / k, (e.anchor?.z ?? 0) / k);
+
+      globe.update(s, e, geographic, sceneHeight > view.curvedSurfaceAltitude, h);
+      const fade = Math.min(
+        1,
+        Math.max(0, (sceneHeight - view.terrainFadeStart) / view.terrainFadeRange)
+      );
       for (const mesh of terrain) {
         if (fade > 0) {
           if (!terrainVisibility.has(mesh)) terrainVisibility.set(mesh, mesh.visibility);
@@ -97,40 +138,29 @@ export function createPioneerPlanetScene(scene: Scene, view = PIONEER_PLANET_VIE
           terrainVisibility.delete(mesh);
         }
       }
-      const space = Math.min(
-        1,
-        Math.max(
-          0,
-          (h - view.skyFadeStart) / (e.planet.atmosphere.top * view.skyFadeAtmosphereFraction)
-        )
-      );
+      const space = Math.min(1, Math.max(0, (h - skyStart) / skyRange));
       stars.setEnabled(space > 0.05);
       stars.visibility = space;
-      stars.scaling.setAll(e.planet.radius * 2 + Math.max(0, h));
+      stars.scaling.setAll((e.planet.radius * 2 + Math.max(0, h)) / k);
       const wasActive = active;
-      active = h > Math.min(view.fogExitAltitude, e.planet.atmosphere.top * 0.2);
+      active = clearance > Math.min(view.fogExitAltitude, e.planet.atmosphere.top * 0.2);
       if (active) {
         scene.fogEnabled = false;
-        const space = Math.min(
-          1,
-          Math.max(
-            0,
-            (h - view.skyFadeStart) / (e.planet.atmosphere.top * view.skyFadeAtmosphereFraction)
-          )
-        );
-        scene.clearColor = Color4.Lerp(prior.clear, new Color4(0.001, 0.002, 0.007, 1), space);
+        const space = Math.min(1, Math.max(0, (h - skyStart) / skyRange));
+        Color4.LerpToRef(prior.clear, spaceColor, space, clearColor);
+        scene.clearColor.copyFrom(clearColor);
         if (sky) sky.visibility = skyVisibility * (1 - space);
       } else {
         scene.fogEnabled = prior.fog;
         if (wasActive) scene.clearColor.copyFrom(prior.clear);
         if (sky) sky.visibility = skyVisibility;
       }
-      camera.maxZ = Math.max(6000, e.planet.radius * 5 + Math.max(0, h) * 3);
+      camera.maxZ = Math.max(6000, (e.planet.radius * 5 + Math.max(0, h) * 3) / k);
       // The camera helper owns subject focus and radial orientation. Applying
       // another basis rotation here would move the focus off a horizontal hull.
     },
     restore() {
-      planet.setEnabled(false);
+      globe.restore();
       stars.setEnabled(false);
       for (const [mesh, visibility] of terrainVisibility)
         if (!mesh.isDisposed()) mesh.visibility = visibility;
@@ -141,13 +171,17 @@ export function createPioneerPlanetScene(scene: Scene, view = PIONEER_PLANET_VIE
       active = false;
     },
     dispose() {
+      disposed = true;
+      this.restore();
       scene.onNewMeshAddedObservable.remove(added);
       scene.onMeshRemovedObservable.remove(removed);
-      planet.dispose();
-      material.dispose();
+      globe.dispose();
       stars.dispose();
       starMaterial.dispose();
-      this.restore();
     },
+    coarseHeightAt: (address: { x: number; z: number }) => globe.heightAt(address),
+    prepareOverview: (): Promise<boolean> =>
+      connectOverview() ? globe.prepareOverview() : Promise.resolve(false),
+    diagnostics: () => globe.diagnostics(),
   };
 }

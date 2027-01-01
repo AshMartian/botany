@@ -1,6 +1,7 @@
 <template>
   <section v-if="ship.piloting && telemetry && plan" class="flight-plan" aria-label="Flight plan">
     <h2 v-if="ship.landingPhase">Autoland</h2>
+    <h2 v-else-if="route">Waypoint flight</h2>
     <IconSelect
       v-else
       label="Maneuver"
@@ -19,27 +20,44 @@
         <dd>{{ altitude(telemetry.vacuum.periapsisAltitude) }}</dd>
       </div>
       <div>
-        <dt>{{ ship.landingPhase ? 'Fuel remaining' : 'Burn estimate' }}</dt>
-        <dd>{{ percent(ship.landingPhase ? ship.fuel : plan.fuelRequired) }}</dd>
+        <dt>
+          {{ ship.landingPhase ? 'Fuel remaining' : route ? 'Flight estimate' : 'Burn estimate' }}
+        </dt>
+        <dd>
+          {{
+            percent(ship.landingPhase ? ship.fuel : route ? route.fuelRequired : plan.fuelRequired)
+          }}
+        </dd>
       </div>
       <div>
         <dt>{{ ship.landingPhase ? 'Descent budget' : 'Landing reserve' }}</dt>
         <dd>
           {{
             percent(
-              ship.landingPhase ? telemetry.landingReserve.fuelFraction : plan.reserveFraction
+              ship.landingPhase
+                ? telemetry.landingReserve.fuelFraction
+                : route
+                  ? route.landingReserve
+                  : plan.reserveFraction
             )
           }}
         </dd>
       </div>
     </dl>
     <p
-      v-if="!ship.landingPhase && plan.fuelAfter < plan.reserveFraction"
+      v-if="!route && !ship.landingPhase && plan.fuelAfter < plan.reserveFraction"
       class="plan-warning"
       role="status"
     >
       Need ≥{{ percent(plan.fuelRequired + plan.reserveFraction) }} including reserve · Have
       {{ percent(ship.fuel) }}
+    </p>
+    <p v-if="route" class="flight-note route-progress" role="status">
+      {{ ship.maneuverPhase.split(' · ')[0] || ship.status }} · {{ duration(remainingSeconds) }} to
+      approach
+    </p>
+    <p v-if="route && ship.fuel < route.landingReserve" class="plan-warning" role="alert">
+      Below landing reserve · Take manual control
     </p>
     <button
       v-if="ship.mode === 'autopilot' || engaging"
@@ -59,9 +77,10 @@
     </button>
     <p
       v-if="
-        ship.maneuver ||
-        ship.landingPhase ||
-        (!plan.feasible && plan.fuelAfter >= plan.reserveFraction)
+        !route &&
+        (ship.maneuver ||
+          ship.landingPhase ||
+          (!plan.feasible && plan.fuelAfter >= plan.reserveFraction))
       "
       class="flight-note"
     >
@@ -71,15 +90,23 @@
     <details @toggle="revealDetails">
       <summary>Flight data and estimate limits</summary>
       <dl class="flight-values">
-        <div v-if="!ship.landingPhase">
+        <div v-if="route">
+          <dt>After approach</dt>
+          <dd>{{ percent(Math.max(0, route.fuelAfter)) }}</dd>
+        </div>
+        <div v-if="route">
+          <dt>Planned flight</dt>
+          <dd>{{ duration(route.travelSeconds) }}</dd>
+        </div>
+        <div v-if="!ship.landingPhase && !route">
           <dt>After burn</dt>
           <dd>{{ percent(Math.max(0, plan.fuelAfter)) }}</dd>
         </div>
-        <div v-if="!ship.landingPhase">
+        <div v-if="!ship.landingPhase && !route">
           <dt>Full-thrust time</dt>
           <dd>{{ plan.burnSeconds.toFixed(1) }} s</dd>
         </div>
-        <div v-if="!ship.landingPhase">
+        <div v-if="!ship.landingPhase && !route">
           <dt>Burn Δv</dt>
           <dd>{{ plan.deltaV.toFixed(0) }} m/s</dd>
         </div>
@@ -114,7 +141,17 @@
           <dd>{{ ((snapshot?.environment.planet.radius ?? 0) / 1000).toFixed(1) }} km</dd>
         </div>
       </dl>
-      <p v-if="!ship.landingPhase" class="flight-note">
+      <ol v-if="route && remainingBurns.length" class="route-burns" aria-label="Next planned burns">
+        <li v-for="(burn, index) in remainingBurns" :key="index">
+          {{ burn.phase }} ·
+          {{ duration(Math.max(0, burn.startSeconds - ship.routeElapsedSeconds)) }} from now ·
+          {{ percent(burn.fuelRequired) }}
+        </li>
+      </ol>
+      <p v-if="route" class="flight-note">
+        Finite-thrust forecast. Terrain checks may divert the shuttle.
+      </p>
+      <p v-else-if="!ship.landingPhase" class="flight-note">
         {{ plan.warning || 'Impulse estimate; finite burns and steering change the actual cost.' }}
       </p>
       <p class="flight-note">
@@ -136,6 +173,17 @@ const telemetry = computed(() => props.flightPlan.telemetry.value);
 const plan = computed(() => props.flightPlan.plan.value);
 const prediction = computed(() => props.flightPlan.prediction.value);
 const ship = useStarshipStore();
+const route = computed(() =>
+  ship.mode === 'autopilot' && !ship.maneuver && !ship.landingPhase ? ship.activeRoutePlan : null
+);
+const remainingSeconds = computed(() =>
+  Math.max(0, (route.value?.travelSeconds ?? 0) - ship.routeElapsedSeconds)
+);
+const remainingBurns = computed(
+  () =>
+    route.value?.burns.filter((burn) => burn.endSeconds >= ship.routeElapsedSeconds).slice(0, 8) ??
+    []
+);
 const engaging = ref(false);
 const service = () => getPersonalStarship();
 const options = [
@@ -149,6 +197,11 @@ function choose(value: IconSelectValue) {
 }
 function percent(value: number) {
   return `${(value * 100).toFixed(1)}%`;
+}
+function duration(value: number) {
+  if (!Number.isFinite(value)) return 'Unavailable';
+  const seconds = Math.max(0, Math.ceil(value));
+  return seconds < 60 ? `${seconds} s` : `${Math.floor(seconds / 60)} m ${seconds % 60} s`;
 }
 function altitude(value: number | null) {
   if (value === null) return 'Escape';
@@ -167,7 +220,7 @@ async function engage() {
 function revealDetails(event: Event) {
   const details = event.currentTarget as HTMLDetailsElement;
   if (details.open)
-    details.querySelector('summary')?.scrollIntoView({ block: 'start', behavior: 'smooth' });
+    details.querySelector('summary')?.scrollIntoView?.({ block: 'start', behavior: 'smooth' });
 }
 </script>
 <style scoped>
@@ -192,6 +245,12 @@ dt {
 }
 dd {
   margin: 0;
+  font-variant-numeric: tabular-nums;
+}
+.route-burns {
+  margin: 8px 0;
+  padding-left: 18px;
+  color: #bcd3dc;
   font-variant-numeric: tabular-nums;
 }
 .flight-note,

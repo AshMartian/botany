@@ -61,3 +61,30 @@ test('keeps saved waypoint distinct from destination selection and disposes hidd
   expect(scene.getMeshByName('atlasWaypoint')).toBeNull();
   expect(scene.getMeshByName('atlasPlayer')?.isEnabled()).toBe(true);
 });
+
+test('keeps the green shuttle contact distinct from waypoint and disposes it when cleared', () => {
+  const body = { x: 800, z: 4608 },
+    waypoint = { x: 900, z: 4608 },
+    landing = { x: 910, z: 4612 };
+  renderer.setSites([], body, [], waypoint, landing);
+  const target = scene.getMeshByName('atlasLandingTarget')!;
+  const expected = toGlobe(landing, ATLAS_MARKER_RADIUS);
+  expect(
+    Vector3.Distance(target.position, new Vector3(expected.x, expected.y, expected.z))
+  ).toBeLessThan(1e-10);
+  expect(target.metadata).toMatchObject({
+    navigationMarker: 'landing-target',
+    symbol: 'shuttle',
+    label: 'Shuttle landing target',
+    point: landing,
+  });
+  expect(target.billboardMode).toBe(7);
+  expect(target.getTotalVertices()).toBe(9);
+  expect(target.isPickable).toBe(false);
+  expect(scene.getMeshByName('atlasWaypoint')!.metadata.point).toEqual(waypoint);
+  renderer.setDestination({ x: 1000, z: 4700 });
+  expect(target.metadata.point).toEqual(landing);
+  renderer.setSites([], body, [], waypoint, null);
+  expect(target.isDisposed()).toBe(true);
+  expect(scene.getMeshByName('atlasLandingTarget')).toBeNull();
+});

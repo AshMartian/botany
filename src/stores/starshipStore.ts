@@ -40,6 +40,7 @@ export const useStarshipStore = defineStore('personal-starship', {
     maneuver: null as 'launch' | 'circularize' | 'deorbit' | null,
     maneuverPhase: '',
     piloting: false,
+    autonomousFlight: false,
     boarding: false,
     disembarking: false,
     cameraMode: 'Chase' as import('@/services/PioneerFlightCamera').PioneerCameraMode,
@@ -49,7 +50,19 @@ export const useStarshipStore = defineStore('personal-starship', {
     landed: true,
     watching: false,
     nearby: false,
+    commandedLandingTarget: null as StarshipAnchor | null,
     landingTarget: null as StarshipAnchor | null,
+    landingTargetKind: null as 'terrain' | 'pad' | null,
+    landingTargetSlope: null as number | null,
+    landingTargetStatus: '',
+    activeRouteEnvironment: null as FlightEnvironment | null,
+    activeRouteGeographicAnchor: null as MapPoint | null,
+    landingCheckpointPending: false,
+    activeRoutePlan: null as import('@/models/starship/FlightRoutes').FlightRoutePlan | null,
+    routeElapsedSeconds: 0,
+    routeGeographicAnchor: null as MapPoint | null,
+    routeEnvironment: null as FlightEnvironment | null,
+    routePlan: null as import('@/models/starship/FlightRoutes').FlightRoutePlan | null,
     landingPhase: '' as '' | 'braking' | 'loading' | 'descent',
     contactSpeed: null as number | null,
     landingOutcome: null as 'controlled' | 'impact' | null,
@@ -98,7 +111,11 @@ export const useStarshipStore = defineStore('personal-starship', {
         return false;
       }
     },
-    async saveAnchor(p: StarshipAnchor, current: () => boolean = () => true) {
+    async saveAnchor(
+      p: StarshipAnchor,
+      current: () => boolean = () => true,
+      pose?: DurableShip['landingPose']
+    ) {
       if (![p.x, p.y, p.z].every(Number.isFinite)) {
         this.error = 'Invalid landing position.';
         return false;
@@ -108,6 +125,8 @@ export const useStarshipStore = defineStore('personal-starship', {
         ship.anchor = anchor;
         ship.airborne = false;
         ship.flightSnapshot = null;
+        ship.crewAboard = false;
+        if (pose !== undefined) ship.landingPose = pose;
       }, current);
     },
     markArrivalSeen(current: () => boolean = () => true) {

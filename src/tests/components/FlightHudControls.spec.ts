@@ -1,22 +1,26 @@
 import '@/stores/terrainStore';
+import '@testing-library/jest-dom';
 import { beforeEach, afterEach, expect, it, vi } from 'vitest';
 import { createPinia, setActivePinia } from 'pinia';
 import { render, cleanup, fireEvent } from '@testing-library/vue';
 import { nextTick } from 'vue';
 import FlightHud from '@/views/gui/FlightHud.vue';
 import { useStarshipStore } from '@/stores/starshipStore';
+import { useNavigationStore } from '@/stores/navigationStore';
+import { COMPRESSED_MARS, PIONEER_VEHICLE } from '@/models/starship/PlanetFlightConfig';
 import { useAppStore } from '@/stores/appStore';
 const service = vi.hoisted(() => ({
   setInput: vi.fn(),
   setThrottle: vi.fn(),
   setSas: vi.fn(),
   setAutopilot: vi.fn(),
-  quote: vi.fn(() => null),
+  quote: vi.fn((): number | null => null),
 }));
 vi.mock('@/services/PersonalStarship', () => ({ getPersonalStarship: () => service }));
 beforeEach(() => {
   setActivePinia(createPinia());
   vi.clearAllMocks();
+  service.quote.mockReturnValue(null);
   Object.assign(useAppStore(), { isMobile: true, touchControls: true, mapOpen: false });
   Object.assign(useStarshipStore(), {
     piloting: true,
@@ -66,4 +70,40 @@ it('neutralizes on atlas opening and does not add a touch joystick to desktop', 
   useAppStore().isMobile = false;
   await nextTick();
   expect(v.queryByRole('group', { name: 'Pitch and yaw joystick' })).toBeNull();
+});
+
+it('shows spherical metres to the commanded landing target across the seam regardless of native scene scale', async () => {
+  const ship = useStarshipStore(),
+    planet = COMPRESSED_MARS;
+  const environment = {
+    planet,
+    vehicle: PIONEER_VEHICLE,
+    anchor: { x: 4000, y: 2000, z: -3000 },
+    frameRadius: planet.radius + 2000,
+    metresPerSceneUnit: 10.226,
+  };
+  Object.assign(ship, {
+    mode: 'autopilot',
+    flightEnvironment: environment,
+    flightGeographicAnchor: { x: planet.addressWidth - 4, z: planet.addressHeight / 2 },
+    commandedLandingTarget: { x: 6, y: 0, z: planet.addressHeight / 2 },
+    landingTarget: { x: planet.addressWidth / 2, y: 0, z: planet.addressHeight / 2 },
+    maneuverPhase: 'coast · 0.1 km to landing',
+    flight: { ...ship.flight, position: { ...environment.anchor } },
+  });
+  const view = render(FlightHud);
+  const target = view.container.querySelector('.flight-target');
+  expect(target).toHaveTextContent('coast · 102 m');
+  environment.metresPerSceneUnit = 1;
+  ship.flightEnvironment = { ...environment };
+  await nextTick();
+  expect(target).toHaveTextContent('102 m');
+});
+it('gives an actionable unavailable-route state instead of displaying a fictional 200% fuel requirement', () => {
+  useNavigationStore().waypoint = { x: 42, z: 84 };
+  service.quote.mockReturnValue(2);
+  const view = render(FlightHud),
+    target = view.container.querySelector('.flight-target');
+  expect(target).toHaveTextContent('Route unavailable · Open Atlas');
+  expect(target).not.toHaveTextContent('200%');
 });

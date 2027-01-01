@@ -92,3 +92,23 @@ it('emits bounded dust only under nearby thrust and stops the residual cloud', (
   scene.dispose();
   engine.dispose();
 });
+it('conforms both stair lip edges to ground after parent yaw and tilt', () => {
+  const engine = new NullEngine(),
+    scene = new Scene(engine),
+    root = new TransformNode('tilted ship', scene),
+    stairs = createPioneerStairs(scene, root);
+  root.position.set(12, 20, -30);
+  root.rotation.set(0.08, 0.6, -0.06);
+  stairs.conformGround(() => 20.1);
+  const vertices = stairs.mesh.getVerticesData('position')!;
+  for (const index of [18, 21]) {
+    const end = Vector3.TransformCoordinates(
+      Vector3.FromArray(vertices, index),
+      root.getWorldMatrix()
+    );
+    expect(end.y).toBeCloseTo(20.125, 4);
+  }
+  stairs.dispose();
+  scene.dispose();
+  engine.dispose();
+});

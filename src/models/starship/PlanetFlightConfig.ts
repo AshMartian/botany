@@ -6,6 +6,8 @@ export interface PlanetProfile {
   atmosphere: { surfaceDensity: number; scaleHeight: number; top: number };
   addressWidth: number;
   addressHeight: number;
+  /** Optional physical metres per native scene unit; otherwise derived from circumference. */
+  sceneMetresPerUnit?: number;
 }
 export interface VehicleProfile {
   dryMass: number;
@@ -75,3 +77,23 @@ export const FLIGHT_MANEUVER = {
   eccentricityTolerance: 0.025,
   entryPeriapsisFactor: 0.3,
 } as const;
+
+/** Native scene distances and physical clearance are deliberately named separately. */
+export const PIONEER_SURFACE_FLIGHT = Object.freeze({
+  terrainTimeoutMs: 15000,
+  retrySeconds: 3,
+  fineRadiusScene: 240,
+  rebaseDistanceScene: 100,
+  stagingRelevanceScene: 180,
+  prepareClearanceMetres: 1500,
+  missingSupportWarningMetres: 30,
+  finalValidationSeconds: 0.8,
+  diversionRouteDistanceScene: 20,
+  emergencySearchRadiusScene: 24,
+  padLeaseRenewMs: 10000,
+  settledSeconds: 0.4,
+  gearDeployClearanceMetres: 120,
+  gearFullClearanceMetres: 20,
+  gearSlewPerSecond: 1.5,
+  drillSeconds: 1.2,
+});

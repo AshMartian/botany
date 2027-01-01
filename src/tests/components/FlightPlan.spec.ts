@@ -7,6 +7,7 @@ import { computed, defineComponent, h, ref, shallowRef } from 'vue';
 import FlightPlan from '@/views/gui/FlightPlan.vue';
 import { useStarshipStore } from '@/stores/starshipStore';
 import { maneuverPlan, flightTelemetry } from '@/models/starship/FlightPlanning';
+import { FLIGHT_ROUTE, type FlightRoutePlan } from '@/models/starship/FlightRoutes';
 import { COMPRESSED_MARS, PIONEER_VEHICLE } from '@/models/starship/PlanetFlightConfig';
 import { usePioneerFlightPlan } from '@/views/gui/usePioneerFlightPlan';
 const service = vi.hoisted(() => ({ executeManeuver: vi.fn(), setAutopilot: vi.fn() }));
@@ -168,4 +169,75 @@ it('shows the active landing without orbital burn fields or a hypothetical amber
   );
   expect(holder.plan?.plan.value?.feasible).toBe(true);
   expect(holder.plan?.trajectory.value?.planned).toBeUndefined();
+});
+
+function routeFixture(): FlightRoutePlan {
+  return {
+    requestedWaypoint: { x: 500, z: 4608 },
+    landingTarget: { x: 0, y: 30000, z: 0 },
+    planeNormal: { x: 1, y: 0, z: 0 },
+    departureRadius: 37200,
+    cruiseHeight: 7000,
+    orbital: true,
+    options: { ...FLIGHT_ROUTE },
+    feasible: true,
+    abortReason: null,
+    prediction: [],
+    burns: [
+      { phase: 'deorbit', startSeconds: 400, endSeconds: 415, fuelRequired: 0.015 },
+      { phase: 'brake', startSeconds: 490, endSeconds: 510, fuelRequired: 0.12 },
+    ],
+    travelSeconds: 540,
+    firstBurnSeconds: 400,
+    deorbitSeconds: 400,
+    fuelRequired: 0.235,
+    landingReserve: 0.125,
+    fuelAfter: 0.15,
+    entry: null,
+    orbitSeconds: 0,
+    captureSeconds: 490,
+    model: 'finite-thrust-great-circle',
+  };
+}
+it('shows the commanded route budget and elapsed ETA independently from the map preview or maneuver selection', async () => {
+  const view = fixture(),
+    ship = useStarshipStore(),
+    route = routeFixture();
+  Object.assign(ship, {
+    mode: 'autopilot',
+    activeRoutePlan: route,
+    routeElapsedSeconds: 120,
+    maneuverPhase: 'Coast',
+    routePlan: { ...route, fuelRequired: 0.9, travelSeconds: 999 },
+  });
+  await view.findByRole('heading', { name: 'Waypoint flight' });
+  expect(view.queryByRole('combobox', { name: 'Maneuver' })).toBeNull();
+  expect(view.getByText('Flight estimate').nextElementSibling).toHaveTextContent('23.5%');
+  expect(view.getByText('Landing reserve').nextElementSibling).toHaveTextContent('12.5%');
+  expect(view.getByRole('status')).toHaveTextContent('Coast · 7 m 0 s to approach');
+  expect(view.queryByText('Full-thrust time')).toBeNull();
+  expect(view.queryByText('Burn Δv')).toBeNull();
+  await fireEvent.click(view.getByText('Flight data and estimate limits'));
+  expect(view.getByText('After approach').nextElementSibling).toHaveTextContent('15.0%');
+  expect(view.getByRole('list', { name: 'Next planned burns' })).toHaveTextContent(
+    'deorbit · 4 m 40 s from now · 1.5%'
+  );
+  ship.routeElapsedSeconds = 150;
+  await waitFor(() => expect(view.getByRole('status')).toHaveTextContent('6 m 30 s to approach'));
+  expect(service.executeManeuver).not.toHaveBeenCalled();
+  await fireEvent.click(view.getByRole('button', { name: 'Take manual control' }));
+  expect(service.setAutopilot).toHaveBeenCalledExactlyOnceWith(false);
+});
+it('retains the reserve warning and direct recovery action during waypoint flight', async () => {
+  const view = fixture(0.1),
+    ship = useStarshipStore();
+  Object.assign(ship, {
+    mode: 'autopilot',
+    activeRoutePlan: routeFixture(),
+    routeElapsedSeconds: 500,
+    maneuverPhase: 'Braking',
+  });
+  expect(await view.findByRole('alert')).toHaveTextContent('Below landing reserve');
+  expect(view.getByRole('button', { name: 'Take manual control' })).toBeEnabled();
+  expect(view.queryByText(/including reserve · Have/)).toBeNull();
 });

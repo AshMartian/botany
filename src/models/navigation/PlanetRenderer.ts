@@ -1069,6 +1069,28 @@ export default class PlanetRenderer {
     return mesh;
   }
 
+  private landingTargetMarker(size: number, color: string): Mesh {
+    const mesh = new Mesh('atlasLandingTarget', this.scene);
+    const data = new VertexData();
+    // Nose, clipped wings and tail corners distinguish the shuttle contact.
+    data.positions = [
+      0, 0.7, 0, 0.18, 0, 0, 0.6, -0.3, 0, 0.2, -0.2, 0, 0.16, -0.5, 0, -0.16, -0.5, 0, -0.18, 0, 0,
+      -0.6, -0.3, 0, -0.2, -0.2, 0,
+    ].map((n) => n * size);
+    data.indices = [0, 1, 6, 1, 2, 3, 1, 3, 4, 1, 4, 5, 1, 5, 6, 6, 5, 8, 6, 8, 7];
+    data.normals = [];
+    VertexData.ComputeNormals(data.positions, data.indices, data.normals);
+    data.applyToMesh(mesh);
+    const material = new StandardMaterial('atlasLandingTargetMaterial', this.scene);
+    material.emissiveColor = Color3.FromHexString(color);
+    material.disableLighting = true;
+    material.backFaceCulling = false;
+    mesh.material = material;
+    mesh.billboardMode = Mesh.BILLBOARDMODE_ALL;
+    this.markerDiameters.set(mesh, size);
+    return mesh;
+  }
+
   private createStars(): void {
     // Deterministic, distributed over a sphere, with subtle warm/cool variation.
     let seed = 771;
@@ -1125,7 +1147,8 @@ export default class PlanetRenderer {
     sites: PlanetSite[],
     player: MapPoint | null,
     patches: MapPoint[],
-    waypoint: MapPoint | null = null
+    waypoint: MapPoint | null = null,
+    landingTarget: MapPoint | null = null
   ): void {
     if (this.initializing || this.disposed) return;
     const changed = this.updateMarkerBatch('atlas-base-sites', '#8ce8ff', sites, true);
@@ -1165,15 +1188,27 @@ export default class PlanetRenderer {
     for (const [name, point, size, color] of [
       ['atlasPlayer', player, 0.05, '#ffffff'],
       ['atlasWaypoint', waypoint, 0.055, '#ffcf72'],
+      ['atlasLandingTarget', landingTarget, 0.075, '#73f5a1'],
     ] as const) {
       if (!point) continue;
-      const mesh = this.marker(name, size, color);
+      const mesh =
+        name === 'atlasLandingTarget'
+          ? this.landingTargetMarker(size, color)
+          : this.marker(name, size, color);
       mesh.position.copyFromFloats(
         ...this.xyz(toGlobe(point, this.relief ? GLOBE_RADIUS + 0.15 : ATLAS_MARKER_RADIUS))
       );
       mesh.isPickable = false;
       mesh.metadata = {
-        navigationMarker: name === 'atlasPlayer' ? 'player' : 'waypoint',
+        navigationMarker:
+          name === 'atlasPlayer'
+            ? 'player'
+            : name === 'atlasLandingTarget'
+              ? 'landing-target'
+              : 'waypoint',
+        ...(name === 'atlasLandingTarget'
+          ? { symbol: 'shuttle', label: 'Shuttle landing target' }
+          : {}),
         point: { ...point },
       };
       this.sites.push(mesh);

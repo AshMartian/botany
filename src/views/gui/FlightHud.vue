@@ -40,14 +40,17 @@
       >
       <template v-else-if="ship.maneuver">{{ ship.maneuverPhase }}</template>
       <template v-else-if="activeTargetDistance !== null">
-        Landing site · {{ number(activeTargetDistance, 0) }} m
+        {{ ship.maneuverPhase.split(' · ')[0] || 'Landing site' }} ·
+        {{ number(activeTargetDistance, 0) }} m
       </template>
       <template v-else-if="navigation.waypoint"
         >{{ navigation.waypointLabel }} ·
         {{
-          autopilotQuote === null
-            ? 'Fuel quote unavailable'
-            : 'Need ≥' + Number((autopilotQuote * 100).toFixed(1)) + '%'
+          autopilotQuote === null || !Number.isFinite(autopilotQuote)
+            ? 'Plan in Atlas'
+            : autopilotQuote > 1
+              ? 'Route unavailable · Open Atlas'
+              : 'Need ≥' + Number((autopilotQuote * 100).toFixed(1)) + '%'
         }}</template
       >
       <template v-else>Autopilot destination: choose a waypoint in Atlas</template>
@@ -244,8 +247,12 @@ import { inverseFlightAttitudeMatrix } from '@/models/starship/FlightAttitude';
 import { rocketThrustDirection } from '@/models/starship/FlightDynamics';
 import { flightTelemetry } from '@/models/starship/FlightPlanning';
 import { flightHeading } from '@/models/starship/FlightHeading';
-import { dot, localPositionToPlanet, unit } from '@/models/starship/PlanetFlight';
-import WorldManager from '@/models/terrain/WorldManager';
+import {
+  dot,
+  localPositionToPlanet,
+  planetVectorToGlobe,
+  unit,
+} from '@/models/starship/PlanetFlight';
 import { useNavigationStore } from '@/stores/navigationStore';
 import { useAppStore } from '@/stores/appStore';
 import { useStarshipStore } from '@/stores/starshipStore';
@@ -268,11 +275,16 @@ const radialUp = computed(() =>
 );
 const service = () => getPersonalStarship();
 const activeTargetDistance = computed(() => {
-  if (ship.mode !== 'autopilot' || !ship.landingTarget || !ship.flight) return null;
-  const target = WorldManager.toEngine(
-    new Vector3(ship.landingTarget.x, ship.landingTarget.y, ship.landingTarget.z)
+  const target = ship.commandedLandingTarget ?? ship.landingTarget;
+  const environment = ship.flightEnvironment,
+    anchor = ship.flightGeographicAnchor;
+  if (ship.mode !== 'autopilot' || !target || !ship.flight || !environment || !anchor) return null;
+  const radial = unit(localPositionToPlanet(ship.flight.position, environment));
+  const current = planetVectorToGlobe(radial, anchor, environment.planet);
+  const destination = planetVectorToGlobe({ x: 0, y: 1, z: 0 }, target, environment.planet);
+  return (
+    Math.acos(Math.max(-1, Math.min(1, dot(current, destination)))) * environment.planet.radius
   );
-  return Math.hypot(target.x - ship.flight.position.x, target.z - ship.flight.position.z);
 });
 const number = (value: number, decimals: number) => {
   if (!Number.isFinite(value)) return '—';

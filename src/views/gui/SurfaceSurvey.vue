@@ -10,6 +10,8 @@
     :data-player-z="player?.z"
     :data-waypoint-x="waypoint?.x"
     :data-waypoint-z="waypoint?.z"
+    :data-landing-target-x="landingTarget?.x"
+    :data-landing-target-z="landingTarget?.z"
     data-map-source="procedural-elevation"
     :data-map-revision="mapDiagnostics.revision"
     :data-map-native="mapDiagnostics.native"
@@ -51,6 +53,7 @@
       >
       <span v-if="player"> · White: player</span
       ><span v-if="waypoint"> · Gold: saved waypoint</span>
+      <span v-if="landingTarget"> · ▴ SHIP: safe landing target</span>
       <span v-if="mapDiagnostics.unavailable"> · Dark: surface unavailable; cave floor not mapped</span>
     </p>
   </div>
@@ -93,6 +96,7 @@ const props = withDefaults(
     selected: MapPoint;
     player?: MapPoint | null;
     waypoint?: MapPoint | null;
+    landingTarget?: MapPoint | null;
     sites: Site[];
     entrances?: { id: string; point: MapPoint; label: string }[];
     level: number;
@@ -114,6 +118,7 @@ const props = withDefaults(
     globeAvailable: false,
     player: null,
     waypoint: null,
+    landingTarget: null,
     entrances: () => [],
   }
 );
@@ -547,6 +552,32 @@ function drawMeasured(): void {
       ctx.stroke();
     }
   }
+  if (props.landingTarget) {
+    const p = screen(props.landingTarget, width, height);
+    if (p.x >= -12 && p.x <= width + 12 && p.y >= -12 && p.y <= height + 12) {
+      ctx.fillStyle = '#73f5a1';
+      ctx.beginPath();
+      ctx.moveTo(p.x, p.y - 10);
+      for (const [x, y] of [
+        [3, 0],
+        [9, 4],
+        [3, 3],
+        [2, 8],
+        [-2, 8],
+        [-3, 3],
+        [-9, 4],
+        [-3, 0],
+      ])
+        ctx.lineTo(p.x + x, p.y + y);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      ctx.font = 'bold 10px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.strokeText('SHIP', p.x, p.y + 20);
+      ctx.fillText('SHIP', p.x, p.y + 20);
+    }
+  }
   if (props.player) {
     const p = screen(props.player, width, height);
     if (p.x >= -6 && p.x <= width + 6 && p.y >= -6 && p.y <= height + 6) {
@@ -955,6 +986,7 @@ watch(
     props.selected,
     props.player,
     props.waypoint,
+    props.landingTarget,
     props.entrances,
     props.level,
     props.water,

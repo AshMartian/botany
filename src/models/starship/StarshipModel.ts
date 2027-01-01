@@ -6,14 +6,22 @@ import {
   PBRMaterial,
   Scene,
   TransformNode,
+  Vector3,
+  Quaternion,
   VertexData,
 } from '@babylonjs/core';
 import { MachineParts } from '../building/MachineParts';
+import {
+  LANDING_FEET,
+  LANDING_CONTACT_LIMITS,
+  type LandingContactAssessment,
+} from './LandingContacts';
 
 export interface StarshipModel {
   root: TransformNode;
   setLanding(progress: number): void;
   setHatch(progress: number): void;
+  setLandingContacts(contacts: LandingContactAssessment | null, progress?: number): void;
   setThrust(amount: number): void;
   dispose(): void;
 }
@@ -204,6 +212,85 @@ export function createStarship(scene: Scene): StarshipModel {
   steps.box(tile, [0, 3.94, 0.02], [1.38, 0.14, 0.55]);
   steps.finish('stair');
 
+  // Three articulated, retractable auger pylons bear the load; aerodynamic
+  // wing tips remain elevated so they do not intersect a mild landing slope.
+  const pylons = LANDING_FEET.map((foot) => {
+    const strut = MeshBuilder.CreateCylinder(
+      'pioneer-pylon-' + foot.id,
+      { height: 1, diameter: 0.095, tessellation: 12 },
+      scene
+    );
+    strut.parent = root;
+    strut.material = alloy;
+    const shoe = MeshBuilder.CreateCylinder(
+      'pioneer-pylon-shoe-' + foot.id,
+      { height: 0.07, diameter: 0.36, tessellation: 12 },
+      scene
+    );
+    shoe.parent = root;
+    shoe.material = tile;
+    const drill = MeshBuilder.CreateCylinder(
+      'pioneer-pylon-auger-' + foot.id,
+      { height: 1, diameterTop: 0.09, diameterBottom: 0.035, tessellation: 8 },
+      scene
+    );
+    drill.parent = root;
+    drill.material = copper;
+    const braceRoot = new TransformNode('pioneer-pylon-brace-' + foot.id, scene);
+    braceRoot.parent = root;
+    const brace = new MachineParts(braceRoot);
+    const from: [number, number, number] =
+      foot.id === 'dorsal' ? [0, 1.9, 1.3] : [Math.sign(foot.x) * 3.8, 0.8, -0.32];
+    brace.link(alloy, from, [foot.x, foot.attachmentY, foot.z], 0.11);
+    brace.drum(copper, [foot.x, foot.attachmentY, foot.z], 0.2, 0.22, 0.2, 12);
+    brace.finish('pylon-brace-' + foot.id);
+    return { foot, strut, shoe, drill, braceRoot };
+  });
+  let deployed = 0;
+  let currentContacts: LandingContactAssessment | null = null;
+  let contactProgress = 1;
+  function setLandingContacts(contacts: LandingContactAssessment | null, progress = 1) {
+    currentContacts = contacts;
+    contactProgress = clamp(progress);
+    root.computeWorldMatrix(true);
+    const inverse = root.getWorldMatrix().clone().invert();
+    for (const pylon of pylons) {
+      const leg = contacts?.legs.find((leg) => leg.id === pylon.foot.id);
+      const visible = deployed > 0.01 && (!leg || leg.supported);
+      for (const mesh of [pylon.strut, pylon.shoe, pylon.drill, pylon.braceRoot])
+        mesh.setEnabled(visible);
+      const attach = new Vector3(pylon.foot.x, pylon.foot.attachmentY, pylon.foot.z);
+      const soil = leg
+        ? Vector3.TransformCoordinates(new Vector3(leg.x, leg.y, leg.z), inverse)
+        : new Vector3(pylon.foot.x, 0, pylon.foot.z);
+      const delta = soil.subtract(attach);
+      // Never draw a visual support beyond the same mechanical stroke limit.
+      const embed =
+        Math.min(LANDING_CONTACT_LIMITS.maxEmbedDepth, leg?.embed ?? 0) *
+        clamp(progress) *
+        deployed;
+      const extension =
+        Math.min(LANDING_CONTACT_LIMITS.maxStroke - embed, delta.length()) *
+        clamp(progress) *
+        deployed;
+      const direction = delta.lengthSquared() > 1e-8 ? delta.normalize() : Vector3.Down();
+      const end = attach.add(direction.scale(extension));
+      pylon.strut.position.copyFrom(attach.add(end).scale(0.5));
+      pylon.strut.scaling.y = Math.max(0.001, extension);
+      pylon.strut.rotationQuaternion = Quaternion.FromUnitVectorsToRef(
+        Vector3.Up(),
+        direction,
+        new Quaternion()
+      );
+      pylon.shoe.position.copyFrom(end);
+      pylon.shoe.rotationQuaternion = pylon.strut.rotationQuaternion;
+      pylon.drill.scaling.y = Math.max(0.001, embed);
+      pylon.drill.position.copyFrom(end.add(direction.scale(embed / 2)));
+      pylon.drill.rotationQuaternion = pylon.strut.rotationQuaternion;
+      pylon.drill.setEnabled(visible && embed > 0.001);
+    }
+  }
+
   const doors: TransformNode[] = [];
   for (const side of [-1, 1]) {
     const door = new TransformNode('pioneer-bay-door-' + side, scene);
@@ -268,8 +355,10 @@ export function createStarship(scene: Scene): StarshipModel {
   for (const mesh of root.getChildMeshes()) mesh.isPickable = false;
   function setLanding(progress: number) {
     const t = clamp(progress);
-    for (const fin of fins) fin.rotation.z = -Math.asin(1.84 / 3.5) * t;
+    deployed = t;
+    for (const fin of fins) fin.rotation.z = -Math.asin(1.2 / 3.5) * t;
     stair.rotation.x = Math.acos(-1.83 / 3.94) * t;
+    setLandingContacts(currentContacts, contactProgress);
   }
   function setHatch(progress: number) {
     const t = clamp(progress);
@@ -282,10 +371,12 @@ export function createStarship(scene: Scene): StarshipModel {
     plume.scaling.set(0.65 + t * 0.35, 0.2 + t * 0.8, 0.65 + t * 0.35);
     plume.position.y = 0.9 - 2 * plume.scaling.y;
   }
+  setLanding(0);
   return {
     root,
     setLanding,
     setHatch,
+    setLandingContacts,
     setThrust,
     dispose() {
       root.dispose(false);
