@@ -363,16 +363,24 @@ it('sets local shifts in Manage and keeps a separate master switch', async () =>
   save.mockRestore();
 });
 
-it('presets a night shift for floodlights and saves each head edit independently', async () => {
+it('aims floodlights in Operate and keeps shared nighttime schedules in Manage', async () => {
   const buildings = useBuildingStore();
   const post = { ...site, id: 'pole', blueprintId: 'floodlight_01' };
   buildings.placedBuildings = [post];
   const shift = vi.spyOn(buildings, 'configureActiveHours').mockResolvedValue(true);
   const apply = vi.spyOn(buildings, 'configureFloodlight').mockResolvedValue(true);
   const view = render(BuildingInspector, { props: { site: post } });
+  const settings = view.getByRole('group', { name: 'Floodlight settings' });
+  expect(settings).toBeVisible();
+  expect(view.queryByText('Auto dims in daylight.')).toBeNull();
+  expect(view.getByText('Dusk to dawn and in heavy dust')).toBeVisible();
+  expect(view.queryByRole('switch', { name: 'Schedule active hours' })).toBeNull();
   await fireEvent.click(view.getByRole('tab', { name: 'Manage' }));
+  expect(settings).not.toBeVisible();
+  expect(view.queryByRole('group', { name: 'Floodlight settings' })).toBeNull();
   await fireEvent.click(view.getByRole('switch', { name: 'Schedule active hours' }));
   expect(shift).toHaveBeenCalledWith('pole', { startHour: 18, endHour: 6 });
+  await fireEvent.click(view.getByRole('tab', { name: 'Operate' }));
   await fireEvent.click(view.getByRole('button', { name: 'Ice blue' }));
   expect(apply).toHaveBeenCalledWith('pole', expect.objectContaining({ color: '#65d6ff' }));
   const slider = view.getByRole('slider', { name: 'Brightness' });
