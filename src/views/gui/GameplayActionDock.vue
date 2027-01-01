@@ -281,3 +281,12 @@ const actionError = computed(() => {
   }
 }
 </style>
+
+<style>
+/* Precision expands only while its disclosure is open; the walking HUD stays compact. */
+@media (orientation: portrait) {
+  #level .gameplay-action-dock:has(> .on-foot-height[open]) {
+    width: min(240px, calc(100vw - 20px));
+  }
+}
+</style>

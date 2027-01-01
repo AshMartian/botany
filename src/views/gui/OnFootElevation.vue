@@ -54,6 +54,10 @@ function cancel() {
   border: 1px solid #477482;
   border-radius: 8px;
   font: 13px system-ui;
+  letter-spacing: normal;
+  text-transform: none;
+  box-sizing: border-box;
+  min-width: 0;
 }
 summary {
   min-height: 44px;
@@ -61,6 +65,9 @@ summary {
   line-height: 44px;
   list-style-type: disclosure-closed;
   cursor: pointer;
+  white-space: nowrap;
+  letter-spacing: normal;
+  text-transform: none;
 }
 details[open] > summary {
   list-style-type: disclosure-open;

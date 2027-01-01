@@ -168,9 +168,18 @@ export function createElevationGizmo(
         anchor.position.y + (control.direction > 0 ? (anchor.height ?? 0) : 0),
         anchor.position.z
       );
-      const depth = Vector3.TransformCoordinates(at, camera.getViewMatrix()).z;
+      let depth = Vector3.TransformCoordinates(at, camera.getViewMatrix()).z;
+      let offset = -control.direction * 32;
+      // A tall object's top can pass behind the near plane while its base is
+      // still in view. Pin its upper control to the viewport using that base.
+      if (control.direction > 0 && depth <= camera.minZ + 0.01) {
+        at.set(anchor.position.x, anchor.position.y, anchor.position.z);
+        depth = Vector3.TransformCoordinates(at, camera.getViewMatrix()).z;
+        const base = Vector3.Project(at, MatrixIdentity, camera.getTransformationMatrix(), viewport);
+        offset = viewport.y + 26 - base.y;
+      }
       const units = Math.abs((2 * depth) / (height * camera.getProjectionMatrix().m[5]));
-      const grip = gripPosition(camera, at, height, 0, -control.direction * 32);
+      const grip = gripPosition(camera, at, height, 0, offset);
       control.position.copyFrom(grip);
       let point = Vector3.Project(grip, MatrixIdentity, camera.getTransformationMatrix(), viewport);
       const visible = Number.isFinite(point.x) && point.z > 0 && point.z < 1;

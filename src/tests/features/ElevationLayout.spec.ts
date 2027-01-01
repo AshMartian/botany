@@ -39,3 +39,16 @@ it('projects both tall-object controls, keeps them depth independent, and stretc
     engine.dispose();
   }
 });
+
+it('keeps Raise available when a tall preview extends behind the camera near plane',()=>{
+  const engine=new NullEngine(),scene=new Scene(engine);
+  const camera=new FreeCamera('close-height-camera',new Vector3(0,20,-12),scene);
+  scene.activeCamera=camera;camera.setTarget(Vector3.Zero());
+  const gizmo=createElevationGizmo(scene);
+  try {
+    const points=gizmo.update({position:{x:0,y:0,z:0},height:50});
+    expect(points).toHaveLength(2);
+    expect(points.find(p=>p.direction===1)?.y).toBeGreaterThanOrEqual(25);
+    expect(points.every(p=>p.x>=25&&p.x<=innerWidth-25&&p.y>=25&&p.y<=innerHeight-25)).toBe(true);
+  } finally {gizmo.dispose();scene.dispose();engine.dispose();}
+});

@@ -609,3 +609,18 @@ test('verified conveyor move, undo and redo keep the same load, edit credit and 
     vi.unstubAllGlobals();
   }
 });
+
+test('durably raises a structure in place, charges its displayed earthworks once and rejects an unchanged retry', async () => {
+  await add(30);
+  const source=await build();
+  const before={...source.position}, target=new Vector3(before.x,before.y+0.3,before.z);
+  const b=begin({id:source.id,planned:false}), funds=total(), flattenTerrain=vi.fn();
+  expect(await b.confirmPlacement(target,turn,{regolithNeeded:2,regolithYield:0,flattenTerrain}),b.placementError??'').toBe(true);
+  expect(total()).toBe(funds-3);
+  expect(flattenTerrain).toHaveBeenCalledOnce();
+  await b.initializeBuildingStore();
+  expect(b.placedBuildings.find(s=>s.id===source.id)?.position).toEqual({x:before.x,y:before.y+0.3,z:before.z});
+  begin({id:source.id,planned:false});
+  expect(await b.confirmPlacement(target,turn,flat)).toBe(false);
+  expect(total()).toBe(funds-3);
+});

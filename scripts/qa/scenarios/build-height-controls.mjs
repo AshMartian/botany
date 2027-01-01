@@ -156,34 +156,46 @@ async function prepare(qa, blueprint, x, z) {
   else await card.hover();
   await activate(market.getByTestId('build-blueprint-' + blueprint));
   await market.waitFor({ state: 'hidden' });
-  const project = () => page.evaluate(
-    async ({ x, z }) => {
-      // Projection observes camera and player; UI supplies the pick.
-      const state = window.__GAME_DEBUG__.getState(),
-        c = window.scene.activeCamera,
-        V = c.position.constructor,
-        M = window.scene.getTransformMatrix().constructor;
-      const p = new V(state.playerPosition.x + x, 0, state.playerPosition.z + z);
-      p.y = window.terrainManager.sampleHeightAtEngine(p.x, p.z)?.y ?? 0;
-      const out = V.Project(
-        p,
-        M.Identity(),
-        c.getTransformationMatrix(),
-        c.viewport.toGlobal(innerWidth, innerHeight)
-      );
-      return { x: out.x, y: out.y };
-    },
-    { x, z }
-  );
-  const clear = p=>page.evaluate(p=>!!document.elementFromPoint(p.x,p.y)?.closest('[data-testid=world-ground]'),p);
-  let point=await project();
-  for(let step=0;step<8 && !await clear(point);step++) {
-    await activate(ui.getByRole('button',{name:'Zoom out',exact:true}));
+  const project = () =>
+    page.evaluate(
+      async ({ x, z }) => {
+        // Projection observes camera and player; UI supplies the pick.
+        const state = window.__GAME_DEBUG__.getState(),
+          c = window.scene.activeCamera,
+          V = c.position.constructor,
+          M = window.scene.getTransformMatrix().constructor;
+        const p = new V(state.playerPosition.x + x, 0, state.playerPosition.z + z);
+        p.y = window.terrainManager.sampleHeightAtEngine(p.x, p.z)?.y ?? 0;
+        const out = V.Project(
+          p,
+          M.Identity(),
+          c.getTransformationMatrix(),
+          c.viewport.toGlobal(innerWidth, innerHeight)
+        );
+        return { x: out.x, y: out.y };
+      },
+      { x, z }
+    );
+  const clear = (p) =>
+    page.evaluate(
+      (p) => !!document.elementFromPoint(p.x, p.y)?.closest('[data-testid=world-ground]'),
+      p
+    );
+  let point = await project();
+  for (let step = 0; step < 8 && !(await clear(point)); step++) {
+    await activate(ui.getByRole('button', { name: 'Zoom out', exact: true }));
     await page.waitForTimeout(100);
-    point=await project();
-    qa.log('height-placement-reframe',{blueprint,step:step+1,input:'normal camera Zoom out'});
+    point = await project();
+    qa.log('height-placement-reframe', {
+      blueprint,
+      step: step + 1,
+      input: 'normal camera Zoom out',
+    });
   }
-  if (!await clear(point)) throw Error('Placement projection covered after bounded camera reframing: '+JSON.stringify(point));
+  if (!(await clear(point)))
+    throw Error(
+      'Placement projection covered after bounded camera reframing: ' + JSON.stringify(point)
+    );
   if (qa.touch) await page.touchscreen.tap(point.x, point.y);
   else await page.mouse.click(point.x, point.y);
   await page.waitForFunction(async (id) => {
@@ -199,7 +211,7 @@ async function prepare(qa, blueprint, x, z) {
   return ui;
 }
 async function tapOffset(qa, x, z) {
-  const point = await qa.page.evaluate(
+  const project = () => qa.page.evaluate(
     ({ x, z }) => {
       const s = window.scene,
         c = s.activeCamera,
@@ -222,7 +234,14 @@ async function tapOffset(qa, x, z) {
     },
     { x, z }
   );
-  if (!point.clear) throw Error('Ground tap covered: ' + JSON.stringify(point));
+  let point=await project();
+  for(let step=0;step<8 && !point.clear;step++) {
+    await qa.activate(qa.page.getByTestId('world-build-view').getByRole('button',{name:'Zoom out',exact:true}));
+    await qa.page.waitForTimeout(100);
+    point=await project();
+    qa.log('utility-ground-reframe',{step:step+1,input:'normal camera Zoom out'});
+  }
+  if(!point.clear) throw Error('Ground tap covered after bounded camera reframing: '+JSON.stringify(point));
   if (qa.touch) await qa.page.touchscreen.tap(point.x, point.y);
   else await qa.page.mouse.click(point.x, point.y);
 }
@@ -238,6 +257,13 @@ async function pipeTrial(qa) {
     qa.aliases.tank
   );
   await tapOffset(qa, 17, 12);
+  await tapOffset(qa, 17, 16);
+  for(let n=0;n<2;n++) await activate(page.getByTestId('world-build-view').getByRole('button',{name:'Zoom out',exact:true}));
+  await activate(page.getByRole('button',{name:'Select bend 2',exact:true}));
+  const otherHeight=page.getByRole('spinbutton',{name:'Pipe bend height relative to A (m)',exact:true});
+  await otherHeight.fill('2');
+  await otherHeight.blur();
+  qa.log('multi-bend-pipe-setup',{additionalGroundPoints:1,cameraZoomOut:2,otherBendHeight:2});
   await activate(page.getByRole('button', { name: 'Select bend 1', exact: true }));
   const field = page.getByRole('spinbutton', {
     name: 'Pipe bend height relative to A (m)',
@@ -260,6 +286,9 @@ async function pipeTrial(qa) {
     Math.abs(Number(await field.inputValue()) - 3) < 0.002,
     await field.inputValue()
   );
+  await activate(page.getByRole('button',{name:'Select bend 2',exact:true}));
+  qa.check('pipe-local-escape-preserves-other-bend',Math.abs(Number(await field.inputValue())-2)<0.002,await field.inputValue());
+  await activate(page.getByRole('button',{name:'Select bend 1',exact:true}));
   await capture(qa, 'raised-pipe-draft');
   await activate(page.getByTestId('height-handle-up'));
   qa.check(
@@ -283,7 +312,7 @@ async function pipeTrial(qa) {
   const ironAfter = after.inventory
     .filter((i) => i.id === 'iron')
     .reduce((n, i) => n + i.quantity, 0);
-  qa.check('paid-pipe-retains-bend-height', Math.abs(line.bends[0].y - 3.1) < 0.002, line);
+  qa.check('paid-pipe-retains-bend-height', line.bends.length===2 && Math.abs(line.bends[0].y-3.1)<0.002 && Math.abs(line.bends[1].y-2)<0.002, line);
   qa.check('paid-pipe-sections-charge-once', ironBefore - ironAfter === line.sections, {
     ironBefore,
     ironAfter,
@@ -309,7 +338,8 @@ async function beltTrial(qa) {
   );
   await activate(page.getByTestId('edit-route'));
   await tapOffset(qa, -6, 22);
-  await activate(page.getByRole('button', { name: 'Select bend 1', exact: true }));
+  // Adding a conveyor bend selects it already; the precision field is ready.
+  await page.getByRole('spinbutton',{name:'Conveyor bend height relative to A (m)',exact:true}).waitFor();
   const field = page.getByRole('spinbutton', {
     name: 'Conveyor bend height relative to A (m)',
     exact: true,
@@ -373,6 +403,9 @@ async function tallAndSuitTrial(qa) {
     controls
   );
   await capture(qa, 'tall-preview-height-handles');
+}
+async function suitTrial(qa) {
+  const {page,activate}=qa;
   await prepare(qa, 'replicator_01', 0, 8);
   const number = page.getByRole('spinbutton', { name: 'Build height offset in metres' });
   await number.fill('0.2');
@@ -435,6 +468,15 @@ async function tallAndSuitTrial(qa) {
   const suitViewport = page.viewportSize();
   await page.setViewportSize({ width: 320, height: 844 });
   await capture(qa, 'suit-height-320x844');
+  const fit=await page.locator('.on-foot-height').evaluate(el=>{
+    const summary=el.querySelector('summary').getBoundingClientRect(), unit=el.querySelector('.height-number span:last-child').getBoundingClientRect(), r=el.getBoundingClientRect();
+    return {summaryHeight:summary.height,unitRight:unit.right,right:r.right,scrollWidth:el.scrollWidth,width:el.clientWidth};
+  });
+  qa.check('suit-precision-fits-320px',fit.summaryHeight>=44 && fit.summaryHeight<=48 && fit.unitRight<=fit.right+1 && fit.scrollWidth<=fit.width+1,fit);
+  await activate(page.locator('.on-foot-height summary'));
+  const compact=await page.locator('.gameplay-action-dock').boundingBox();
+  qa.check('collapsed-suit-height-stays-compact',compact.width<=160,compact);
+  await capture(qa,'suit-height-collapsed-320x844');
   await page.setViewportSize(suitViewport);
   await activate(page.getByRole('button', { name: 'Cancel', exact: true }));
   await page.waitForFunction(() => !window.__colonyStores().get('building').isPlacing);
@@ -454,7 +496,15 @@ async function moveHeightTrial(qa) {
   await activate(ui.getByTestId('move-structure'));
   await page.getByTestId('build-height-control').waitFor();
   await settle(qa);
-  qa.check('move-starts-at-original-height-with-payment-disabled', Math.abs((await heights(qa)).target-before.sites.find(s=>s.id===qa.aliases.refinery).position.y)<0.001 && await ui.getByTestId('world-place').isDisabled() && (await observedRegolith(qa)).total===funds.total,await heights(qa));
+  qa.check(
+    'move-starts-at-original-height-with-payment-disabled',
+    Math.abs(
+      (await heights(qa)).target - before.sites.find((s) => s.id === qa.aliases.refinery).position.y
+    ) < 0.001 &&
+      (await ui.getByTestId('world-place').isDisabled()) &&
+      (await observedRegolith(qa)).total === funds.total,
+    await heights(qa)
+  );
   let field = page.getByRole('spinbutton', { name: 'Build height offset in metres' });
   await field.fill('0.2');
   await field.blur();
@@ -485,7 +535,10 @@ async function moveHeightTrial(qa) {
   await field.blur();
   await settle(qa);
   const quote = await heights(qa);
-  qa.log('vertical-move-inputs',{path:'Manage → Move → offset → Place here',groundRepositionTaps:0});
+  qa.log('vertical-move-inputs', {
+    path: 'Manage → Move → offset → Place here',
+    groundRepositionTaps: 0,
+  });
   await activate(ui.getByTestId('world-place'));
   const after = await qa.waitFor(
     (s) =>
@@ -546,7 +599,7 @@ async function capture(qa, label) {
 }
 export default function scenario(options = {}) {
   const runtimeErrors = [];
-  const featureFailures=[];
+  const featureFailures = [];
   return {
     mode: 'fixture',
     timeout: 420000,
@@ -638,7 +691,7 @@ export default function scenario(options = {}) {
             ],
           });
           await settle(qa);
-          await capture(qa,'height-grabbed');
+          await capture(qa, 'height-grabbed');
           await page.keyboard.press('Escape');
           await session.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
         } finally {
@@ -649,7 +702,7 @@ export default function scenario(options = {}) {
         await page.mouse.down();
         await page.mouse.move(target.x + 22, target.y - 26, { steps: 8 });
         await settle(qa);
-        await capture(qa,'height-grabbed');
+        await capture(qa, 'height-grabbed');
         await page.keyboard.press('KeyF');
         await page.keyboard.press('KeyN');
         qa.check(
@@ -802,38 +855,58 @@ export default function scenario(options = {}) {
       await capture(qa, 'ground-following-correction');
       // Keep independent surfaces observable in one bounded admission. Any
       // failure remains a failed report and is rethrown after reload evidence.
-      for (const [name,trial] of [['pipe',pipeTrial],['conveyor',beltTrial],['move',moveHeightTrial],['suit',tallAndSuitTrial]]) {
-        try { await trial(qa); }
-        catch(error) {
-          featureFailures.push({name,error:String(error)});
-          qa.log('independent-trial-failed',{name,error:String(error)});
-          await capture(qa,'failed-'+name).catch(()=>{});
+      for (const [name, trial] of [
+        ['pipe', pipeTrial],
+        ['conveyor', beltTrial],
+        ['move', moveHeightTrial],
+        ['tall', tallAndSuitTrial],
+        ['suit', suitTrial],
+      ]) {
+        try {
+          await trial(qa);
+        } catch (error) {
+          featureFailures.push({ name, error: String(error) });
+          qa.log('independent-trial-failed', { name, error: String(error) });
+          await capture(qa, 'failed-' + name).catch(() => {});
           try {
             if (await page.locator('[data-elevating]').count()) await page.keyboard.press('Escape');
             await page.mouse.up();
-            if(qa.touch) {
-              const release=await page.context().newCDPSession(page);
-              try { await release.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]}); }
-              finally { await release.detach(); }
+            if (qa.touch) {
+              const release = await page.context().newCDPSession(page);
+              try {
+                try { await release.send('Input.dispatchTouchEvent', {type:'touchEnd',touchPoints:[]}); }
+                catch(error) { if(!String(error).includes('Must send a TouchStart')) throw error; }
+              } finally {
+                await release.detach();
+              }
             }
-            const world=page.getByTestId('world-build-view');
-            if(await world.isVisible()) {
-              const cancel=world.getByRole('button',{name:'Cancel move',exact:true});
-              if(await cancel.isVisible()) await activate(cancel);
-              await activate(world.getByRole('button',{name:'Manage',exact:true}));
+            const world = page.getByTestId('world-build-view');
+            if (await world.isVisible()) {
+              const cancel = world.getByRole('button', { name: 'Cancel move', exact: true });
+              if (await cancel.isVisible()) await activate(cancel);
+              await activate(world.getByRole('button', { name: 'Manage', exact: true }));
             } else {
-              const cancel=page.getByRole('button',{name:'Cancel',exact:true});
-              if(await cancel.isVisible()) await activate(cancel);
+              const cancel = page.getByRole('button', { name: 'Cancel', exact: true });
+              if (await cancel.isVisible()) await activate(cancel);
               await qa.world();
             }
-            qa.log('independent-trial-recovery',{name,input:'release pointer and use Cancel/Manage'});
-          } catch(recovery) { featureFailures.push({name:name+' recovery',error:String(recovery)}); }
+            qa.log('independent-trial-recovery', {
+              name,
+              input: 'release pointer and use Cancel/Manage',
+            });
+          } catch (recovery) {
+            featureFailures.push({ name: name + ' recovery', error: String(recovery) });
+          }
         }
       }
       await qa.walk();
       await qa.view('orbit');
       await capture(qa, 'paid-oblique');
-      try { qa.check('height-editing-has-no-runtime-errors', runtimeErrors.length === 0, runtimeErrors); } catch(error) { featureFailures.push({name:'runtime',error:String(error)}); }
+      try {
+        qa.check('height-editing-has-no-runtime-errors', runtimeErrors.length === 0, runtimeErrors);
+      } catch (error) {
+        featureFailures.push({ name: 'runtime', error: String(error) });
+      }
       qa.log('height-trial-inputs', {
         trustedClicks: await clicks.count(),
         trustedPointerReleases: await inputs.count(),
@@ -845,21 +918,43 @@ export default function scenario(options = {}) {
       await clicks.stop();
     },
     async afterReload(qa, before, after) {
-      const check=(name,passed,observed)=>{
-        try {qa.check(name,passed,observed);}
-        catch(error) {featureFailures.push({name,error:String(error)});}
+      const check = (name, passed, observed) => {
+        try {
+          qa.check(name, passed, observed);
+        } catch (error) {
+          featureFailures.push({ name, error: String(error) });
+        }
       };
-      check('height-reload-has-no-runtime-errors',runtimeErrors.length===0,runtimeErrors);
-      const id=qa.aliases.refinery, prior=before.sites.find(s=>s.id===id), site=after.sites.find(s=>s.id===id);
-      check('chosen-height-survives-reload',!!prior && !!site && Math.abs(prior.position.y-site.position.y)<0.001,{before:prior,after:site});
-      try {await verifyGrade(qa,'refinery','reloaded-height-grade');}
-      catch(error) {featureFailures.push({name:'reloaded grade',error:String(error)});}
-      const old=before.production.lines.find(l=>l.kind==='pipe'), line=after.production.lines.find(l=>l.id===old?.id);
-      const oldBelt=before.production.lines.find(l=>l.kind==='belt'), newBelt=after.production.lines.find(l=>l.id===oldBelt?.id);
-      check('raised-conveyor-height-survives-reload',!!oldBelt && !!newBelt && JSON.stringify(newBelt.bends)===JSON.stringify(oldBelt.bends),{oldBelt,newBelt});
-      check('raised-pipe-height-survives-reload',!!old && !!line && JSON.stringify(line.bends)===JSON.stringify(old.bends),{old,line});
-      if(featureFailures.length) throw Error('Independent feature failures: '+JSON.stringify(featureFailures));
-
+      check('height-reload-has-no-runtime-errors', runtimeErrors.length === 0, runtimeErrors);
+      const id = qa.aliases.refinery,
+        prior = before.sites.find((s) => s.id === id),
+        site = after.sites.find((s) => s.id === id);
+      check(
+        'chosen-height-survives-reload',
+        !!prior && !!site && Math.abs(prior.position.y - site.position.y) < 0.001,
+        { before: prior, after: site }
+      );
+      try {
+        await verifyGrade(qa, 'refinery', 'reloaded-height-grade');
+      } catch (error) {
+        featureFailures.push({ name: 'reloaded grade', error: String(error) });
+      }
+      const old = before.production.lines.find((l) => l.kind === 'pipe'),
+        line = after.production.lines.find((l) => l.id === old?.id);
+      const oldBelt = before.production.lines.find((l) => l.kind === 'belt'),
+        newBelt = after.production.lines.find((l) => l.id === oldBelt?.id);
+      check(
+        'raised-conveyor-height-survives-reload',
+        !!oldBelt && !!newBelt && JSON.stringify(newBelt.bends) === JSON.stringify(oldBelt.bends),
+        { oldBelt, newBelt }
+      );
+      check(
+        'raised-pipe-height-survives-reload',
+        !!old && !!line && JSON.stringify(line.bends) === JSON.stringify(old.bends),
+        { old, line }
+      );
+      if (featureFailures.length)
+        throw Error('Independent feature failures: ' + JSON.stringify(featureFailures));
     },
   };
 }
