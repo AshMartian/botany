@@ -1,5 +1,8 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { CubeTexture, NullEngine, Scene, Vector3, VertexBuffer, type TransformNode } from '@babylonjs/core';
+import {
+  CubeTexture, type FresnelParameters, NullEngine, Scene, type StandardMaterial,
+  type TransformNode, Vector3, VertexBuffer,
+} from '@babylonjs/core';
 import { ARRIVAL_TIMES as t, arrivalFrameAt } from '@/models/starship/ArrivalTimeline';
 import { createArrivalStage, playArrivalCinematic } from '@/services/ArrivalCinematic';
 import { createArrivalVehicle } from '@/services/ArrivalVehicle';
@@ -22,6 +25,37 @@ afterEach(() => {
 
 const point = (node: TransformNode, y = 0) =>
   Vector3.TransformCoordinates(new Vector3(0, y, 0), node.computeWorldMatrix(true));
+
+it('confines the additive glow to the limb and draws solar paths behind both globes', () => {
+  const scene = new Scene(engine);
+  const stage = createArrivalStage(scene);
+  stage.show(42, 'launch');
+  // Mirror the StandardMaterial shader. Opacity Fresnel is added to base
+  // alpha, while emissive Fresnel multiplies the emitted colour.
+  const factor = (f: FresnelParameters, cosine: number) => {
+    const t = Math.min(1, (f.bias + cosine) ** f.power);
+    return f.leftColor.toLuminance() * (1 - t) + f.rightColor.toLuminance() * t;
+  };
+  const bounds = (name: string) => {
+    const mesh = scene.getMeshByName(name)!;
+    mesh.computeWorldMatrix(true);
+    return mesh.getBoundingInfo().boundingBox;
+  };
+  for (const body of ['earth', 'mars']) {
+    const haze = scene.getMaterialByName(body + '-haze') as StandardMaterial;
+    const glow = (cosine: number) =>
+      (haze.alpha + factor(haze.opacityFresnelParameters!, cosine)) *
+      factor(haze.emissiveFresnelParameters!, cosine);
+    expect(haze.fogEnabled).toBe(false);
+    expect(glow(1)).toBeCloseTo(0);
+    expect(glow(0.9)).toBeLessThan(0.05);
+    expect(glow(0.25)).toBeGreaterThan(0.1);
+    expect(Math.max(...Array.from({ length: 101 }, (_, i) => glow(i / 100)))).toBeLessThan(0.22);
+    const farSide = bounds(body + '-limb').maximumWorld.z;
+    for (const line of ['Earth orbit', 'Mars orbit', 'Future trajectory', 'Flown trajectory'])
+      expect(bounds(line).minimumWorld.z).toBeGreaterThan(farSide);
+  }
+});
 
 it('separates in world space with positive clearance before each restart, even after a skipped frame', () => {
   const scene = new Scene(engine);
@@ -157,6 +191,14 @@ it('plots true orbital positions and keeps the entire enlarged symbol outside ea
     expect(dot.isEnabled()).toBe(true);
     expect(dot.position.x).toBeCloseTo(orbit.ship.x * radius);
     expect(dot.position.y).toBeCloseTo(orbit.ship.y * radius);
+    const dotRadius = dot.getBoundingInfo().boundingBox.extendSize.x * dot.scaling.x;
+    const limb = scene.getMeshByName(orbit.body + '-limb')!;
+    const edge = radius * limb.getBoundingInfo().boundingBox.extendSize.x;
+    expect(Math.hypot(dot.position.x, dot.position.y) - dotRadius).toBeGreaterThan(edge);
+    if (time <= t.survey) {
+      const height = stage.camera.orthoTop! - stage.camera.orthoBottom!;
+      expect(2 * dotRadius * 390 / height).toBeGreaterThan(4);
+    }
     const body = earth ? rocket.root : ship.root;
     const symbol = point(body, earth ? 90 : 4.6);
     const end = Vector3.TransformCoordinates(Vector3.Right(), pointer.computeWorldMatrix(true));

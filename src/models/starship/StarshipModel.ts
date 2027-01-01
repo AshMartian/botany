@@ -2,6 +2,7 @@ import {
   Color3,
   Constants,
   DynamicTexture,
+  MaterialPluginBase,
   Mesh,
   MeshBuilder,
   PBRMaterial,
@@ -66,6 +67,29 @@ export function thrustRing(
   return ring;
 }
 
+// A ray grazing a jet sees much less luminous gas than one through its centre.
+// Evaluate on the interpolated normal so each shell fades before its silhouette.
+class ExhaustFalloff extends MaterialPluginBase {
+  constructor(material: PBRMaterial) {
+    super(material, 'ExhaustFalloff', 160, {}, true, true);
+    this.doNotSerialize = true;
+  }
+
+  getClassName() {
+    return 'ExhaustFalloff';
+  }
+
+  getCustomCode(stage: string) {
+    if (stage !== 'fragment') return null;
+    return {
+      CUSTOM_FRAGMENT_BEFORE_FRAGCOLOR: `
+        float jetDepth = smoothstep(0.10, 0.95, abs(dot(normalW, viewDirectionW)));
+        finalColor.a *= jetDepth * jetDepth;
+      `,
+    };
+  }
+}
+
 /**
  * One transparent draw per active bank. Concentric, fading layers share the
  * actual exit plane, so changing throttle never slides a plume off its bell.
@@ -83,11 +107,11 @@ export function enginePlumes(
   const warm = fuel === 'kerosene';
   const tint = warm ? [1, 0.32, 0.055] : fuel === 'hydrogen' ? [0.42, 0.58, 1] : [0.17, 0.65, 1];
   const length = bank.diameter * (warm ? 12 : 7);
-  const sides = 12;
+  const sides = 20;
   for (const [x, z] of bank.centres) {
-    for (let layer = 0; layer < 5; layer++) {
+    for (let layer = 0; layer < 3; layer++) {
       const core = layer === 0;
-      const u = layer / 4;
+      const u = layer / 2;
       const base = positions.length / 3;
       // Axial station, expansion, brightness. Vacuum exhaust spreads more rapidly.
       const profile = [
@@ -98,7 +122,7 @@ export function enginePlumes(
         [1, warm ? 2.6 : 5.3, 0],
       ];
       for (const [i, [v, spread, brightness]] of profile.entries()) {
-        const radius = bank.diameter * (0.16 + 0.31 * u) * spread;
+        const radius = bank.diameter * (0.2 + 0.27 * u) * spread;
         for (let j = 0; j < sides; j++) {
           const a = (j * Math.PI * 2) / sides;
           positions.push(
@@ -108,7 +132,7 @@ export function enginePlumes(
           );
           const white = core ? 1 - v : 0;
           for (const channel of tint) colors.push(channel + white * (1 - channel));
-          colors.push(brightness * (core ? 0.95 : 0.45 * (1.12 - u)));
+          colors.push(brightness * (core ? 0.85 : 0.42 * (1.35 - u)));
           if (i > 0) {
             const k = base + i * sides + j,
               next = base + i * sides + ((j + 1) % sides);
@@ -136,6 +160,7 @@ export function enginePlumes(
   material.alphaMode = Constants.ALPHA_ADD;
   material.transparencyMode = PBRMaterial.PBRMATERIAL_ALPHABLEND;
   material.alpha = 0.86;
+  if (!parent.getScene().getEngine().isWebGPU) new ExhaustFalloff(material);
   mesh.setEnabled(false);
   return (amount: number, seconds = 0) => {
     const t = clamp(amount);
@@ -284,11 +309,12 @@ export function createStarship(scene: Scene): StarshipModel {
       [0, 0, 0],
       Mesh.NO_CAP
     );
-    p.drum(tile, [x, exit + 0.018, z], 0.62, 0.035, 0.62, 24);
+    // Deep shadow in the bells and aft bulkhead stays dark during entry heating.
+    p.drum(interior, [x, exit + 0.018, z], 0.62, 0.035, 0.62, 24);
     p.drum(copper, [x, 1.47, z], 0.34, 0.1, 0.34, 16);
     p.link(copper, [x + 0.18, 1.4, z], [x + 0.18, 1.9, z], 0.055);
   }
-  p.drum(tile, [0, 1.54, 0], 2.24, 0.08, 2.24, 40);
+  p.drum(interior, [0, 1.54, 0], 2.24, 0.08, 2.24, 40);
   thrustRing(root, alloy, PIONEER_MOUNT.socketY, 0.15);
   p.finish('structure');
 

@@ -45,8 +45,9 @@ export function createArrivalStage(scene: Scene, quality: QualityLevel = 'low') 
   sun.diffuse.set(1, 0.95, 0.88);
   sun.shadowMinZ = 1;
   sun.shadowMaxZ = 361;
+  let shadows: ShadowGenerator | undefined;
   if (QUALITY_PRESETS[quality].shadows) {
-    const shadows = new ShadowGenerator(high ? 1536 : 768, sun);
+    shadows = new ShadowGenerator(high ? 1536 : 768, sun);
     shadows.usePercentageCloserFiltering = true;
     shadows.bias = 0.00014;
     shadows.normalBias = 0.018;
@@ -57,7 +58,7 @@ export function createArrivalStage(scene: Scene, quality: QualityLevel = 'low') 
     }
   } else scene.shadowsEnabled = false;
 
-  const site = createLaunchSite(scene);
+  const site = createLaunchSite(scene, shadows);
   const charts = createArrivalCharts(scene, high);
   const wake = createEntryWake(scene, vehicle.ship.root);
   const sky = createArrivalSky(scene, camera);
@@ -77,7 +78,7 @@ export function createArrivalStage(scene: Scene, quality: QualityLevel = 'low') 
     if (launch) scene.fogColor.set(0.8, 0.84, 0.87);
     else scene.fogColor.set(0.73, 0.48, 0.37);
     scene.fogStart = launch ? 340 : 2500 * (1 - dust) ** 3 + 32;
-    scene.fogEnd = launch ? 1250 : 3300 * (1 - dust) ** 2 + 110;
+    scene.fogEnd = launch ? 1250 : 3300 * (1 - dust) ** 2 + 410;
     vehicle.pose(time, frame);
     site(time);
     wake(time);
@@ -144,7 +145,7 @@ export function createArrivalStage(scene: Scene, quality: QualityLevel = 'low') 
       const reveal = smooth(time, t.escape, t.escapeChart - 0.4);
       track(-6 + 8 * reveal, -9 + 10 * reveal, 58 - 37 * reveal, 66 - 37 * reveal, -0.34, -0.12);
       const recede = smooth(time, t.escape, t.escapeChart);
-      limb(charts.earth, -0.13 - 0.05 * recede, 1.2 - 0.92 * recede, -0.56, frame.local!.spinRad);
+      limb(charts.earth, -0.13 - 0.14 * recede, 1.2 - 0.92 * recede, -0.56, frame.local!.spinRad);
     } else if (time < SHOTS.approach) {
       chart(0, 12, 496, 415);
       const pixels = engine.getRenderingCanvas()?.clientHeight || engine.getRenderHeight();
@@ -152,7 +153,7 @@ export function createArrivalStage(scene: Scene, quality: QualityLevel = 'low') 
     } else if (time < SHOTS.capture) {
       const approach = smooth(time, t.busRelease, t.insertion);
       track(0, -0.8, 21 - 3 * approach, 25, 0.3, -0.15);
-      limb(charts.mars, -0.18 + 0.1 * approach, 0.64 + 0.8 * approach, 1.15 - 0.56 * approach, frame.local!.spinRad);
+      limb(charts.mars, -0.25 + 0.1 * approach, 0.64 + 0.8 * approach, 1.15 - 0.56 * approach, frame.local!.spinRad);
     } else if (time < SHOTS.entry) {
       chart(-47, -47, 320, 264);
       charts.local(frame);

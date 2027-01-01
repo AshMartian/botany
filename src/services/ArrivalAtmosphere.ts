@@ -1,5 +1,5 @@
 import {
-  Camera, Color3, Constants, Mesh, MeshBuilder, PBRMaterial, RawTexture, type Scene,
+  Camera, Color3, Constants, Mesh, MeshBuilder, PBRMaterial, RawTexture, type Scene, type ShadowGenerator,
   StandardMaterial, TransformNode, Vector3, VertexBuffer, VertexData,
 } from '@babylonjs/core';
 import { MachineParts } from '@/models/building/MachineParts';
@@ -91,9 +91,12 @@ function vapour(scene: Scene, parent: TransformNode) {
   };
 }
 
-export function createLaunchSite(scene: Scene) {
+export function createLaunchSite(scene: Scene, shadows?: ShadowGenerator) {
   const site = new TransformNode('arrival-launch-site', scene);
-  const tower = new MachineParts(site);
+  const ground = new MachineParts(site);
+  const gantry = new TransformNode('arrival-gantry', scene);
+  gantry.parent = site;
+  const tower = new MachineParts(gantry);
   const steel = (name: string, color: string) => {
     const m = new PBRMaterial(name, scene);
     m.albedoColor = Color3.FromHexString(color).toLinearSpace();
@@ -107,23 +110,38 @@ export function createLaunchSite(scene: Scene) {
   const dark = steel('gantry-shadow', '#404949');
   const grass = steel('cape-grass', '#697554');
   const water = steel('atlantic', '#3b7a91');
-  tower.box(water, [0, -17, 0], [3600, 1, 3600]);
-  tower.box(grass, [0, -16, -300], [1150, 1, 980]);
-  tower.box(zinc, [0, -15, -60], [92, 1, 275]);
+  ground.box(water, [0, -17, 0], [3600, 1, 3600]);
+  ground.box(grass, [0, -16, -300], [1150, 1, 980]);
+  ground.box(zinc, [0, -15, -60], [92, 1, 275]);
   for (const side of [-1, 1]) {
-    tower.box(dark, [0, -8, side * 12], [42, 13, 9]);
+    tower.box(dark, [0, -8.5, side * 12], [42, 12, 9]);
     tower.box(red, [0, -2, side * 11], [44, 1, 11]);
     tower.box(dark, [side * 16, -3, 0], [15, 4, 20]);
-    for (const x of [-4, 4])
-      tower.link(zinc, [x, -2, side * 7], [x, 3, side * 3.4], 0.85, 1.2);
   }
+  // Four shoes bear on the actual undersides of the S-IC fins at Y = 1.30 m.
+  // Triangulated stays reach the platform outside the open exhaust trench.
+  const supports = new TransformNode('arrival-hold-downs', scene);
+  supports.parent = gantry;
+  const shoes = new MachineParts(supports);
+  for (let i = 0; i < 4; i++) {
+    const a = Math.PI / 4 + i * Math.PI / 2;
+    const x = 5.9 * Math.sin(a), z = 5.9 * Math.cos(a);
+    const footZ = Math.sign(z) * 6.45;
+    shoes.box(zinc, [x, 1.1, z], [1.1, 0.4, 0.8], [0, a + Math.PI / 2, 0]);
+    shoes.box(zinc, [x, -1.35, footZ], [3.5, 0.3, 1.4]);
+    for (const dx of [-1.25, 1.25])
+      shoes.link(red, [x + dx, -1.25, footZ], [x, 1, z], 0.58);
+  }
+  shoes.finish('supports');
   // Braced service tower, platforms, lift core, lightning mast and retractable arms.
+  tower.box(dark, [20.5, -7.45, 3.5], [14.5, 14.1, 14.5]);
   tower.box(dark, [22, 55, 7], [5, 116, 5]);
   for (const x of [14, 27]) for (const z of [-3, 10])
     tower.link(red, [x, -1, z], [x, 116, z], 1.15, 1.15);
   const boom = new TransformNode('umbilical-arms', scene);
-  boom.parent = site;
-  boom.position.set(14, 0, 0);
+  boom.parent = gantry;
+  // Stand the hinges proud of the front legs so the arms can park alongside.
+  boom.position.set(12.1, 0, 0);
   const arms = new MachineParts(boom);
   for (let y = 0; y <= 110; y += 10) {
     tower.box(red, [20.5, y, 3.5], [14, 0.95, 14]);
@@ -135,24 +153,45 @@ export function createLaunchSite(scene: Scene) {
     }
     tower.link(red, [14, y, -3], [14, y + 10, 10], 0.4, 0.4);
     if (y > 20) {
-      const end = y >= 80 ? -10.65 : -8.9;
+      const end = y >= 80 ? -8.55 : -6.68;
+      tower.box(red, [13, y, 0], [2.3, 0.85, 2.1]);
+      tower.drum(red, [12.1, y + 1.5, 0], 0.68, 3.6);
       arms.box(zinc, [end / 2, y, 0], [-end, 0.85, 2.1]);
       arms.link(red, [0, y + 3, 0], [end, y, 0], 0.45);
     }
   }
   arms.finish('gantry');
-  tower.link(zinc, [21, 110, 3], [21, 130, 3], 0.65);
-  tower.box(red, [13, 116, 3], [32, 1.1, 1.8]);
+  // The jib slews on a bearing seated on the tower cap. The mast, stays and
+  // counterweight turn together. The lowest moving surface is at Y = 118.5 m.
+  tower.box(red, [20.5, 116.25, 3.5], [14, 0.5, 14]);
+  tower.drum(zinc, [21, 117.5, 3], 3.6, 2);
+  const crane = new TransformNode('arrival-crane', scene);
+  crane.parent = gantry;
+  crane.position.set(21, 118.5, 3);
+  const jib = new MachineParts(crane);
+  jib.drum(dark, [0, 0.35, 0], 3.8, 0.7);
+  jib.box(red, [-8, 1, 0], [32, 0.6, 1.8]);
+  jib.box(dark, [6, 2.3, 0], [4, 2, 2.4]);
+  jib.link(zinc, [0, 1, 0], [0, 11.5, 0], 0.65);
+  for (const x of [-23, -12, 5]) jib.link(zinc, [0, 7.5, 0], [x, 1.2, 0], 0.2);
+  jib.finish('jib');
   for (const x of [-135, -104, 145]) {
-    tower.drum(zinc, [x, -4, 60], 20, 23);
-    tower.drum(dark, [x, 5, 60], 20.1, 1.2);
-    tower.link(zinc, [x, -11, 60], [0, -11, 40], 1.5);
+    ground.drum(zinc, [x, -4, 60], 20, 23);
+    ground.drum(dark, [x, 5, 60], 20.1, 1.2);
+    ground.link(zinc, [x, -11, 60], [0, -11, 40], 1.5);
   }
+  ground.finish('grounds');
   tower.finish('cape');
+  // Keep the ocean, distant storage tanks and billboards out of the shadow map.
+  if (shadows) {
+    for (const mesh of site.getChildMeshes()) mesh.receiveShadows = true;
+    for (const mesh of gantry.getChildMeshes()) shadows.addShadowCaster(mesh, false);
+  }
   const steam = vapour(scene, site);
   return (time: number) => {
     site.setEnabled(time < SHOTS.ascent);
     if (time >= SHOTS.ascent) return;
+    crane.rotation.y = Math.PI / 8 * smooth(time, 0, t.liftoff * 0.9);
     boom.rotation.y = -1.45 * smooth(time, 0, t.liftoff);
     steam(time);
   };

@@ -2,6 +2,10 @@
 
 Status: implementation and verification in progress. This is not release approval.
 
+At draft `c4037afd`, types, 340 unit tests in 46 files and 30 browser-contract checks passed. The first isolated Babylon diagnostic captured 42 desktop and 18 touch-emulated frames with successful bounded readiness. Its strict console gate stopped on Vite hot-reload WebSocket errors; no gameplay descent ran. The harness now serves its page directly and disables hot reload, preserving real rendering and asset error checks.
+
+Fresh Astra graphics and direction reviews returned **Revise**: additive atmospheric opacity washed out both planets and the terminal plume; a fixed crane crossed the rocket at 3.8 seconds; orbit lines crossed planet discs; and rear thermal materials and exhaust bands needed refinement. The corrected source is awaiting focused checks and comparison renders. These frozen scene captures do not establish gameplay, live UI or physical-device acceptance.
+
 The orbital, payload and graphics audits used GPT-6.3 Astra. Astra also owns the revised vehicle models and cinematic direction. Historical rendered references are the `pioneer-demo-02` captures and recording; those images predate the proposed repairs and cannot establish their success.
 
 ## Reference and review method

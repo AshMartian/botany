@@ -10,6 +10,8 @@ import { CHART } from './ArrivalVehicle';
 
 const tau = 2 * Math.PI;
 const color = Color3.FromHexString;
+const shellScale = { earth: 1.0045, mars: 1.0025 };
+const dotRadius = 1.05;
 
 function globe(scene: Scene, name: 'earth' | 'mars', high: boolean) {
   const earth = name === 'earth';
@@ -34,15 +36,24 @@ function globe(scene: Scene, name: 'earth' | 'mars', high: boolean) {
   if (map.isReady()) bind();
   else map.onLoadObservable.addOnce(bind);
 
-  const air = MeshBuilder.CreateSphere(name + '-limb', { diameter: earth ? 2.022 : 2.012, segments: 56 }, scene);
+  const air = MeshBuilder.CreateSphere(name + '-limb', {
+    diameter: 2 * shellScale[name], segments: high ? 80 : 48,
+  }, scene);
   const haze = new StandardMaterial(name + '-haze', scene);
   haze.disableLighting = true;
-  haze.emissiveColor = color(earth ? '#579bff' : '#ff965c');
+  haze.fogEnabled = false;
+  haze.emissiveColor = color(earth ? '#5088dc' : '#bf6a43');
+  // Babylon adds the Fresnel opacity to alpha. Pair it with the opposite
+  // emission curve so the glow peaks near the limb and vanishes head-on.
+  const opacity = earth ? 0.78 : 0.46;
   haze.opacityFresnelParameters = new FresnelParameters({
-    leftColor: Color3.White(), rightColor: Color3.Black(), power: 4,
+    leftColor: Color3.Black(), rightColor: new Color3(opacity, opacity, opacity), power: 0.5,
+  });
+  haze.emissiveFresnelParameters = new FresnelParameters({
+    leftColor: Color3.White(), rightColor: Color3.Black(), power: 0.5,
   });
   haze.alphaMode = Constants.ALPHA_ADD;
-  haze.alpha = earth ? 0.74 : 0.47;
+  haze.alpha = 0.02;
   air.parent = root;
   air.material = haze;
   root.setEnabled(false);
@@ -103,11 +114,14 @@ export function createArrivalCharts(scene: Scene, high: boolean) {
   const { au } = CHART;
   const solar = new TransformNode('arrival-transfer-diagram', scene);
   const intercept = transferAt(1).intercept.x * au;
-  orbitLine(solar, 'Earth orbit', circle(au), '#395066');
-  orbitLine(solar, 'Mars orbit', circle(-intercept), '#665047');
+  // The diagram looks along +Z. Keep all path ink behind the enlarged
+  // discs, with the craft, target reticle and captions in front.
+  const chartDepth = 28;
+  orbitLine(solar, 'Earth orbit', circle(au), '#395066').position.z = chartDepth;
+  orbitLine(solar, 'Mars orbit', circle(-intercept), '#665047').position.z = chartDepth;
   const path = Array.from({ length: 241 }, (_, i) => {
     const p = transferPosition(i / 240);
-    return new Vector3(p.x * au, p.y * au, -1);
+    return new Vector3(p.x * au, p.y * au, chartDepth);
   });
   orbitLine(solar, 'Future trajectory', path, '#8aa0b1', true);
   const route = MeshBuilder.CreateTube('Flown trajectory', { path, radius: 0.73, tessellation: 6 }, scene);
@@ -166,7 +180,7 @@ export function createArrivalCharts(scene: Scene, high: boolean) {
     inbound: trace('Approach', mars, mission(t.approach), capture,
       (s) => marsOrbitAt(s - capture), 0.008),
   };
-  const dot = MeshBuilder.CreateDisc('Orbit position', { radius: 1.05, tessellation: 20 }, scene);
+  const dot = MeshBuilder.CreateDisc('Orbit position', { radius: dotRadius, tessellation: 20 }, scene);
   dot.material = paint;
   const pointer = orbitLine(dot, 'Craft pointer', [Vector3.Zero(), Vector3.Right()], '#77ebe4');
   const heading = orbitLine(dot, 'Velocity heading', [
@@ -199,15 +213,19 @@ export function createArrivalCharts(scene: Scene, high: boolean) {
     const tracing = id === 'ascent' || id === 'outbound' || id === 'inbound';
     pointer.setEnabled(!tracing);
     heading.setEnabled(tracing);
-    dot.scaling.setAll(id === 'ascent' ? 0.44 : id === 'outbound' ? 2.45 : id === 'inbound' ? 1.3 : 1);
     if (tracing) {
+      dot.scaling.setAll(id === 'ascent' ? 0.44 : id === 'outbound' ? 2.45 : 1.3);
       dot.position.z = -5;
       dot.rotation.z = orbit.headingRad;
       traces[id](frame.missionSeconds);
       parking.setEnabled(id === 'outbound');
       return;
     }
-    pointer.scaling.x = CHART.pointer[orbit.body];
+    // Make the true position conspicuous on small displays, shrinking only
+    // at atmospheric entry to avoid touching the limb. Keep the anchor fixed.
+    const gap = Math.hypot(dot.position.x, dot.position.y) - radius * shellScale[orbit.body];
+    dot.scaling.setAll(Math.min(2, (gap - 0.1) / dotRadius));
+    pointer.scaling.x = CHART.pointer[orbit.body] / dot.scaling.x;
     parking.setEnabled(isEarth);
     captured.setEnabled(!isEarth);
     descending.setEnabled(frame.phase.id === 'deorbit');
