@@ -363,3 +363,12 @@ it('guides a first concrete pour via real ice and ore, retaining stocked rebar i
   expect(stocked.gather).toEqual({});
   expect(stocked.steps).toEqual([{ recipeId: 'refine_iron_ore', batches: 1 }]);
 });
+
+
+it('uses the full dimensions of expanded structural footprints without applying the foundation editor cap', () => {
+  const shape = { shape: 'rectangle' as const, width: 50.8, depth: 14.6 };
+  expect(foundationRadius(shape)).toBeCloseTo(Math.hypot(25.4, 7.3));
+  expect(foundationContains(shape, 24, 6)).toBe(true);
+  expect(foundationContains(shape, 6, 24, Math.PI / 2)).toBe(true);
+  expect(foundationDistance(shape, 26.4, 0)).toBeCloseTo(1);
+});

@@ -471,7 +471,7 @@ function createStarterMachineDefinitions(): MachineDefinition[] {
       blueprintId: 'solar_array_01',
       title: 'Solar Array',
       subtitle:
-        'Up to 12 kW in clear daylight. Dust reduces output.',
+        'Sun-tracking petals · 12 kW peak. Shelters in storms and cleans at night.',
       category: 'colony',
       powerGenerationKw: 12,
       powerProfile: { generationKw: 12 },

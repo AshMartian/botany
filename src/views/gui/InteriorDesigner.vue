@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { captureControlPointer } from '@/services/ControlPointer';
 import { computed, ref } from 'vue';
 import { BAY, CORE, cell, roomNames } from '@/models/building/FloorPlan';
 import {
@@ -298,7 +299,7 @@ function down(e: PointerEvent) {
     completing,
     edge: (e.target as SVGElement).dataset.edge,
   };
-  svg.value?.setPointerCapture(e.pointerId);
+  captureControlPointer(e, svg.value);
 }
 function move(e: PointerEvent) {
   if (drag.value && drag.value.pointer !== e.pointerId) return;

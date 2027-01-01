@@ -113,11 +113,22 @@ it('credits commits only, including a real blueprint delivery and no repeated re
   expect((await b.craftRecipe('craft_wire')).success).toBe(false);
   await gameSaves().flush();
   expect(c.data.xp).toBe(3);
+  const replicator = b.placedBuildings.find((building) => building.blueprintId === 'replicator_01')!;
+  expect(await p.configureProcessor(replicator.id, 'craft_wire', 1), p.message).toBe(true);
+  await add('iron', 2);
+  const supplyGoal = { Wire: 6 };
+  const step = p.supplyPlan(supplyGoal).steps.find(
+    (entry) => entry.id === replicator.id && entry.load.iron
+  );
+  expect(step).toBeDefined();
+  expect(await p.loadSupply(supplyGoal, step!), p.message).toBe(true);
+  await gameSaves().flush();
+  expect(c.data.xp).toBe(3);
   b.placedBuildings.push(site('storage', 'storage_depot_01', 20));
   for (const direction of ['deposit', 'withdraw', 'deposit'] as const) {
     expect(await p.transfer('storage', 'wire', 1, direction), p.message).toBe(true);
     await gameSaves().flush();
-    expect(c.data.xp).toBe(4);
+    expect(c.data.xp).toBe(3);
   }
   const order = (id: string) => ({
     building: {
@@ -132,28 +143,28 @@ it('credits commits only, including a real blueprint delivery and no repeated re
   expect(await p.supplyWorksite('site_one', order('site_one')), p.message).toBe(true);
   expect(await p.deliverWorksite('site_one', true)).toBe(false);
   await gameSaves().flush();
-  expect(c.data.xp).toBe(4);
+  expect(c.data.xp).toBe(3);
   await add('regolith', 3);
   expect(await p.deliverWorksite('site_one', true), p.message).toBe(true);
   await gameSaves().flush();
-  expect(c.data.xp).toBe(5);
+  expect(c.data.xp).toBe(4);
   expect(await p.cancelWorksite('site_one')).toBe(true);
   const second = order('site_two');
   expect(await p.supplyWorksite('site_two', second)).toBe(true);
   expect(await p.deliverWorksite('site_two', true)).toBe(true);
   await gameSaves().flush();
-  expect(c.data.xp).toBe(5);
+  expect(c.data.xp).toBe(4);
   await b.saveFinishedSite(second.building, undefined, 0);
   await gameSaves().flush();
-  expect(c.data.xp).toBe(7);
+  expect(c.data.xp).toBe(6);
   stop();
-  await c.earn(3);
+  await c.earn(4);
   await c.upgrade('mining');
   setActivePinia(createPinia());
   const saved = useColonyStore();
   expect(saved.data.xp).toBe(5);
   expect(saved.level).toBe(2);
-  expect(saved.data.deliveryRecords).toEqual({ 'load:wire': 1 });
+  expect(saved.data.deliveryRecords).toEqual({});
 });
 it('gives the short heading across the planet seam relative to the camera', () => {
   const from = { x: WorldManager.WORLD_WIDTH - 3, z: 4 },

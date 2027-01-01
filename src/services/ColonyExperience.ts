@@ -132,15 +132,6 @@ export function startColonyExperience() {
           const count = stockSize(remaining?.delivered ?? order.required);
           colony.creditDelivery(key, count, !remaining);
         });
-      } else if (name === 'loadSupply' || (name === 'transfer' && args[3] === 'deposit')) {
-        const [id, items] =
-          name === 'loadSupply' ? [args[1].id, Object.keys(args[1].load)] : [args[0], [args[1]]];
-        after((ok) => {
-          if (client !== gameSaves()) return;
-          if (!ok) return;
-          for (const item of items)
-            colony.creditDelivery('load:' + item, production.data.units[id]?.stock[item] ?? 0);
-        });
       } else if (name === 'installBay' || name === 'buildStarterLine') {
         const id = args[0];
         const key = factoryKey(id, name === 'installBay' ? `machine:${args[2]}` : 'starter-line');

@@ -52,7 +52,7 @@ Fresh scenarios must use the atlas UI to travel. Its transfer is currently a pro
 
 Fixture setup bypasses costs, placement validation and progression locks. It does **not** verify that a player can construct that layout. Test construction through `qa.place` or the normal build UI separately, including rejected placement, costs and correction. No hidden grants, direct store writes, teleport, clock replacement or injected simulation ticks are allowed after setup. The runner blocks developer debug mutations and permits trusted atlas UI travel during play. That guard is diagnostic, not a security sandbox: review the scenario source and trace for direct imports or other mutations before accepting a fresh-save claim.
 
-A fixture may declare `terrain: 'flat'` for repeatable clearance checks. The runner replaces incoming RAW terrain with a constant height before loading the scene and records that assistance. Omit it for natural planetary terrain. Fresh scenarios reject this option; a flat fixture cannot establish natural-site suitability.
+A fixture may declare `terrain: 'flat'` for repeatable clearance checks. The runner replaces incoming RAW terrain with a constant height before loading the scene and records that assistance. Omit it for natural planetary terrain. Fresh scenarios reject this option; a flat fixture cannot establish natural-site suitability. A fixture may also declare `clock: <nonnegative simulation seconds>` as initial setup for dawn/dusk/weather trials. It is durably set before the fixture reload and input-play boundary, and recorded in setup. Fresh scenarios reject it. Never replace the clock or inject ticks during play.
 
 ## Shared host budget
 
@@ -163,3 +163,9 @@ Its persistent player joins the existing shared world and must earn its own
 materials. Label it a shared-world campaign: shared XP, power, food and atmosphere
 prevent treating this as an isolated fresh-save strategy test. The same evidence
 and normal-input requirements above still apply.
+
+
+Exact waypoint, native Pioneer flight, camera presets, callsign and operator-goal
+controls are documented with the local player. Record actual fuel, landing
+distance, player identity and reload state. An in-flight response establishes
+progress, not completed arrival; temporary QA names are not a model's choice.

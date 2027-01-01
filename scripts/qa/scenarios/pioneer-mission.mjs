@@ -256,7 +256,7 @@ async function exit(qa) {
 async function flight(qa) {
   const { page, check } = qa;
   await openAtlas(qa);
-  await button(page, 'Locate player').click();
+  await page.getByTestId('atlas-return-player').click();
   await button(page, 'Set waypoint').click();
   await page.getByRole('button', { name: 'Close atlas' }).click();
   await board(qa);

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { captureControlPointer } from '@/services/ControlPointer';
 import { onBeforeUnmount, ref, watchEffect } from 'vue';
 import { rotationYaw } from '@/models/building/FoundationFootprint';
 import { type BeamControl, createFloodlightGizmo } from '@/services/FloodlightGizmo';
@@ -22,7 +23,7 @@ watchEffect(() => {
 });
 function begin(e: PointerEvent) {
   if (editor.pending || !e.isPrimary || e.button !== 0) return;
-  (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+  captureControlPointer(e);
   drag.value = { id: e.pointerId, x: e.clientX, y: e.clientY, changed: false };
 }
 function update(e: PointerEvent) {

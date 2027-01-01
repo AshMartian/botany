@@ -1,3 +1,4 @@
+import { gamepadUI } from '@/services/GamepadState';
 import GlobalMap from '@/models/terrain/GlobalMap';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { createPinia, setActivePinia } from 'pinia';
@@ -144,5 +145,21 @@ it('handles key-only atlas shortcuts and ignores text fields', () => {
     expect(useAppStore().mapOpen).toBe(false);
   } finally {
     map.dispose();
+  }
+});
+
+it('blocks physical gameplay while the controller keyboard or pointer owns the field', () => {
+  const action = vi.spyOn(crosshairService, 'pressKey');
+  for (const mode of ['editing', 'pointer']) {
+    if (mode === 'editing') gamepadUI.editing = field;
+    else gamepadUI.pointer = true;
+    press('KeyW', button);
+    press('KeyF', button);
+    press('Space', document.body);
+    expect(state().forward.isMoving).toBe(false);
+    expect(state().jump).toBe(false);
+    expect(action).not.toHaveBeenCalled();
+    gamepadUI.editing = null;
+    gamepadUI.pointer = false;
   }
 });

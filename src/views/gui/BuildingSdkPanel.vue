@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { solarVisualStatus } from '@/services/SolarAnimation';
+import { solarOperation } from '@/models/machines/SolarArray';
 import { FLOODLIGHT } from '@/models/building/FloodlightSpec';
 import { computed, ref } from 'vue';
 import { lightingReading } from '@/stores/growLights';
@@ -78,7 +80,7 @@ async function act(id: string) {
           <dd>{{ +(machines.powerDispatch.generationKw.get(site.id) ?? 0).toFixed(2) }} / {{ getMachineGenerationKw(def) }} kW</dd>
         </div>
         <div v-if="site.blueprintId === 'solar_array_01'">
-          <dt>{{ sky.daylight ? 'Daylight' : 'Night' }}</dt>
+          <dt>{{ solarVisualStatus(site.id) ?? solarOperation(sky, machines.isMachineEnabled(site.id)).label }}</dt>
           <dd>Dust {{ Math.round(100 * sky.dust) }}%</dd>
         </div>
         <div v-if="site.blueprintId === 'wind_turbine_01'">

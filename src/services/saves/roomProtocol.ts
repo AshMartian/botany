@@ -8,6 +8,7 @@ export interface RoomIdentity {
   readonly code: string;
   readonly playerId: string;
   readonly name: string;
+  readonly playerName?: string;
   readonly token: string;
   readonly connection: string;
   readonly spawn: Readonly<{ x: number; z: number }>;

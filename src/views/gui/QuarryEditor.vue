@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { captureControlPointer } from '@/services/ControlPointer';
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, toRaw, watch } from 'vue';
 import { minePathPoint, mineRouteLength, mineEntrance } from '@/models/terrain/MinePath';
 import { mineQuote } from '@/models/terrain/MineQuote';
@@ -351,7 +352,7 @@ function down(e: PointerEvent) {
   if (busy.value || !view || e.button > 2) return;
   e.stopPropagation();
   e.preventDefault();
-  (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+  captureControlPointer(e);
   if (controls?.touchDown(e)) {
     if (gesture?.corner !== undefined) points.value = gesture.before;
     gesture = undefined;

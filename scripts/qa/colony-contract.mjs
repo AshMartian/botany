@@ -9,18 +9,26 @@ export function validateScenario(scenario) {
     (scenario.mode !== 'fresh' || typeof scenario.onArrival !== 'function')
   )
     throw Error('onArrival must be an input callback for a fresh save');
+  if (scenario.clock !== undefined && (!Number.isFinite(scenario.clock) || scenario.clock < 0))
+    throw Error('Fixture clock must be finite nonnegative simulation seconds');
   if (scenario.timeout != null && (!Number.isFinite(scenario.timeout) || scenario.timeout < 1000))
     throw Error('Scenario timeout must be at least 1000 ms');
   if ((scenario.layout?.length ?? 0) > 100)
     throw Error('Use the mature-colony runner for more than 100 structures');
   if (
     scenario.mode === 'fresh' &&
-    (scenario.terrain ||
+    (scenario.clock !== undefined ||
+      scenario.terrain ||
       scenario.location ||
       scenario.layout?.length ||
       Object.keys(scenario.inventory ?? {}).length)
   )
     throw Error('Fresh runs cannot seed a location, structures or inventory; use player UI');
+  if (scenario.startingFuel !== undefined) {
+    const fuel = scenario.startingFuel;
+    if (scenario.mode !== 'fixture' || !Number.isFinite(fuel) || fuel < 0 || fuel > 1)
+      throw Error('Use startingFuel only in fixtures, as a fraction from 0 to 1');
+  }
   if (scenario.terrain !== undefined && scenario.terrain !== 'flat')
     throw Error('Fixture terrain must be flat or omitted for natural terrain');
   if (scenario.location) {
@@ -41,11 +49,12 @@ export function validateScenario(scenario) {
     names.add(site.name);
     if (
       !site.blueprint ||
-      ![site.x, site.z, site.yaw ?? 0].every(Number.isFinite) ||
+      ![site.x, site.z, site.yaw ?? 0, site.supportOffset ?? 0].every(Number.isFinite) ||
+      Math.abs(site.supportOffset ?? 0) > 1 ||
       Math.hypot(site.x, site.z) > 512
     )
       throw Error(
-        'Layout needs a blueprint, finite metre offsets within 512 m, and optional yaw in degrees'
+        'Layout needs a blueprint, finite metre offsets within 512 m, optional yaw in degrees and support offset within 1 m'
       );
   }
   for (const quantity of Object.values(scenario.inventory ?? {}))

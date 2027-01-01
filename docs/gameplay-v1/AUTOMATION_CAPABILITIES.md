@@ -2,7 +2,7 @@
 
 Auto conveyors ask the registered structure capability what it can export and what the receiver currently requests. `outputs()` and `accepts(item)` describe possible products and compatible inputs for planning; `exportable(site, unit, item)` and `requested(site, unit, item)` describe the current transaction. A receiver returns the missing whole-item quantity, `0` for no current demand, or `Infinity` for unrestricted storage. The conveyor checks demand and the optional pure `availability(site, unit, state, direction)` gate again when an item arrives, so competing runs cannot overfill a job and a structure can block unsafe transfers using the current transaction state. Paused, unpowered and full routes remain blocked by the shared transport engine.
 
-For processors, demand is limited to the next executable batch before later queued work. Once that batch finishes, demand changes to the next batch or repeat order. This prevents a long queue from filling the buffer with ingredients needed later while the current batch waits. Producer export hooks must reserve required inputs. Existing manual filtered conveyors retain their separate explicit-cargo behavior.
+For processors, demand covers the current executable batch and at most one real next batch. Lookahead is admitted only when it leaves room for all current missing inputs; it never imports a whole long queue or an extra nonexistent finite batch. Paused future orders and disabled bays do not add demand. Dedicated internal inlets own their ingredients and cargo. Once a batch finishes, the window advances with the queue or repeat order. Producer export hooks must reserve required inputs. Existing manual filtered conveyors retain their separate explicit-cargo behavior.
 
 Register an `AutomationCapability` instance on the structure's `MachineDefinition` and declare its item ports. For example:
 
@@ -38,6 +38,19 @@ For common cases, `MachineAutomation` also exports reusable runtime strategies:
 - `new ProcessorAutomation(blueprintId)` uses registered recipes, processor queues and input reservations. Subclasses may override its protected `recipes()` selection and other capability hooks for specialized machines. Register the strategy on a definition with correctly directed item ports.
 
 These are runtime strategies, not saved objects; changing registration never changes the plain-data save format.
+
+## Demand purpose and waiting reasons
+
+Receivers own optional pure `demandClass(site, unit, item, state)`, `priorityDemand(site, unit, item, state)` and `demandWait(site, unit)` hooks. At equal outlet priority the engine feeds `work`, then explicit `stock` deficits, then `overflow`. Explicit First/Normal/Last choices still apply before purpose, and peer outlets retain weighted service. The default capability is work; new registered classes need no routing or UI blueprint switch.
+
+`StorageAutomation` accepts overflow only within its finite physical room (240 shared item slots for the ordinary depot), less stock and committed arrivals. Its stock targets raise only their unmet quantity into the stock tier; a target is a replenishment minimum, not a hard storage maximum. The source holds finite unmet higher-purpose demand while its path is busy, and can send surplus to overflow. Keep, local input reservations and promised goal freight still apply.
+
+Wait readings use the actual allocator gates. Empty sources, no work, paused orders, other required cargo, incoming inputs, source reserves, full buffers and downstream outages have distinct causes. A zero request for one available item does not prove that a recipe has every ingredient. Runtime capability wait hooks must remain conservative about that distinction. A physical parcel retains its destination reservation through queue edits, temporary outages and reload; demand priorities do not reassign or destroy cargo already loaded.
+
+Cargo alternatives and explicit-only inputs also belong to the capability. `preferredCargo(source)` returns an ordered list; other base inputs keep their normal arbitration. `retainsInput(item)` keeps a connected consumer's preferred feed available before unrestricted storage, and `explicitInput(item)` permits a deliberate filtered terminal on an Auto trunk without adding that item to Auto demand. Garden food preference and organic waste/reclaimer preferences implement these hooks; the routing engine does not identify their structure names. Freshness metadata continues to follow food across pickup, delivery, return and in-flight spoilage.
+
+Weighted conveyor counters use saved numeric virtual clocks so a newly active outlet does not demand repayment for its entire idle history. Direct timers settle through the same fair-turn policy, retaining independent timer progress and parallel belt capacity.
+
 
 ## Conveyor deck sockets
 

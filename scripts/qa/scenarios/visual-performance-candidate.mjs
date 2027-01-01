@@ -260,6 +260,44 @@ export default (options) => {
             .locator('.planet-canvas')
             .evaluate((el) => el.liveMapDiagnostics?.overview ?? null)
         );
+        if (options.url) {
+          const waitStarted = Date.now();
+          qa.note(
+            'Earlier map captures prove controls during transition; the public settled-map capture additionally requires the complete colour overview. Maximum60s, no quality/cache changes.'
+          );
+          await page.waitForFunction(
+            () => {
+              const d = document.querySelector('.planet-canvas')?.liveMapDiagnostics,
+                o = d?.overview;
+              return (
+                !!d &&
+                !d.initializing &&
+                !!o &&
+                !o.pending &&
+                !o.stale &&
+                !o.error &&
+                o.coverage.native + o.coverage.overview > 0 &&
+                o.retainedRGBAHeightBytes > 0 &&
+                o.canvasCount >= 1
+              );
+            },
+            null,
+            { timeout: 60000 }
+          );
+          await page.waitForTimeout(200);
+          await page.evaluate(
+            () =>
+              new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+          );
+          qa.log('settled-public-map-diagnostics', {
+            waitMs: Date.now() - waitStarted,
+            viewport,
+            diagnostics: await page
+              .locator('.planet-canvas')
+              .evaluate((el) => el.liveMapDiagnostics),
+          });
+          await qa.checkpoint('settled-map-public-' + viewport.width);
+        }
         await a(page.getByRole('button', { name: 'Close atlas', exact: true }));
         await qa.walk();
       }
@@ -272,7 +310,7 @@ export default (options) => {
         {}
       );
       qa.note(
-        'Nighttime retained site; no forced clock/pose or new production. UI source validation only, not a new performance/device claim.'
+        'Retained site under natural illumination; no forced clock/pose or new production. UI validation only, not a new performance/device claim.'
       );
     },
     async afterReload(qa, before, after) {

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { captureControlPointer } from '@/services/ControlPointer';
 import { computed, ref } from 'vue';
 import {
   beltPath,
@@ -98,7 +99,7 @@ function down(e: PointerEvent) {
   const target = (e.target as HTMLElement).closest<HTMLElement>('[data-slot]');
   if (target) emit('select', Number(target.dataset.slot));
   drag = { id: e.pointerId, x: e.clientX, y: e.clientY, machine: !!target };
-  pad.value?.setPointerCapture?.(e.pointerId);
+  captureControlPointer(e, pad.value);
   if (!target) pointer(e);
 }
 function pointer(e: PointerEvent) {

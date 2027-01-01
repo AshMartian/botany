@@ -1,0 +1,106 @@
+import '@/stores/terrainStore';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { createPinia, setActivePinia } from 'pinia';
+import {
+  FreeCamera,
+  MeshBuilder,
+  NullEngine,
+  Scene,
+  TransformNode,
+  Vector3,
+} from '@babylonjs/core';
+import { usePlayerStore } from '@/stores/playerStore';
+import { useAppStore } from '@/stores/appStore';
+import crosshair from '@/services/CrosshairService';
+import { TapNavigation } from '@/services/TapNavigation';
+import { isPlayerViewMesh } from '@/models/scene/ViewRay';
+
+let scene: Scene;
+beforeEach(async () => {
+  setActivePinia(createPinia());
+  scene = new Scene(new NullEngine());
+  globalThis.scene = scene;
+  usePlayerStore().setPlayerId('reaching');
+  useAppStore().isWorldLoading = false;
+  useAppStore().menuOpen = false;
+  await crosshair.init();
+});
+afterEach(() => {
+  crosshair.dispose();
+  scene.dispose();
+  scene.getEngine().dispose();
+  vi.restoreAllMocks();
+});
+
+it.each([-0.26, -3])(
+  'aims through the own body and attachments from camera z=%s, retaining world occlusion',
+  (z) => {
+    const camera = new FreeCamera('view', new Vector3(0, 1.5, z), scene);
+    scene.activeCamera = camera;
+    globalThis.camera = { babylonCamera: camera, zoomFactor: 1 } as typeof globalThis.camera;
+    const root = new TransformNode('characterRoot_reaching', scene);
+    const mount = new TransformNode('unnamed wrist mount', scene);
+    mount.parent = root;
+    const attachment = MeshBuilder.CreateBox(
+      'new attachment',
+      { width: 2, height: 1.7, depth: 1 },
+      scene
+    );
+    attachment.parent = mount;
+    attachment.position.y = 0.85;
+    // Even an accidentally pickable later attachment cannot intercept the player's actions.
+    attachment.isPickable = true;
+    attachment.metadata = { isInteractable: true };
+    const floor = MeshBuilder.CreateBox(
+      'ground target',
+      { width: 10, depth: 10, height: 0.1 },
+      scene
+    );
+    floor.position.y = -0.05;
+    const collect = vi.fn();
+    crosshair.registerInteractionHandler({
+      canInteract: (hit) => hit?.pickedMesh === floor,
+      getInteractionText: () => ['Collect Regolith', 'F'],
+      onInteract: collect,
+    });
+    camera.setTarget(new Vector3(0, 0, 0.7));
+    const aim = () => {
+      camera.getViewMatrix(true);
+      (crosshair as unknown as { performCrosshairRaycast(): void }).performCrosshairRaycast();
+    };
+    aim();
+    expect(usePlayerStore().interactions[0]?.text).toBe('Collect Regolith');
+    expect(crosshair.interact('F')).toBe(true);
+    expect(collect).toHaveBeenCalledTimes(1);
+    const navigation = new TapNavigation(scene);
+    const go = vi.spyOn(navigation, 'go').mockReturnValue(true);
+    vi.spyOn(scene.getEngine(), 'getRenderingCanvasClientRect').mockReturnValue({
+      left: 0,
+      top: 0,
+      width: 800,
+      height: 600,
+    } as DOMRect);
+    expect(navigation.tap(400, 300)).toBe(true);
+    expect(go.mock.calls[0][0].mesh).toBe(floor);
+    navigation.dispose();
+    const wall = MeshBuilder.CreateBox('real obstacle', { width: 3, height: 0.2, depth: 8 }, scene);
+    wall.position.y = 0.25;
+    aim();
+    expect(usePlayerStore().interactions).toEqual([]);
+    expect(crosshair.interact('F')).toBe(false);
+    expect(collect).toHaveBeenCalledTimes(1);
+  }
+);
+
+it('excludes local proxies without making other players or ordinary world geometry transparent', () => {
+  const foot = MeshBuilder.CreateBox('playerFoot_reaching', {}, scene);
+  const head = MeshBuilder.CreateBox('playerHead_reaching', {}, scene);
+  const other = new TransformNode('characterRoot_other', scene);
+  const child = MeshBuilder.CreateBox('other player chassis', {}, scene);
+  child.parent = other;
+  expect(isPlayerViewMesh(foot, 'reaching')).toBe(true);
+  expect(isPlayerViewMesh(head, 'reaching')).toBe(true);
+  expect(isPlayerViewMesh(child, 'reaching')).toBe(false);
+  expect(isPlayerViewMesh(child, '')).toBe(false);
+  expect(isPlayerViewMesh(child, undefined)).toBe(false);
+});

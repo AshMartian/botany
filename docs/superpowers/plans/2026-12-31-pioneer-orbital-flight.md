@@ -1,8 +1,8 @@
 # Pioneer: surface flight to orbit
 
-Status: engineering plan, not implemented orbital flight. Code audited at local main a8fb80cf on 31 December 2026. This release implements boarding and shared world interactions.
+Status: the first compressed-planet physics, orbital map forecasts and coarse far-flight view are implemented. See [flight model/configuration](../../PIONEER_FLIGHT_PLANNING_2026-12-31.md) and [player-input acceptance](../../PIONEER_FLIGHT_ACCEPTANCE_2026-12-31.md). Detailed globe terrain LOD and globally seamless terrain projection remain planned. The baseline audit below records the earlier boarding release at a8fb80cf.
 
-## Current flight envelope
+## Flight envelope before the orbital milestone
 
 There is no explicit manual-flight height ceiling. PioneerFlightCamera.maxZ = 6000 limits viewing distance, not altitude. FlightDynamics.stepRocketFlight uses constant downward gravity of 3.71 m/s², up to 18 m/s² thrust and 0.003 tank per simulated second at full throttle. There is no central gravity, changing mass, atmosphere or orbital coordinate frame. Increasing altitude cannot establish a sustained orbit.
 
@@ -14,7 +14,7 @@ TerrainManager.updateChunksMeasured selects by X/Z without using altitude. High 
 
 The existing 18,432×9,216 wrapped map is an address raster. If its width were a physical circumference in metres, it would imply only a 2,933.54 m planetary radius. Existing chart coordinates, walking metres and geographical addresses therefore need an explicit conversion. The recovered height overview also records an unknown original datum/scale and a normalized 512 m range; do not silently interpret it as physical Mars elevation.
 
-The choice remains open: real Mars with time warp, or a deliberately compressed planet with coherent gravity and travel times. A preference was requested while boarding work continued. NASA gives a volumetric mean Mars radius of 3,389.5 km and GM of 0.042828×10⁶ km³/s². These imply roughly 3.45 km/s circular speed at 200 km altitude, calculated using sqrt(GM/r). Orbit requires sideways velocity and a safe periapsis, not merely reaching a height. [NASA Mars fact sheet](https://nssdc.gsfc.nasa.gov/planetary/factsheet/marsfact.html)
+The player chose a compressed KSP-like planet, with configurable parameters for later true-Mars scaling. The implemented profile is 30 km in radius and is independent of atlas raster resolution. NASA gives a volumetric mean Mars radius of 3,389.5 km and GM of 0.042828×10⁶ km³/s². These imply roughly 3.45 km/s circular speed at 200 km altitude, calculated using sqrt(GM/r). Orbit requires sideways velocity and a safe periapsis, not merely reaching a height. [NASA Mars fact sheet](https://nssdc.gsfc.nasa.gov/planetary/factsheet/marsfact.html)
 
 Keep legacy saves and metre-scale construction intact. Add planet-centred double-precision positions and local east/north/up frames. Legacy regions need explicit geographical anchors with local metre offsets. Migration must define how separated legacy sites map; multiplying building coordinates by a planet-scale factor would break footprints and travel distances. Terrain edits, resource sampling and collision must use the same conversion.
 
@@ -33,6 +33,6 @@ Babylon offers floating-origin/high-precision rendering and logarithmic depth op
 
 ## Next milestone and acceptance
 
-First deliver altitude-aware coarse terrain with a reliable descent into the same edited colony. Then add the continuous curved horizon/space view, and finally orbit. Visual transition heights should follow projected error, the chosen scale and hysteresis; they are not arbitrary flight ceilings.
+The initial milestone adds central-gravity flight and a bounded coarse reference sphere while retaining edited fine terrain for contact. Next replace that reference view with the altitude-aware detailed terrain pipeline and establish globally consistent surface projection. Visual transition heights should follow projected error, the chosen scale and hysteresis; they are not arbitrary flight ceilings.
 
 Record bounded resident mesh/texture counts, queue depth and upload times on target hardware. Test fast camera turns, seam/pole travel, canceled and failed loads, stable exposure, and reload conservation of edits, colony, fuel and position. Separately test orbital coast conservation, closed-orbit stability, frame rebasing, time-warp convergence and re-entry. Emulated touch checks do not establish physical-device performance.

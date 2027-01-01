@@ -4,7 +4,7 @@ import '@/stores/terrainStore';
 import { createPinia, setActivePinia } from 'pinia';
 import { ref, nextTick } from 'vue';
 import { expect, it } from 'vitest';
-import { render } from '@testing-library/vue';
+import { render, fireEvent } from '@testing-library/vue';
 import { bindClimate, climateAt, SOL_SECONDS } from '@/models/MarsClimate';
 import { PLANET_HEIGHT, PLANET_WIDTH } from '@/models/terrain/PlanetTopology';
 import { dispatchFactoryEnergy, previewEnergy } from '@/models/machines/FactoryEnergy';
@@ -89,7 +89,7 @@ it('keeps wire previews, Flow labels and reserve metering in sync as the sun set
     generationKw: night.generationKw,
     wireKw: night.wireKw,
   });
-  expect(flow.machines.get('sun')?.label).toBe('No sunlight');
+  expect(flow.machines.get('sun')?.label).toBe('No solar output');
   expect(flow.lines.get('wire')?.label).toBe('No supply');
   expect(JSON.stringify(data)).toBe(before);
 });
@@ -148,8 +148,10 @@ it('meters opposite hemispheres independently, updates the inspector and saves o
       props: { dashboard: true },
       global: { plugins: [pinia] },
     });
+    expect(view.queryByTestId('grid-outlook')).toBeNull();
+    await fireEvent.click(view.getByRole('button', { name: /^Power balance/ }));
     expect(view.getByTestId('grid-outlook')).toHaveTextContent('Until sunrise');
-    expect(view.getByTestId('factory-grid')).toHaveTextContent('Charging');
+    expect(view.getByRole('tooltip')).toHaveTextContent('Charging');
     const kw = machines.powerDispatch.chargingKw;
     await production.tick();
     expect(production.data.units.bank.reserveKwh).toBeCloseTo(kw / 3600, 10);
@@ -158,7 +160,7 @@ it('meters opposite hemispheres independently, updates the inspector and saves o
     expect(machines.powerDispatch.generatedKw).toBe(0);
     expect(machines.powerDispatch.consumedKw).toBeCloseTo(kw);
     expect(view.getByTestId('grid-outlook')).toHaveTextContent('Next night');
-    expect(view.getByTestId('factory-grid')).toHaveTextContent('Unmet demand');
+    expect(view.getByRole('tooltip')).toHaveTextContent('Unmet demand');
     await production.tick();
     await production.load();
     expect(production.data.units.bank.reserveKwh).toBe(0);

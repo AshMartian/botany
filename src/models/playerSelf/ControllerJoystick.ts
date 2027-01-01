@@ -1,3 +1,4 @@
+import { gamepadUI } from '@/services/GamepadState';
 import { sharedStatus } from '@/services/shared/SharedClient';
 import { sharedActive } from '@/services/shared/WorldScope';
 import { useBorerStore } from '@/stores/borerStore';
@@ -29,13 +30,26 @@ function fieldInputBlocked(): boolean {
   );
 }
 
-export function isMovementBlocked(): boolean {
+function worldMovementBlocked(): boolean {
   const machine = useMachineStore();
   return (
     fieldInputBlocked() ||
     !!useBuildingStore().worldBuild ||
     useBuildingStore().isBuildModeActive ||
     (machine.isOpen && !machine.workshop)
+  );
+}
+
+/** UI remains available while a controller owns focus or its virtual pointer. */
+export function isWorldUIBlocked(): boolean {
+  return useMachineStore().isOpen || worldMovementBlocked();
+}
+export function isMovementBlocked(): boolean {
+  return (
+    !!gamepadUI.editing ||
+    gamepadUI.pointer ||
+    !!gamepadUI.scope?.isConnected ||
+    worldMovementBlocked()
   );
 }
 
@@ -61,7 +75,7 @@ export class CameraDrag {
     // The dedicated backdrop never requests lock, walks, places, or fires an action.
     menu?: { droneOrbit(dx: number, dy: number): void; tap(event: PointerEvent): void }
   ) {
-    const blocked = menu ? fieldInputBlocked : isMovementBlocked;
+    const blocked = menu ? () => !!gamepadUI.editing || fieldInputBlocked() : isMovementBlocked;
     const options = { passive: false, signal: this.listeners.signal };
     let button = 0,
       dragging = false,

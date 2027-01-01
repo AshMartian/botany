@@ -103,7 +103,7 @@ The runtime uses `withSharedMutation(work, parent?, kind?)` for gameplay. Omitti
 
 The async `hydrate(change, owner)` callback receives a read-only capability. Reread affected stores using this owner. A reset covers all stores and all loaded terrain. Otherwise `change.stores` contains logical store names and `change.terrainKeys` lists up to 64 affected terrain keys. Larger changes request a reset. Use `change.revision` during hydration. The client's `roomRevision` advances only after hydration succeeds. An unowned read, another root, `refreshRoom()` or `flush()` queues behind the active command, so never await those inside a command or hydration callback.
 
-The worker retries an ambiguous commit once using the identical bytes and request ID. The host records a payload digest with each v2 receipt and retains the latest 4,096 receipts per room in the same write transaction. Exact replays are supported within that window. After eviction the original stale fence prevents reexecution. If an earlier reply was lost, rejection of the replay still leaves the outcome uncertain. An explicit rejection of the initial commit restores and hydrates the full server state before another writer enters. After an ambiguous attempt only a matching acknowledgement resolves the command. Unresolved outcomes, failed refreshes or worker loss require a fresh connection and authoritative reset. Never automatically repeat the gameplay action. Run `npm run test:shared` and `npx vitest run src/tests/persistence/Room.spec.ts` for isolated host and worker checks.
+The worker retries an ambiguous commit once using the identical bytes and request ID. The host records a payload digest with each v2 receipt and retains the latest 4,096 receipts per room in the same write transaction. Exact replays are supported within that window. After eviction the original stale fence prevents reexecution. If an earlier reply was lost, rejection of the replay still leaves the outcome uncertain. An explicit rejection of the initial commit restores and hydrates the full server state before another writer enters. After an ambiguous attempt only a matching acknowledgement resolves the command. Unresolved outcomes, failed refreshes or worker loss require a fresh connection and authoritative reset. Never automatically repeat the gameplay action. Run `npm run test:shared` and `npm run test:ci -- src/tests/persistence/Room.spec.ts src/tests/persistence/RoomGameplay.spec.ts` for admitted host and worker checks. SharedView changes must retain the headless gameplay contract: optional labels or other visual overlays cannot require a rendering canvas for room hydration, transactions or synchronization. Also verify affected overlays in the rendered game.
 
 A busy action rejected at begin (HTTP 423) becomes eligible for checkpoint recovery once the worker releases the room lock. No planner ran and no candidate needs rollback. A rejection at commit requires a successful authoritative reset first. In either case, capture the function returned by `client.checkpointRetry()`. Invoke it only after an explicit successful checkpoint retry and before awaiting `client.flush()`. Recovery requires a later acknowledged action and an unchanged failure revision. A newer failure or uncertain outcome cannot be cleared by this callback. Only native aborts qualify for `client.isConfirmedAbort(error)`.
 
@@ -144,3 +144,21 @@ farms, water reserves, renewable generation and Powerpacks. Arrival is beside th
 central plaza. It demonstrates a prepared endgame appearance and saved cooperative
 world, **not** earned progression, a self-sustaining strategy or a performance
 benchmark. Follow [the playtesting standard](AGENT_PLAYTESTING.md) for those claims.
+
+
+## Explorer callsigns
+
+In the mission menu, edit **Your callsign** and finish with Enter or by leaving the
+field. Escape restores the confirmed name. A failed update retains the draft for
+retry. This renames the current explorer; it preserves the same resume identity,
+pack and structure ownership. Nearby players see the name over the avatar and in
+the shared-colony list. Rejoining keeps the confirmed name even if an old invite
+URL still contains an earlier callsign.
+
+The join response keeps `name` for the colony name and adds `playerName` for the
+explorer. Profile changes use the authenticated current connection and are
+persisted independently from world simulation. The health endpoint advertises
+`playerNames: 1` when the serving backend supports the profile command. After a
+verified local-main release that changes the bundled backend, run the canonical
+`scripts/release/local/install.sh` and verify this capability; publishing the web
+bundle alone does not replace the already-running backend bundle.
