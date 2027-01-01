@@ -6,7 +6,7 @@ import { build } from 'esbuild';
 import { colonyBrowserOptions } from './colony-options.mjs';
 import { chromium } from '@playwright/test';
 import { createServer, loadEnv } from 'vite';
-import { createQaRun } from './run-storage.mjs';
+import { createQaRun, withQaRunEnvironment } from './run-storage.mjs';
 import { temporaryViteCache, diskEvidenceRoot } from './temporary-cache.mjs';
 import { assertQaAdmission } from './host-resources.mjs';
 import { installTelemetry, readTelemetry } from './telemetry.mjs';
@@ -94,14 +94,16 @@ export async function runColonyScenario(scenario, options = {}) {
         JSON.stringify({ out }, null, 2)
       );
     }
-    report = await runManagedColony(scenario, options, {
-      root,
-      target,
-      label,
-      out,
-      runStorage,
-      lifecycle,
-    });
+    report = await withQaRunEnvironment(runStorage, () =>
+      runManagedColony(scenario, options, {
+        root,
+        target,
+        label,
+        out,
+        runStorage,
+        lifecycle,
+      })
+    );
     return report;
   } catch (error) {
     await fs.writeFile(

@@ -12,7 +12,7 @@ or indefinite sustainability on finite ice.
 
 ```sh
 # Ashbox: owned private managed storage (mode 700; outside RAM/home).
-TERRAFORM_QA_ROOT=/mnt/TeeBee/agent-sandboxes/gpad-qa npm run qa:gamepad-colony -- --label=gamepad-colony-full-02
+TERRAFORM_QA_ROOT=/mnt/TeeBee/agent-sandboxes/gpad-qa npm run qa:gamepad-colony -- --label=gamepad-colony-full-03
 # Separate constrained catalog regression; not a sustained-colony result:
 npm run qa:gamepad-colony -- --label=gamepad-colony-phone-01 --profile=touch --controller=playstation --until=catalog
 ```
@@ -127,6 +127,17 @@ include an overview, oblique view, ground view and action mappings.
   live generation before service construction. A filled tank supplies gardens
   and arrivals while the pump is paused, then the pump replaces landing demand
   after the cohort is established. No clock, funding or power rules change.
+- `gamepad-colony-full-02`: the clean run rebuilt all 12 industry/power sites,
+  created both wires, passed production/logistics and paused idle industry. Live
+  generation charged the bank from 2.509 to 5.006 kWh over clocks 639 → 1265.
+  After 15 paid placements the host guard stopped its scope for memory pressure
+  (7.84% some / 6.96% full). This result is blocked, not a gameplay failure or
+  acceptance pass. The scope is inactive; the pinned run, original report,
+  owned scratch backup and `resource-blocked.json` remain retained.
+  Review also found that Chromium's disk-temp environment did not cover
+  Playwright's Node-side profile/trace allocation. The runner now scopes Node's
+  temp environment to its existing owned disk scratch and restores it after
+  cleanup, including failures. The same host admission and pressure guard apply.
 - Verification of the complete sustained campaign is pending.
 
 Targeted checks currently pass: type checking, 76 UI/input tests in eleven files,
