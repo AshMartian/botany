@@ -80,21 +80,30 @@ it('shows details on tile selection without crafting and uses one authoritative 
   expect(view.getByRole('dialog', { name: 'Craft Wire' })).toBeVisible();
 });
 it('clears old craft feedback when selecting another recipe or leaving during a save', async () => {
-  const store=useBuildingStore();
-  const craft=vi.spyOn(store,'craftRecipe').mockResolvedValue({success:true,message:'Crafted 3 Wire.'});
-  const view=render(CraftCatalog);
+  const store = useBuildingStore();
+  const craft = vi
+    .spyOn(store, 'craftRecipe')
+    .mockResolvedValue({ success: true, message: 'Crafted 3 Wire.' });
+  const view = render(CraftCatalog);
   await fireEvent.click(view.getByTestId('craft-button-craft_wire'));
-  await waitFor(()=>expect(view.getByTestId('craft-feedback-toast')).toHaveTextContent('Crafted 3 Wire.'));
-  await fireEvent.click(view.getByRole('button',{name:'Craft Silicon Wafer details'}));
-  await waitFor(()=>expect(view.queryByTestId('craft-feedback-toast')).toBeNull());
-  let finish!: (value:{success:boolean;message:string})=>void;
-  craft.mockImplementation(()=>new Promise(resolve=>{finish=resolve;}));
+  await waitFor(() =>
+    expect(view.getByTestId('craft-feedback-toast')).toHaveTextContent('Crafted 3 Wire.')
+  );
+  await fireEvent.click(view.getByRole('button', { name: 'Craft Silicon Wafer details' }));
+  await waitFor(() => expect(view.queryByTestId('craft-feedback-toast')).toBeNull());
+  let finish!: (value: { success: boolean; message: string }) => void;
+  craft.mockImplementation(
+    () =>
+      new Promise((resolve) => {
+        finish = resolve;
+      })
+  );
   await fireEvent.click(view.getByTestId('craft-button-craft_wire'));
-  await view.rerender({enabled:false});
+  await view.rerender({ enabled: false });
   expect(view.getByTestId('craft-feedback-toast')).toHaveTextContent('Saving craft…');
-  finish({success:true,message:'Crafted 3 Wire.'});
-  await waitFor(()=>expect(view.queryByTestId('craft-feedback-toast')).toBeNull());
-  await view.rerender({enabled:true});
+  finish({ success: true, message: 'Crafted 3 Wire.' });
+  await waitFor(() => expect(view.queryByTestId('craft-feedback-toast')).toBeNull());
+  await view.rerender({ enabled: true });
   expect(view.queryByTestId('craft-feedback-toast')).toBeNull();
   expect(craft).toHaveBeenCalledTimes(2);
 });

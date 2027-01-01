@@ -307,16 +307,18 @@ defineExpose({ reveal, blocked });
       </CatalogTile></CatalogGrid
     >
     <p v-if="!visible.length">No recipes match. Clear search or filters to see more.</p>
-    <Teleport :to="feedbackHost || 'body'" :disabled="!feedbackHost"><p
-      v-if="message || saving"
-      class="craft-feedback"
-      :class="{ 'in-details': !!feedbackHost }"
-      role="status"
-      aria-live="polite"
-      data-testid="craft-feedback-toast"
+    <Teleport :to="feedbackHost || 'body'" :disabled="!feedbackHost"
+      ><p
+        v-if="message || saving"
+        class="craft-feedback"
+        :class="{ 'in-details': !!feedbackHost }"
+        role="status"
+        aria-live="polite"
+        data-testid="craft-feedback-toast"
+      >
+        {{ saving ? 'Saving craft…' : message }}
+      </p></Teleport
     >
-      {{ saving ? 'Saving craft…' : message }}
-    </p></Teleport>
     <CatalogPopover
       :open="infoOpen"
       :suspended="!enabled"
@@ -338,8 +340,7 @@ defineExpose({ reveal, blocked });
         :return-label="info?.name ?? 'Recipe'"
         :enabled="enabled"
         @back="returnToItem"
-        @pending="ingredientPending = $event"
-      />
+        @pending="ingredientPending = $event" />
       <template v-else-if="info"
         ><p>{{ info.description }}</p>
         <div class="ingredients">
@@ -374,8 +375,8 @@ defineExpose({ reveal, blocked });
         </p>
         <p v-if="!check(info).ok" role="note">{{ check(info).reason }}</p>
         <p v-if="!enabled">Crafting is unavailable in this context.</p></template
-      ><template #footer><div v-if="!ingredient" ref="feedbackHost" /></template></CatalogPopover
-    >
+      ><template #footer><div v-if="!ingredient" ref="feedbackHost" /></template
+    ></CatalogPopover>
   </section>
 </template>
 <style scoped>

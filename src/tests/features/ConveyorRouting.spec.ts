@@ -222,12 +222,18 @@ it('lands the one old ingredient after a recipe change and feeds the replacement
   expect(n.unit('a').stock.iron).toBe(5);
 });
 it('finishes an old parcel for an active replacement goal that is still waiting to schedule its batch', () => {
-  const n=network();
+  const n = network();
   n.tick();
-  n.unit('x').batches=0;
-  n.unit('x').goal={recipeId:'craft_silicon_wafer',batches:1,remaining:1,routes:[{from:'b',to:'x',item:'silicon',amount:2}]};
-  n.tick(80);n.reload();
-  expect(n.unit('x').stock).toEqual({iron:1,silicon:2});
+  n.unit('x').batches = 0;
+  n.unit('x').goal = {
+    recipeId: 'craft_silicon_wafer',
+    batches: 1,
+    remaining: 1,
+    routes: [{ from: 'b', to: 'x', item: 'silicon', amount: 2 }],
+  };
+  n.tick(80);
+  n.reload();
+  expect(n.unit('x').stock).toEqual({ iron: 1, silicon: 2 });
   expect(n.unit('y').stock.silicon).toBe(2);
   expect(n.unit('a').stock.iron).toBe(5);
   expect(n.state.conveyorParcels).toEqual([]);

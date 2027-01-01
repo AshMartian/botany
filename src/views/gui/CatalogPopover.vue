@@ -266,7 +266,9 @@ onBeforeUnmount(stop);
         </button>
       </header>
       <div class="catalog-popover-body"><slot /></div>
-      <footer v-if="$slots.footer" class="catalog-popover-footer"><slot name="footer" /></footer></section
+      <footer v-if="$slots.footer" class="catalog-popover-footer">
+        <slot name="footer" />
+      </footer></section
   ></Teleport>
 </template>
 <style scoped>
