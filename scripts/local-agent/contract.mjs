@@ -8,9 +8,15 @@ export const keys = new Set([
   'KeyN',
   'KeyB',
   'KeyT',
+  'KeyC',
+  'KeyR',
+  'KeyL',
+  'KeyZ',
+  'KeyX',
   'KeyM',
   'KeyI',
   'KeyF',
+  'KeyG',
   'KeyE',
   'KeyQ',
   'Space',
@@ -30,15 +36,21 @@ export function localURL(value) {
     throw Error('The game and inference endpoints must be local HTTP URLs.');
   return url;
 }
+export function mapDistance(a, b) {
+  return Math.hypot(mapDelta(a.x, b.x), a.z - b.z);
+}
+export function mapDelta(from, to) {
+  return ((((to - from + MAP_WIDTH / 2) % MAP_WIDTH) + MAP_WIDTH) % MAP_WIDTH) - MAP_WIDTH / 2;
+}
 export function within(point, zone) {
   return (
     Number.isFinite(point?.x) &&
     Number.isFinite(point?.z) &&
-    Math.hypot(point.x - zone.x, point.z - zone.z) <= zone.radius
+    mapDistance(point, zone) <= zone.radius
   );
 }
 export function walkKey(target, position, right, forward) {
-  const dx = target.x - position.x,
+  const dx = mapDelta(position.x, target.x),
     dz = target.z - position.z;
   const determinant = right.x * forward.z - right.z * forward.x;
   if (Math.abs(determinant) < 0.01) throw Error('Movement calibration is obstructed.');
@@ -100,6 +112,28 @@ export function progressKey(s) {
         owned: s.owned,
         ui: s.ui.replace(/[+-]?\d+(?:\.\d+)?/g, '#'),
         units: s.units,
+        waypoint: s.navigation?.waypoint,
+        name: s.identity?.name,
+        ship: s.ship
+          ? {
+              mode: s.ship.mode,
+              landed: s.ship.landed,
+              busy: s.ship.busy,
+              position:
+                s.ship.position &&
+                [s.ship.position.x, s.ship.position.y, s.ship.position.z].map((v) =>
+                  Math.round(v * 10)
+                ),
+            }
+          : null,
+        camera: s.camera
+          ? {
+              name: s.camera.name,
+              position: [s.camera.position.x, s.camera.position.y, s.camera.position.z].map((v) =>
+                Math.round(v * 10)
+              ),
+            }
+          : null,
       })
     )
     .digest('hex');
@@ -110,10 +144,7 @@ export function buildAllowed(s, zone) {
     throw Error('Nearby shared storage is excluded from this player’s campaign budget.');
   if (
     s.sites.some(
-      (b) =>
-        !b.owned &&
-        b.blueprint === 'storage_depot_01' &&
-        Math.hypot(b.x - s.position.x, b.z - s.position.z) < 320
+      (b) => !b.owned && b.blueprint === 'storage_depot_01' && mapDistance(b, s.position) < 320
     )
   )
     throw Error('Move beyond existing depots to keep the starting construction budget separate.');
@@ -128,3 +159,181 @@ export const readonlyInspectorButtons = new Set([
   'Garden',
   'Network',
 ]);
+
+export function playerName(value) {
+  const name = typeof value === 'string' ? value.trim() : '';
+  if (!name || name.length > 24 || /[\u0000-\u001f\u007f-\u009f]/.test(value))
+    throw Error('Use a callsign of 1–24 characters without line breaks.');
+  return name;
+}
+// Raster dimensions from PlanetTopology. Polar terrain uses reprojected RAW tiles,
+// so a rectangular longitude/latitude pack cannot guarantee its coverage.
+export const MAP_WIDTH = 18432,
+  MAP_HEIGHT = 9216,
+  CAP_CHART_EDGE = 1280;
+export const MAX_TERRAIN_RADIUS = 3;
+const TILE = 128,
+  COLUMNS = MAP_WIDTH / TILE;
+
+export function cachedTarget(manifest, x, z, radius = MAX_TERRAIN_RADIUS) {
+  if (![x, z].every(Number.isFinite)) throw Error('Finite global map coordinates are required.');
+  if (x < 0 || x >= MAP_WIDTH || z < 0 || z >= MAP_HEIGHT)
+    throw Error('Destination is outside the Mars map.');
+  if (z <= CAP_CHART_EDGE || z >= MAP_HEIGHT - CAP_CHART_EDGE)
+    throw Error('Polar flight is outside prepared offline terrain. Choose a nonpolar destination.');
+  if (!Number.isInteger(radius) || radius < 1 || radius > MAX_TERRAIN_RADIUS)
+    throw Error('Unsupported terrain quality radius.');
+  const tx = Math.floor(x / TILE),
+    tz = Math.floor(z / TILE);
+  // Match TerrainManager.terrainNeighborhood, including low quality's diagonals.
+  for (let dx = -radius; dx <= radius; dx++)
+    for (let dz = -radius; dz <= radius; dz++) {
+      if (dx * dx + dz * dz > Math.max(2, radius * radius)) continue;
+      const column = (tx + dx + COLUMNS) % COLUMNS;
+      if (!manifest[`patch_${tz + dz}_${column}.raw`])
+        throw Error(
+          'Destination is outside prepared offline terrain. Extend the terrain pack before flight.'
+        );
+    }
+  return { x, z };
+}
+
+// A suborbital transfer loads its destination directly. For short, piloted
+// approaches (<400 m), flight remains in continuous terrain instead.
+export function cachedFlight(manifest, state, destination) {
+  if (state.terrainChart && state.terrainChart !== 'raster')
+    throw Error('Polar flight requires reprojected terrain.');
+  const target = cachedTarget(manifest, destination.x, destination.z, state.terrainRadius);
+  const from = state.ship?.position;
+  if (!state.ship?.piloting) return target;
+  if (
+    ![from?.x, from?.z].every(Number.isFinite) ||
+    from.x < 0 ||
+    from.x >= MAP_WIDTH ||
+    from.z < 0 ||
+    from.z >= MAP_HEIGHT
+  )
+    throw Error('Wait for the ship position before engaging autopilot.');
+  const end = target.x + Math.round((from.x - target.x) / MAP_WIDTH) * MAP_WIDTH;
+  if (Math.hypot(end - from.x, target.z - from.z) >= 400) return target;
+  // Check every tile in the short approach box, including across the seam.
+  const left = Math.floor(Math.min(from.x, end) / TILE);
+  const right = Math.floor(Math.max(from.x, end) / TILE);
+  const top = Math.floor(Math.min(from.z, target.z) / TILE);
+  const bottom = Math.floor(Math.max(from.z, target.z) / TILE);
+  for (let i = left; i <= right; i++)
+    for (let j = top; j <= bottom; j++)
+      cachedTarget(
+        manifest,
+        (((i + COLUMNS) % COLUMNS) + 0.5) * TILE,
+        (j + 0.5) * TILE,
+        state.terrainRadius
+      );
+  return target;
+}
+
+export function cachedWalk(manifest, state, destination) {
+  if (state.terrainChart && state.terrainChart !== 'raster')
+    throw Error('Polar walking requires reprojected terrain.');
+  const from = cachedTarget(manifest, state.position?.x, state.position?.z, state.terrainRadius);
+  const target = cachedTarget(manifest, destination.x, destination.z, state.terrainRadius);
+  if (mapDistance(from, target) > 512)
+    throw Error('Choose a walking waypoint within 512 m, or use native Pioneer flight.');
+  const end = from.x + mapDelta(from.x, target.x);
+  const left = Math.floor(Math.min(from.x, end) / TILE),
+    right = Math.floor(Math.max(from.x, end) / TILE),
+    top = Math.floor(Math.min(from.z, target.z) / TILE),
+    bottom = Math.floor(Math.max(from.z, target.z) / TILE);
+  for (let i = left; i <= right; i++)
+    for (let j = top; j <= bottom; j++)
+      cachedTarget(
+        manifest,
+        ((((i % COLUMNS) + COLUMNS) % COLUMNS) + 0.5) * TILE,
+        (j + 0.5) * TILE,
+        state.terrainRadius
+      );
+  return target;
+}
+
+export function cachedAutopilot(manifest, state) {
+  if (!state.navigation?.waypoint) throw Error('Set a waypoint before engaging autopilot.');
+  return cachedFlight(manifest, state, state.navigation.waypoint);
+}
+
+// Arrival belongs to the observed actor, not just a remotely parked ship.
+// Geographic points must be finite and inside the raster before wrapping X.
+export function flightOutcome(state, target, feedback = state?.ship?.error || '') {
+  const ship = state?.ship;
+  const valid = (point) =>
+    Number.isFinite(point?.x) &&
+    Number.isFinite(point?.z) &&
+    point.x >= 0 &&
+    point.x < MAP_WIDTH &&
+    point.z >= 0 &&
+    point.z < MAP_HEIGHT;
+  const distance = (point) => (valid(target) && valid(point) ? mapDistance(point, target) : null);
+  const distanceRemaining = distance(ship?.position ?? ship?.anchor);
+  const actorDistanceRemaining = distance(state?.position);
+  const active = !!(ship?.busy || (ship?.piloting && ship.mode === 'autopilot'));
+  const arrived =
+    !active &&
+    !!ship?.landed &&
+    distanceRemaining !== null &&
+    distanceRemaining < 46 &&
+    actorDistanceRemaining !== null &&
+    actorDistanceRemaining < 46;
+  return {
+    status: arrived ? 'arrived' : valid(target) && !feedback && active ? 'in-flight' : 'blocked',
+    arrived,
+    distanceRemaining,
+    actorDistanceRemaining,
+    ship,
+    feedback,
+  };
+}
+
+export function allowedWhilePaused(body) {
+  return (
+    body.operator === true &&
+    (['view', 'name', 'waypoint'].includes(body.command) ||
+      (body.command === 'quest' && ['open', 'close', 'track'].includes(body.action)) ||
+      (body.command === 'act' && ['inspect', 'checkpoint'].includes(body.action)))
+  );
+}
+
+export function guardPlayerButton(name) {
+  if (/fly\s+shuttle\s+to\s+destination/i.test(name))
+    throw Error('Use fly_to with verified offline coordinates and explicit risk acknowledgement.');
+  if (
+    /leave colony|leave mission|exit game|return to (?:main )?menu|delete save|reset colony|clear data/i.test(
+      name
+    )
+  )
+    throw Error('Leaving or resetting the campaign is an operator action.');
+}
+
+export function guardInteraction(key, s, zone) {
+  if (!['KeyE', 'KeyQ', 'KeyF', 'KeyG'].includes(key)) return;
+  if (s.ship?.piloting) {
+    if (key === 'KeyF' || key === 'KeyG')
+      throw Error('Land and exit the ship before ground interactions.');
+    return; // E and Q roll the ship.
+  }
+  if (key === 'KeyG' && !s.polarHarvest)
+    throw Error('G requires a targeted polar ice deposit. Use the F prompt for ordinary regolith.');
+  if (!within(s.position, zone)) throw Error('Interaction is restricted to the outpost zone.');
+  if (s.sites.some((b) => !b.owned && mapDistance(b, s.position) < 20))
+    throw Error('Move clear of other players’ structures before interacting.');
+  if (s.placing && key === 'KeyF') buildAllowed(s, zone);
+}
+
+export function progressTracker(initial) {
+  let previous = progressKey(initial),
+    unchanged = 0;
+  return (after, operator) => {
+    const key = progressKey(after);
+    unchanged = operator || key !== previous ? 0 : unchanged + 1;
+    previous = key;
+    return unchanged;
+  };
+}

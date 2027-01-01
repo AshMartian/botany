@@ -45,7 +45,7 @@ export async function runColonyScenario(scenario, options = {}) {
     touch = target.touch,
     viewport = target.context.viewport;
   const label = simpleName(options.label ?? new Date().toISOString().replace(/[:.]/g, '-'));
-  const out = path.resolve('playtest-results/colony', label);
+  const out = path.resolve(options['evidence-root'] ?? 'playtest-results/colony', label);
   await fs.mkdir(path.dirname(out), { recursive: true });
   await fs.mkdir(out); // Never replace evidence, even after an interrupted run.
   const report = {
