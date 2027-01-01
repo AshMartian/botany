@@ -92,6 +92,7 @@
           :landing-target="starship.commandedLandingTarget ?? starship.landingTarget"
           :sites="sites"
           :entrances="entrances"
+          :wrecks="wreckMarkers"
           :level="seaLevel"
           :water="water"
           :patches="patches"
@@ -120,6 +121,38 @@
       </main>
       <aside class="atlas-sidebar">
         <FlightPlan v-if="starship.piloting" :flight-plan="flightPlan" />
+        <section v-if="selectedWreck" class="wreck-section" aria-label="Wrecked shuttles">
+          <div class="wreck-controls">
+            <label v-if="wrecks.length > 1" class="wreck-number">
+              <span class="wreck-number-label">Wreck</span>
+              <input
+                type="number"
+                aria-label="Wreck number"
+                :value="wreckNumberDraft"
+                min="1"
+                :max="wrecks.length"
+                @input="updateWreckDraft"
+                @change="setWreckIndex"
+              />
+              <span>/ {{ wrecks.length }}</span>
+            </label>
+            <button
+              :aria-label="`Locate wreck${wrecks.length > 1 ? ` · ${Math.round(selectedWreck.anchor.x)}, ${Math.round(selectedWreck.anchor.z)}` : ''} · ${selectedWreck.items.reduce((sum, item) => sum + item.quantity, 0)} items`"
+              @click="locateWreck(selectedWreck.anchor)"
+            >
+              {{ wrecks.length > 1 ? 'Locate' : 'Locate wreck'
+              }}<span v-if="wrecks.length > 1">
+                · {{ Math.round(selectedWreck.anchor.x) }},
+                {{ Math.round(selectedWreck.anchor.z) }}</span
+              >
+              · {{ selectedWreck.items.reduce((sum, item) => sum + item.quantity, 0) }} items
+            </button>
+          </div>
+        </section>
+        <p v-if="wreckLoading" class="help" role="status">Checking wreck locations…</p>
+        <div v-if="wreckLoadError" class="notice" role="alert">
+          {{ wreckLoadError }} <button @click="refreshWreckMarkers()">Retry</button>
+        </div>
         <section>
           <div v-if="!arrival" class="section-label">01 / DESTINATION</div>
           <template v-if="arrival">
@@ -177,7 +210,7 @@
           <p v-if="selectedSite?.estimated" class="notice">
             Legacy save: position estimated from the current world origin.
           </p>
-          <div class="destination-actions">
+          <div v-if="!arrival" class="destination-actions">
             <button :disabled="!!coordinateError" @click="openSurvey">Inspect surface ↗</button>
             <button
               v-if="!arrival"
@@ -198,26 +231,36 @@
             navigation.errors.waypoint
           }}</small>
           <template v-if="arrival">
-            <p class="risk" :class="risk" role="status">{{ riskText }}</p>
-            <p class="help" v-if="height !== null">
-              Elevation {{ height.toFixed(1) }} · {{ Math.abs(height - seaLevel).toFixed(1) }}
-              {{ height >= seaLevel ? 'above' : 'below' }} planning water
-            </p>
-            <label v-if="risk !== 'highland'" class="toggle"
-              ><input type="checkbox" v-model="acceptRisk" />{{
-                risk === 'unknown'
-                  ? 'Land with unverified elevation'
-                  : 'Accept future flood exposure'
-              }}</label
-            >
-            <button
-              class="primary-action"
-              :disabled="transferring || (!acceptRisk && risk !== 'highland')"
-              @click="landHere"
-            >
-              Land here
-            </button>
-            <p class="help">Arrival reserve: 30% · Refuel with methane + oxygen.</p>
+            <div class="arrival-commit">
+              <p class="risk" :class="risk" role="status">{{ riskText }}</p>
+              <p class="help" v-if="height !== null">
+                Elevation {{ height.toFixed(1) }} · {{ Math.abs(height - seaLevel).toFixed(1) }}
+                {{ height >= seaLevel ? 'above' : 'below' }} planning water
+              </p>
+              <label v-if="risk !== 'highland'" class="toggle"
+                ><input
+                  type="checkbox"
+                  v-model="acceptRisk"
+                  @pointerdown="lockArrivalSelection"
+                  @change="lockArrivalSelection"
+                />{{
+                  risk === 'unknown'
+                    ? 'Land with unverified elevation'
+                    : 'Accept future flood exposure'
+                }}</label
+              >
+              <div class="arrival-actions">
+                <button @click="openSurvey">Inspect surface ↗</button>
+                <button
+                  class="primary-action"
+                  :disabled="transferring || (!acceptRisk && risk !== 'highland')"
+                  @click="landHere"
+                >
+                  Land here
+                </button>
+              </div>
+            </div>
+            <p class="help">Arrival reserve: {{ Math.round(INITIAL_SHIP_PROPELLANT_FRACTION * 100) }}% · Refuel with methane + oxygen.</p>
             <p v-if="starship.error || transferError" class="notice" role="alert">
               {{ starship.error || transferError }}
             </p>
@@ -461,6 +504,12 @@ import { useTerrainStore } from '@/stores/terrainStore';
 import { useAppStore } from '@/stores/appStore';
 import { useNavigationStore } from '@/stores/navigationStore';
 import { useGuidanceStore } from '@/stores/guidanceStore';
+import { useInventoryStore } from '@/stores/inventoryStore';
+import { usePlayerStore } from '@/stores/playerStore';
+import type { PioneerWreck } from '@/models/starship/WreckInventory';
+import { INITIAL_SHIP_PROPELLANT_FRACTION } from '@/models/starship/ShipState';
+import { PIONEER_WRECKS_CHANGED, PIONEER_WRECKS_LOADED } from '@/models/starship/WreckEvents';
+import { gameSaves, saveClientGeneration, SAVE_CLIENT_CHANGING } from '@/services/GameSaves';
 import WorldManager from '@/models/terrain/WorldManager';
 import SharedPlayerState from '@/models/playerOnline/SharedPlayerState';
 import { localPositionToPlanet, planetVectorToAddress } from '@/models/starship/PlanetFlight';
@@ -468,11 +517,11 @@ import { entranceMarkers } from '@/models/navigation/EntranceMarkers';
 import { mapStructureFootprint } from '@/models/navigation/MapStructureGeometry';
 import { getMapRuntimeFrame } from '@/models/navigation/MapRuntimeFrame';
 import SurfaceSurvey from './SurfaceSurvey.vue';
-import FlightPlan from './FlightPlan.vue';
-import { usePioneerFlightPlan } from './usePioneerFlightPlan';
 import AtlasLandmarks from './AtlasLandmarks.vue';
 import type { MarsAnnotationFrame } from '@/models/navigation/MarsLandmarkProjection';
 import { toGeographicDegrees } from '@/models/terrain/PlanetTopology';
+import FlightPlan from './FlightPlan.vue';
+import { usePioneerFlightPlan } from './usePioneerFlightPlan';
 const flightPlan = usePioneerFlightPlan();
 watch(flightPlan.trajectory, (data) => renderer?.setFlightTrajectory?.(data));
 
@@ -485,6 +534,28 @@ const vegetation = computed(() =>
 );
 const navigation = useNavigationStore();
 const guidance = useGuidanceStore();
+const wrecks = ref<PioneerWreck[]>([]);
+const wreckLoadError = ref('');
+const wreckLoading = ref(false);
+const wreckIndex = ref(0);
+const wreckNumberDraft = ref('1');
+const selectedWreck = computed(() => wrecks.value[wreckIndex.value]);
+const visibleWrecks = computed(() => (selectedWreck.value ? [selectedWreck.value] : []));
+const wreckMarkers = computed(() =>
+  visibleWrecks.value.map((wreck) => ({ id: wreck.id, point: wreck.anchor }))
+);
+function updateWreckDraft(event: Event): void {
+  wreckNumberDraft.value = (event.target as HTMLInputElement).value;
+}
+function setWreckIndex(event: Event): void {
+  const value = Number((event.target as HTMLInputElement).value);
+  wreckIndex.value = Math.max(
+    0,
+    Math.min(wrecks.value.length - 1, Number.isFinite(value) ? Math.floor(value) - 1 : 0)
+  );
+  wreckNumberDraft.value = String(wreckIndex.value + 1);
+  (event.target as HTMLInputElement).value = wreckNumberDraft.value;
+}
 const origin = WorldManager.getGlobalPlayerPosition();
 function currentPlayerPoint(): MapPoint {
   if (
@@ -529,6 +600,7 @@ const landmarkAnchors = computed(() => [
   ...(starship.landingTarget ? [starship.landingTarget] : []),
   ...(structures.value ? sites.value.slice(0, 48).map((site) => site.position) : []),
   ...(structures.value ? entrances.value.slice(0, 24).map((door) => door.point) : []),
+  ...visibleWrecks.value.map((wreck) => wreck.anchor),
 ]);
 function landmarkFrame(): MarsAnnotationFrame | null {
   const opacity = transitioning.value || preparingSurvey.value ? 0 : 1;
@@ -671,6 +743,9 @@ async function refreshSuggestions(): Promise<void> {
   }
 }
 let selectionTouched = false;
+function lockArrivalSelection(): void {
+  selectionTouched = true;
+}
 function chooseSuggestion(value: IconSelectValue): void {
   suggestedIndex.value = value;
   const site = suggestions.value[Number(value)];
@@ -831,6 +906,14 @@ const waypointSet = computed(
   () => navigation.waypoint?.x === selected.value.x && navigation.waypoint?.z === selected.value.z
 );
 const risk = computed(() => floodRisk(height.value, seaLevel.value));
+// Consent applies to the risk the player actually acknowledged.
+watch(
+  risk,
+  () => {
+    acceptRisk.value = false;
+  },
+  { flush: 'sync' }
+);
 const riskText = computed(
   () =>
     ({
@@ -931,6 +1014,30 @@ function chooseSite(site: (typeof sites.value)[number]): void {
   select(site.position, site.id);
   renderer?.focus(site.position);
   surveyFocus.value = { ...site.position };
+}
+function locateWreck(point: MapPoint): void {
+  if (transitioning.value || preparingSurvey.value || transferring.value) return;
+  selectionTouched = true;
+  suggestedIndex.value = 'custom';
+  zoomInput.cancel();
+  zoomPointers.clear();
+  pinching = false;
+  pinchDistance = 0;
+  pendingZoomReturn = false;
+  surfaceSurvey.value?.cancelGesture?.();
+  renderer?.cancelOrbitGesture?.();
+  // Wrecks are exact positions; nearby buildings must not snap the destination.
+  selected.value = clampPoint(point);
+  selectedSiteId.value = null;
+  height.value = null;
+  acceptRisk.value = false;
+  transferError.value = '';
+  renderer?.setDestination(selected.value);
+  if (mode.value === 'surface')
+    renderer?.setGroundView(selected.value, surfaceSurvey.value?.getSpan() ?? entrySpan.value);
+  else renderer?.focus(selected.value);
+  surveyFocus.value = { ...selected.value };
+  if (props.arrival) void sampleSelectedHeight();
 }
 function cycleSite(direction: number): void {
   const count = sites.value.length;
@@ -1195,6 +1302,7 @@ function updateSites(): void {
     starship.commandedLandingTarget ?? starship.landingTarget
   );
   renderer?.setEntrances?.(entrances.value);
+  renderer?.setWrecks?.(wreckMarkers.value);
 }
 let entranceSignature = '';
 function refreshEntrances(): boolean {
@@ -1247,6 +1355,7 @@ watch(
   { immediate: true }
 );
 watch([sites, structures, patches], updateSites);
+watch(wreckMarkers, (markers) => renderer?.setWrecks?.(markers));
 watch(
   [
     () => navigation.waypoint,
@@ -1276,10 +1385,73 @@ watch(() => terrain.lastUpdated, updateSites);
 watch([selected, seaLevel], () => {
   acceptRisk.value = false;
 });
+let wreckRequest = 0;
+async function refreshWreckMarkers(syncView = true): Promise<void> {
+  const version = ++wreckRequest,
+    owner = usePlayerStore().selfPlayerId;
+  if (!owner) return;
+  wreckLoading.value = true;
+  wreckLoadError.value = '';
+  try {
+    const client = gameSaves();
+    const generation = saveClientGeneration();
+    const saved = await useInventoryStore().loadWrecks(owner);
+    if (
+      disposed ||
+      version !== wreckRequest ||
+      usePlayerStore().selfPlayerId !== owner ||
+      gameSaves() !== client ||
+      saveClientGeneration() !== generation
+    )
+      return;
+    wrecks.value = saved.wrecks.filter((wreck) => wreck.items.length > 0).reverse();
+    const previousIndex = wreckIndex.value;
+    wreckIndex.value = Math.max(0, Math.min(previousIndex, wrecks.value.length - 1));
+    if (wreckIndex.value !== previousIndex) wreckNumberDraft.value = String(wreckIndex.value + 1);
+    if (syncView)
+      window.dispatchEvent(
+        new CustomEvent(PIONEER_WRECKS_LOADED, {
+          detail: { owner, client, generation, records: saved },
+        })
+      );
+  } catch {
+    if (!disposed && version === wreckRequest && usePlayerStore().selfPlayerId === owner)
+      wreckLoadError.value = 'Wreck locations could not be loaded.';
+  } finally {
+    if (!disposed && version === wreckRequest) wreckLoading.value = false;
+  }
+}
+const wreckChanged = () => {
+  void refreshWreckMarkers(false);
+};
+function clearPersonalWrecks(): void {
+  wreckRequest++;
+  wrecks.value = [];
+  wreckIndex.value = 0;
+  wreckNumberDraft.value = '1';
+  wreckLoadError.value = '';
+  wreckLoading.value = false;
+}
+const saveClientChanging = () => {
+  clearPersonalWrecks();
+  queueMicrotask(() => {
+    if (!disposed) void refreshWreckMarkers();
+  });
+};
+watch(
+  () => usePlayerStore().selfPlayerId,
+  () => {
+    clearPersonalWrecks();
+    if (!disposed) void refreshWreckMarkers();
+  }
+);
 onMounted(async () => {
   performanceService.setScope('globe');
   closeButton.value?.focus();
   document.addEventListener('keydown', key, true);
+  window.addEventListener(PIONEER_WRECKS_CHANGED, wreckChanged);
+  window.addEventListener(SAVE_CLIENT_CHANGING, saveClientChanging);
+  void refreshWreckMarkers();
   playerUpdate = setInterval(() => {
     const point = currentPlayerPoint();
     if (point.x !== playerPoint.value.x || point.z !== playerPoint.value.z) updateSites();
@@ -1327,6 +1499,9 @@ onMounted(async () => {
   if (!disposed) updateSites();
 });
 onBeforeUnmount(() => {
+  wreckRequest++;
+  window.removeEventListener(PIONEER_WRECKS_CHANGED, wreckChanged);
+  window.removeEventListener(SAVE_CLIENT_CHANGING, saveClientChanging);
   suggestionRequest.abort();
   if (playerUpdate !== null) clearInterval(playerUpdate);
   zoomInput.dispose();
@@ -1626,6 +1801,69 @@ h2 {
   flex: none;
   font-size: 12px;
   padding: 9px 12px;
+}
+.atlas-sidebar .wreck-section {
+  padding: 8px 0;
+}
+.wreck-controls {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+.wreck-controls > button {
+  min-height: 44px;
+  min-width: 0;
+  flex: 1;
+  text-align: left;
+}
+.wreck-number {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.wreck-number input {
+  width: 3.4em;
+  min-height: 44px;
+  box-sizing: border-box;
+  padding: 4px;
+  border: 1px solid #4c6b7c;
+  border-radius: 6px;
+  background: #18394c;
+  color: #e3f0f7;
+  font-size: 14px;
+}
+.wreck-number span {
+  color: #bcd3dc;
+  font-size: 12px;
+}
+.arrival-commit {
+  position: sticky;
+  bottom: 0;
+  z-index: 2;
+  background: #101d2b;
+  padding: 4px 0 8px;
+}
+.arrival-actions {
+  display: flex;
+  gap: 6px;
+}
+.arrival-actions > button {
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 44px;
+}
+@media (max-height: 500px) and (orientation: landscape) {
+  .arrival-commit .risk {
+    margin: 4px 0;
+    padding: 5px 8px;
+  }
+  .arrival-commit .help {
+    margin: 2px 0;
+    line-height: 1.3;
+  }
+  .arrival-commit .toggle {
+    margin: 2px 0;
+  }
 }
 .destination-actions .primary-action {
   width: auto;

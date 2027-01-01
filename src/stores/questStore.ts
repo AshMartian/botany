@@ -9,6 +9,7 @@ import { borerObjectives } from './borerObjectives';
 import { nightPower } from './nightPower';
 import { livingObjectives } from './livingObjectives';
 import { useInventoryStore } from './inventoryStore';
+import { useStarshipStore } from './starshipStore';
 import { activeOreFrame, oreGeographicPoint } from '@/models/terrain/OreCoordinates';
 import { requestMachineSection } from '@/views/gui/hubNavigation';
 import { AIR, OPEN_SKY_AWARD, airAt, atClimateTarget } from '@/models/scene/Climate';
@@ -122,9 +123,17 @@ export const useQuestStore = defineStore('quests', {
       const inventory = useInventoryStore();
       const vein = Object.values(this.oreTargets)[0];
       const pump = first('water_extractor_01');
-      const garden = sites.find(s => s.blueprintId === FARM && production.data.soy?.[s.id]?.planted && !data.disabled[s.id])?.id ?? first(FARM);
+      const garden =
+        sites.find(
+          (s) =>
+            s.blueprintId === FARM && production.data.soy?.[s.id]?.planted && !data.disabled[s.id]
+        )?.id ?? first(FARM);
       const tray = garden ? production.data.soy?.[garden] : undefined;
-      const needsWater = !!(garden && tray?.planted && !machines.irrigation.get(garden)?.litresPerMinute);
+      const needsWater = !!(
+        garden &&
+        tray?.planted &&
+        !machines.irrigation.get(garden)?.litresPerMinute
+      );
       const tank = first('water_tank_01');
       const digger = first('excavator_01');
       const spare = machines.powerGridStats.netPowerKw;
@@ -141,6 +150,17 @@ export const useQuestStore = defineStore('quests', {
       );
       const { orderTarget, orderDone } = questOrders(this.oreTargets);
       const rows: QuestObjective[] = [
+        ...(useStarshipStore().craterAchievement
+          ? [
+              {
+                id: 'pioneer-crater',
+                title: 'Made a mark on Mars',
+                detail: 'Create a new impact crater.',
+                optional: true,
+                complete: true,
+              },
+            ]
+          : []),
         {
           id: 'starter-shovel',
           title: 'Craft your first shovel',
@@ -227,7 +247,9 @@ export const useQuestStore = defineStore('quests', {
             'Build in a windy pass. Run Auto → Aluminium at the Refinery for turbine parts and Lithium. Craft Rotor Blades, Wire and an Alternator at Terr-B.',
           blueprintId: 'wind_turbine_01',
           fundingMode: 'field-bootstrap',
-          complete: generation > 0 || sites.some(s => s.blueprintId === 'wind_turbine_01' && !data.disabled[s.id]),
+          complete:
+            generation > 0 ||
+            sites.some((s) => s.blueprintId === 'wind_turbine_01' && !data.disabled[s.id]),
         },
         nightPower(this.completed.includes('night-power')),
         {
@@ -319,11 +341,17 @@ export const useQuestStore = defineStore('quests', {
           title: 'Grow the first ration',
           detail: !garden
             ? 'Build a garden within 18 m of water. Allow 2 kW in bright sun and 4 kW at night.'
-            : data.disabled[garden] ? 'Resume the garden.'
-            : !tray?.planted ? (tray?.soil ? 'Sow soy.' : 'Load soil and sow soy.')
-            : !machines.isMachinePowered(garden, FARM) ? 'Supply up to 4 kW for water circulation and grow lights.'
-            : needsWater ? 'Connect water within 18 m.'
-            : 'Soy growing · ' + Math.floor(100 * tray.progress / SOY_SECONDS) + '%',
+            : data.disabled[garden]
+              ? 'Resume the garden.'
+              : !tray?.planted
+                ? tray?.soil
+                  ? 'Sow soy.'
+                  : 'Load soil and sow soy.'
+                : !machines.isMachinePowered(garden, FARM)
+                  ? 'Supply up to 4 kW for water circulation and grow lights.'
+                  : needsWater
+                    ? 'Connect water within 18 m.'
+                    : 'Soy growing · ' + Math.floor((100 * tray.progress) / SOY_SECONDS) + '%',
           blueprintId: FARM,
           inspectId: garden,
           section: needsWater && garden && !data.disabled[garden] ? 'irrigation' : 'soy-tray',
@@ -696,8 +724,8 @@ export const useQuestStore = defineStore('quests', {
       }
       // Keep the lesson and reward in the main path for every colony. If a
       // save has already advanced past it, don't displace the current task.
-      const catchUp = this.completed.includes('ore-survey') ||
-        this.completed.includes('field-tools') || arrived;
+      const catchUp =
+        this.completed.includes('ore-survey') || this.completed.includes('field-tools') || arrived;
       const coreOrder = [
         'starter-shovel',
         'gather',

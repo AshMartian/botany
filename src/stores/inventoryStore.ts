@@ -1,4 +1,12 @@
 import { newShip, STARSHIP_STORAGE_KEY, type DurableShip } from '@/models/starship/ShipState';
+import {
+  WRECKS_STORAGE_KEY,
+  emptyWrecks,
+  ownedWrecks,
+  planWreckRecovery,
+  type PioneerWreck,
+  type PioneerWrecks,
+} from '@/models/starship/WreckInventory';
 import { publishRecord } from '@/services/GameRecords';
 import { useColonyStore } from './colonyStore';
 import {
@@ -449,6 +457,181 @@ export const useInventoryStore = defineStore('inventory', {
   },
 
   actions: {
+    /** Read the current player's wrecks under the same room fencing as their pack. */
+    async loadWrecks(playerId: string): Promise<PioneerWrecks> {
+      return withInventoryCommand(async (owner) => {
+        const resolved = this.resolvePlayerId(playerId);
+        if (!resolved.ok || !resolved.playerId) throw Error('Player inventory unavailable.');
+        const records =
+          (await getInventoryDB(owner.room).transaction((tx) =>
+            tx.readJSON<PioneerWrecks>(WRECKS_STORAGE_KEY, 'pioneerWrecks')
+          )) ?? emptyWrecks();
+        if (owner.client !== gameSaves() || this.currentPlayerId !== resolved.playerId)
+          throw Error('Save connection changed. Reload to view wrecks.');
+        return ownedWrecks(records, resolved.playerId);
+      });
+    },
+
+    /** Pack, crash record and replacement-ship state share a single durable commit. */
+    async crashToWreck(
+      playerId: string,
+      impact: Pick<PioneerWreck, 'id' | 'anchor' | 'speed'>,
+      expectedShipRevision: string,
+      editShip: (ship: DurableShip) => void,
+      crewAboard = true
+    ): Promise<{ success: boolean; message: string; wrecks?: PioneerWrecks; ship?: DurableShip }> {
+      try {
+        return await withInventoryCommand(async (owner) => {
+          const resolved = this.resolvePlayerId(playerId);
+          const player = resolved.playerId;
+          if (!resolved.ok || !player)
+            return { success: false, message: 'Player inventory unavailable.' };
+          const result = await getInventoryDB(owner.room).transaction(async (tx) => {
+            const records =
+              (await tx.readJSON<PioneerWrecks>(WRECKS_STORAGE_KEY, 'pioneerWrecks')) ??
+              emptyWrecks();
+            ownedWrecks(records, player);
+            const ship =
+              (await tx.readJSON<DurableShip>(STARSHIP_STORAGE_KEY, 'starship')) ?? newShip();
+            const existing = records.wrecks.find((wreck) => wreck.id === impact.id);
+            if (existing) {
+              if (existing.owner !== player)
+                return { success: false as const, message: 'Crash identifier is unavailable.' };
+              if (
+                existing.speed !== impact.speed ||
+                existing.anchor.x !== impact.anchor.x ||
+                existing.anchor.y !== impact.anchor.y ||
+                existing.anchor.z !== impact.anchor.z
+              )
+                return {
+                  success: false as const,
+                  message: 'Crash identifier already belongs to another wreck.',
+                };
+              return {
+                success: true as const,
+                message: 'Crash already recorded.',
+                records,
+                ship,
+                pack: undefined,
+              };
+            }
+            if (ship.revision !== expectedShipRevision)
+              return {
+                success: false as const,
+                message: 'Ship state changed. Reload before retrying.',
+              };
+            // A remotely summoned ship carries none of the walking player's pack.
+            const pack = crewAboard ? await readItems(tx.objectStore(STORE_NAME), player, this) : [];
+            records.wrecks.push({
+              id: impact.id,
+              owner: player,
+              anchor: { ...impact.anchor },
+              speed: impact.speed,
+              items: ownStacks(pack),
+            });
+            if (editShip(ship) !== undefined) throw Error('Crash ship edit must be synchronous.');
+            ship.revision = generateUUID();
+            const empty = crewAboard ? await stageItems(tx, player, []) : undefined;
+            await tx.saveJSON(WRECKS_STORAGE_KEY, records, 'pioneerWrecks');
+            await tx.saveJSON(STARSHIP_STORAGE_KEY, ship, 'starship');
+            return {
+              success: true as const,
+              message: 'Inventory secured at the wreck.',
+              records,
+              ship,
+              pack: empty,
+            };
+          });
+          if (owner.client !== gameSaves() || this.currentPlayerId !== player)
+            throw Error('Save connection changed. Reload to confirm the crash.');
+          if (!result.success) return result;
+          afterCommit(owner.room, () => {
+            if (this.currentPlayerId !== player || owner.client !== gameSaves()) return;
+            if (result.pack) publishPack(this.$state, result.pack);
+            publishRecord(WRECKS_STORAGE_KEY, result.records, owner.client);
+            publishRecord(STARSHIP_STORAGE_KEY, result.ship, owner.client);
+          });
+          return {
+            success: true,
+            message: result.message,
+            wrecks: ownedWrecks(result.records, player),
+            ship: result.ship,
+          };
+        });
+      } catch (error) {
+        return {
+          success: false,
+          message: error instanceof Error ? error.message : 'Crash could not be saved.',
+        };
+      }
+    },
+
+    /** Move whole original stacks; keep whatever does not fit at the wreck. */
+    async recoverWreck(
+      playerId: string,
+      id: string
+    ): Promise<{ success: boolean; message: string; recovered: number; wrecks?: PioneerWrecks }> {
+      try {
+        return await withInventoryCommand(async (owner) => {
+          const resolved = this.resolvePlayerId(playerId);
+          const player = resolved.playerId;
+          if (!resolved.ok || !player)
+            return { success: false, message: 'Player inventory unavailable.', recovered: 0 };
+          const result = await getInventoryDB(owner.room).transaction(async (tx) => {
+            const records =
+              (await tx.readJSON<PioneerWrecks>(WRECKS_STORAGE_KEY, 'pioneerWrecks')) ??
+              emptyWrecks();
+            ownedWrecks(records, player);
+            const wreck = records.wrecks.find((entry) => entry.id === id && entry.owner === player);
+            if (!wreck)
+              return { success: false as const, message: 'Wreck unavailable.', recovered: 0 };
+            const current = await readItems(tx.objectStore(STORE_NAME), player, this);
+            const plan = planWreckRecovery(current, wreck.items, this.maxInventorySize);
+            const recovered = wreck.items.length - plan.remaining.length;
+            if (!recovered)
+              return {
+                success: true as const,
+                message: wreck.items.length ? 'Need an empty slot.' : 'Wreck already empty.',
+                recovered,
+                records,
+                pack: undefined,
+              };
+            wreck.items = plan.remaining;
+            const pack = await stageItems(tx, player, plan.items);
+            await tx.saveJSON(WRECKS_STORAGE_KEY, records, 'pioneerWrecks');
+            return {
+              success: true as const,
+              message: wreck.items.length
+                ? 'Some items remain at the wreck.'
+                : 'Wreck inventory recovered.',
+              recovered,
+              records,
+              pack,
+            };
+          });
+          if (owner.client !== gameSaves() || this.currentPlayerId !== player)
+            throw Error('Save connection changed. Reload to confirm recovery.');
+          if (!result.success) return result;
+          afterCommit(owner.room, () => {
+            if (this.currentPlayerId !== player || owner.client !== gameSaves()) return;
+            if (result.pack) publishPack(this.$state, result.pack);
+            publishRecord(WRECKS_STORAGE_KEY, result.records, owner.client);
+          });
+          return {
+            success: true,
+            message: result.message,
+            recovered: result.recovered,
+            wrecks: ownedWrecks(result.records, player),
+          };
+        });
+      } catch (error) {
+        return {
+          success: false,
+          message: error instanceof Error ? error.message : 'Recovery could not be saved.',
+          recovered: 0,
+        };
+      }
+    },
     // Resolve and validate playerId against active store playerId.
     // Returns { ok: false } when playerId mismatches currentPlayerId;
     // returns { ok: true, playerId } where playerId may be null if missing.

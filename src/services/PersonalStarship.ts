@@ -59,8 +59,13 @@ import {
 } from '@/models/starship/FlightDynamics';
 import { useNavigationStore } from '@/stores/navigationStore';
 import { useInventoryStore } from '@/stores/inventoryStore';
+import { useNotificationStore } from '@/stores/notificationStore';
 import { useProductionStore } from '@/stores/productionStore';
-import { gameSaves } from './GameSaves';
+import { gameSaves, terrainSchema } from './GameSaves';
+import { withSharedMutation } from './shared/SharedActions';
+import TerrainModificationManager from '@/models/terrain/TerrainModificationManager';
+import { startPioneerWreckView } from './PioneerWreckView';
+import { PIONEER_WRECK_LOAD_ERROR } from '@/models/starship/WreckEvents';
 import { clampPoint } from '@/models/navigation/AtlasCoordinates';
 import { consumeItems } from '@/models/machines/MaterialAccess';
 import { watch } from 'vue';
@@ -95,6 +100,7 @@ import {
   type ManeuverPlan,
 } from '@/models/starship/FlightPlanning';
 import {
+  INITIAL_SHIP_PROPELLANT_FRACTION,
   isPropellantFull,
   type DurableShip,
   type FlightSnapshot,
@@ -192,6 +198,7 @@ export function startPersonalStarship(scene: Scene): PersonalStarship {
     production = useProductionStore();
   const client = gameSaves(),
     game = window.game;
+  const wreckView = startPioneerWreckView(scene);
   const lifetime = Symbol();
   owners.set(state.$state, lifetime);
   state.$reset();
@@ -248,6 +255,7 @@ export function startPersonalStarship(scene: Scene): PersonalStarship {
   let credit = 0;
   let reserving: Promise<boolean> | undefined;
   let thrustFailed = false;
+  let impactUnconfirmed = false;
   let landingSave: Promise<boolean> | undefined;
   let unconfirmedLanding: Vector3 | undefined;
   let autoTarget: Vector3 | null = null;
@@ -375,7 +383,7 @@ export function startPersonalStarship(scene: Scene): PersonalStarship {
     return state.saveAnchor({ x: global.x, y: global.y, z: global.z }, current, pose);
   }
   function park() {
-    if (!state.anchor) {
+    if (!state.anchor || (state.replacementPending && !state.landingPose)) {
       ship.root.setEnabled(false);
       return;
     }
@@ -1084,7 +1092,7 @@ export function startPersonalStarship(scene: Scene): PersonalStarship {
   // Freeze consumption before inspecting the outstanding reservation. Settle
   // the exact remainder, destination and any fixed burn in a single CAS.
   async function settleFlight(cost = 0, target?: Vector3, airborne = false) {
-    if (!current() || state.busy) return false;
+    if (!current() || state.busy || impactUnconfirmed || state.replacementPending) return false;
     state.busy = true;
     const landingPoint = target ?? unconfirmedLanding;
     const at = landingPoint && WorldManager.toGlobal(landingPoint);
@@ -1144,6 +1152,215 @@ export function startPersonalStarship(scene: Scene): PersonalStarship {
       if (current()) state.busy = false;
     }
   }
+  function endAutonomousFlight() {
+    autonomousTerrain?.dispose();
+    autonomousTerrain = null;
+    setAutonomous(false);
+    state.flight = null;
+    state.flightEnvironment = null;
+    state.flightGeographicAnchor = null;
+    if (state.watching && watchPrior) scene.activeCamera = watchPrior;
+    if (state.watching) app.cinematicActive = watchPriorActive;
+    state.watching = false;
+    state.cameraAvailable = false;
+    planetScene.restore();
+    flightCamera?.dispose();
+    flightCamera = null;
+    pilotCamera = null;
+    activeCamera = null;
+    directedManager = null;
+  }
+  // A remote impact (or a reload near the previous landing) may only have a
+  // private collision sampler. Crater edits require real, committed native
+  // meshes. Rebase the actor with the buildings without saving a new position.
+  async function loadImpactRegion(address: MapPoint) {
+    const terrain = window.terrainManager;
+    if (!terrain) throw Error('Crash terrain is unavailable.');
+    const region = await preparePioneerFlightTerrain(terrain, address, {
+      timeoutMs: SURFACE.terrainTimeoutMs,
+    });
+    try {
+      if (!current()) throw Error('Crash recovery interrupted.');
+      const actor = foot();
+      const previous = actor && WorldManager.toGlobal(actor.position);
+      const committed = region.commit();
+      BuildingSpawnService.rebaseBuildings(committed.previousOrigin, committed.previousChart);
+      if (actor && previous) actor.position.copyFrom(WorldManager.toEngine(previous));
+    } finally {
+      region.dispose();
+    }
+  }
+  /** The terrain receipt prevents replaying a crash after an interrupted save. */
+  async function finishCrashTerrain(): Promise<boolean> {
+    const id = state.pendingCrash;
+    if (!id || !playerId || !current()) return !id;
+    const wasLoading = app.isWorldLoading;
+    let restoreOrigin: MapPoint | undefined;
+    try {
+      const wrecks = await inventory.loadWrecks(playerId);
+      const wreck = wrecks.wrecks.find((item) => item.id === id);
+      if (!wreck) throw Error('Crash wreck record is unavailable.');
+      if (!current()) return false;
+      const at = new Vector3(wreck.anchor.x, wreck.anchor.y, wreck.anchor.z);
+      let local = WorldManager.toEngine(at);
+      if (!window.terrainManager?.sampleHeightAtEngine(local.x, local.z)) {
+        const previous = WorldManager.getSpatialOrigin();
+        app.setWorldLoading(true, 'Recovering impact site');
+        await loadImpactRegion(wreck.anchor);
+        restoreOrigin = previous;
+        local = WorldManager.toEngine(at);
+      }
+      let displaced = false;
+      await withSharedMutation(async (room) => {
+        const proof = await client
+          .database(terrainSchema, room)
+          .get<string>('terrain-metadata', 'last-pioneer-crash');
+        if (!current()) throw Error('Crash recovery interrupted.');
+        if (proof === id) return;
+        const ground = window.terrainManager?.sampleHeightAtEngine(local.x, local.z);
+        if (!ground) throw Error('Crash terrain is still loading.');
+        const manager = TerrainModificationManager.getInstance();
+        manager.setScene(scene);
+        let plan = manager.quoteImpactCrater(
+          ground.chunkId,
+          { x: local.x, y: ground.y, z: local.z },
+          wreck.speed
+        );
+        // Avoid undermining an existing foundation or opening. A crash into
+        // protected ground leaves its crater on the nearest available ground.
+        if (
+          plan === 'foundation' ||
+          plan === 'excavation' ||
+          (typeof plan !== 'string' && !plan.changed)
+        ) {
+          for (const radius of [24, 48, 72, 96, 144, 192]) {
+            if (typeof plan !== 'string' && plan.changed) break;
+            for (let direction = 0; direction < 8; direction++) {
+              const x = local.x + Math.cos((direction * Math.PI) / 4) * radius;
+              const z = local.z + Math.sin((direction * Math.PI) / 4) * radius;
+              const nearby = window.terrainManager?.sampleHeightAtEngine(x, z);
+              if (!nearby) continue;
+              const candidate = manager.quoteImpactCrater(
+                nearby.chunkId,
+                { x, y: nearby.y, z },
+                wreck.speed
+              );
+              if (typeof candidate !== 'string' && candidate.changed) {
+                plan = candidate;
+                displaced = true;
+                break;
+              }
+            }
+          }
+        }
+        if (typeof plan === 'string' || !plan.changed)
+          throw Error('Crater terrain is unavailable or protected.');
+        const applied = await plan.apply(async (tx) => {
+          await tx.objectStore('terrain-metadata').put(id, 'last-pioneer-crash');
+        }, room);
+        if (!applied) throw Error('Crash terrain changed before it could be saved.');
+      });
+      if (!current()) return false;
+      const completed = await state.write(
+        (saved) => {
+          if (saved.pendingCrash !== id) return false;
+          saved.pendingCrash = null;
+          saved.craterAchievement = true;
+        },
+        current,
+        () => 'Crater saved; reload to resume the replacement mission.'
+      );
+      if (completed && displaced)
+        useNotificationStore().notify(
+          'info',
+          'Impact crater',
+          'Crater formed nearby to protect existing structures.'
+        );
+      return completed;
+    } catch (error) {
+      if (current())
+        state.error = `${error instanceof Error ? error.message : 'Crash recovery failed.'} Reload to retry.`;
+      return false;
+    } finally {
+      if (restoreOrigin && current()) {
+        try {
+          await loadImpactRegion(restoreOrigin);
+        } catch {
+          if (current()) state.error = 'Previous terrain could not be restored. Reload to resume.';
+        }
+      }
+      if (current()) app.setWorldLoading(wasLoading);
+    }
+  }
+  async function crashAt(at: Vector3, speed: number): Promise<void> {
+    if (!current() || !playerId || state.busy) return;
+    // Fence the impact before waiting for thrust credit. A lost save reply must
+    // not resume physics, reissue the crash or turn it into a landing refund.
+    impactUnconfirmed = true;
+    const crewAboard = state.piloting;
+    const global = WorldManager.toGlobal(at);
+    const anchor = { ...clampPoint(global), y: global.y };
+    clearManeuver();
+    state.mode = 'manual';
+    autoTarget = null;
+    surfaceAbort?.abort();
+    thrust(0);
+    state.busy = true;
+    state.status = 'Impact · recording wreck';
+    try {
+      if (reserving) await reserving;
+      if (!current()) return;
+      const id = `pioneer-crash-${crypto.randomUUID()}`;
+      const result = await inventory.crashToWreck(
+        playerId,
+        { id, anchor, speed },
+        state.revision,
+        (saved) => {
+          saved.anchor = anchor;
+          saved.airborne = false;
+          saved.crewAboard = false;
+          saved.landingPose = null;
+          saved.flightSnapshot = null;
+          saved.refuelPending = null;
+          saved.arrivalSeen = false;
+          saved.replacementPending = true;
+          saved.pendingCrash = id;
+          saved.fuel = INITIAL_SHIP_PROPELLANT_FRACTION;
+        },
+        crewAboard
+      );
+      if (!current()) return;
+      if (!result.success || !result.ship)
+        throw Error(result.message || 'Crash could not be saved.');
+      Object.assign(state, result.ship);
+      impactUnconfirmed = false;
+      credit = 0;
+      selectedPadId = undefined;
+      selectedPadDeck = null;
+      selectedContact = null;
+      padReservations.release(padOwner);
+      ship.setLandingContacts(null);
+      stairs.setDeployed(false);
+      if (autonomous) endAutonomousFlight();
+      else endPilot(false);
+      state.landed = true;
+      state.nearby = false;
+      ship.root.setEnabled(false);
+      await wreckView.refresh().catch(() => {
+        if (current()) state.error = PIONEER_WRECK_LOAD_ERROR;
+      });
+      if (!current() || !(await finishCrashTerrain())) return;
+      const { startArrivalSequence } = await import('./ArrivalSequence');
+      if (!current()) return;
+      state.busy = false;
+      await startArrivalSequence(scene, handle, true);
+    } catch (error) {
+      if (current())
+        state.error = `${error instanceof Error ? error.message : 'Crash save failed.'} Reload to retry.`;
+    } finally {
+      if (current()) state.busy = false;
+    }
+  }
   function touchdown(at: Vector3): Promise<boolean> {
     if (landingSave) return landingSave;
     state.landingCheckpointPending = true;
@@ -1154,33 +1371,11 @@ export function startPersonalStarship(scene: Scene): PersonalStarship {
           if (ok) {
             state.landingCheckpointPending = false;
             if (state.error === coastWarning) state.error = '';
-            state.status =
-              state.landingOutcome === 'impact'
-                ? 'Impact · emergency touchdown'
-                : state.fuel <= 0
-                  ? 'Emergency touchdown'
-                  : 'Controlled touchdown';
+            state.status = state.fuel <= 0 ? 'Emergency touchdown' : 'Controlled touchdown';
             state.altitude = 0;
           }
           state.landed = true;
-          if (ok && autonomous) {
-            autonomousTerrain?.dispose();
-            autonomousTerrain = null;
-            setAutonomous(false);
-            state.flight = null;
-            state.flightEnvironment = null;
-            state.flightGeographicAnchor = null;
-            if (state.watching && watchPrior) scene.activeCamera = watchPrior;
-            if (state.watching) app.cinematicActive = watchPriorActive;
-            state.watching = false;
-            state.cameraAvailable = false;
-            planetScene.restore();
-            flightCamera?.dispose();
-            flightCamera = null;
-            pilotCamera = null;
-            activeCamera = null;
-            directedManager = null;
-          }
+          if (ok && autonomous) endAutonomousFlight();
         }
         return ok;
       })
@@ -1190,7 +1385,13 @@ export function startPersonalStarship(scene: Scene): PersonalStarship {
     return landingSave;
   }
   const sync = scene.onBeforeRenderObservable.add(() => {
-    if (!current()) return;
+    if (!current() || impactUnconfirmed) return;
+    if (state.replacementPending && !flying) {
+      marker.setEnabled(false);
+      ship.root.setEnabled(false);
+      state.nearby = false;
+      return;
+    }
     const dustGround = window.terrainManager?.sampleHeightAtEngine(
       ship.root.position.x,
       ship.root.position.z
@@ -1468,8 +1669,19 @@ export function startPersonalStarship(scene: Scene): PersonalStarship {
         : null;
       if (contacts && contact?.complete && contact.touching) {
         if (state.contactSpeed === null) state.contactSpeed = length(f.velocity);
-        if (contact.impact || !contact.response?.stable) state.landingOutcome = 'impact';
+        if (
+          contact.impact ||
+          !contact.response?.stable ||
+          state.contactSpeed > PIONEER_LANDING.controlledContactSpeed
+        )
+          state.landingOutcome = 'impact';
         else state.landingOutcome ??= 'controlled';
+        if (!state.landed && state.landingOutcome === 'impact') {
+          // The contact solver works in physical metres. Wreck anchors and the
+          // crater sampler use the actual native contact, never the waypoint.
+          void crashAt(new Vector3(p.x, floor ?? contacts.position.y, p.z), state.contactSpeed);
+          return;
+        }
         Object.assign(f, contact.state);
         contactSpin.copyFromFloats(contact.spin.x, contact.spin.y, contact.spin.z);
         selectedContact = contacts;
@@ -1785,6 +1997,7 @@ export function startPersonalStarship(scene: Scene): PersonalStarship {
     return (
       !current() ||
       state.busy ||
+      state.replacementPending ||
       state.piloting ||
       !state.landed ||
       app.cinematicActive ||
@@ -2193,7 +2406,7 @@ export function startPersonalStarship(scene: Scene): PersonalStarship {
       return 2;
     },
     async arriveAt(point, signal, skipAnimation) {
-      if (!current() || state.busy || signal?.aborted) return false;
+      if (!current() || state.busy || state.pendingCrash || signal?.aborted) return false;
       if (state.arrivalSeen) {
         state.error = 'Arrival is complete. Use the ship flight controls.';
         return false;
@@ -2325,7 +2538,7 @@ export function startPersonalStarship(scene: Scene): PersonalStarship {
       }
     },
     pilot() {
-      if (!current()) return false;
+      if (!current() || state.replacementPending) return false;
       if (state.busy || state.piloting || !state.landed || !state.nearby) {
         state.error = 'Approach the landed ship to board.';
         return false;
@@ -2589,7 +2802,7 @@ export function startPersonalStarship(scene: Scene): PersonalStarship {
       return pendingLand;
     },
     async refuel() {
-      if (!current()) return false;
+      if (!current() || state.replacementPending) return false;
       if (state.busy || state.piloting || !state.landed || !state.nearby) {
         state.error = 'Refuel beside the landed ship.';
         return false;
@@ -2616,7 +2829,8 @@ export function startPersonalStarship(scene: Scene): PersonalStarship {
       );
     },
     async summon() {
-      if (state.busy || !current() || state.piloting || !state.anchor) return false;
+      if (state.busy || !current() || state.piloting || !state.anchor || state.replacementPending)
+        return false;
       if (unconfirmedLanding) return touchdown(unconfirmedLanding);
       const player = foot();
       if (!player) return false;
@@ -2733,12 +2947,21 @@ export function startPersonalStarship(scene: Scene): PersonalStarship {
       stairs.dispose();
       dust.dispose();
       planetScene.dispose();
+      wreckView.dispose();
       ship.dispose();
       services.delete(scene);
     },
   };
   services.set(scene, handle);
   handle.ready = (async () => {
+    await wreckView.refresh().catch(() => {
+      if (current()) state.error = PIONEER_WRECK_LOAD_ERROR;
+    });
+    if (!current() || (state.pendingCrash && !(await finishCrashTerrain()))) return;
+    if (state.replacementPending) {
+      ship.root.setEnabled(false);
+      return;
+    }
     if (state.refuelPending && !(await refuel(true))) {
       if (current()) park();
       return;

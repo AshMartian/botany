@@ -1,0 +1,142 @@
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { CubeTexture, NullEngine, Scene, Vector3, type TransformNode } from '@babylonjs/core';
+import { ARRIVAL_TIMES as t, arrivalFrameAt } from '@/models/starship/ArrivalTimeline';
+import { createArrivalStage, playArrivalCinematic } from '@/services/ArrivalCinematic';
+import { createArrivalVehicle } from '@/services/ArrivalVehicle';
+
+let engine: NullEngine;
+beforeEach(() => {
+  const context = new Proxy({ measureText: () => ({ width: 50 }) } as Record<string, unknown>, {
+    get: (target, key) => target[String(key)] ?? (() => undefined),
+  });
+  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(context as never);
+  vi.spyOn(CubeTexture, 'CreateFromPrefilteredData').mockImplementation(
+    (_, scene) => new CubeTexture('', scene)
+  );
+  engine = new NullEngine();
+});
+afterEach(() => {
+  engine.dispose();
+  vi.restoreAllMocks();
+});
+
+const point = (node: TransformNode, y = 0) =>
+  Vector3.TransformCoordinates(new Vector3(0, y, 0), node.computeWorldMatrix(true));
+
+it('separates in world space with positive clearance before each restart, even after a skipped frame', () => {
+  const scene = new Scene(engine);
+  const { rocket, ship, pose } = createArrivalVehicle(scene);
+  const sample = (time: number) => pose(time, arrivalFrameAt(time));
+  for (const [i, separation, ignition] of [
+    [0, t.firstSeparation, t.secondStart],
+    [1, t.secondSeparation, t.thirdStart],
+  ]) {
+    const dropped = rocket.stages[i];
+    const nozzle = rocket.stages[i + 1];
+    sample(separation - 0.001);
+    const old = point(dropped);
+    sample(separation);
+    expect(dropped.parent).toBeNull();
+    expect(Vector3.Distance(old, point(dropped))).toBeLessThan(0.001);
+    sample(ignition - 0.01);
+    const gap = point(nozzle, i === 0 ? 0.3 : 1.1).subtract(point(dropped, i === 0 ? 43 : 32.4));
+    expect(Vector3.Dot(gap, rocket.root.getDirection(Vector3.Up()))).toBeGreaterThan(8);
+    const expected = point(dropped);
+    sample(separation - 1);
+    sample(ignition - 0.01);
+    expect(Vector3.Distance(point(dropped), expected)).toBeLessThan(0.001);
+  }
+  sample(t.fairingRelease);
+  expect(rocket.fairing.every((half) => half.parent === null)).toBe(true);
+  sample(t.tmi);
+  expect(ship.root.parent).toBe(rocket.shipMount);
+  const mount = point(ship.root);
+  sample(t.shipRelease);
+  expect(ship.root.parent).toBeNull();
+  expect(Vector3.Distance(mount, point(ship.root))).toBeLessThan(0.001);
+  expect(rocket.cruiseBus.parent).toBe(ship.root);
+  sample(t.coast);
+  sample(t.busRelease);
+  expect(rocket.cruiseBus.parent).toBeNull();
+  expect(rocket.cruiseBus.scaling.x).toBeCloseTo(1);
+  sample(0);
+  expect(rocket.interstage.parent).toBe(rocket.stages[1]);
+  expect(rocket.fairing[0].parent).toBe(rocket.stages[2]);
+  expect(ship.root.parent).toBe(rocket.shipMount);
+});
+
+it('draws the flown route, holds capture at survey, then presents a windward belly and upright gear', () => {
+  const scene = new Scene(engine);
+  const stage = createArrivalStage(scene);
+  const ship = stage.vehicle.ship.root;
+  const half = stage.show(42, 'launch');
+  const route = scene.getMeshByName('Flown trajectory')!;
+  expect(route.subMeshes[0].indexCount).toBe(route.getTotalIndices() / 2);
+  expect(scene.getMeshByName('Future trajectory')!.getTotalIndices()).toBeGreaterThan(0);
+  expect(scene.getTransformNodeByName('arrival-earth')!.position.x).toBeCloseTo(half.transfer.earth.x * 100);
+  expect(scene.getTransformNodeByName('arrival-mars')!.position.y).toBeCloseTo(half.transfer.mars.y * 100);
+  expect(scene.meshes.some((m) => m.metadata?.exhaust && m.isEnabled())).toBe(false);
+  const burn = stage.show(t.insertion + 0.5, 'launch');
+  const heading = burn.local!.headingRad;
+  const velocity = new Vector3(Math.cos(heading), Math.sin(heading), 0);
+  const nose = () => Vector3.TransformNormal(Vector3.Up(), ship.computeWorldMatrix(true));
+  expect(Vector3.Dot(nose(), velocity)).toBeCloseTo(-1);
+  expect(stage.show(500, 'launch').burn).toBeNull();
+  const bound = point(ship);
+  expect(stage.show(0, 'entry').burn).toBe('deorbit');
+  expect(Vector3.Distance(bound, point(ship))).toBeLessThan(0.001);
+  stage.show(t.entry + 3, 'entry');
+  expect(scene.getMeshByName('arrival-heating')!.isEnabled()).toBe(true);
+  const ventral = Vector3.TransformNormal(new Vector3(0, 0, -1), ship.computeWorldMatrix(true));
+  expect(ventral.x).toBeGreaterThan(0);
+  expect(ventral.y).toBeLessThan(0);
+  const fin = scene.getTransformNodeByName('pioneer-folding-wing-1')!;
+  expect(fin.rotation.z).toBeCloseTo(0);
+  stage.show(t.end, 'entry');
+  expect(scene.getMeshByName('arrival-heating')!.isEnabled()).toBe(false);
+  expect(nose().y).toBeCloseTo(1);
+  expect(fin.rotation.z).toBeLessThan(-0.1);
+});
+
+it.each(['finish', 'skip'])('pauses hidden playback, then cleans up its own loop on %s', async (mode) => {
+  let now = 0;
+  vi.spyOn(performance, 'now').mockImplementation(() => now);
+  const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
+  const started = vi.spyOn(engine, 'runRenderLoop').mockImplementation(() => undefined);
+  const stopped = vi.spyOn(engine, 'stopRenderLoop');
+  const abort = new AbortController();
+  const gameplay = new Scene(engine);
+  const captions: string[] = [];
+  const finished = playArrivalCinematic(engine, {
+    signal: abort.signal,
+    onPhase: (_, detail) => captions.push(detail),
+  });
+  const next = started.mock.calls[0][0];
+  const movie = engine.scenes.find((scene) => scene !== gameplay)!;
+  vi.spyOn(movie, 'isReady').mockReturnValue(true);
+  const render = vi.spyOn(movie, 'render').mockImplementation(() => undefined);
+  next();
+  visibility.mockReturnValue('hidden');
+  document.dispatchEvent(new Event('visibilitychange'));
+  now += 60000;
+  next();
+  expect(render).toHaveBeenCalledOnce();
+  visibility.mockReturnValue('visible');
+  document.dispatchEvent(new Event('visibilitychange'));
+  next();
+  const frames = 4 * (mode === 'finish' ? t.survey : t.secondSeparation);
+  for (let i = 0; i < frames; i++) {
+    now += 250;
+    next();
+  }
+  if (mode === 'skip') abort.abort();
+  await finished;
+  expect(render).toHaveBeenCalledTimes(frames + 2);
+  if (mode === 'finish') {
+    expect(captions.at(-1)).toBe(arrivalFrameAt(t.survey, 'launch').detail);
+    expect(captions.filter((line) => line.includes('elapsed'))).toHaveLength(9);
+  }
+  expect(stopped).toHaveBeenCalledWith(next);
+  expect(movie.isDisposed).toBe(true);
+  expect(engine.scenes).toEqual([gameplay]);
+});

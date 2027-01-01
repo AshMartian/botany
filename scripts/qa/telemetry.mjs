@@ -100,6 +100,8 @@ export async function installTelemetry(
       };
       let atlasTicket = null;
       let flightLease = null;
+      let arrivalCandidate = null;
+      let arrivalLease = null;
       let restoreTravel = () => {};
       let restoreTeleport = () => {};
       const finitePoint = (point) =>
@@ -120,6 +122,21 @@ export async function installTelemetry(
           : null;
       };
       const captureAtlasClick = (event) => {
+        const arrivalButton =
+          event.target instanceof Element
+            ? event.target.closest('.orbital-map[data-arrival="true"] .primary-action')
+            : null;
+        if (
+          event.isTrusted &&
+          arrivalButton instanceof HTMLButtonElement &&
+          arrivalButton.isConnected &&
+          !arrivalButton.disabled &&
+          arrivalButton.textContent.trim() === 'Land here'
+        ) {
+          const ship = window.__colonyStores?.().get('personal-starship');
+          if (ship?.replacementPending && ship.selectingLanding && personalShip?.current?.())
+            arrivalCandidate = { event, button: arrivalButton };
+        }
         const button =
           event.target instanceof Element
             ? event.target.closest('.orbital-map .transfer-action')
@@ -144,6 +161,21 @@ export async function installTelemetry(
         setTimeout(expire, 0);
       };
       const finishAtlasClick = (event) => {
+        if (arrivalCandidate?.event === event) {
+          const ship = window.__colonyStores?.().get('personal-starship');
+          const point = ship?.pendingDestination;
+          if (
+            ship?.replacementPending &&
+            point &&
+            Number.isFinite(point.x) &&
+            Number.isFinite(point.z)
+          )
+            arrivalLease = {
+              destination: { x: point.x, y: 0, z: point.z },
+              expires: performance.now() + 180000,
+            };
+          arrivalCandidate = null;
+        }
         const ticket = atlasTicket;
         if (ticket?.event === event)
           queueMicrotask(() => {
@@ -153,6 +185,8 @@ export async function installTelemetry(
       const disposeAtlasGuard = () => {
         atlasTicket = null;
         flightLease = null;
+        arrivalCandidate = null;
+        arrivalLease = null;
         restoreTravel();
         restoreTeleport();
         document.removeEventListener('click', recordSurfaceCommand, true);
@@ -223,22 +257,50 @@ export async function installTelemetry(
             !lease.returnUsed &&
             samePoint(point, lease.original);
           const surface = nativeSurface(point, args[1]);
+          const ship = window.__colonyStores?.().get('personal-starship');
+          const stack = new Error().stack?.split('\n') ?? [];
+          const arrival =
+            arrivalLease &&
+            performance.now() <= arrivalLease.expires &&
+            personalShip?.current?.() &&
+            args[1] === personalShip.current &&
+            ship?.replacementPending &&
+            !ship.arrivalSeen &&
+            samePoint(point, arrivalLease.destination) &&
+            samePoint(
+              { x: ship.pendingDestination?.x, y: 0, z: ship.pendingDestination?.z },
+              point
+            ) &&
+            stack.some(
+              (line) =>
+                line.includes('arriveAt') && line.includes('/src/services/PersonalStarship.ts')
+            ) &&
+            stack.some(
+              (line) =>
+                line.includes('startArrivalSequence') &&
+                line.includes('/src/services/ArrivalSequence.ts')
+            );
           if (
             !(
               allowAtlasTravel === true &&
               finitePoint(point) &&
-              (ticket || outbound || returning || surface)
+              (ticket || outbound || returning || surface || arrival)
             )
           ) {
             forbidden.push('teleport');
             throw new Error('Teleport prohibited in paid walking playtest');
           }
           atlasTicket = null;
+          if (arrival) arrivalLease = null;
           if (outbound) lease.outboundUsed = true;
           if (returning) lease.returnUsed = true;
           const receipt = {
             seconds: (performance.now() - started) / 1000,
-            source: surface ? 'native-surface-handover' : 'trusted-atlas-click',
+            source: surface
+              ? 'native-surface-handover'
+              : arrival
+                ? 'replacement-arrival'
+                : 'trusted-atlas-click',
             ...(surface ? { command: surfaceCommand.label } : {}),
             isTrusted: true,
             trusted: true,

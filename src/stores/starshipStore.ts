@@ -132,6 +132,7 @@ export const useStarshipStore = defineStore('personal-starship', {
     markArrivalSeen(current: () => boolean = () => true) {
       return this.write((ship) => {
         ship.arrivalSeen = true;
+        ship.replacementPending = false;
       }, current);
     },
     burn(amount: number, current: () => boolean = () => true) {

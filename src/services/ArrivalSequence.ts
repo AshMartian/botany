@@ -39,7 +39,7 @@ export async function startArrivalSequence(
   fresh: boolean
 ): Promise<void> {
   const state = useStarshipStore();
-  if (!fresh || state.arrivalSeen) return;
+  if ((!fresh && !state.replacementPending) || state.arrivalSeen || state.pendingCrash) return;
   const app = useAppStore();
   const lifetime = new AbortController();
   const playback = new AbortController();
@@ -124,7 +124,9 @@ export async function startArrivalSequence(
   } catch (error) {
     if (!current()) return;
     console.error('Arrival sequence could not finish:', error);
-    state.error = 'Arrival interrupted. Open the atlas to summon your shuttle.';
+    state.error = state.replacementPending
+      ? 'Replacement mission interrupted. Reload to choose a landing site again.'
+      : 'Arrival interrupted. Open the atlas to summon your shuttle.';
   } finally {
     window.removeEventListener('keydown', key, true);
     if (current()) {

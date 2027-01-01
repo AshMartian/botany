@@ -28,6 +28,11 @@ export interface DurableShip {
   revision: string;
   anchor: StarshipAnchor | null;
   arrivalSeen: boolean;
+  /** A replacement is in transit following a durably recorded crash. */
+  replacementPending?: boolean;
+  /** Crash awaiting its durable terrain receipt. */
+  pendingCrash?: string | null;
+  craterAchievement?: boolean;
   fuel: number;
   airborne: boolean;
   crewAboard?: boolean;
@@ -47,6 +52,9 @@ export function newShip(): DurableShip {
     revision: 'initial',
     anchor: null,
     arrivalSeen: false,
+    replacementPending: false,
+    pendingCrash: null,
+    craterAchievement: false,
     fuel: INITIAL_SHIP_PROPELLANT_FRACTION,
     airborne: false,
     crewAboard: false,
@@ -64,6 +72,11 @@ export function validateShip(value: unknown): DurableShip {
     !ship.revision ||
     typeof ship.revision !== 'string' ||
     typeof ship.arrivalSeen !== 'boolean' ||
+    (ship.replacementPending !== undefined && typeof ship.replacementPending !== 'boolean') ||
+    (ship.craterAchievement !== undefined && typeof ship.craterAchievement !== 'boolean') ||
+    (ship.pendingCrash != null &&
+      (typeof ship.pendingCrash !== 'string' ||
+        !/^pioneer-crash-[\w-]+$/.test(ship.pendingCrash))) ||
     typeof ship.airborne !== 'boolean' ||
     (ship.crewAboard !== undefined && typeof ship.crewAboard !== 'boolean') ||
     !validFuel(ship.fuel)
@@ -95,6 +108,8 @@ export function validateShip(value: unknown): DurableShip {
         (typeof ship.landingPose.padId !== 'string' || ship.landingPose.padId.length > 240)))
   )
     throw Error('Invalid landed attitude.');
+  if (ship.pendingCrash && (!ship.replacementPending || ship.arrivalSeen || ship.airborne || !p))
+    throw Error('Invalid pending crash state.');
   const pending = ship.refuelPending;
   if (
     pending !== null &&
@@ -182,7 +197,12 @@ export function legacyShip(value: unknown) {
     revision: 'legacy',
     anchor: v.anchor,
     arrivalSeen: v.arrivalSeen,
-    fuel: v.version === 1 ? 0.3 : v.fuel,
+    replacementPending: v.replacementPending ?? false,
+    pendingCrash: v.pendingCrash ?? null,
+    craterAchievement: v.craterAchievement ?? false,
+    fuel: v.version === 1 ? INITIAL_SHIP_PROPELLANT_FRACTION : v.fuel,
+    ...(v.version === 2 && v.crewAboard !== undefined ? { crewAboard: v.crewAboard } : {}),
+    landingPose: v.version === 1 ? null : (v.landingPose ?? null),
     airborne: v.version === 1 ? false : v.airborne,
     refuelPending: v.version === 1 ? null : v.refuelPending,
     flightSnapshot: v.version === 1 ? null : (v.flightSnapshot ?? null),

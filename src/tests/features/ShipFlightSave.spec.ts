@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { newShip, validateShip, type DurableShip } from '@/models/starship/ShipState';
+import { legacyShip, newShip, validateShip, type DurableShip } from '@/models/starship/ShipState';
 import { COMPRESSED_MARS, PIONEER_VEHICLE } from '@/models/starship/PlanetFlightConfig';
 function savedFlight(): DurableShip {
   return {
@@ -52,4 +52,28 @@ it('refuses an airborne snapshot attached to a parked/refuelling save', () => {
   const record = savedFlight();
   record.airborne = false;
   expect(() => validateShip(record)).toThrow('Invalid saved flight');
+});
+
+it('preserves v2 crew, pose, crash receipts and exact balances through legacy import', () => {
+  const old = savedFlight();
+  delete old.crewAboard;
+  expect(legacyShip(old).crewAboard).toBeUndefined();
+  expect(legacyShip({ ...old, crewAboard: false }).crewAboard).toBe(false);
+  const parked = {
+    ...newShip(),
+    anchor: old.anchor,
+    landingPose: { pitch: 0, yaw: 1.4, roll: 0, outcome: 'controlled', padId: 'pad-1' },
+    craterAchievement: true,
+    fuel: 0,
+  };
+  expect(legacyShip(parked)).toMatchObject({ ...parked, revision: 'legacy' });
+  const crash = {
+    ...parked,
+    pendingCrash: 'pioneer-crash-1',
+    replacementPending: true,
+    landingPose: null,
+  };
+  expect(legacyShip(crash)).toMatchObject({ ...crash, revision: 'legacy' });
+  expect(() => validateShip({ ...crash, airborne: true })).toThrow('Invalid pending crash');
+  expect(() => validateShip({ ...crash, replacementPending: false })).toThrow('Invalid pending crash');
 });

@@ -63,6 +63,47 @@ const record = (v: unknown) => !!v && typeof v === 'object' && !Array.isArray(v)
 const strings = (v: unknown) => Array.isArray(v) && v.every((item) => typeof item === 'string');
 
 export const gameValidators: Validators = {
+  pioneerWrecks(value: any) {
+    if (
+      !value ||
+      value.version !== 1 ||
+      !Array.isArray(value.wrecks) ||
+      value.wrecks.length > 10000
+    )
+      throw Error('Invalid Pioneer wreck records.');
+    const ids = new Set<string>();
+    for (const wreck of value.wrecks) {
+      const p = wreck?.anchor;
+      if (
+        typeof wreck?.id !== 'string' ||
+        !/^[\w-]{1,120}$/.test(wreck.id) ||
+        (wreck.owner !== undefined &&
+          (typeof wreck.owner !== 'string' || !wreck.owner.trim() || wreck.owner.length > 120)) ||
+        ids.has(wreck.id) ||
+        !p ||
+        ![p.x, p.y, p.z].every(Number.isFinite) ||
+        p.x < 0 ||
+        p.x >= 18432 ||
+        p.z < 0 ||
+        p.z >= 9216 ||
+        !Number.isFinite(wreck.speed) ||
+        wreck.speed < 0 ||
+        wreck.speed > 1e6
+      )
+        throw Error('Invalid Pioneer wreck.');
+      if (
+        !Array.isArray(wreck.items) ||
+        wreck.items.some(
+          (item: any) =>
+            !item || typeof item.stackId !== 'string' || !item.stackId || !item.position
+        )
+      )
+        throw Error('Invalid Pioneer wreck stack.');
+      inventory(wreck.items);
+      ids.add(wreck.id);
+    }
+    return value;
+  },
   starship: validateShip,
   legacyShip,
   colony: validateColony,
