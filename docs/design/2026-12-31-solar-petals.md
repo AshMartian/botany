@@ -1,0 +1,9 @@
+# Solar petals
+
+Implement an eight-blade mechanical flower within the existing Solar Array's 1.8 m construction radius. Two hinged sections per teardrop expose blue photovoltaic faces by day and present protective light metal backs when folded. A central gimbal follows the same local sun basis as the terrain lighting, including polar charts and arbitrary building rotation. Keep 12 kW peak and the existing dust/elevation curve; reduce output as the petals shelter in severe dust. No new player setting, charge or saved migration.
+
+The shared pure operating policy drives dispatch, placement estimates, inspector status and presentation. Night/dust/disabled arrays close. A short night cleaning sweep occurs inside the closed shell, driven by saved simulation time. Animation reads simulation time, freezes when it stops, initializes at the correct pose on reload and bounds hinge/gimbal speed. Templates and placed instances need separate site-local poses; ghosts remain representative open models. Conservative swept bounds cover all states.
+
+Player decision: understand why output changed, then connect another source or storage. Existing inspect/power controls remain; automation adds zero inputs. Reuse the existing Generation and weather readouts; replace the weather label with the explicit operating state. Keep the model visible beside the inspector.
+
+Verify pure policy around dawn/dusk, dust thresholds, poles and pause; actual mesh normals, swept bounds, rotated instances, lifecycle and clock freeze; grid/preview agreement; rendered open, tracking, closing, sheltered, cleaning and reopening sequences. Root owns colony playtesting. Separate declared visual fixtures from normal-input gameplay and preserve failed attempts. Independent subagent reviews Terr-C phase-by-phase first, then rendered solar states before release. Run types, relevant tests, gameplay, staged review, ready commit and local publication verification.

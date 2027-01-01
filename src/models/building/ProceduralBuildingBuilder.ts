@@ -1,3 +1,4 @@
+import { buildSolarFlower } from './SolarModel';
 import { buildFloodlight } from './FloodlightModel';
 import { buildBackhoe, deferAuger } from './BackhoeRig';
 import { buildBed, buildLivingDome, models } from '../biology/FungalGeometry';
@@ -211,60 +212,6 @@ function buildReplicator(
   }
   p.finish('forge');
   buildPrintArm(root, prefix, m);
-}
-
-function buildSolarArray(
-  root: TransformNode,
-  prefix: string,
-  scene: Scene,
-  m: PaletteMaterials
-): void {
-  const p = new MachineParts(root);
-  const { darkMetal: base, accentMetal: steel, hull, cyanGlow: light, solarCell: cell } = m;
-  p.drum(base, [0, 0.09, 0], 1.25, 0.18, 0.93, 8);
-  p.drum(steel, [0, 0.21, 0], 0.68, 0.08, 0.59);
-  p.drum(base, [0, 0.375, 0], 0.385, 0.27, 0.34);
-  p.drum(steel, [0, 1.131, 0], 0.25, 1.52, 0.18);
-  for (let i = 0; i < 6; i++) {
-    const a = (i * Math.PI) / 3;
-    p.drum(steel, [Math.cos(a) * 0.397, 0.204, Math.sin(a) * 0.397], 0.063, 0.052, 0.063, 6);
-  }
-  p.drum(base, [0, 1.49, 0], 0.34, 0.21);
-  p.drum(light, [0, 1.492, 0], 0.355, 0.035);
-  for (const s of [-1, 1]) {
-    p.link(steel, [0, 1.26, 0], [s * 0.72, 1.839, 0.09], 0.083);
-    p.link(base, [s * 0.37, 1.557, 0.045], [s * 0.715, 1.839, 0.09], 0.12);
-  }
-  p.finish('azimuth');
-  const pivot = new TransformNode(prefix + '_panelPivot', scene);
-  pivot.parent = root;
-  pivot.position.set(0, 1.92, 0);
-  pivot.rotation.x = 0.44;
-  const rack = new MachineParts(pivot);
-  rack.box(base, [0, 0, 0], [3.1, 0.077, 1.85]);
-  rack.box(steel, [0, -0.066, 0], [2.93, 0.11, 0.18]);
-  rack.drum(base, [0, -0.07, 0], 0.25, 0.61, 0.25, 12, [0, 0, Math.PI / 2]);
-  for (const x of [-1.515, 0, 1.515]) {
-    rack.box(hull, [x, 0.041, 0], [0.068, 0.095, 1.851]);
-    rack.box(steel, [x * 0.71, -0.067, 0], [0.06, 0.09, 1.766]);
-  }
-  for (const z of [-0.899, 0.899]) rack.box(hull, [0, 0.05, z], [3.09, 0.061, 0.05]);
-  // Two replaceable strings with exposed collector buses and fine cell divisions.
-  for (const s of [-1, 1]) {
-    rack.box(cell, [s * 0.759, 0.055, 0], [1.425, 0.041, 1.717]);
-    for (let i = 1; i < 6; i++)
-      rack.box(steel, [s * (0.0465 + i * 0.2375), 0.077, 0], [0.009, 0.005, 1.718]);
-    for (let i = 1; i < 8; i++)
-      rack.box(
-        steel,
-        [s * 0.759, 0.077, -0.8585 + i * 0.214625],
-        [1.43, 0.005, i === 4 ? 0.018 : 0.007]
-      );
-    rack.box(base, [s * 0.567, -0.089, 0.518], [0.38, 0.105, 0.348]);
-    for (let i = 0; i < 3; i++)
-      rack.box(steel, [s * (0.443 + i * 0.118), -0.147, 0.518], [0.049, 0.025, 0.234]);
-  }
-  rack.finish('array');
 }
 
 function buildWindTurbine(
@@ -995,7 +942,7 @@ export function createProceduralBuilding(
       buildReplicator(root, namePrefix, scene, palette);
       break;
     case 'solar_array':
-      buildSolarArray(root, namePrefix, scene, palette);
+      buildSolarFlower(root, namePrefix, palette);
       break;
     case 'wind_turbine':
       buildWindTurbine(root, namePrefix, scene, palette);

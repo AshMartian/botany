@@ -9,13 +9,16 @@ export function validateScenario(scenario) {
     (scenario.mode !== 'fresh' || typeof scenario.onArrival !== 'function')
   )
     throw Error('onArrival must be an input callback for a fresh save');
+  if (scenario.clock !== undefined && (!Number.isFinite(scenario.clock) || scenario.clock < 0))
+    throw Error('Fixture clock must be finite nonnegative simulation seconds');
   if (scenario.timeout != null && (!Number.isFinite(scenario.timeout) || scenario.timeout < 1000))
     throw Error('Scenario timeout must be at least 1000 ms');
   if ((scenario.layout?.length ?? 0) > 100)
     throw Error('Use the mature-colony runner for more than 100 structures');
   if (
     scenario.mode === 'fresh' &&
-    (scenario.terrain ||
+    (scenario.clock !== undefined ||
+      scenario.terrain ||
       scenario.location ||
       scenario.layout?.length ||
       Object.keys(scenario.inventory ?? {}).length)
