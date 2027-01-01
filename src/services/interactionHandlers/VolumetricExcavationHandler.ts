@@ -55,7 +55,7 @@ export class VolumetricExcavationHandler implements InteractionHandler {
         displayText: 'Bore',
         icon: this.icon,
         resourceIntent: 'auger',
-        detail: warning || 'Approximate cut envelope',
+        detail: warning || 'Approximate extent',
         disabled: pending || remainingMs > 0,
         cooldown: pending
           ? { readyAt: 0, durationMs: 0, pending: true }

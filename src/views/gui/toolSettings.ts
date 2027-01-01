@@ -3,6 +3,7 @@ import type { EquipmentId } from '@/models/inventory/Equipment';
 import { shovelModes } from '@/models/terrain/ShovelBrush';
 import { useInventoryStore } from '@/stores/inventoryStore';
 import { useExcavationToolStore } from '@/stores/excavationToolStore';
+import { useAppStore } from '@/stores/appStore';
 
 type Setting =
   | {
@@ -64,7 +65,7 @@ export const toolSettings: Partial<Record<EquipmentId, () => ToolPanel>> = {
           set: tool.setRadius,
         },
       ],
-      hint: 'F · Bore into ground or walls',
+      hint: useAppStore().isMobile ? 'Aim at ground or walls' : 'F · Bore into ground or walls',
       status: tool.status || (!tool.ready ? 'Preparing terrain…' : ''),
     };
   },
@@ -84,7 +85,7 @@ export const toolSettings: Partial<Record<EquipmentId, () => ToolPanel>> = {
           },
         },
       ],
-      hint: 'Hold F · R to cycle',
+      hint: useAppStore().isMobile ? 'Hold action to work' : 'Hold F · R to cycle',
       status:
         stock +
         ' regolith' +

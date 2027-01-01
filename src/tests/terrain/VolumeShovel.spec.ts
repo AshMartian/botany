@@ -4,14 +4,22 @@ import { nearbyShovelGrade, volumeShovelPlan } from '@/models/terrain/VolumeShov
 import { isVolumeBrush } from '@/models/terrain/ExcavationState';
 
 it('normalizes live Babylon contact vectors into valid saved brush coordinates in every mode', () => {
-  const point=new Vector3(7.99,-28,8.01), normal=Vector3.Up();
-  for(const mode of ['Dig','Raise','Flatten','Smooth'] as const)
-    for(const grade of [-29,-27]) {
-      const plan=volumeShovelPlan(point,normal,mode,grade,grade);
+  const point = new Vector3(7.99, -28, 8.01),
+    normal = Vector3.Up();
+  for (const mode of ['Dig', 'Raise', 'Flatten', 'Smooth'] as const)
+    for (const grade of [-29, -27]) {
+      const plan = volumeShovelPlan(point, normal, mode, grade, grade);
       expect(plan.center.x).toBe(point.x);
       expect(plan.center.z).toBe(point.z);
-      expect(Object.keys(plan.center).sort()).toEqual(['x','y','z']);
-      expect(isVolumeBrush({id:'live-contact',center:plan.center,radius:plan.radius,axis:plan.kind==='cut'?plan.axis:undefined})).toBe(true);
+      expect(Object.keys(plan.center).sort()).toEqual(['x', 'y', 'z']);
+      expect(
+        isVolumeBrush({
+          id: 'live-contact',
+          center: plan.center,
+          radius: plan.radius,
+          axis: plan.kind === 'cut' ? plan.axis : undefined,
+        })
+      ).toBe(true);
     }
 });
 

@@ -288,15 +288,33 @@ it('keeps one provider and one grade through a native-to-cavity stroke without a
 });
 
 it('preserves native publication waiting without treating capacity refusals as pending', () => {
-  mesh.metadata={isTerrainChunk:true};hit.pickedPoint!.x=20;
-  for(const text of ['Ground changing','Ground loading']) {
-    test.native.getActions.mockReturnValue([{text,disabled:true,icon:'terrain',cooldown:{readyAt:0,durationMs:0,pending:true}}]);
-    expect(handler.getActions(hit)[0]).toMatchObject({text,disabled:true,cooldown:{pending:true}});
+  mesh.metadata = { isTerrainChunk: true };
+  hit.pickedPoint!.x = 20;
+  for (const text of ['Ground changing', 'Ground loading']) {
+    test.native.getActions.mockReturnValue([
+      {
+        text,
+        disabled: true,
+        icon: 'terrain',
+        cooldown: { readyAt: 0, durationMs: 0, pending: true },
+      },
+    ]);
+    expect(handler.getActions(hit)[0]).toMatchObject({
+      text,
+      disabled: true,
+      cooldown: { pending: true },
+    });
   }
-  test.native.getActions.mockReturnValue([{text:'Inventory full',disabled:true,icon:'terrain'}]);
-  expect(handler.getActions(hit)[0]).toEqual({text:'Inventory full',disabled:true,icon:'terrain'});
-  test.native.getActions.mockReturnValue([{text:'Dig',disabled:false,icon:'terrain'}]);
-  expect(handler.getActions(hit)[0]).toEqual({text:'Dig',disabled:false,icon:'terrain'});
+  test.native.getActions.mockReturnValue([
+    { text: 'Inventory full', disabled: true, icon: 'terrain' },
+  ]);
+  expect(handler.getActions(hit)[0]).toEqual({
+    text: 'Inventory full',
+    disabled: true,
+    icon: 'terrain',
+  });
+  test.native.getActions.mockReturnValue([{ text: 'Dig', disabled: false, icon: 'terrain' }]);
+  expect(handler.getActions(hit)[0]).toEqual({ text: 'Dig', disabled: false, icon: 'terrain' });
 });
 
 it('automatically retries a transient preparation error at the same aim after a bounded delay', async () => {

@@ -119,18 +119,24 @@ it('collects a real native scoop with empty hands and retains non-digging tool r
 });
 
 it('reuses a stationary hover quote but checks fresh ground again before a paid stroke', async () => {
-  vi.spyOn(performance,'now').mockReturnValue(100);
-  const manager=TerrainModificationManager.getInstance(), quote=vi.spyOn(manager,'quoteShovel');
-  const target=hit();
-  const listeners=mesh.onDisposeObservable.observers.length;
-  for(let i=0;i<1000;i++) collector.getActions(target);
+  vi.spyOn(performance, 'now').mockReturnValue(100);
+  const manager = TerrainModificationManager.getInstance(),
+    quote = vi.spyOn(manager, 'quoteShovel');
+  const target = hit();
+  const listeners = mesh.onDisposeObservable.observers.length;
+  for (let i = 0; i < 1000; i++) collector.getActions(target);
   expect(quote).toHaveBeenCalledTimes(1);
-  expect(mesh.onDisposeObservable.observers.length-listeners).toBe(1);
-  mesh.metadata.terrainNormalRevision=1;
+  expect(mesh.onDisposeObservable.observers.length - listeners).toBe(1);
+  mesh.metadata.terrainNormalRevision = 1;
   collector.getActions(target);
   expect(quote).toHaveBeenCalledTimes(2);
-  useBuildingStore().placedBuildings.push({id:'late-hover-support',blueprintId:'solar_array_01',
-    position:{x:center,y:10,z:center},rotation:{x:0,y:0,z:0,w:1},placedByPlayerId:player});
+  useBuildingStore().placedBuildings.push({
+    id: 'late-hover-support',
+    blueprintId: 'solar_array_01',
+    position: { x: center, y: 10, z: center },
+    rotation: { x: 0, y: 0, z: 0, w: 1 },
+    placedByPlayerId: player,
+  });
   await collector.onInteract(target);
   expect(quote).toHaveBeenCalledTimes(3);
   expect(height()).toBe(10);
@@ -229,7 +235,7 @@ it('does not grant free material from a protected foundation, unloaded target or
   useBuildingStore().placedBuildings = [];
   const edge = collector.getActions(hit(0.1))[0];
   expect(edge).toMatchObject({ text: 'Ground loading', disabled: true });
-  expect(edge.cooldown).toMatchObject({pending:true});
+  expect(edge.cooldown).toMatchObject({ pending: true });
   expect(edge.resourceDelta).toBeUndefined();
   mesh.metadata = { volumetricTerrain: true };
   await collector.onInteract(hit());

@@ -547,11 +547,16 @@ export async function failureState(page: Page, info: TestInfo) {
     ),
   ]);
   fs.writeFileSync(info.outputPath('failure-state.json'), JSON.stringify(state, null, 2));
-  const save=await Promise.race([
-    page.context().storageState({indexedDB:true}).catch(error=>({error:String(error)})),
-    new Promise(resolve=>setTimeout(()=>resolve({error:'Failure save export timed out'}),5000)),
+  const save = await Promise.race([
+    page
+      .context()
+      .storageState({ indexedDB: true })
+      .catch((error) => ({ error: String(error) })),
+    new Promise((resolve) =>
+      setTimeout(() => resolve({ error: 'Failure save export timed out' }), 5000)
+    ),
   ]);
-  fs.writeFileSync(info.outputPath('failure-save.json'),JSON.stringify(save,null,2));
+  fs.writeFileSync(info.outputPath('failure-save.json'), JSON.stringify(save, null, 2));
 }
 
 /** A detached object-ID render excludes GUI, thin blended edges and intact

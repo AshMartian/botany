@@ -205,8 +205,12 @@ class RegolithCollector implements InteractionHandler {
     const plan = hit && this.plan(hit, true);
     const blocked = (text: string, detail?: string, waiting = false) => {
       if (mode && hit && inv.loadout.hand?.id === 'shovel') showBrush(hit, mode, true);
-      return { text, detail, disabled: true,
-        ...(waiting ? {cooldown:{readyAt:0,durationMs:0,pending:true}} : {}) };
+      return {
+        text,
+        detail,
+        disabled: true,
+        ...(waiting ? { cooldown: { readyAt: 0, durationMs: 0, pending: true } } : {}),
+      };
     };
     if (!plan || plan === 'loading')
       return blocked('Ground loading', 'Wait for the terrain to load.', true);

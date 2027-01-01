@@ -43,7 +43,7 @@ export const equipment = {
     level: 1,
     inputs: { Iron: 2 },
     description:
-      'Hand-craft from loose Iron before deploying Terr-B. Choose Dig, Raise, Flatten or Smooth with R. Hold F to work. Raise spends 1 regolith. Flatten uses spare soil first.',
+      'Dig and blend ground or cave floors. The target shows the soil cost.',
   },
   nutrient_can: {
     name: 'Nutrient Can',

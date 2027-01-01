@@ -174,3 +174,34 @@ without changing hold cancellation rules or weakening the one-press assertion.
 The native provider now tags its own loading/busy classifications with the
 existing pending cooldown, instead of making the hybrid provider infer state
 from UI wording. Foundation, capacity and reach refusals retain cancellation.
+
+## Animation boundary
+
+The envelope, existing tool/palm contact animation and brief soil particles show
+the pending stroke. Geometry remains an atomic, shader-ready publication after
+the durable result. A Boolean cut changes topology, so interpolating old and new
+vertex buffers would not define a valid surface or matching collision shape.
+This milestone does not add a second transparent terrain render or a visual-only
+collider tween. Existing conserved support falls retain their separate animation.
+
+## Current January 1 validation checkpoint
+
+Compiled-04 passed all 490 terrain/input cases (two existing skips), types and
+production build. Five browser cases passed: all three auger viewport profiles,
+and complete desktop/tablet cave Dig, Raise, Flatten, Smooth, texture and exact
+reload checks. All three held cases failed; the phone blending case was not run.
+The desktop held command did make a CSG cut, but its snapshot preceded a final
+accepted stroke. The touch driver used a nonempty `touchEnd` list, forbidden by
+the local CDP definition. Neither failed report is upgraded by the proposed fix.
+
+The next gate keeps both touch fingers continuously down until final release and
+waits for provider quiescence before saving. It also requires an actual quoted
+pack debit after the legitimately dug fractional soil is exhausted. Compiled-04
+proved fractional-soil conservation, not pack-item payment. Its desktop Dig and
+Raise input-to-visible samples were 385.2 and 402.7 ms, including physical tool
+contact, with maximum recorded frame gaps of 26.5 and 23 ms (uncalibrated).
+
+The independent compiled-04 visual verdict is **Unverified overall**, with no new
+demonstrated terrain/source blocker. It requested shorter auger text and touch
+instructions without unavailable keyboard keys; those changes and the stale
+fixed-price inventory description are included in the pending rebuilt artifact.
