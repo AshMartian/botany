@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import {
   requireContinuation,
   nativeReady,
@@ -7,6 +8,24 @@ import {
   recordWorldCardIdentity,
   worldCardCustody,
 } from './visual-performance-world-card.mjs';
+
+/** Origin is browser storage routing, never a reconstructed pose or game payload. */
+export function mapCompactStorage(storage, from, to) {
+  if(storage.origins.length!==1 || storage.origins[0].origin!==from)
+    throw Error('Expected exactly the declared public origin before any browser/UI.');
+  const mapped=structuredClone(storage);
+  mapped.origins[0].origin=to;
+  const payload=(s)=>JSON.stringify({cookies:s.cookies,origins:s.origins.map(({origin,...data})=>data)});
+  if(payload(mapped)!==payload(storage))throw Error('Origin mapping changed a saved payload.');
+  return mapped;
+}
+export function compactInputContract(actual, expected, aliases) {
+  const sitesPresent=['processor','pylon'].every(name=>!!aliases[name]&&actual.sites.some(site=>site.id===aliases[name]));
+  const custodyExact=JSON.stringify(worldCardCustody(actual))===JSON.stringify(worldCardCustody(expected));
+  const horizontalGap=Math.hypot(actual.geographicPlayer.x-expected.geographicPlayer.x,actual.geographicPlayer.z-expected.geographicPlayer.z);
+  return {valid:sitesPresent&&custodyExact&&horizontalGap<.001,sitesPresent,custodyExact,horizontalGap,
+    scope:'Exact retained production/pack/anchors and horizontal pose. Y may settle naturally on cold terrain; no position write.'};
+}
 
 async function selectOption(qa, control, value) {
   await qa.activate(control);
@@ -72,7 +91,12 @@ export default function(options={}) {
       await nativeReady(qa);
       await recordWorldCardIdentity(qa,options,'compact-tabs-source-before');
       const initial=await qa.state();
-      qa.check('retained-B-and-pylon',!!qa.aliases.processor&&!!qa.aliases.pylon,qa.aliases);
+      if(options['expected-input-state']) {
+        const expected=JSON.parse(readFileSync(options['expected-input-state'],'utf8'));
+        const boundary=compactInputContract(initial,expected,qa.aliases);
+        qa.check('actual-retained-input-before-world-UI',boundary.valid,{...boundary,expectedFile:options['expected-input-state'],actualPose:initial.geographicPlayer,expectedPose:expected.geographicPlayer});
+      }
+      qa.check('retained-B-and-pylon',['processor','pylon'].every(name=>!!qa.aliases[name]&&initial.sites.some(site=>site.id===qa.aliases[name])),{aliases:qa.aliases,sites:initial.sites});
       const profiles=options['red-probe']==='true'?[{width:320,height:568}]:[{width:320,height:568},{width:320,height:390},{width:390,height:844},{width:844,height:390},{width:1280,height:820}];
       qa.note('One true-touch context;1280 captures are desktop-sized touch geometry, not desktop mouse input. Five-profile300sUI budget; no material work.');
       for(const viewport of profiles) {
