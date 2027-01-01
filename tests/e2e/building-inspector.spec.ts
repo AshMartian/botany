@@ -338,7 +338,12 @@ test.describe('native touch audit', () => {
             // Hover-only actions are not visible targets. The selected tile's
             // action is checked separately from its sibling details button.
             const style = getComputedStyle(el);
-            if (Number(style.opacity) === 0 || style.pointerEvents === 'none') continue;
+            if (
+              style.visibility === 'hidden' ||
+              Number(style.opacity) === 0 ||
+              style.pointerEvents === 'none'
+            )
+              continue;
             el.scrollIntoView({ block: 'nearest', inline: 'nearest' });
             const bounds = el.getBoundingClientRect();
             // A recipe tile deliberately overlays its separate Craft action at
@@ -404,7 +409,20 @@ test.describe('native touch audit', () => {
             };
           })
       );
-      expect(tools).toHaveLength(10);
+      if (profile.height <= 450) {
+        // The short landscape inspector takes the toolbar's space.
+        expect(tools).toHaveLength(0);
+      } else {
+        expect(tools.map((row) => row.text)).toEqual(['Manage', 'Structures', 'Site tools', 'Done']);
+        const trigger = world.getByRole('button', { name: 'Site tools', exact: true });
+        await trigger.tap();
+        const menu = world.getByRole('menu', { name: 'Site tools' });
+        await expect(menu.getByRole('menuitem')).toHaveText([
+          'Terrain', 'Roads', 'Wire', 'Pipe', 'Conveyor', 'Craft', 'Site Plan',
+        ]);
+        await trigger.tap();
+        await expect(menu).toBeHidden();
+      }
       for (const row of tools) {
         const label = JSON.stringify(profile) + ' world toolbar ' + row.text;
         expect(row.width, label).toBeGreaterThanOrEqual(43.9);
@@ -453,7 +471,7 @@ for (const profile of [
         errors: string[] = [];
       page.on('pageerror', (e) => errors.push(e.message));
       const press = async (button: import('@playwright/test').Locator) =>
-        profile.touch ? button.tap() : button.click();
+        profile.touch ? button.tap({ timeout: 15000 }) : button.click({ timeout: 15000 });
       await seedLegacyTerrainLocation(page);
       await page.goto('/?quality=low');
       await press(page.locator('.play .button').first());
@@ -492,7 +510,8 @@ for (const profile of [
       let inspector = page
         .getByTestId('machine-building-inspector')
         .getByTestId('building-inspector');
-      await expect(inspector.locator('.inspector-heading button')).toHaveCount(2);
+      await expect(inspector.getByRole('combobox', { name: 'Building task' })).toBeVisible();
+      await expect(inspector.locator('.heading-actions button')).toHaveCount(2);
       const configure = inspector.getByRole('button', { name: 'Configure in 3D', exact: true });
       expect(await configure.textContent()).toBe('');
       expect(
@@ -505,10 +524,13 @@ for (const profile of [
       ).toHaveCount(0);
       await press(inspector.getByRole('tab', { name: 'Connections', exact: true }));
       const ports = ['Power in', 'Oxygen pipe in', 'Conveyor in'];
-      for (const name of ports) {
-        if (name === 'Oxygen pipe in')
-          await press(inspector.locator('.gas-ports > summary'));
+      const openPort = async (name: string) => {
+        const gases = inspector.locator('.gas-ports:not([open]) > summary');
+        if (name === 'Oxygen pipe in' && (await gases.isVisible())) await press(gases);
         await press(inspector.getByRole('button', { name, exact: true }));
+      };
+      for (const name of ports) {
+        await openPort(name);
         const world = page.getByTestId('world-build-view');
         const back = world.getByTestId('connection-back');
         await expect(back).toBeVisible();
@@ -545,7 +567,7 @@ for (const profile of [
       await expect(world).toHaveAttribute('data-camera', 'drone');
       inspector = world.getByTestId('building-inspector');
       for (const name of ports) {
-        await press(inspector.getByRole('button', { name, exact: true }));
+        await openPort(name);
         await press(world.getByTestId('connection-back'));
         await expect(
           inspector.getByRole('tab', { name: 'Connections', exact: true })
@@ -563,7 +585,10 @@ for (const profile of [
       ).toHaveCount(0);
       for (const kind of ['wire', 'pipe', 'belt']) {
         await press(inspector.getByRole('button', { name: 'Configure in 3D', exact: true }));
-        await press(world.locator('[data-spatial-point="' + kind + '"]'));
+        const point = world.locator('[data-spatial-point="' + kind + '"]');
+        await expect(point).toBeVisible();
+        if (kind === 'wire') await captureUi(page, info, 'port-labels.png');
+        await press(point);
         const spatial = world.getByTestId('structure-plan');
         await expect(spatial).toHaveAttribute('data-feature', kind);
         await press(spatial.getByRole('button', { name: 'Add supply', exact: true }));
