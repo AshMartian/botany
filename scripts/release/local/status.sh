@@ -5,7 +5,9 @@ cd "$(git rev-parse --show-toplevel)"
 home=$HOME/.local/share/terraform-ipad
 url=${TERRAFORM_PLAY_URL:-https://ashbox.tailb01c12.ts.net:4175}
 tip=$(git rev-parse HEAD)
-deadline=$((SECONDS + 1500))
+# Allow the publisher's full one-hour validation budget plus queue handoff.
+stall_limit=3900
+deadline=$((SECONDS + stall_limit))
 while :; do
   main=$(git rev-parse refs/heads/main)
   live=$(curl --max-time 8 -fsS -H 'Cache-Control: no-cache' "$url/build-info.json" |
@@ -30,7 +32,7 @@ while :; do
   # queued or validating. Unrelated work cannot extend a failed tip's wait.
   if [[ "$main" != "${previous_main:-}" ]] &&
      grep -Fqx -- "$tip" "$home"/pending/* "$home"/build.????????/request 2>/dev/null; then
-    deadline=$((SECONDS + 1500))
+    deadline=$((SECONDS + stall_limit))
   fi
   previous_main=$main
   [[ ${1:-} == --wait && $SECONDS -lt $deadline ]] || break

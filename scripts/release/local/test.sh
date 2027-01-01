@@ -95,6 +95,59 @@ submit() {
   git -C "$1" add .
   git -C "$1" commit -qm milestone -m 'Local-Release: ready'
 }
+# An old export without scripts/qa still uses the installed gate. No actual
+# npm, compiler, browser, network requests or host admission in this fixture.
+(
+  git worktree add -qb codex/admission "$tmp/old"
+  mkdir -p "$tmp/old"/{src,public} "$home/tools" "$tmp/bin"
+  touch "$tmp/old"/{vite.app.config.ts,tsconfig.json,src/main.ts,public/game-sw.js}
+  echo apple-touch-icon > "$tmp/old/index.html"
+  submit "$tmp/old"
+  cp "$tools/dependency-cache.cjs" "$home/tools/"
+  ln -s /bin/false "$tmp/bin/npm"
+  export PATH="$tmp/bin:$PATH" log="$tmp/phases"
+  sleep() { :; }
+  curl() { cat dist-app/index.html; }
+  export -f sleep curl
+  echo 'setInterval(() => {}, 1000)' > "$home/tools/host.cjs"
+  touch "$home/tools/check.mjs"
+  cat > "$home/tools/host-resources.mjs" <<'JS'
+import { appendFileSync, mkdirSync, symlinkSync, writeFileSync } from 'node:fs';
+import assert from 'node:assert/strict';
+const [run, kind, wait, sep, cmd, first] = process.argv.slice(2);
+assert.deepEqual([run, sep], ['run', '--']);
+assert.equal(wait, '--wait-ms=180000');
+if (kind === '--kind=test')
+  assert.deepEqual(process.argv.slice(8), ['--minWorkers=1', '--maxWorkers=2', 'src/tests']);
+appendFileSync(process.env.log, [kind, cmd, first].join(' ') + '\n');
+if (process.env.busy) process.exit(75);
+if (cmd === 'npm') {
+  mkdirSync('node_modules/.bin', { recursive: true });
+  for (const bin of ['vite', 'tsc', 'vitest']) symlinkSync('/bin/false', 'node_modules/.bin/' + bin);
+} else if (first === 'build') {
+  mkdirSync('dist-app/resources/graphics', { recursive: true });
+  mkdirSync('dist-app/assets');
+  for (const name of ['index.html', 'resources/graphics/levels.json', 'game-sw.js']) writeFileSync('dist-app/' + name, '');
+  writeFileSync('dist-app/build-info.json', JSON.stringify({ revision: process.env.TERRAFORM_ARCHIVE_REV }));
+} else if (cmd === 'timeout') process.exit(1);
+JS
+  base=$(main_head)
+  busy=1 "$tools/publish.sh" --queued
+  grep -qx "$(git -C "$tmp/old" rev-parse HEAD)" "$home"/pending/*
+  if "$tools/publish.sh" --queued; then exit 1; fi
+  diff -u - "$log" <<'PHASES'
+--kind=install npm ci
+--kind=install npm ci
+--kind=types node_modules/.bin/tsc --noEmit
+--kind=test node_modules/.bin/vitest run
+--kind=build node_modules/.bin/vite build
+--kind=browser timeout 120
+PHASES
+  test -z "$(find "$home/pending" -type f -print -quit)"
+  test "$(main_head)" = "$base"
+  test "$(readlink "$home/current")" = "$active"
+)
+echo 'Admission timeout requeued, all release phases guarded, failed smoke left main and live unchanged.'
 echo one > "$tmp/agent/feature"
 submit "$tmp/agent"
 echo two > "$tmp/second/other"
@@ -219,19 +272,22 @@ echo 'Independent submissions, fast-forward, merge, overlap and conflict protect
   git add index.html
   git commit -qm 'Pending game update'
   if status "$tmp/second"; then exit 1; fi
-  # Advance the clock past the original deadline while this tip is queued.
-  # Another release advances main, then this one reaches HTTPS on the next tick.
+  # A full service hour may elapse with no main change. Another release then
+  # advances main after the original deadline and this tip reaches HTTPS.
   git -C "$tmp/second" rev-parse HEAD > "$home/pending/other-job"
   export fixture_repo="$repo" fixture_home="$home"
   sleep() {
     if [[ -z ${advanced:-} ]]; then
       advanced=1
+      SECONDS=3600
+    elif [[ $advanced == 1 ]]; then
+      advanced=2
       git -C "$fixture_repo" commit --allow-empty -qm 'Other release'
-      SECONDS=1510
+      SECONDS=3910
     else
       printf '{"dirty":false,"revision":"%s"}\n' "$(git rev-parse main)" > "$response"
       cp "$response" "$fixture_home/current/build-info.json"
-      SECONDS=3200
+      SECONDS=7900
     fi
   }
   export -f sleep
