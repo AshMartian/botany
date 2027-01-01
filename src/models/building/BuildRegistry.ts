@@ -1,3 +1,4 @@
+import { FLOODLIGHT } from './FloodlightSpec';
 import { METHANE_GENERATOR } from '@/models/machines/MethaneGenerator';
 import { POWERPACK } from '../machines/Powerpack';
 import { PLANET_INDUSTRY, industryPurpose } from '../machines/PlanetIndustry';
@@ -194,7 +195,7 @@ function createStarterBlueprints(): IBuildObject[] {
     new BuildObject(
       'freezer_01',
       'Freezer Chest',
-      'Stores 48 food. Power the chest for automatic transfers.',
+      'Freezes 48 food while powered.',
       { Iron: 2, Silicon: 1, Wire: 1 },
       '',
       Vector3.Zero(),
@@ -203,7 +204,7 @@ function createStarterBlueprints(): IBuildObject[] {
     new BuildObject(
       'digester_01',
       'Bio Digester',
-      'Water + biomass or food → methane and nutrients. Send nutrients to a Soil Reclaimer.',
+      'Water + spoiled food or biomass → methane and nutrients.',
       { Iron: 5, Regolith: 4, Wire: 2 },
       '',
       Vector3.Zero(),
@@ -371,6 +372,22 @@ function createStarterBlueprints(): IBuildObject[] {
       }
     ),
     new BuildObject(
+      FLOODLIGHT.id,
+      'Floodlight',
+      'Rotate to aim the beam. Uses up to 0.3 kW when light fades.',
+      { Iron: 2, Wire: 1, Silicon: 1 },
+      '',
+      Vector3.Zero(),
+      {
+        category: 'colony',
+        tier: 1,
+        tags: ['Power', 'Lighting', 'Spotlight', 'Street Light', 'Streetlight', 'Lamp'],
+        proceduralPreset: 'floodlight',
+        footprintRadius: 0.55,
+        powerDrawKw: FLOODLIGHT.kw,
+      }
+    ),
+    new BuildObject(
       'power_pylon_01',
       'Power Pylon',
       'Relay wires in 24 m spans for 10% lower demand. Install a lithium battery here to store spare power.',
@@ -450,7 +467,7 @@ function createStarterBlueprints(): IBuildObject[] {
     new BuildObject(
       'soil_reclaimer_01',
       'Soil Reclaimer',
-      'Mix regolith with nutrients for 2 soil, or biomass or waste for 1.',
+      'Regolith + nutrients → 2 enriched soil. Biomass or waste → 1 soil.',
       { Iron: 4, Wire: 2, Regolith: 4 },
       '',
       Vector3.Zero(),

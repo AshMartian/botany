@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { bufferCapacity } from '@/models/machines/FactoryFlow';
 import { DIGESTER, digesterStatus } from '@/models/machines/Digester';
 import { servesMeals } from '@/models/machines/PlanetIndustry';
 import { METHANE_GENERATOR, methaneStatus } from '@/models/machines/MethaneGenerator';
@@ -62,7 +63,8 @@ const title = computed(
     BuildRegistry.getById(props.site.blueprintId)?.name ||
     definitionForSite(props.site).title
 );
-const enabled = computed(() => machines.isMachineEnabled(props.site.id));
+const enabled = computed(() => !machines.manuallyDisabled[props.site.id]);
+const waiting = computed(() => enabled.value && machines.scheduledOff.has(props.site.id));
 const foodStatus = computed(() => {
   const { id, blueprintId } = props.site;
   if (blueprintId !== DIGESTER && blueprintId !== 'freezer_01' && !servesMeals(blueprintId)) return;
@@ -71,12 +73,21 @@ const foodStatus = computed(() => {
   if (blueprintId !== 'grocery_01' && (power <= 0 || (blueprintId === 'restaurant_01' && power < 1)))
     return 'Need power';
   if (blueprintId === DIGESTER) return digesterStatus(stock);
-  return stock.food ? 'Stocked' : 'Load food or connect a belt';
+  if (stock.spoiled_food && (!stock.food || stock.food + stock.spoiled_food >= bufferCapacity(blueprintId)))
+    return 'Route waste to digester';
+  if (stock.food) return 'Stocked';
+  const incoming = production.data.lines?.filter(
+    (line) => line.kind === 'belt' && line.to === id && (line.auto || line.item === 'food')
+  );
+  if (!incoming?.length) return 'Load food or connect a belt';
+  return incoming.every((line) => line.paused) ? 'Food belt paused' : 'Waiting for food';
 });
 const machineStatus = computed(() =>
   !production.ready
     ? 'Loading saved building…'
-    : !enabled.value
+    : waiting.value
+      ? 'Outside active hours'
+      : !enabled.value
       ? 'Paused'
       : props.site.blueprintId === METHANE_GENERATOR.host
         ? methaneStatus(
@@ -396,7 +407,9 @@ watch(
     </div>
     <footer v-show="!session.collapsed">
       <span>{{
-        ['water_tank_01', 'pipe_joint_01'].includes(site.blueprintId)
+        waiting && site.activeHours
+          ? 'Starts at ' + String(site.activeHours.startHour).padStart(2, '0') + ':00 local'
+          : ['water_tank_01', 'pipe_joint_01'].includes(site.blueprintId)
           ? 'Passive · no power required'
           : machines.powerDispatch.generationKw.has(site.id)
             ? 'Grid output · ' + machines.powerDispatch.generationKw.get(site.id)?.toFixed(1) + ' kW'

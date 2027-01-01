@@ -15,7 +15,8 @@ export function layoutLabels(
   bottom: number,
   height = 30,
   keepClear?: Pixel & { rx: number; ry: number },
-  overlay?: Pixel & { rx: number; ry: number }
+  overlay?: Pixel & { rx: number; ry: number },
+  grip?: Pixel
 ) {
   const used: (Pixel & { rx: number; ry: number })[] = [];
   const labels = new Map<
@@ -24,6 +25,7 @@ export function layoutLabels(
   >();
   const clamp = (v: number, min: number, max: number) => Math.max(min, Math.min(max, v));
   for (const m of markers) {
+    if (grip && Math.hypot(m.x - grip.x, m.y - grip.y) < 24) continue;
     const rx = m.width / 2,
       ry = height / 2;
     const dx = m.rx + rx + 13,
@@ -69,6 +71,8 @@ export function layoutLabels(
     ]) {
       const x = clamp(m.x + a, rx + 5, width - rx - 5),
         y = clamp(m.y + b, top + ry, bottom - ry);
+      // A clear label can still draw its leader across a hollow scene control.
+      if (grip && followsLeader({ anchor: m, end: { x, y } }, grip.x, grip.y, 22)) continue;
       const overlaps = (r: Pixel & { rx: number; ry: number }) =>
         Math.max(0, rx + r.rx + 5 - Math.abs(x - r.x)) *
         Math.max(0, ry + r.ry + 4 - Math.abs(y - r.y));
@@ -128,12 +132,13 @@ export function connectedLabels(
 export function followsLeader(
   { anchor, end }: { anchor: Pixel; end: Pixel },
   x: number,
-  y: number
+  y: number,
+  radius = 16
 ) {
   const dx = end.x - anchor.x,
     dy = end.y - anchor.y;
   const t = ((x - anchor.x) * dx + (y - anchor.y) * dy) / (dx * dx + dy * dy);
-  return t >= 0 && t <= 1 && Math.hypot(x - anchor.x - t * dx, y - anchor.y - t * dy) <= 16;
+  return t >= 0 && t <= 1 && Math.hypot(x - anchor.x - t * dx, y - anchor.y - t * dy) <= radius;
 }
 
 // The fallback surrounds the rendered anchor, never the invisible offset button.

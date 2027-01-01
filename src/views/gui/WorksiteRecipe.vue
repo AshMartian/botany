@@ -10,8 +10,10 @@ import { workAt } from '@/models/machines/Worksite';
 import { worksiteDelivery } from '@/models/machines/WorksiteDelivery';
 import type { WorksiteTarget } from './hubNavigation';
 import ResourceItemIcon from './ResourceItemIcon.vue';
+import { manualCraft } from './manualCraft';
 import QuantityControl from './QuantityControl.vue';
 import WorldBuildIcon from './WorldBuildIcon.vue';
+import BuildAction from './BuildAction.vue';
 import ResourceRecipeGuide from './ResourceRecipeGuide.vue';
 import { ingredientId } from '@/models/machines/FactoryBays';
 
@@ -80,7 +82,7 @@ const valid = computed(
   () => Number.isInteger(batches.value) && batches.value >= 1 && batches.value <= 100
 );
 const output = computed(() =>
-  valid.value && recipe.value ? recipe.value.outputQuantity * batches.value : 0
+  valid.value && recipe.value ? recipe.value.outputQuantity * (permission.value?.amount || batches.value) : 0
 );
 const ingredients = computed(() =>
   !valid.value || !recipe.value
@@ -92,14 +94,14 @@ const ingredients = computed(() =>
       })
 );
 const permission = computed(
-  () => recipe.value && buildings.canCraftRecipe(recipe.value.id, batches.value)
+  () => recipe.value && manualCraft(recipe.value, batches.value)
 );
 async function craft() {
   if (busy.value || !recipe.value || !shortage.value || !permission.value?.ok) return;
   busy.value = true;
   message.value = '';
   try {
-    const result = await buildings.craftRecipe(recipe.value.id, batches.value);
+    const result = await buildings.craftRecipe(recipe.value.id, permission.value.amount);
     message.value = result.message;
     if (result.success && !shortage.value) emit('close');
   } catch {
@@ -160,6 +162,7 @@ async function craft() {
             <QuantityControl
               v-model="batches"
               label="Craft batches"
+              resettable
               :min="1"
               :max="100"
               :increments="[]"
@@ -214,16 +217,17 @@ async function craft() {
           >
             {{ message || permission?.reason }}
           </p>
-          <button
+          <BuildAction
             class="craft"
             :data-testid="'craft-button-' + recipe.id"
+            :title="permission?.title"
             :disabled="busy || !permission?.ok || !valid"
             @click="craft"
           >
             <WorldBuildIcon name="build" />{{
               busy ? 'Crafting…' : 'Craft ' + title + ' × ' + (output || '–')
             }}
-          </button>
+          </BuildAction>
         </div>
       </template>
       <template v-else>
@@ -364,9 +368,6 @@ th span {
 .site-craft .craft {
   margin-top: 16px;
   width: 100%;
-  background: #155347;
-  color: #ceffef;
-  border-color: #63d6af;
   font-weight: 600;
 }
 @media (max-width: 420px) {

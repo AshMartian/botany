@@ -26,6 +26,8 @@ export function driveIssue(site: ProductionSite, state: ProductionState): string
   if (unit?.drill?.item || unit?.drill?.travel)
     return 'Wait for the ore drill to return home before driving.';
   if (unit?.terrC?.cargo) return 'Wait for Terr-C to unload at home before driving.';
+  if (Object.values(unit?.terrC?.hopper ?? {}).some((n) => n > 0))
+    return 'Return the hopper load before driving.';
   return '';
 }
 

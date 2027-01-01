@@ -2,7 +2,7 @@ import { AutomationRegistry } from '../machines/AutomationSDK';
 import { structureUpgrade } from '@/models/building/StructureUpgrades';
 import type { ProceduralBuildingPreset } from '@/models/building/BuildObject';
 import { BuildRegistry } from '@/models/building/BuildRegistry';
-import { extension } from '@/models/building/FactoryLayout';
+import { floorExtension, type FactoryExpansion } from '@/models/building/FactoryLayout';
 import { BAY, CORE, cell, floorY, portDistance } from '@/models/building/FloorPlan';
 import { rotationYaw } from '@/models/building/FoundationFootprint';
 import type { ProductionSite } from '../machines/Production';
@@ -48,6 +48,7 @@ const envelopes: Record<ProceduralBuildingPreset, Envelope | null> = {
   commons: [3.2, 3.4, 5, 0.22],
   solar_array: [1.6, 0.95, 2.45],
   wind_turbine: [2.55, 1.05, 8.75],
+  floodlight: [0.42, 0.42, 4.22],
   power_pylon: [1.2, 0.75, 5],
   // Reserve the full column for vertical expansion. The site record alone
   // carries no battery count, and remains valid while the live stack grows.
@@ -70,7 +71,11 @@ const envelopes: Record<ProceduralBuildingPreset, Envelope | null> = {
   hauler: null,
 };
 
-export function addStructure(result: Obstacle[], site: ProductionSite) {
+export function addStructure(
+  result: Obstacle[],
+  site: ProductionSite,
+  expanded: FactoryExpansion = true
+) {
   if (AutomationRegistry.get(site.blueprintId)?.conveyorTransit) return;
   const yaw = rotationYaw(site.rotation);
   const sin = Math.sin(yaw),
@@ -106,6 +111,8 @@ export function addStructure(result: Obstacle[], site: ProductionSite) {
   const type = BuildRegistry.getById(site.blueprintId)?.proceduralPreset ?? 'generic';
   const shape = envelopes[type];
   if (!shape) return;
+  // The cantilever clears passing traffic and surface conveyors.
+  if (type === 'floodlight') box(0, 0.6, 0.41, 0.5, 4.65, 4);
   const [halfX, halfZ, height, z = 0] = shape;
   const stage = structureUpgrade(site);
   const width = stage?.width ?? 1,
@@ -113,7 +120,7 @@ export function addStructure(result: Obstacle[], site: ProductionSite) {
   box(
     0,
     z * width,
-    (halfX + (site.factoryLayout === 1 ? extension : 0)) * width,
+    (halfX + (site.factoryLayout === 1 ? floorExtension(expanded) : 0)) * width,
     halfZ * width,
     height * heightScale
   );

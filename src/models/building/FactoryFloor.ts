@@ -5,7 +5,7 @@ import { beltKey } from '@/models/machines/FactoryEnergy';
 import { arrangeFactory, mountFactoryParts } from './Arcology';
 import { updateFactoryMotion } from './FactoryMotion';
 import { buildFreight, createFreight } from './FactoryFreight';
-import { beltPath, type FloorPoint } from './FactoryLayout';
+import { beltPath, floorExtension, type FactoryExpansion, type FloorPoint } from './FactoryLayout';
 import { hasCutaway, trackEquipment } from './FactoryVisibility';
 
 interface Travel {
@@ -34,7 +34,9 @@ function register(scene: Scene) {
     for (const floor of list) {
       if (
         !floor.active ||
-        (Vector3.DistanceSquared(eye, floor.root.position) > 18 * 18 && !hasCutaway(floor.root)) ||
+        (Vector3.DistanceSquared(eye, floor.root.position) >
+          (18 + floorExtension(floor.root.metadata?.expanded)) ** 2 &&
+          !hasCutaway(floor.root)) ||
         !floor.root.isEnabled()
       )
         continue;
@@ -82,7 +84,7 @@ export class FactoryFloor {
     list.add(this);
     root.onDisposeObservable.addOnce(() => list.delete(this));
   }
-  private rebuild(bays: (FactoryBay | null)[], belts: FactoryBelt[], expanded: boolean) {
+  private rebuild(bays: (FactoryBay | null)[], belts: FactoryBelt[], expanded: FactoryExpansion) {
     const installed = arrangeFactory(this.root, bays, expanded);
     this.motors = [];
     installed?.forEach((cell) => {
@@ -165,7 +167,7 @@ export class FactoryFloor {
       belts.map(beltKey),
     ]);
     if (shape !== this.shape) {
-      this.rebuild(bays, belts, !!unit?.expanded);
+      this.rebuild(bays, belts, unit?.expanded ?? false);
       this.shape = shape;
       this.tick = '';
     }
