@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { connectedLabels, layoutLabels, followsLeader, nearbyLabel } from '@/services/DroneLabels';
+import { connectedLabels, contextualLabels, layoutLabels, followsLeader, nearbyLabel } from '@/services/DroneLabels';
 
 it('keeps crowded pins within the working ground, clear of the toolbar and individually reachable', () => {
   const markers = [
@@ -111,4 +111,29 @@ it('reroutes leaders around the floodlight grip even when the label itself is cl
   const labels = layoutLabels([dome], 400, 0, 320, 44, undefined, undefined, grip);
   expect(followsLeader(labels.get(dome.id)!, grip.x, grip.y, 22)).toBe(false);
   expect(layoutLabels([dome], 400, 0, 320, 44, undefined, undefined, dome).size).toBe(0);
+});
+
+it.each([0, 5, 31, 100])('lays out no unrelated callouts at rest for %i buildings', (count) => {
+  const neighbours = new Set(Array.from({ length: count }, (_, i) => 'tank' + i));
+  expect(contextualLabels(undefined, neighbours, false).size).toBe(0);
+  expect(contextualLabels(undefined, neighbours, true, { from: '', to: '' }).size).toBe(0);
+});
+
+it('keeps only the edited endpoints and the current candidate while routing', () => {
+  const unrelated = new Set(['other', 'wire']);
+  expect(contextualLabels('garden', unrelated, true, { from: 'pump', to: 'tank' }))
+    .toEqual(new Set(['pump', 'tank', 'garden']));
+  expect(contextualLabels('pump', unrelated, false, { from: 'pump' })).toEqual(new Set(['pump']));
+  expect(contextualLabels(undefined, unrelated, false, { to: 'tank' })).toEqual(new Set(['tank']));
+});
+
+it('keeps the focused run and its ends while bounding names at a crowded hub', () => {
+  const focus = (id: string, compact: boolean) =>
+    contextualLabels(id, connectedLabels(id, runs, hoses, passages, vehicles), compact);
+  expect(focus('pipe', true)).toEqual(new Set(['pipe', 'pump', 'tank']));
+  expect(focus('pump', false).size).toBe(5);
+  expect(focus('pump', true).size).toBe(3);
+  expect(focus('pump', true).has('pump')).toBe(true);
+  expect(focus('pump', false).has('garden')).toBe(false);
+  expect(focus('isolated', false)).toEqual(new Set(['isolated']));
 });

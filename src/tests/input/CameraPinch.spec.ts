@@ -176,3 +176,27 @@ it('keeps the craft backdrop on the drone and forgets cancelled and disposed ges
   expect(menu.tap).toHaveBeenCalledOnce();
   expect(usePlayerStore().selfPlayer?.move.rotate.y).toBe(0);
 });
+
+it('delegates craft pinches to the drone without zooming the walking camera or dismissing Craft', () => {
+  const b = useBuildingStore();
+  b.worldBuild = { focusId: '' };
+  b.isBuildModeActive = true;
+  const controls = { touchDown: vi.fn(), touchMove: vi.fn(() => true), touchUp: vi.fn() };
+  const menu = { tap: vi.fn(), droneOrbit: vi.fn(), controls };
+  const backdrop = new CameraDrag(stick, undefined, undefined, menu);
+  try {
+    finger('pointerdown', 1, 50, stick);
+    finger('pointerdown', 2, 200, stick);
+    finger('pointermove', 2, 270, stick);
+    finger('pointerup', 1, 50, stick);
+    finger('pointerup', 2, 270, stick);
+    expect(controls.touchDown).toHaveBeenCalledTimes(2);
+    expect(controls.touchMove).toHaveBeenCalledOnce();
+    expect(controls.touchUp.mock.calls).toEqual([[1], [2]]);
+    expect(camera.zoomFactor).toBe(1.2);
+    expect(menu.tap).not.toHaveBeenCalled();
+    expect(menu.droneOrbit).not.toHaveBeenCalled();
+  } finally {
+    backdrop.dispose();
+  }
+});

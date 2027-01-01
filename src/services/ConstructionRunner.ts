@@ -86,7 +86,7 @@ export class ConstructionRunner {
     this.blocked = undefined;
   };
 
-  private cancel = () => {
+  cancel = () => {
     this.focus = this.destination = this.previous = undefined;
     this.ground = undefined;
     this.path = [];
