@@ -1,5 +1,6 @@
 import { defineStore } from 'pinia';
 import { clampPoint, type MapPoint } from '@/models/navigation/AtlasCoordinates';
+import type { FlightEnvironment } from '@/models/starship/PlanetFlight';
 import type { RocketFlightState } from '@/models/starship/FlightDynamics';
 
 import { gameSaves, inventorySchema } from '@/services/GameSaves';
@@ -33,6 +34,11 @@ export const useStarshipStore = defineStore('personal-starship', {
     selectingLanding: false,
     pendingDestination: null as MapPoint | null,
     flight: null as RocketFlightState | null,
+    flightElapsedSeconds: 0,
+    flightEnvironment: null as FlightEnvironment | null,
+    flightGeographicAnchor: null as MapPoint | null,
+    maneuver: null as 'launch' | 'circularize' | 'deorbit' | null,
+    maneuverPhase: '',
     piloting: false,
     boarding: false,
     disembarking: false,
@@ -44,6 +50,9 @@ export const useStarshipStore = defineStore('personal-starship', {
     watching: false,
     nearby: false,
     landingTarget: null as StarshipAnchor | null,
+    landingPhase: '' as '' | 'braking' | 'loading' | 'descent',
+    contactSpeed: null as number | null,
+    landingOutcome: null as 'controlled' | 'impact' | null,
   }),
   actions: {
     // The revision is a one-use fence for debits and refunds. Another tab,
@@ -51,10 +60,12 @@ export const useStarshipStore = defineStore('personal-starship', {
     async write(
       edit: (ship: DurableShip) => boolean | void,
       current: () => boolean = () => true,
-      failed: () => string = () => 'Ship state could not be saved. Free storage and try again.'
+      failed: () => string = () => 'Ship state could not be saved. Free storage and try again.',
+      recovery?: { x: number; z: number }
     ) {
       const client = gameSaves();
       const revision = this.revision;
+      const position = recovery && { position: { ...recovery }, timestamp: Date.now() };
       try {
         const saved = await client.withRoomCommand((owner) =>
           client.database(inventorySchema, owner).transaction(async (tx) => {
@@ -63,11 +74,15 @@ export const useStarshipStore = defineStore('personal-starship', {
             if (!current() || ship.revision !== revision || edit(ship) === false) return;
             ship.revision = crypto.randomUUID();
             await tx.saveJSON(STARSHIP_STORAGE_KEY, ship, 'starship');
+            if (position) await tx.saveJSON('playerGlobalPosition', position, 'position');
             return ship;
           })
         );
         if (client !== gameSaves()) return false;
-        if (saved) publishRecord(STARSHIP_STORAGE_KEY, saved, client);
+        if (saved) {
+          publishRecord(STARSHIP_STORAGE_KEY, saved, client);
+          if (position) publishRecord('playerGlobalPosition', position, client);
+        }
         if (!current()) return false;
         if (!saved) {
           this.error = 'Ship state changed. Reload to resume from the latest landing.';
@@ -92,11 +107,13 @@ export const useStarshipStore = defineStore('personal-starship', {
       return this.write((ship) => {
         ship.anchor = anchor;
         ship.airborne = false;
+        ship.flightSnapshot = null;
       }, current);
     },
     markArrivalSeen(current: () => boolean = () => true) {
       return this.write((ship) => {
         ship.arrivalSeen = true;
+        ship.replacementPending = false;
       }, current);
     },
     burn(amount: number, current: () => boolean = () => true) {
@@ -109,6 +126,7 @@ export const useStarshipStore = defineStore('personal-starship', {
         )
           return false;
         ship.fuel = Math.max(0, ship.fuel - amount);
+        if (ship.flightSnapshot) ship.flightSnapshot.state.fuel = ship.fuel;
       }, current);
     },
   },

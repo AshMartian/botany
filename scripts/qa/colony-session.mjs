@@ -61,6 +61,7 @@ export async function runColonyScenario(scenario, options = {}) {
     setup: {
       terrain: scenario.terrain ?? 'natural',
       location: scenario.location ?? null,
+      startingFuel: scenario.startingFuel ?? null,
       layout: scenario.layout ?? [],
       inventory: scenario.inventory ?? {},
       equip: scenario.equip ?? [],
@@ -712,6 +713,18 @@ export async function runColonyScenario(scenario, options = {}) {
       log('end-arrival-input');
     }
     if (scenario.mode === 'fixture' && !continuation) {
+      if (scenario.startingFuel !== undefined) {
+        await page.evaluate(async (fuel) => {
+          const ship = window.__colonyStores().get('personal-starship');
+          if (!ship?.landed || ship.busy || ship.refuelPending || !ship.anchor)
+            throw Error('Fuel setup requires a ready, parked ship');
+          const saved = await ship.write((record) => {
+            record.fuel = fuel;
+          });
+          if (!saved) throw Error('Could not save starting fuel');
+        }, scenario.startingFuel);
+        log('seed-fuel', { fuel: scenario.startingFuel });
+      }
       Object.assign(
         aliases,
         await page.evaluate(
@@ -784,7 +797,16 @@ export async function runColonyScenario(scenario, options = {}) {
     report.aliases = aliases;
     phase = 'play';
     anchor = (await state()).geographicPlayer;
-    report.capabilities = await installTelemetry(page, { allowAtlasTravel: true, allowSourceImports: !publicUrl });
+    const allowSurfaceHandover =
+      scenario.mode === 'fixture' &&
+      !!continuation &&
+      !publicUrl &&
+      scenario.surfaceHandover === true;
+    report.capabilities = await installTelemetry(page, {
+      allowAtlasTravel: true,
+      allowSurfaceHandover,
+      allowSourceImports: !publicUrl,
+    });
     const baseline = await checkpoint('ready-to-play');
     report.setupDistances = measureLayout(
       baseline.sites.map((s) => ({
@@ -856,7 +878,7 @@ export async function runColonyScenario(scenario, options = {}) {
       }
     );
     if (scenario.afterReload) {
-      await installTelemetry(page, { allowAtlasTravel: true, allowSourceImports: !publicUrl });
+      await installTelemetry(page, { allowAtlasTravel: true, allowSurfaceHandover, allowSourceImports: !publicUrl });
       await scenario.afterReload(qa, before, after);
       await checkpoint('reload-verified');
       const forbidden = await page.evaluate(() => window.__lateForbiddenCalls ?? []);

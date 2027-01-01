@@ -78,6 +78,51 @@ it('lets a nearer wall occlude the ship and removes stale vehicle actions', () =
   expect(service.board).not.toHaveBeenCalled();
 });
 
+it('hides and disables the crashed ship target during the replacement mission', () => {
+  scene.render();
+  expect(usePlayerStore().interactions).toHaveLength(2);
+  useStarshipStore().replacementPending = true;
+  scene.render();
+  expect(useMachineGlanceStore().worldTarget).toBeUndefined();
+  expect(usePlayerStore().interactions).toHaveLength(0);
+  expect(handler.canInteract(hit)).toBe(false);
+  expect(crosshair.interact('F')).toBe(false);
+  expect(service.board).not.toHaveBeenCalled();
+});
+
+it.each([1, 0.9999999999999999, 1 - 5e-9])(
+  'shows a full tank and prevents another paid action at fuel %s',
+  async (fuel) => {
+    useStarshipStore().fuel = fuel;
+    scene.render();
+    expect(useMachineGlanceStore().card?.reading.label).toBe('Propellant 100%');
+    const action = usePlayerStore().interactions.find((entry) => entry.key === 'E');
+    expect(action?.text).toBe('Propellant full');
+    expect(action?.disabled).toBe(true);
+    expect(action?.detail).toBeUndefined();
+    expect(crosshair.interact('E')).toBe(false);
+    await handler.onInteract(hit, 'E');
+    expect(service.refuel).not.toHaveBeenCalled();
+  }
+);
+
+it('keeps the common propellant reading accurate after repeated fractional fills', () => {
+  useStarshipStore().fuel = 0.8999999999999999;
+  scene.render();
+  expect(useMachineGlanceStore().card?.reading.label).toBe('Propellant 90%');
+  expect(usePlayerStore().interactions.find((entry) => entry.key === 'E')?.disabled).toBe(false);
+});
+
+it('quotes a real tiny top-up without presenting it as a full tank or a zero gain', () => {
+  useStarshipStore().fuel = 0.9999;
+  scene.render();
+  expect(useMachineGlanceStore().card?.reading.label).toBe('Propellant 99.9%');
+  const action = usePlayerStore().interactions.find((entry) => entry.key === 'E');
+  expect(action?.text).toBe('Refuel <0.1%');
+  expect(action?.disabled).toBe(false);
+  expect(action?.detail).toBe('1 Methane · 4 Oxygen');
+});
+
 it('issues one refuel command per held press until the key is released', async () => {
   scene.render();
   expect(crosshair.beginHold('key:E', 'E')).toBe(true);

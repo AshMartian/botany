@@ -12,6 +12,11 @@ import { activeOreFrame, engineToOre } from './OreCoordinates';
 import { isExcavatedSector } from './ExcavationSupport';
 import { useProductionStore } from '@/stores/productionStore';
 import { brushRadius, shovelPlan, type EarthSample, type ShovelMode } from './ShovelBrush';
+import {
+  impactCrater,
+  impactCraterHeight,
+  type ImpactCrater,
+} from '@/models/starship/ImpactCrater';
 import { foundationContains, foundationRadius, rotationYaw } from '../building/FoundationFootprint';
 import type { FlattenFootprint } from './TerrainEarthworks';
 import { Mesh, VertexBuffer, Scene as BabylonScene } from '@babylonjs/core';
@@ -133,12 +138,35 @@ export default class TerrainModificationManager {
     point: { x: number; y: number; z: number },
     mode: ShovelMode
   ) {
+    return this.quoteSurfaceEdit(chunkId, point, mode);
+  }
+
+  /** Plan an impact crater at an engine-space contact point. Applying it
+   * requires a durable terrain receipt callback. The caller owns the crash
+   * journal and must not retry after its receipt committed. Existing building
+   * foundations and excavation sectors remain protected.
+   */
+  public quoteImpactCrater(
+    chunkId: string,
+    point: { x: number; y: number; z: number },
+    contactSpeed: number
+  ) {
+    return this.quoteSurfaceEdit(chunkId, point, 'Dig', impactCrater(contactSpeed));
+  }
+
+  private quoteSurfaceEdit(
+    chunkId: string,
+    point: { x: number; y: number; z: number },
+    mode: ShovelMode,
+    crater?: ImpactCrater
+  ) {
+    if (![point.x, point.y, point.z].every(Number.isFinite)) throw Error('Invalid terrain point.');
     const primary = this.findChunkMesh(chunkId);
     if (!primary) return 'loading' as const;
     const [cx, cz] = chunkId.split('_').map(Number);
     const size = this.resolution - 1,
       spacing = this.chunkSize / size;
-    const radius = brushRadius(mode);
+    const radius = crater ? crater.radius * 1.5 : brushRadius(mode);
     const x0 = (point.x - primary.position.x) / spacing;
     const z0 = (point.z - primary.position.z) / spacing;
     const affected = getAffectedNeighborChunks({
@@ -151,7 +179,9 @@ export default class TerrainModificationManager {
     });
     const protectedAt = this.protectedSurface(undefined, mode === 'Dig');
     const obstruction = protectedAt(point.x, point.z);
-    if (obstruction) return obstruction;
+    // Impacts can overlap protected structures. Keep their vertices intact
+    // but still shape any unprotected part of the impact site.
+    if (obstruction && !crater) return obstruction;
     type Copy = { id: string; mesh: Mesh; index: number; x: number; z: number };
     const grid = new Map<string, EarthSample & { copies: Copy[] }>();
     for (const { chunkX, chunkY, centerX, centerZ } of [
@@ -188,7 +218,14 @@ export default class TerrainModificationManager {
         }
       }
     }
-    const { edits, cost } = shovelPlan([...grid.values()], mode, point.y);
+    const { edits, cost } = crater
+      ? {
+          edits: [...grid.values()]
+            .map((v) => ({ v, delta: impactCraterHeight(v.distance, crater) }))
+            .filter(({ delta }) => Math.abs(delta) > 1e-5),
+          cost: 0,
+        }
+      : shovelPlan([...grid.values()], mode, point.y);
     // Physical samples are unique even at chunk seams. Count the lowered
     // portion only, never the raised lip or protected vertices.
     const lowered =
@@ -208,11 +245,12 @@ export default class TerrainModificationManager {
     return {
       cost,
       lowered,
-      changed: !!edits.length,
+      changed: crater ? edits.some(({ delta }) => delta < 0) : !!edits.length,
       apply: async (recordChange?: RecordTerrainChange, room?: RoomOwner) => {
+        if (crater && !recordChange) throw Error('Impact crater requires a durable receipt.');
         const blocked = this.protectedSurface(undefined, mode === 'Dig');
         const touched = new Map<string, { mesh: Mesh; patch: TerrainEdits }>();
-        if (!edits.length || blocked(point.x, point.z)) return false;
+        if (!edits.length || (!crater && blocked(point.x, point.z))) return false;
         for (const { v, delta } of edits)
           for (const { id, mesh, index, x, z } of v.copies) {
             const p = mesh.getVerticesData(VertexBuffer.PositionKind);
