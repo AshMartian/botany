@@ -11,28 +11,28 @@ for hook in "$(git rev-parse --git-path hooks/post-commit)" "$(git rev-parse --g
     exit 1
   fi
 done
-home="$HOME/.local/share/terraform-ipad"
+releaseRoot="$HOME/.local/share/terraform-ipad"
 units="$HOME/.config/systemd/user"
-mkdir -p "$home/pending" "$home/tools" "$home/pwa" "$units" "$(dirname "$hook")"
-printf '%s\n' "$repo" >"$home/repo"
-exec 9>"$home/lock"
+mkdir -p "$releaseRoot/pending" "$releaseRoot/tools" "$releaseRoot/pwa" "$units" "$(dirname "$hook")"
+printf '%s\n' "$repo" >"$releaseRoot/repo"
+exec 9>"$releaseRoot/lock"
 flock 9
-node_modules/.bin/esbuild scripts/release/local/host.mjs --bundle --platform=node --outfile="$home/tools/host.next"
+node_modules/.bin/esbuild scripts/release/local/host.mjs --bundle --platform=node --outfile="$releaseRoot/tools/host.next"
 restart=0
-if ! cmp -s "$home/tools/host.next" "$home/tools/host.cjs"; then
-  mv -T "$home/tools/host.next" "$home/tools/host.cjs"
+if ! cmp -s "$releaseRoot/tools/host.next" "$releaseRoot/tools/host.cjs"; then
+  mv -T "$releaseRoot/tools/host.next" "$releaseRoot/tools/host.cjs"
   restart=1
 else
-  rm "$home/tools/host.next"
+  rm "$releaseRoot/tools/host.next"
 fi
-install -m755 scripts/release/local/publish.sh "$home/tools/"
-install -m644 scripts/qa/host-resources.mjs "$home/tools/"
-cp scripts/release/local/{check.mjs,dependency-cache.cjs,integration.sh} "$home/tools/"
-ln -sfnT ../deps/node_modules "$home/tools/node_modules"
+install -m755 scripts/release/local/{publish,validate}.sh "$releaseRoot/tools/"
+install -m644 scripts/qa/host-resources.mjs "$releaseRoot/tools/"
+cp scripts/release/local/{check.mjs,dependency-cache.cjs,integration.sh} "$releaseRoot/tools/"
+ln -sfnT ../deps/node_modules "$releaseRoot/tools/node_modules"
 # The deployment shell is also available to main commits predating PWA packaging.
-cp -r vite.app.config.ts index.html public/{app-icon.svg,manifest.webmanifest,icons,game-sw.js} "$home/pwa/"
-sed -n '/^\/\/ Keep registration relative/,$p' src/main.ts | sed 's/import.meta.env.PROD/true/' > "$home/pwa/game-install.js"
-grep -q 'serviceWorker.register' "$home/pwa/game-install.js"
+cp -r vite.app.config.ts index.html public/{app-icon.svg,manifest.webmanifest,icons,game-sw.js} "$releaseRoot/pwa/"
+sed -n '/^\/\/ Keep registration relative/,$p' src/main.ts | sed 's/import.meta.env.PROD/true/' > "$releaseRoot/pwa/game-install.js"
+grep -q 'serviceWorker.register' "$releaseRoot/pwa/game-install.js"
 cat >"$units/terraform-ipad.service" <<'UNIT'
 [Unit]
 Description=Terraform Together iPad host on loopback
@@ -54,9 +54,9 @@ Description=Validate and publish the latest local Terraform Together main
 [Service]
 Type=oneshot
 ExecStart=%h/.local/share/terraform-ipad/tools/publish.sh --queued
-# Outer supervisor budget for the full guarded validation under host load.
-# Individual checks and their deadlines remain in publish.sh and the test runner.
-TimeoutStartSec=60min
+# One FIFO wait (60min), one candidate batch (45min), then setup/cleanup.
+# The guard still bounds the complete batch and cleans its owned helpers.
+TimeoutStartSec=120min
 Nice=10
 IOSchedulingClass=idle
 PrivateTmp=true
@@ -81,4 +81,4 @@ for hook in "$(git rev-parse --git-path hooks/post-commit)" "$(git rev-parse --g
   install -m755 scripts/release/local/post-commit "$hook"
 done
 systemctl --user restart terraform-publish.path
-if [[ ! -e "$home/current/index.html" ]]; then touch "$home/request"; fi
+if [[ ! -e "$releaseRoot/current/index.html" ]]; then touch "$releaseRoot/request"; fi

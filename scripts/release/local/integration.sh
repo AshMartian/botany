@@ -8,15 +8,15 @@ require_main() {
 }
 claim_release() {
   local request tree
-  if [[ -f "$home/request" ]]; then
-    mv "$home/request" "$tmp/request"
+  if [[ -f "$releaseRoot/request" ]]; then
+    mv "$releaseRoot/request" "$tmp/request"
     request=$(cat "$tmp/request")
     [[ -z "$request" || "$request" == refs/heads/main ]] ||
       { echo "Invalid release branch" >&2; return 1; }
     return 0
   fi
   # Newer commits on other branches must not overwrite or cancel this candidate.
-  for request in "$home"/pending/*; do
+  for request in "$releaseRoot"/pending/*; do
     [[ -f "$request" ]] || continue
     mv "$request" "$tmp/request"
     { read -r branch && read -r tip; } < "$tmp/request"
@@ -56,8 +56,8 @@ advance_checkout() (
   git diff --no-renames --name-only -z --diff-filter=M > "$tmp/modified" || return 1
   mapfile -d '' -t files < <(comm -z -12 <(sort -z "$tmp/incoming") <(sort -z "$tmp/modified"))
   if (( ${#files[@]} )); then
-    mkdir -p -m700 "$home/recovery" || return 1
-    save=$(mktemp -d "$home/recovery/checkout.XXXXXXXX") || return 1
+    mkdir -p -m700 "$releaseRoot/recovery" || return 1
+    save=$(mktemp -d "$releaseRoot/recovery/checkout.XXXXXXXX") || return 1
     echo "Checking overlapping edits. Recovery directory $save"
     printf '%s\n' "$base" "$rev" > "$save/revisions" || return 1
     git diff --summary -- "${files[@]}" > "$save/modes" || return 1
