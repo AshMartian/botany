@@ -221,6 +221,7 @@ export class GamepadInput {
   private heldMenu: HTMLElement | null = null;
   private flightKeys = new Set<string>();
   private started = false;
+  private openerTimer: ReturnType<typeof setTimeout> | undefined;
   private opener: { menu: object | string; key?: string; pad?: number } | null = null;
   private worldMenu(): object | string | null {
     const buildings = useBuildingStore();
@@ -285,10 +286,14 @@ export class GamepadInput {
     if (event.repeat) return;
     // Record the actual opening input after the existing shortcut/interaction
     // handlers run. A later placement command owns F again, never this toggle.
-    queueMicrotask(() => {
+    clearTimeout(this.openerTimer);
+    // Native input can run a microtask checkpoint between capture and bubble
+    // listeners. A task boundary observes the completed interaction instead.
+    this.openerTimer = setTimeout(() => {
+      this.openerTimer = undefined;
       const after = this.worldMenu();
       if (after && after !== before) this.opener = { menu: after, key: code };
-    });
+    }, 0);
   };
   private closeConsole() {
     // Use the normal dialog dismissal path, including draft capture and focus return.
@@ -307,6 +312,8 @@ export class GamepadInput {
     this.index = null;
     this.repeat = '';
     this.opener = null;
+    clearTimeout(this.openerTimer);
+    this.openerTimer = undefined;
     gamepadUI.active = false;
     gamepadUI.pointer = false;
     gamepadUI.scope = null;

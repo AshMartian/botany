@@ -143,6 +143,7 @@ for (const viewport of [
       oldRadius = await radius.inputValue();
     await tap(page, 15);
     expect(await radius.inputValue()).not.toBe(oldRadius);
+    await expect(page.locator('.gamepad-hint')).toBeHidden();
     await captureUi(page, info, `gamepad-tool-${viewport.width}.png`);
     await tap(page, 1);
     await expect(page.locator('.tool-title')).toHaveAttribute('aria-expanded', 'false');

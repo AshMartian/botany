@@ -342,3 +342,31 @@ it('holds only declared cab controls with A and keeps ordinary activation away f
   tap(0);
   expect(click).toHaveBeenCalledTimes(1);
 });
+
+it('records keyboard menu entry after native capture and bubble handlers complete', () => {
+  vi.useFakeTimers();
+  input.start();
+  const buildings = useBuildingStore();
+  const open = (event: KeyboardEvent) => {
+    if (event.code === 'KeyF') buildings.enterWorldBuild('worksite');
+  };
+  document.addEventListener('keydown', open, { once: true });
+  document.body.dispatchEvent(
+    new KeyboardEvent('keydown', { bubbles: true, cancelable: true, code: 'KeyF', key: 'f' })
+  );
+  vi.advanceTimersByTime(0);
+  expect(buildings.worldBuild?.focusId).toBe('worksite');
+  const close = (event: KeyboardEvent) => {
+    if (event.code === 'Escape') {
+      event.preventDefault();
+      buildings.exitWorldBuild();
+    }
+  };
+  document.addEventListener('keydown', close, { once: true });
+  document.body.dispatchEvent(
+    new KeyboardEvent('keydown', { bubbles: true, cancelable: true, code: 'KeyF', key: 'f' })
+  );
+  expect(buildings.worldBuild).toBeNull();
+  input.stop();
+  vi.useRealTimers();
+});

@@ -1,10 +1,20 @@
 <script setup lang="ts">
 import { ref, computed } from 'vue';
+import { useAppStore } from '@/stores/appStore';
 import { gamepadUI as pad, finishGamepadText } from '@/services/GamepadInput';
 import { useMachineStore } from '@/stores/machineStore';
 import { useMachineControlsStore } from '@/stores/machineControlsStore';
 const consoleButton = computed(() => useMachineControlsStore().bindings.pad.F);
 const consoleOpen = computed(() => useMachineStore().isOpen);
+const app = useAppStore();
+const showHints = computed(
+  () =>
+    app.currentPage !== 'LevelPage' ||
+    app.menuOpen ||
+    app.mapOpen ||
+    consoleOpen.value ||
+    !!pad.editing
+);
 import { useDialogFocus } from './useDialogFocus';
 const keyboard = ref<HTMLElement | null>(null);
 const trap = useDialogFocus(
@@ -18,7 +28,8 @@ function append(letter: string) {
 }
 </script>
 <template>
-  <div v-if="pad.active" class="gamepad-hint" aria-label="Controller shortcuts">
+  <span v-if="pad.active" class="gamepad-focus-mode" hidden aria-hidden="true" />
+  <div v-if="pad.active && showHints" class="gamepad-hint" aria-label="Controller shortcuts">
     <template v-if="consoleOpen && !pad.editing"
       >{{ consoleButton === 'A' ? 'RT' : 'A' }} Select · {{ consoleButton || 'B' }} Close console ·
       D-pad Browse · B Back</template
@@ -63,7 +74,7 @@ function append(letter: string) {
   </div>
 </template>
 <style>
-html:has(.gamepad-hint) :focus {
+html:has(.gamepad-focus-mode) :focus {
   outline: 3px solid #a2e9ff !important;
   outline-offset: 2px;
 }

@@ -10,7 +10,7 @@ R3 enables a controller pointer for spatial interfaces: left stick points, A cli
 
 The global poll starts with the application and is disposed with it. It releases owned movement, jumps, tool holds, flight keys and drags on blur, hidden document, device removal, pad replacement and shutdown. Held buttons on connection cannot execute until released. Menus stop gameplay inputs. Standard mapping is required; physical device compatibility still requires attended hardware verification.
 
-Validation and independent review results will be recorded below after the bounded browser run. This is a controls fixture, not a fresh-save economy or strategy claim.
+Validation and independent review results are recorded below. This is a controls fixture, not a fresh-save economy or strategy claim.
 
 ## Review findings and repairs
 
@@ -24,7 +24,7 @@ The standard Gamepad API is emulated; the application polls those samples throug
 
 Run03 passed the three browser cases at 1280×820 and 390×844, including a 320×640 keyboard capture, searchable-picker entry, Tab isolation, callsign Done, walking, pack and mission toggles, prepared console dismissal, and actual aimed-machine F→F and remapped Y→Y. Its colony report passed 15 checks, including 1.80 m of real walking, immediate quality selection, construction entry, inspector Inventory selection, structural persistence and pack reopening after reload. The trace records 41 virtual button presses including 28 traversal presses across this full fixture sequence; this is an audit traversal, not an optimized menu path. Pointer-camera setup gestures and a 600 ms movement hold are separate from button counts.
 
-The expanded final run adds real tool-setting adjustment and same-header close, actual unfinished-worksite F→F and RT→RT, and a construction-camera drag using the controller pointer. Final results and release identity are recorded in the handoff after that run.
+The expanded final run adds real tool-setting adjustment and same-header close, actual unfinished-worksite F→F and RT→RT, and a construction-camera drag using the controller pointer. Final runtime and visual results are recorded below; release identity is verified through the local publisher.
 
 | Path | Observed input count and recovery |
 | --- | --- |
@@ -51,3 +51,15 @@ The independent reviewer inspected the desktop/phone settings, searchable picker
 The audit does not individually certify every advanced spatial editor, flight outcome or physical controller model. They share the new navigation/gesture route; representative rendered operations, input release, text/quantity commits and reload are the acceptance scope for this milestone.
 
 Focused cab/flight controls declare their held-A behavior. Ordinary menu activation uses Enter/click without sending gameplay Space; declared hold controls receive Space down/up and release on blur. Borer and Terr-C buttons use that route, and active cabs retain their physical key ownership, including the borer's F Lower command. Component tests verify input state, hold/release and focus loss; mocked cab input does not establish a driving outcome in the 3D world. D-pad menu repeat also requires a press originating in the menu, so holding a shortcut while it opens a panel cannot move focus before release.
+
+## Final acceptance
+
+- The nine-file input/UI regression run passed 61 tests; the final controller/cab run passed 33 tests, including native-event opener timing, a real QuantityControl parent binding, tool-scope destruction/recovery, cab Space holds and F ownership. The final TypeScript check passed.
+- Run10 passed all three browser cases: desktop 45.8s, phone 31.2s and aimed-machine remapping 13.8s. It proves actual unfinished-site F→F and RT→RT, completed-machine F→F and remapped Y→Y, keyboard text entry, picker cancellation, direct tool adjustment and toggles.
+- Colony10 passed 16 checks with no page errors or developer mutations during play/reload. The player moved 1.74m; the controller pointer panned the real construction camera from (11.39, 2.34) to (−2.96, 9.36). Anchors, identity, rotation and pack controls survived reload. Overview, oblique, inspector and ground captures were reviewed.
+- The final visual repair removes the instruction strip from field gameplay rather than covering the hotbar or its notification region. Menu/atlas/console/text-entry instructions and the controls disclosure remain available; focus styling is independent of strip visibility. Run11 rechecked TypeScript and the phone flow (36.4s), asserting no field strip and capturing the unobstructed hotbar with a notification present.
+- All evidence, including earlier failed artifacts, was copied byte-for-byte to `/mnt/sammy/code/Terraform-Together/playtest-results/controller-audit-2026-12-31/`. Its manifest records SHA-256 hashes. `colony/gamepad-controls-10/report.json` and `test-results/gamepad-controls-11/` are the final runtime/visual entry points.
+
+Native keyboard recording now crosses a task boundary after the entire input dispatch; a microtask in a capture listener can run before a native bubble listener and therefore could miss the opening interaction. Explicit preview entry restores F to confirmation, and active cabs retain their own physical-key semantics.
+
+Independent game UI audit verdict: **Pass for this controller-navigation milestone.** The reviewer inspected final desktop, phone and compact captures, runtime reports, and the source changes. Physical hardware, exhaustive editor outcomes and fresh-save progression remain outside the acceptance claim.
