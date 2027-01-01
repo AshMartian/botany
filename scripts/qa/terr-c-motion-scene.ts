@@ -367,7 +367,12 @@ function measure() {
     bucketStage: time < 10 ? motion.stage : null,
     tool: rig.root.metadata,
     root: { position: root.position.asArray(), yaw: root.rotation.y },
-    joints: { turntableYaw: rig.root.rotation.y, boomPitch: rig.boom.rotation.x, stickPitch: rig.stick.rotation.x, bucketPitch: rig.bucket.rotation.x },
+    joints: {
+      turntableYaw: rig.root.rotation.y,
+      boomPitch: rig.boom.rotation.x,
+      stickPitch: rig.stick.rotation.x,
+      bucketPitch: rig.bucket.rotation.x,
+    },
     teeth: {
       vertexCount: teeth.length,
       centroid: centroid.asArray(),
@@ -479,7 +484,10 @@ const lab = {
       render();
     }
     const pixel = await engine.readPixels(2, 2, 1, 1);
-    if (!pixel || Array.from(new Uint8Array(pixel.buffer, pixel.byteOffset, 3)).every(v => v > 245))
+    if (
+      !pixel ||
+      Array.from(new Uint8Array(pixel.buffer, pixel.byteOffset, 3)).every((v) => v > 245)
+    )
       throw Error('Mechanical fixture WebGL buffer is blank white');
     return true;
   },

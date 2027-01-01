@@ -2,7 +2,9 @@ import { TransformNode, Vector3 } from '@babylonjs/core';
 import { ensureAuger, poseBackhoeContact, type BackhoeRig } from '@/models/building/BackhoeRig';
 import { BACKHOE_HOPPER, type BucketMotion } from '@/models/terrain/BackhoeMotion';
 import { retractOreRig } from '@/models/building/OreRig';
-export const TERR_C_TRAVEL_CONTACT = new Vector3(-0.8, 1.7, 0.45);
+// Preserve the original (-0.35, +0.60) bearing-to-contact offset after
+// moving the bearing outboard, keeping the folded bucket clear of the head.
+export const TERR_C_TRAVEL_CONTACT = new Vector3(-1.0, 1.7, 0.45);
 /** Fold around the side instead of crossing the turntable axis. A straight
  * contact lerp can hide an almost instantaneous half-turn of the long boom. */
 function sideFold(pivot: Vector3, from: Vector3, to: Vector3, fraction: number) {
@@ -21,8 +23,11 @@ function sideFold(pivot: Vector3, from: Vector3, to: Vector3, fraction: number) 
   // Keep the folded upper boom outside the front head casing while slewing.
   // The clearance arc joins both contacts with zero radial offset and slope.
   const radius = r0 + (r1 - r0) * t + 0.5 * Math.sin(Math.PI * fraction) ** 2;
-  return new Vector3(pivot.x + Math.sin(yaw) * radius,
-    from.y + (to.y - from.y) * t, pivot.z + Math.cos(yaw) * radius);
+  return new Vector3(
+    pivot.x + Math.sin(yaw) * radius,
+    from.y + (to.y - from.y) * t,
+    pivot.z + Math.cos(yaw) * radius
+  );
 }
 type Tool = 'bucket' | 'drill';
 /** Presentation only: requests never replace extended hardware. */

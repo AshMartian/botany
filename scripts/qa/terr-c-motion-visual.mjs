@@ -87,14 +87,17 @@ async function main() {
       );
       const png = await page.screenshot({ path: path.join(out, name + '.png') });
       const imageHealth = await page.evaluate(async (base64) => {
-        const img = new Image(); img.src = 'data:image/png;base64,' + base64;
+        const img = new Image();
+        img.src = 'data:image/png;base64,' + base64;
         await img.decode();
-        const c = document.createElement('canvas'); c.width = c.height = 8;
-        const ctx = c.getContext('2d'); ctx.drawImage(img, 0, 0, 8, 8);
+        const c = document.createElement('canvas');
+        c.width = c.height = 8;
+        const ctx = c.getContext('2d');
+        ctx.drawImage(img, 0, 0, 8, 8);
         const pixels = ctx.getImageData(0, 0, 8, 8).data;
         let white = 0;
         for (let i = 0; i < pixels.length; i += 4)
-          if (pixels[i] > 245 && pixels[i+1] > 245 && pixels[i+2] > 245) white++;
+          if (pixels[i] > 245 && pixels[i + 1] > 245 && pixels[i + 2] > 245) white++;
         return { whitePixels: white, samples: 64 };
       }, png.toString('base64'));
       observations.push({ name, ...data, imageHealth });
@@ -127,9 +130,15 @@ async function main() {
     const discharge = byName('10-hopper-discharge').hopper,
       secured = byName('11-empty-gate-secured').hopper;
     checks.push(
-      { name: 'real-ore-hardware-is-deployed-below-ground',
-        result: drill.oreRig.assembled && drill.oreRig.parent?.endsWith('_ore_bearing') &&
-          drill.oreRig.cutter[1] < -1 ? 'pass' : 'fail' },
+      {
+        name: 'real-ore-hardware-is-deployed-below-ground',
+        result:
+          drill.oreRig.assembled &&
+          drill.oreRig.parent?.endsWith('_ore_bearing') &&
+          drill.oreRig.cutter[1] < -1
+            ? 'pass'
+            : 'fail',
+      },
       {
         name: 'drill-handoff-completes',
         result:
@@ -164,14 +173,23 @@ async function main() {
         result: secured && secured.amount === 0 && secured.gate < 0.01 ? 'pass' : 'fail',
       }
     );
-    const fold = playback.samples.filter(s => s.timeSeconds >= 10 && s.timeSeconds <= 13);
-    const peakFoldSlew = Math.max(0, ...fold.slice(1).map((sample, i) => {
-      const previous = fold[i], delta = sample.joints.turntableYaw - previous.joints.turntableYaw;
-      return Math.abs(Math.atan2(Math.sin(delta), Math.cos(delta))) /
-        (sample.timeSeconds - previous.timeSeconds);
-    }));
-    checks.push({ name: 'stow-turntable-slew-below-3.6-radians-per-second',
-      result: peakFoldSlew < 3.6 ? 'pass' : 'fail', measuredRadiansPerSecond: peakFoldSlew });
+    const fold = playback.samples.filter((s) => s.timeSeconds >= 10 && s.timeSeconds <= 13);
+    const peakFoldSlew = Math.max(
+      0,
+      ...fold.slice(1).map((sample, i) => {
+        const previous = fold[i],
+          delta = sample.joints.turntableYaw - previous.joints.turntableYaw;
+        return (
+          Math.abs(Math.atan2(Math.sin(delta), Math.cos(delta))) /
+          (sample.timeSeconds - previous.timeSeconds)
+        );
+      })
+    );
+    checks.push({
+      name: 'stow-turntable-slew-below-3.6-radians-per-second',
+      result: peakFoldSlew < 3.6 ? 'pass' : 'fail',
+      measuredRadiansPerSecond: peakFoldSlew,
+    });
     const directionSamples = [];
     for (const yawDegrees of [0, 90]) {
       for (const reversed of [false, true]) {

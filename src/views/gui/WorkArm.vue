@@ -171,10 +171,7 @@ watch([lock, pending, () => operator.value?.result?.status], () => {
   if (props.embedded && open.value)
     emit(
       'feedback',
-      lock.value ||
-        (pending.value
-          ? 'Working…'
-          : operator.value?.result?.status || '')
+      lock.value || (pending.value ? 'Working…' : operator.value?.result?.status || '')
     );
 });
 async function park() {
