@@ -205,7 +205,7 @@ it('shows the commanded route budget and elapsed ETA independently from the map 
   expect(service.setAutopilot).toHaveBeenCalledExactlyOnceWith(false);
 });
 it.each([
-  [false, 'Approach'],
+  [false, 'Inbound'],
   [true, 'deorbit'],
 ] as const)('labels planned local and orbital burns correctly (orbital %s)', async (orbital, label) => {
   const view = fixture();

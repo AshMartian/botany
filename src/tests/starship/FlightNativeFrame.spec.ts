@@ -8,11 +8,18 @@ import {
   applyNativeFlightContact,
   flightNativeWeight,
   flightScenePose,
+  geographicPlanetPoint,
   nativeFlightFrame,
   nativeScenePosition,
   nativeToFlightPosition,
   reframeFlight,
 } from '@/models/starship/FlightNativeFrame';
+import {
+  createFlightRoute,
+  flightRouteGuidance,
+  reframeFlightRoute,
+} from '@/models/starship/FlightRoutes';
+import { journey05Departure } from './journey05';
 import {
   flightMetresPerSceneUnit,
   flightPositionToScene,
@@ -57,6 +64,62 @@ describe('native terrain and physical flight frames', () => {
       close(frame.toNative(unit(frame.radial)), Vector3.Up());
       expect(length(frame.toNative(v))).toBeCloseTo(length(v), 10);
     }
+  });
+
+  it('preserves Journey 05 entry guidance and the globe trajectory at the first rebase', () => {
+    const { geo, anchor, frameRadius, waypoint, target, flight } = journey05Departure();
+    const e = { ...profile, anchor, frameRadius };
+    const route = createFlightRoute(flight, e, {
+      requestedWaypoint: waypoint,
+      landingTarget: geographicPlanetPoint(target, e, geo),
+    });
+    expect(route.feasible).toBe(true);
+    expect(route.entry).not.toBeNull();
+    // Last sample before the terrain commit. The new origin was requested
+    // earlier in flight and is already behind the moving vessel.
+    const ship = {
+      ...flight,
+      position: { x: 33675.73696419462, y: -36477.90058710284, z: 0.0021724634581577486 },
+      velocity: { x: -85.83827897807434, y: -297.9995920914025, z: -5.5645708367072544e-6 },
+      pitch: 0.17856888616421368,
+      yaw: 1.5707962619686675,
+      angularVelocity: { x: 0.009181340673562782, y: 4.444857180731433e-15, z: 0 },
+      fuel: 0.4443513051919508,
+    };
+    const to = { x: 5882.837213176052, z: 4310.8424693438965 };
+    const frame = reframeFlight(ship, e, geo, to, { x: 0, y: 2685.5673067488406 / k, z: 0 });
+    const moved = reframeFlightRoute(route, frame);
+    const next = frame.environment;
+    const globe = (v: FlightVector, at = geo) => planetVectorToGlobe(v, at, e.planet);
+    close(globe(moved.landingTarget, to), globe(route.landingTarget));
+    close(globe(moved.planeNormal, to), globe(route.planeNormal));
+    close(globe(moved.entry!.apoDirection, to), globe(route.entry!.apoDirection));
+    expect(moved.prediction).toHaveLength(route.prediction.length);
+    moved.prediction.forEach((point, i) => {
+      const original = route.prediction[i];
+      close(
+        globe(localPositionToPlanet(point.position, next), to),
+        globe(localPositionToPlanet(original.position, e))
+      );
+      close(globe(point.velocity, to), globe(original.velocity));
+      expect([point.phase, point.time, point.fuel]).toEqual([
+        original.phase,
+        original.time,
+        original.fuel,
+      ]);
+    });
+    const elapsed = 194.35139999997085;
+    const before = flightRouteGuidance(ship, e, route, elapsed);
+    const after = flightRouteGuidance(frame.state, next, moved, elapsed);
+    expect(before.abortReason).toBeNull();
+    expect(after.abortReason).toBeNull();
+    expect(after.stage).toBe('orbital-entry');
+    expect(after.phase).toBe(before.phase);
+    expect(after.groundDistance).toBeCloseTo(before.groundDistance, 7);
+    expect(after.remainingFuel).toBeCloseTo(before.remainingFuel, 10);
+    expect(after.reservedLandingFuel).toBe(before.reservedLandingFuel);
+    expect(after.command.throttle).toBeCloseTo(before.command.throttle!, 8);
+    close(globe(after.targetVelocity, to), globe(before.targetVelocity));
   });
 
   it('preserves Journey 03 position, velocity, axes and spin on final approach', () => {

@@ -6,7 +6,7 @@ export function flightRoutePhaseLabel(
   phase: FlightRoutePhase,
   route: Pick<FlightRoutePlan, 'orbital'> | null
 ): string {
-  return phase === 'deorbit' && route?.orbital === false ? 'Approach' : phase;
+  return phase === 'deorbit' && route?.orbital === false ? 'Inbound' : phase;
 }
 
 /** Compare the departure sample at HUD precision without rerunning the route solver. */

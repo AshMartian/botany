@@ -345,8 +345,31 @@ function routeCommand(
     abortReason: null,
   };
 }
+/** A passive frame change preserves the accepted burns, entry schedule and fuel.
+ * Only local prediction positions need the translation between tangent origins.
+ * Landing target vectors already originate at the planet centre. */
+export function reframeFlightRoute(
+  plan: FlightRoutePlan,
+  frame: {
+    rotate(v: FlightVector): FlightVector;
+    transformPosition(v: FlightVector): FlightVector;
+  }
+): FlightRoutePlan {
+  return {
+    ...plan,
+    landingTarget: frame.rotate(plan.landingTarget),
+    planeNormal: frame.rotate(plan.planeNormal),
+    entry: plan.entry && { ...plan.entry, apoDirection: frame.rotate(plan.entry.apoDirection) },
+    prediction: plan.prediction.map((sample) => ({
+      ...sample,
+      position: frame.transformPosition(sample.position),
+      velocity: frame.rotate(sample.velocity),
+    })),
+  };
+}
+
 /** Bounded actual-force planning. Does not mutate state, fuel, clocks or geography.
- * Replan from the CURRENT state after manual takeover, new target or frame change.
+ * Replan from the current state after manual takeover or a new target.
  * Feasibility remains conditional on scene terrain/contact validation. */
 function createFlightRouteCandidate(
   s: RocketFlightState,

@@ -9,6 +9,8 @@ import {
   type FlightEnvironment,
 } from './PlanetFlight';
 
+export const FLIGHT_HEADING_HORIZONTAL_EPSILON = 0.001;
+
 /** Compass heading at the current sub-ship point, rather than at launch. */
 export function flightHeading(
   s: RocketFlightState,
@@ -23,7 +25,7 @@ export function flightHeading(
   east = unit(east);
   const north = unit(cross(up, east));
   let nose = globe(rocketThrustDirection(s));
-  if (Math.hypot(dot(nose, east), dot(nose, north)) < 1e-7)
+  if (Math.hypot(dot(nose, east), dot(nose, north)) <= FLIGHT_HEADING_HORIZONTAL_EPSILON)
     nose = globe({ x: Math.sin(s.yaw), y: 0, z: Math.cos(s.yaw) });
   return ((Math.atan2(dot(nose, east), dot(nose, north)) * 180) / Math.PI + 360) % 360;
 }

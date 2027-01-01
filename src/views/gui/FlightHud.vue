@@ -266,7 +266,7 @@ import { inverseFlightAttitudeMatrix } from '@/models/starship/FlightAttitude';
 
 import { rocketThrustDirection } from '@/models/starship/FlightDynamics';
 import { flightTelemetry } from '@/models/starship/FlightPlanning';
-import { flightHeading } from '@/models/starship/FlightHeading';
+import { flightHeading, FLIGHT_HEADING_HORIZONTAL_EPSILON } from '@/models/starship/FlightHeading';
 import {
   dot,
   localPositionToPlanet,
@@ -331,7 +331,7 @@ const heading = computed(() => {
       Math.round(flightHeading(f, ship.flightEnvironment, ship.flightGeographicAnchor)) % 360
     ).padStart(3, '0');
   const angle =
-    Math.hypot(nose.value.x, nose.value.z) > 0.001
+    Math.hypot(nose.value.x, nose.value.z) > FLIGHT_HEADING_HORIZONTAL_EPSILON
       ? Math.atan2(nose.value.x, nose.value.z)
       : (f?.yaw ?? 0);
   return String(Math.round(((angle * 180) / Math.PI + 360) % 360) % 360).padStart(3, '0');

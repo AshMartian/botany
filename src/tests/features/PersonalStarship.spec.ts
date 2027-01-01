@@ -6,6 +6,7 @@ import { MAX_THRUST_CREDIT } from '@/services/PersonalStarship';
 import { newShip, type DurableShip } from '@/models/starship/ShipState';
 import { flightAttitudeQuaternion } from '@/models/starship/FlightAttitude';
 import { flightTelemetry } from '@/models/starship/FlightPlanning';
+import { journey05Departure } from '../starship/journey05';
 import { useNavigationStore } from '@/stores/navigationStore';
 import { useAppStore } from '@/stores/appStore';
 import 'fake-indexeddb/auto';
@@ -2637,6 +2638,92 @@ it('keeps the Journey 02 orbit and destination when a foot crosses an unloaded c
   }
 });
 
+it('flies Journey 05 from orbit through native rebases to the accepted site on the original budget', async () => {
+  const r = await runtimeShip(undefined, undefined, 'profile');
+  const previous = overview.height;
+  try {
+    const { geo, anchor, frameRadius, waypoint, target, flight } = journey05Departure();
+    vi.spyOn(r.engine, 'getDeltaTime').mockReturnValue(100);
+    await r.state.write((ship) => {
+      ship.fuel = flight.fuel;
+    });
+    expect(r.handle.pilot()).toBe(true);
+    WorldManager.initialize(new Vector3(800, 0, 6304));
+    const e = r.state.flightEnvironment!;
+    Object.assign(e, { anchor, frameRadius });
+    Object.assign(r.state.flight!, flight);
+    r.state.flightGeographicAnchor = geo;
+    r.state.landed = false;
+    r.state.flightElapsedSeconds = 93.1695;
+    const started = r.state.flightElapsedSeconds;
+
+    // Prepared terrain at the two recorded elevations. A depression under
+    // the pin requires the real survey to select its neighbour 8 units east.
+    const site = target.y - LANDING_CONTACT_LIMITS.hullClearance;
+    const plateau = 2685.5673067488406 / e.metresPerSceneUnit!;
+    const height = (x: number, z: number) => {
+      if (x < 6200) return plateau;
+      return Math.hypot(x - waypoint.x, z - waypoint.z) < 1 ? site - 3 : site;
+    };
+    const terrain = window.terrainManager!;
+    vi.spyOn(terrain, 'sampleHeightAtEngine').mockImplementation((x, z) => {
+      if (Math.hypot(x, z) > 240) return null;
+      const at = WorldManager.toGlobal(new Vector3(x, 0, z));
+      return { y: height(at.x, at.z), chunkId: 'journey-05' };
+    });
+    vi.spyOn(terrain, 'prepareFlightRegion').mockImplementation(async (at) => ({
+      ...preparedRegion(at),
+      heightAtOffset: (x: number, z: number) => height(at.x + x, at.z + z),
+    }));
+    overview.height = site;
+    expect(await r.handle.setAutopilot(true, waypoint), r.state.error).toBe(true);
+    const accepted = r.state.activeRoutePlan!;
+    expect(accepted.orbital).toBe(true);
+    expect(accepted.entry).not.toBeNull();
+    expect(r.state.commandedLandingTarget).toEqual(target);
+    // The overview stub is a single scalar. Use the observed coarse plateau
+    // for the descent until the native patch takes over.
+    overview.height = (4132.460649098946 - 1486.535147584451) / e.metresPerSceneUnit!;
+    await advanceUntil(r, () => r.state.flightGeographicAnchor?.x !== geo.x, 2400);
+    const course = r.state.activeRoutePlan!;
+    expect(r.state.flightGeographicAnchor?.x).not.toBe(geo.x);
+    expect(course, r.state.error).not.toBeNull();
+    expect(r.state.activeRouteGeographicAnchor).toEqual(r.state.flightGeographicAnchor);
+    expect(r.state.activeRouteEnvironment).toEqual(r.state.flightEnvironment);
+    expect(r.state.routeElapsedSeconds).toBeGreaterThan(180);
+    expect(r.state.routeElapsedSeconds).toBeCloseTo(r.state.flightElapsedSeconds - started, 7);
+    expect(course.requestedWaypoint).toEqual(waypoint);
+    expect(course.burns).toEqual(accepted.burns);
+    expect(course.options).toEqual(accepted.options);
+    expect(course.fuelRequired).toBe(accepted.fuelRequired);
+    expect(course.landingReserve).toBe(accepted.landingReserve);
+    expect(course.fuelAfter).toBe(accepted.fuelAfter);
+    expect(course.deorbitSeconds).toBe(accepted.deorbitSeconds);
+    expect(course.captureSeconds).toBe(accepted.captureSeconds);
+    expect(r.state.commandedLandingTarget).toEqual(target);
+    await advanceUntil(r, () => r.state.landed || r.state.landingPhase === 'braking', 1500);
+    expect(
+      r.state.landed,
+      JSON.stringify({
+        phase: r.state.landingPhase,
+        status: r.state.status,
+        time: r.state.routeElapsedSeconds,
+        error: r.state.error,
+        flight: r.state.flight,
+      })
+    ).toBe(true);
+    expect(r.state.landingOutcome).toBe('controlled');
+    expect(r.state.contactSpeed).toBeLessThan(PIONEER_LANDING.controlledContactSpeed);
+    expect(Math.hypot(r.state.anchor!.x - target.x, r.state.anchor!.z - target.z)).toBeLessThan(1);
+    expect(r.state.fuel).toBeLessThan(flight.fuel);
+    expect(r.state.fuel).toBeGreaterThan(0);
+    expect(window.game!.teleportToVirtualPosition).not.toHaveBeenCalled();
+  } finally {
+    overview.height = previous;
+    r.dispose();
+  }
+}, 15_000);
+
 it('preserves a commanded descent over partial support through a real terrain rebase', async () => {
   const r = await runtimeShip(undefined, undefined, 'profile');
   try {
@@ -2675,14 +2762,16 @@ it('preserves a commanded descent over partial support through a real terrain re
       });
     };
     const before = inertial();
+    const elapsed = r.state.routeElapsedSeconds;
+    expect(elapsed).toBeGreaterThan(0);
     terrain.release();
     await vi.waitFor(() => expect(terrain.region.commit).toHaveBeenCalledOnce());
     inertial().forEach((v, i) => expect(Vector3.Distance(v, before[i])).toBeLessThan(1e-7));
     expect(r.state.activeRoutePlan?.requestedWaypoint).toEqual(destination);
     expect(r.state.commandedLandingTarget).toEqual(commanded);
-    expect(r.state.routeElapsedSeconds).toBe(0);
+    expect(r.state.routeElapsedSeconds).toBe(elapsed);
     r.scene.onBeforeRenderObservable.notifyObservers(r.scene);
-    expect(r.state.routeElapsedSeconds).toBeGreaterThan(0);
+    expect(r.state.routeElapsedSeconds).toBeCloseTo(elapsed + 0.02, 6);
     expect(r.state.error).toBe('');
   } finally {
     r.dispose();
@@ -3229,7 +3318,11 @@ it('keeps Uncrewed 01 airborne over the tangent intersection and saves a support
   }
 });
 
-it('brakes on the same frame as an airborne transit reserve rejection without deleting the pin', async () => {
+it.each([
+  { newerAlert: false, action: 'Exit' },
+  { newerAlert: false, action: 'Full' },
+  { newerAlert: true, action: 'Exit' },
+])('confirms a reserve diversion then $action without losing a newer alert ($newerAlert)', async ({ newerAlert, action }) => {
   const r = await runtimeShip(undefined, undefined, 'profile');
   try {
     vi.spyOn(r.engine, 'getDeltaTime').mockReturnValue(50);
@@ -3260,10 +3353,32 @@ it('brakes on the same frame as an airborne transit reserve rejection without de
     expect(navigation.waypoint).toEqual(pin);
     expect(r.state.fuel).toBeLessThanOrEqual(0.11);
     await gameSaves().flush();
+    await advanceUntil(r, () => r.state.landingPhase === 'descent' || r.state.landed, 2000);
+    expect(r.state.landed).toBe(false);
+    expect(r.state.landingPhase).toBe('descent');
+    const alert = 'Waypoint could not be saved.';
+    if (newerAlert) r.state.error = alert;
+    await advanceUntil(r, () => r.state.landed && !r.state.busy, 4000);
+    expect(r.state.landed, r.state.error).toBe(true);
+    expect(r.state.landingOutcome).toBe('controlled');
+    expect(r.state.contactSpeed).toBeLessThan(PIONEER_LANDING.controlledContactSpeed);
+    expect(r.state.error).toBe(newerAlert ? alert : 'Landed after a diversion. Check Atlas to replan.');
+    expect(navigation.waypoint).toEqual(pin);
+    if (action === 'Exit') {
+      expect(await finishExit(r)).toBe(true);
+      expect(r.state.error).toBe(newerAlert ? alert : '');
+      if (!newerAlert) expect(r.state.status).not.toBe('Flight interrupted');
+    } else {
+      r.handle.setThrottle(1);
+      await advanceUntil(r, () => !r.state.landed, 500);
+      expect(r.state.landed).toBe(false);
+      expect(r.state.error).toBe('');
+      expect(r.state.replacementPending).toBeFalsy();
+    }
   } finally {
     r.dispose();
   }
-});
+}, 15_000);
 
 it('keeps private polar Watch on the globe and saves the touchdown pose in the support chart', async () => {
   const r = await runtimeShip(undefined, undefined, 'profile');

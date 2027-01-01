@@ -43,6 +43,7 @@ import { preparePioneerFlightTerrain, type PreparedFlightTerrain } from './Pione
 import {
   canBrakeForRouteReserve,
   createFlightRoute,
+  reframeFlightRoute,
   routeStartsInApproach,
   flightRouteGuidance,
   type FlightRoutePlan,
@@ -800,11 +801,8 @@ export function startPersonalStarship(scene: Scene): PersonalStarship {
         const sceneAnchor = autonomous
           ? WorldManager.toEngine(new Vector3(address.x, ground, address.z))
           : new Vector3(0, ground, 0);
-        const {
-          state: reframed,
-          environment: next,
-          rotate,
-        } = reframeFlight(f, e, oldGeo, address, sceneAnchor);
+        const frame = reframeFlight(f, e, oldGeo, address, sceneAnchor);
+        const { state: reframed, environment: next, rotate } = frame;
         const dorsal = rotate({ x: Math.sin(targetYaw), y: 0, z: Math.cos(targetYaw) });
         // Synchronous commit: render sees terrain, buildings, vessel and camera together.
         if (autonomous) {
@@ -823,21 +821,18 @@ export function startPersonalStarship(scene: Scene): PersonalStarship {
         state.flightEnvironment = next;
         state.flightGeographicAnchor = clampPoint(address);
         surfaceBlocked = false;
+        if (activeRoute) {
+          // Terrain moved the tangent origin during the same flight. Keep
+          // elapsed time so an ongoing orbital entry stays on its schedule.
+          activeRoute = reframeFlightRoute(activeRoute, frame);
+          publishActiveRoute(activeRoute);
+        }
         if (activeLanding) {
           const at = planetPositionToLocal(
-            geographicPlanetPoint(activeLanding, next, address),
+            activeRoute?.landingTarget ?? geographicPlanetPoint(activeLanding, next, address),
             next
           );
           autoTarget = new Vector3(at.x, at.y, at.z);
-          if (activeRoute) {
-            activeRoute = createFlightRoute(f, next, {
-              requestedWaypoint: activeRoute.requestedWaypoint,
-              landingTarget: geographicPlanetPoint(activeLanding, next, address),
-            });
-            publishActiveRoute(activeRoute);
-            state.routeElapsedSeconds = 0;
-            routeStartedSeconds = state.flightElapsedSeconds;
-          }
         }
         drawFlight(f, next, 0);
         if (state.piloting)
@@ -908,10 +903,10 @@ export function startPersonalStarship(scene: Scene): PersonalStarship {
     state.landingPhase = 'braking';
     state.maneuverPhase = 'Retrograde braking · landing reserve in use';
     state.error = lowFuel
-      ? 'Low fuel interrupted waypoint flight. Braking for a nearby landing site.'
+      ? lowFuelDiversionWarning
       : diverted
-        ? 'Waypoint flight interrupted. Diverting to a nearby landing site after losing terrain support.'
-        : 'Landing support unavailable. Braking while terrain loads. Manual controls remain active.';
+        ? terrainDiversionWarning
+        : loadingSupportWarning;
   }
   function beginDescent(candidate: LandingCandidate) {
     const origin = supportOrigin();
@@ -1068,6 +1063,13 @@ export function startPersonalStarship(scene: Scene): PersonalStarship {
     return beginDescent(candidate);
   }
   const coastWarning = 'Thrust unavailable. Coast to touchdown, then retry Full.';
+  const lowFuelDiversionWarning =
+    'Low fuel interrupted waypoint flight. Braking for a nearby landing site.';
+  const terrainDiversionWarning =
+    'Waypoint flight interrupted. Diverting to a nearby landing site after losing terrain support.';
+  const loadingSupportWarning =
+    'Landing support unavailable. Braking while terrain loads. Manual controls remain active.';
+  const divertedLandingReceipt = 'Landed after a diversion. Check Atlas to replan.';
   const landingSaveWarning = 'Landing checkpoint could not be saved. Free storage and retry Exit.';
   const uncrewedSaveWarning =
     'Landing checkpoint failed. Free up storage, then select Retry landing save.';
@@ -1217,8 +1219,11 @@ export function startPersonalStarship(scene: Scene): PersonalStarship {
         unconfirmedLanding = undefined;
         state.landingCheckpointPending = false;
         if (landingPoint) {
-          if (
+          if (state.error === lowFuelDiversionWarning || state.error === terrainDiversionWarning)
+            state.error = divertedLandingReceipt;
+          else if (
             state.error === coastWarning ||
+            state.error === loadingSupportWarning ||
             state.error === landingRecoveryWarning ||
             state.error === (autonomous ? uncrewedSaveWarning : landingSaveWarning)
           )
@@ -1853,6 +1858,7 @@ export function startPersonalStarship(scene: Scene): PersonalStarship {
         contactSettledSeconds = 0;
         contactDrillSeconds = 0;
         if (state.landed) {
+          if (state.error === divertedLandingReceipt) state.error = '';
           state.contactSpeed = null;
           state.landingOutcome = null;
           selectedContact = null;
@@ -2786,6 +2792,7 @@ export function startPersonalStarship(scene: Scene): PersonalStarship {
       entryArmed = false;
       previousEntry = null;
       if (!endPilot(false)) return false;
+      if (state.error === divertedLandingReceipt) state.error = '';
       state.disembarking = true;
       try {
         return await withFlight(

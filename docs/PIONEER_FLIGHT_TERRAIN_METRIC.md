@@ -54,6 +54,8 @@ Only actual contact changes velocity or applies a normal penetration correction 
 to the physical state. A passive landing-frame change preserves inertial position,
 velocity and orientation.
 
+The candidate route transport also re-expresses the accepted planet-centred target, orbital plane, entry direction and prediction samples in the new basis. Burn timing, fuel budget, reservation and elapsed route time remain unchanged. Moving a coordinate origin is not a new departure or fuel admission.
+
 Near the loaded surface, body, camera and nearby target presentation blend from the
 orbital frame into native coordinates over the shared 80–200 native-unit fade. This
 is a render transform; it does not interpolate the physical state toward a destination.

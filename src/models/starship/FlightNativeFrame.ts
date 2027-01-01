@@ -114,14 +114,16 @@ export function reframeFlight(
   const environment = { ...e, anchor, frameRadius: flightTerrainRadius(e, 0) + anchor.y };
   const rotate = (v: FlightVector) =>
     vectorInFrame(planetVectorToGlobe(v, geo, e.planet), address, e);
+  const transformPosition = (v: FlightVector) =>
+    planetPositionToLocal(rotate(localPositionToPlanet(v, e)), environment);
   const next = {
     ...state,
     ...reframeFlightAttitude(state, rotate),
-    position: planetPositionToLocal(rotate(localPositionToPlanet(state.position, e)), environment),
+    position: transformPosition(state.position),
     velocity: rotate(state.velocity),
     contactAngularVelocity: rotate(state.contactAngularVelocity ?? Vector3.ZeroReadOnly),
   };
-  return { state: next, environment, rotate };
+  return { state: next, environment, rotate, transformPosition };
 }
 
 /** Dorsal heading remains continuous through vertical and signed-pitch changes
