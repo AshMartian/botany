@@ -6,7 +6,12 @@ home=$HOME/.local/share/terraform-ipad
 url=${TERRAFORM_PLAY_URL:-https://ashbox.tailb01c12.ts.net:4175}
 tip=$(git rev-parse HEAD)
 # Allow the publisher's full one-hour validation budget plus queue handoff.
-stall_limit=3900
+# This remains a stall timeout, refreshed only for this exact submission.
+stall_limit=${TERRAFORM_RELEASE_WAIT_SECONDS:-3900}
+if [[ ! $stall_limit =~ ^[1-9][0-9]{0,4}$ ]] || (( stall_limit > 86400 )); then
+  echo 'TERRAFORM_RELEASE_WAIT_SECONDS must be whole seconds from 1 to 86400.' >&2
+  exit 2
+fi
 deadline=$((SECONDS + stall_limit))
 while :; do
   main=$(git rev-parse refs/heads/main)

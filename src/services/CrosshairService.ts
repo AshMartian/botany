@@ -2,8 +2,9 @@ import { pioneerTargetGlance } from './PioneerTarget';
 import { actionMotionPending } from '@/models/common/character/ToolMotion';
 import { useSurveyToolStore } from '@/stores/surveyToolStore';
 import { inspectionReach, resourceInspection, showResourceInspection } from './ResourceInspection';
+import { interiorTarget } from './InteriorTarget';
 import { connectionTarget } from './ConnectionTarget';
-import { MachinePad, useMachineControlsStore } from '@/stores/machineControlsStore';
+import { useMachineControlsStore } from '@/stores/machineControlsStore';
 import { hideBrush } from './ToolPreview';
 import {
   actionIdentity,
@@ -15,10 +16,11 @@ import {
   type ReportResourceChange,
 } from './ActionFeedback';
 import { useInventoryStore } from '@/stores/inventoryStore';
+import { useStarshipStore } from '@/stores/starshipStore';
 import { collectionReach } from '@/models/common/character/ToolMotion';
 import { collectionMotion } from '@/models/common/character/ActionMotion';
 import { useMachineGlanceStore } from '@/stores/machineGlanceStore';
-import { centerViewRay } from '@/models/scene/ViewRay';
+import { centerViewRay, isPlayerViewMesh } from '@/models/scene/ViewRay';
 import { pickWorldRay } from '@/models/terrain/TerrainRayPicker';
 import performanceService from '@/services/PerformanceService';
 // src/services/CrosshairService.ts
@@ -171,35 +173,10 @@ class CrosshairService {
     this.scene = globalThis.scene;
     this.registerInteractionHandler(this.surveyHandler);
 
-    const controls = useMachineControlsStore(),
-      pad = new MachinePad();
-    let supported = typeof navigator.getGamepads === 'function';
-    // Set up the observer for continuous raycast
+    // Global gamepad ownership lives in GamepadInput, including before a mission.
     this.observer = this.scene.onBeforeRenderObservable.add(() => {
       this.performCrosshairRaycast();
       this.repeatHeldActions();
-      if (!supported) return;
-      let pads;
-      try {
-        pads = navigator.getGamepads();
-      } catch {
-        supported = false;
-        controls.connected = false;
-        return;
-      }
-      const { connected, press } = pad.sample(pads);
-      if (controls.connected !== connected) controls.connected = connected;
-      if (
-        !press ||
-        !useMachineGlanceStore().card ||
-        !this.currentHit ||
-        document.hidden ||
-        !document.hasFocus() ||
-        document.activeElement?.closest('input,select,textarea,[contenteditable=true]')
-      )
-        return;
-      const action = controls.lookup('pad', press);
-      if (action) this.interact(action);
     });
 
     this.isInitialized = true;
@@ -280,10 +257,16 @@ class CrosshairService {
     const ray = centerViewRay(camera, Math.max(range, inspectionReach(tool)));
     const arm = new PickingInfo();
     const targetPredicate = (mesh: AbstractMesh) => {
+      if (mesh.metadata?.personalStarship) {
+        const ship = useStarshipStore();
+        if (ship.pendingCrash || ship.replacementPending) return false;
+      }
+      if (isPlayerViewMesh(mesh, playerStore.selfPlayerId)) return false;
       // These meshes are visible to the reticle only. Keep ordinary geometry
       // in the same depth comparison so a wall still obscures the controls.
       if (
         mesh.metadata?.personalStarship ||
+        mesh.metadata?.pioneerWreckId ||
         mesh.metadata?.station ||
         mesh.metadata?.spanTarget ||
         mesh.metadata?.siteLineId ||
@@ -335,11 +318,20 @@ class CrosshairService {
 
     // Never replace a nearer surface or an in-range interaction.
     if (arm.hit && (!hit?.hit || (hit.distance > range && hit.distance > arm.distance))) hit = arm;
+    hit = interiorTarget(
+      hit,
+      (continuation) => pickWorldRay(this.scene!, continuation, targetPredicate),
+      glance.near ? glance.target : undefined,
+      ray
+    );
     showResourceInspection(inspectedFlag ?? hit, tool === 'scanner');
     const meta = hit?.hit && hit.pickedMesh?.metadata;
     const link = hit?.hit ? connectionTarget(hit) : undefined;
     const focus = hit?.pickedPoint ?? undefined;
-    if (meta?.personalStarship && hit)
+    // A distant readout must not relabel or remap the scanner's primary action.
+    const remoteSurvey = hit && hit.distance > this.maxDistance && this.surveyHandler.canInteract(null);
+    if (remoteSurvey) glance.aim();
+    else if (meta?.personalStarship && hit)
       glance.aimWorldTarget(pioneerTargetGlance(), hit.distance <= this.maxDistance, focus);
     else if (link && hit)
       glance.aim(link.id, hit.distance <= this.maxDistance, true, false, link.run, focus);
@@ -398,7 +390,7 @@ class CrosshairService {
       this.publishPrompts(prompts);
     } else {
       const offered: Prompts = [];
-      if (this.surveyHandler.canInteract(null)) provide(offered, this.surveyHandler, null);
+      if (remoteSurvey || this.surveyHandler.canInteract(null)) provide(offered, this.surveyHandler, null);
       // No valid hit for non-placement interactions, or placement handler is active
       this.currentHit = null; // Clear current hit if no valid non-placement interaction target
       this.publishPrompts(offered);

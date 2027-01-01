@@ -61,6 +61,33 @@ describe('Pioneer flight camera', () => {
     rig.update(Vector3.Zero(), Math.PI);
     expect(Vector3.Distance(chase, rig.camera.position)).toBeGreaterThan(40);
   });
+  it.each([Vector3.Up(), new Vector3(0.3, 0.95, 0).normalize()])(
+    'preserves the chosen Chase side when signed pitch crosses vertical with unchanged heading/up (%s)',
+    (up) => {
+      const position = new Vector3(8, 100, -9);
+      const nose = (tilt: number) =>
+        up.scale(Math.cos(tilt)).add(new Vector3(0, 0, Math.sin(tilt)));
+      const forward = nose(0.1),
+        backward = nose(-0.1);
+      rig.update(position, 0.45, 1 / 60, { nose: forward, up });
+      pointer('pointerdown', 100, 100);
+      pointer('pointermove', 155, 115);
+      pointer('pointerup', 155, 115);
+      rig.update(position, 0.45, 1 / 60, { nose: forward, up });
+      const before = rig.camera.position.subtract(position.add(forward.scale(4.5)));
+      rig.update(position, 0.45, 1 / 60, { nose: backward, up });
+      const after = rig.camera.position.subtract(position.add(backward.scale(4.5)));
+      expect(Vector3.Distance(before, after)).toBeLessThan(0.001);
+      expect(Vector3.Dot(before.normalizeToNew(), after.normalizeToNew())).toBeGreaterThan(0.99999);
+    }
+  );
+  it('honors the explicit Chase heading even when a subject nose is supplied', () => {
+    const subject = { nose: new Vector3(0, 0.99, 0.1).normalize(), up: Vector3.Up() };
+    rig.update(Vector3.Zero(), 0, 1 / 60, subject);
+    const before = rig.camera.position.clone();
+    rig.update(Vector3.Zero(), Math.PI / 2, 1 / 60, subject);
+    expect(Vector3.Distance(before, rig.camera.position)).toBeGreaterThan(30);
+  });
   it('zooms with wheel and two-finger spread without snapping back', () => {
     const centre = new Vector3(0, 4, 0);
     rig.update(Vector3.Zero());

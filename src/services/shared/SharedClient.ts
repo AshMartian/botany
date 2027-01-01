@@ -3,10 +3,17 @@ import { hydrateRecords } from '../GameRecords';
 import { checkpointActive, gameSaves, setGameSaveClient } from '../GameSaves';
 import { sharedActive, worldScope } from './WorldScope';
 import { offline, sharedStatus, type PeerPose } from './SharedActions';
+import { readonly, ref } from 'vue';
 export { sharedStatus } from './SharedActions';
 
 let credential: RoomIdentity | null = null;
 let simulator = '';
+const pendingCallsign = ref(false);
+export const callsignUpdating = readonly(pendingCallsign);
+const callsignEpoch = ref(0);
+export const callsignContext = readonly(callsignEpoch);
+export const callsignDraft = ref<string>();
+export const callsignError = ref('');
 interface View {
   hydrate: RoomHydrate;
   pose: () => PeerPose['pose'] | null;
@@ -49,6 +56,34 @@ async function request(action: string, input?: unknown) {
     });
   return data;
 }
+/** Rename only this authenticated player; world records and inventory are unchanged. */
+export async function renameExplorer(value: string): Promise<string> {
+  const name = value.trim();
+  if (!name || name.length > 24 || /\p{Cc}/u.test(value))
+    throw Error('Enter 1–24 characters without line breaks or tabs.');
+  if (!credential) throw Error('Join a colony before changing your callsign.');
+  if (name === sharedStatus.name) return name;
+  if (pendingCallsign.value) throw Error('Callsign update in progress. Try again.');
+  const current = credential,
+    epoch = callsignEpoch.value;
+  pendingCallsign.value = true;
+  try {
+    const result = await request('profile', { name }).catch((error) => {
+      if (error.status === 401) throw error;
+      throw Error('Could not update. Press Enter to retry.');
+    });
+    if (credential !== current) throw Error('Colony changed before the callsign was confirmed.');
+    if (result.id !== current.playerId || result.name !== name)
+      throw Error('Could not confirm the update. Press Enter to retry.');
+    sharedStatus.name = result.name;
+    const url = new URL(location.href);
+    url.searchParams.set('crew', result.name);
+    history.replaceState(history.state, '', url);
+    return result.name;
+  } finally {
+    if (epoch === callsignEpoch.value) pendingCallsign.value = false;
+  }
+}
 export async function connectColony(code?: string, name = 'Explorer') {
   const client = createSaveClient();
   try {
@@ -69,16 +104,21 @@ export async function prepareSharedColony() {
   const client = createSaveClient();
   try {
     const code = worldScope.code;
+    const name = new URL(location.href).searchParams.get('crew') || 'Explorer';
     const joined = await client.joinRoom({
       code,
-      name: new URL(location.href).searchParams.get('crew') || 'Explorer',
+      name,
       token: localStorage.getItem(sessionKey(code)) ?? undefined,
     });
     const legacy = readRoomLegacy(joined, localStorage);
     localStorage.setItem(sessionKey(code), joined.token);
     setGameSaveClient(client, createSaveClient());
     credential = joined;
-    sharedStatus.name = joined.name;
+    callsignEpoch.value++;
+    pendingCallsign.value = false;
+    callsignDraft.value = undefined;
+    callsignError.value = '';
+    sharedStatus.name = joined.playerName ?? name;
     await hydrateRecords('device');
     await client.initializeRoom(legacy, async (change, owner) => {
       if (gameSaves() !== client) throw Error('Save connection changed.');

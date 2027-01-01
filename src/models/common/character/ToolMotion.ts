@@ -31,6 +31,17 @@ type Stroke = {
   impact?: number;
   recoveryOrigin?: Vector3;
   appliedSample?: ReturnType<typeof sampleActionMotion>;
+  appliedContact?: {
+    baseRoot: number[];
+    shoulder: number[];
+    armMaxM: number;
+    wristDistanceM: number;
+    root: number[];
+    palm: number[];
+    target: number[];
+    normal: number[];
+    errorM: number;
+  };
   resolve: (ok: boolean) => void;
 };
 const rigs = new WeakMap<Scene, { root: AbstractMesh; stroke?: Stroke }>();
@@ -120,6 +131,7 @@ export function actionMotionSnapshot(scene: Scene) {
     action: stroke.action,
     ...sample,
     target: { x: stroke.target.x, y: stroke.target.y, z: stroke.target.z },
+    contactPose: stroke.appliedContact,
   };
 }
 
@@ -129,12 +141,11 @@ export function toolReach(hit: PickingInfo, pick = false) {
   if (!root || !hit.pickedPoint) return '';
   const v = hit.pickedPoint.subtract(root.position);
   const distance = Math.hypot(v.x, v.z);
-  if (distance < 0.42) return 'Aim farther ahead';
-  // The shovel can lower its grip through the downhill crouch. Leave
-  // horizontal reach and the measured 25 mm contact gate unchanged.
+  if (distance < (pick ? 0.42 : 0.28)) return 'Aim farther ahead';
+  // The wider shovel envelope still uses the same arm/shaft reach volume
+  // and measured 25 mm contact gate, including the downhill crouch.
   const reach = !pick && v.y < 0 ? 1.61 + Math.min(0.04, -v.y * 0.1) : 1.61;
-  if (distance > (pick ? 1.55 : 1.42) || Math.hypot(distance - 0.36, v.y - 1.06) > reach)
-    return 'Move closer';
+  if (distance > 1.55 || Math.hypot(distance - 0.36, v.y - 1.06) > reach) return 'Move closer';
   return '';
 }
 
@@ -360,8 +371,38 @@ export function mountToolMotion(root: AbstractMesh, skeleton: Skeleton) {
     const side = Vector3.Cross(up, forward).normalize();
     const load = sample.load;
     const height = target.y - root.position.y;
-    const drop = load * clamp((0.83 - height) * 0.8, 0, collectionMotion.maxDropM);
-    const shift = forward.scale(collectionMotion.weightShiftM * load);
+    const distance = Math.hypot(target.x - root.position.x, target.z - root.position.z);
+    // A close, low target needs a squat behind the eye, rather than the long
+    // forward fold used at arm's reach. Blend it away before normal reach.
+    const near = (1 - easeMotion((distance - 0.3) / 0.3)) * easeMotion((0.55 - height) / 0.3);
+    const extraDrop = collectionMotion.nearExtraDropM * near;
+    // A backward squat occupies higher support when the surface falls away
+    // ahead. Reserve that rise under the rear chassis instead of sinking it.
+    const supportLift =
+      near *
+      collectionMotion.nearSupportSpanM *
+      clamp(Vector3.Dot(groundNormal, forward) / Math.max(0.5, groundNormal.y), 0, 0.4);
+    const drop =
+      load *
+      Math.max(
+        0,
+        clamp((0.83 - height) * 0.8 + extraDrop, 0, collectionMotion.maxDropM + extraDrop) -
+          supportLift
+      );
+    // Beyond the original comfortable envelope, carry the chassis toward the
+    // hands instead of asking the arm to stretch. Boot IK cancels this visual
+    // translation; collision and the camera mount remain at their normal origin.
+    const extendedShift = clamp(
+      distance - collectionMotion.extendedShiftStartM,
+      0,
+      collectionMotion.maxExtendedShiftM
+    );
+    const shift = forward.scale(
+      (collectionMotion.weightShiftM +
+        extendedShift +
+        near * (collectionMotion.nearShiftM - collectionMotion.weightShiftM)) *
+        load
+    );
     for (const flex of legs) flex(drop, forward, shift);
     root.position.addInPlace(shift);
     root.position.y -= drop;
@@ -370,7 +411,8 @@ export function mountToolMotion(root: AbstractMesh, skeleton: Skeleton) {
     const turn =
       Math.atan2(Vector3.Dot(forward, across), Vector3.Dot(forward, baseForward)) * sample.work;
     aim(spine, across, across.scale(Math.cos(turn)).subtract(baseForward.scale(Math.sin(turn))));
-    const bend = load * clamp(1.5 - height * 0.75, 0.12, 1.5);
+    const farBend = clamp(1.5 - height * 0.75, 0.12, 1.5);
+    const bend = load * (farBend + near * (collectionMotion.nearBendRad - farBend));
     const normal = up
       .scale(Math.cos(bend))
       .add(forward.scale(Math.sin(bend)))
@@ -380,7 +422,15 @@ export function mountToolMotion(root: AbstractMesh, skeleton: Skeleton) {
     for (const arm of [right, left]) {
       const collar = arm.shoulder.parent as TransformNode;
       const axis = pos(arm.shoulder).subtract(pos(collar));
-      aim(collar, axis, axis.add(forward.scale(0.12 * load)).subtract(up.scale(0.025 * load)));
+      // Depress the shoulder for the low squat instead of sinking the rigid
+      // pelvis farther into support. Bone lengths and palm contact stay fixed.
+      aim(
+        collar,
+        axis,
+        axis
+          .add(forward.scale(0.12 * load))
+          .subtract(up.scale((0.025 + collectionMotion.nearCollarDropM * near) * load))
+      );
     }
     const scoop = stroke.action === 'Scoop';
     const rear = right.measure(),
@@ -393,7 +443,28 @@ export function mountToolMotion(root: AbstractMesh, skeleton: Skeleton) {
     const contact = target.add(radial.scale(scoop ? 0.085 : 0)).add(up.scale(lift));
     const palm = Vector3.Lerp(ready, contact, sample.load);
     const rightPalm = radial.negate();
-    rear.solve(palm.subtract(right.fromWrist(axis, rightPalm)), axis, rightPalm, side, forward);
+    const fitNearWrist = (arm: typeof right, wrist: Vector3) => {
+      let measured = arm.measure();
+      if (near > 0) {
+        const excess = Vector3.Distance(measured.a, wrist) - measured.max + 0.015;
+        if (excess > 0) {
+          const collar = arm.shoulder.parent as TransformNode;
+          const socket = pos(arm.shoulder).subtract(pos(collar));
+          // Rotate the real collar only when the wrist lies beyond the fitted
+          // arm, with a bounded allowance for changing terrain/idle support.
+          aim(
+            collar,
+            socket,
+            socket.subtract(up.scale(Math.min(0.08, excess * 1.5) * near * load))
+          );
+          measured = arm.measure();
+        }
+      }
+      return measured;
+    };
+    const wrist = palm.subtract(right.fromWrist(axis, rightPalm));
+    const fittedRear = fitNearWrist(right, wrist);
+    fittedRear.solve(wrist, axis, rightPalm, side, forward);
     const support = scoop
       ? Vector3.Lerp(ready, target.subtract(radial.scale(0.085)).add(up.scale(lift)), sample.load)
       : root.position.add(side.scale(-0.26)).add(forward.scale(0.25)).add(up.scale(0.85));
@@ -408,7 +479,8 @@ export function mountToolMotion(root: AbstractMesh, skeleton: Skeleton) {
       );
       if (braceFloor?.pickedPoint) support.y = Math.max(support.y, braceFloor.pickedPoint.y + 0.2);
     }
-    lead.solve(support.subtract(left.fromWrist(axis, radial)), axis, radial, side, forward);
+    const supportWrist = support.subtract(left.fromWrist(axis, radial));
+    fitNearWrist(left, supportWrist).solve(supportWrist, axis, radial, side, forward);
     const profile = actionMotions[stroke.action];
     const curl =
       easeMotion((now - stroke.start - profile.contact * 0.7) / (profile.contact * 0.3)) *
@@ -424,8 +496,19 @@ export function mountToolMotion(root: AbstractMesh, skeleton: Skeleton) {
         aim(node, line, Vector3.Lerp(line.normalize(), cup, curl * 0.5).normalize());
       }
     stroke.appliedSample = sample;
+    const actual = right.point(new Vector3(-0.712, 1.335, -0.014));
+    stroke.appliedContact = {
+      baseRoot: locomotionOrigin.asArray(),
+      shoulder: fittedRear.a.asArray(),
+      armMaxM: fittedRear.max,
+      wristDistanceM: Vector3.Distance(fittedRear.a, wrist),
+      root: root.position.asArray(),
+      palm: actual.asArray(),
+      target: contact.asArray(),
+      normal: groundNormal.asArray(),
+      errorM: Vector3.Distance(actual, contact),
+    };
     if (sample.contactDue && stroke.impact === undefined) {
-      const actual = right.point(new Vector3(-0.712, 1.335, -0.014));
       if (Vector3.Distance(actual, contact) > collectionMotion.contactToleranceM) return cancel();
       stroke.impact = now;
       stroke.recoveryOrigin = locomotionOrigin;

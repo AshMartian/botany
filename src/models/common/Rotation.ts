@@ -1,4 +1,4 @@
-import { Mesh, Tools } from '@babylonjs/core';
+import { Mesh, Scalar } from '@babylonjs/core';
 import { usePlayerStore, Player } from '@/stores/playerStore';
 
 export default class Rotation {
@@ -38,12 +38,6 @@ export default class Rotation {
     this.meshHead.rotation.x += rotateX * average;
     this.meshFoot.rotation.y += rotateY * average;
 
-    if (this.meshHead.rotation.x > Tools.ToRadians(90)) {
-      this.meshHead.rotation.x = Tools.ToRadians(90);
-    }
-
-    if (this.meshHead.rotation.x < -Tools.ToRadians(45)) {
-      this.meshHead.rotation.x = -Tools.ToRadians(45);
-    }
+    this.meshHead.rotation.x = Scalar.Clamp(this.meshHead.rotation.x, -Math.PI / 2, Math.PI / 2);
   }
 }

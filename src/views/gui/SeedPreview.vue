@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { captureControlPointer } from '@/services/ControlPointer';
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import {
   Camera,
@@ -49,7 +50,7 @@ let drag: { pointer: number; left: number; angle: number } | undefined;
 function begin(e: PointerEvent) {
   if (e.button !== 0 || !canvas.value) return;
   drag = { pointer: e.pointerId, left: e.clientX, angle: yaw.value };
-  canvas.value.setPointerCapture(e.pointerId);
+  captureControlPointer(e, canvas.value);
 }
 function move(e: PointerEvent) {
   if (drag?.pointer === e.pointerId) yaw.value = drag.angle + (e.clientX - drag.left) * 0.022;

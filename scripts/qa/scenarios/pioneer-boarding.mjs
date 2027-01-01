@@ -2,11 +2,12 @@ import { capture, support, dist, button } from './pioneer-mission.mjs';
 
 // Read-only local positions. The native foot collision pivot sits 94 cm above the boot.
 function pose(page) {
-  return page.evaluate(async () => {
+  return page.evaluate(() => {
     const scene = window.scene,
       ship = scene.getTransformNodeByName('pioneer-shuttle');
-    const players = (await import('/src/stores/playerStore.ts')).usePlayerStore();
-    const s = (await import('/src/stores/starshipStore.ts')).useStarshipStore();
+    const stores = window.__colonyStores();
+    const players = stores.get('player');
+    const s = stores.get('personal-starship');
     const mesh = (prefix) => scene.getMeshById(prefix + '_' + players.selfPlayerId);
     const foot = mesh('playerFoot'),
       body = mesh('characterBody');
@@ -515,3 +516,5 @@ function paidHolds() {
     },
   };
 }
+
+export { approach, face, command, target, move };

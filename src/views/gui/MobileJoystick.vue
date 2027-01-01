@@ -55,6 +55,7 @@
   </div>
 </template>
 <script setup lang="ts">
+import { captureControlPointer } from '@/services/ControlPointer';
 import { computed, ref, shallowRef, onMounted, onBeforeUnmount, watch } from 'vue';
 import nipplejs, { type JoystickManager } from 'nipplejs';
 import ControllerJoystick, { isMovementBlocked } from '@/models/playerSelf/ControllerJoystick';
@@ -91,7 +92,7 @@ function createStick(): void {
   joystick.on('end', () => controller?.moveEnd());
 }
 function jumpStart(event: PointerEvent): void {
-  (event.currentTarget as HTMLElement).setPointerCapture?.(event.pointerId);
+  captureControlPointer(event);
   controller?.jump(true);
 }
 function resize(): void {

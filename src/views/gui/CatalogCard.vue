@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { captureControlPointer } from '@/services/ControlPointer';
 import { ref, onBeforeUnmount } from 'vue';
 import type { IBuildObject } from '@/models/building/BuildObject';
 import type { PreviewModel } from '@/services/BlueprintTurntable';
@@ -19,7 +20,7 @@ function press(e: PointerEvent) {
     y: e.clientY,
     scrollable: e.pointerType === 'touch' && !(e.target as Element).closest('.handle'),
   };
-  (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+  captureControlPointer(e);
   window.addEventListener('blur', cancel);
   window.addEventListener('keydown', escape, true);
 }

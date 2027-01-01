@@ -60,8 +60,11 @@ export function fabricate(d: Frame, bones: Map<string, number>, gear: Fittings =
   // occupied. Keep the recipe and the elbow diameter for the next rebuild.
   const fitted = twoHanded && d.arms * d.cuff > 13000 ? { ...d, cuff: 13000 / d.arms } : d;
   helmet(kit, d);
-  region('chest');
+  // The neck bearing is hidden with the helmet in the eye render pass.
+  // It stays on Spine2, retaining the complete body in third person/shadows.
+  region('head');
   pivot(chest, 'frame', 0, 1.378, -0.02, 0.085, 0.038, 'y');
+  region('chest');
   if (d.torso === 'Collar') {
     loft(
       chest,
@@ -371,9 +374,9 @@ export function fabricate(d: Frame, bones: Map<string, number>, gear: Fittings =
       if (s < 0) {
         if (gear.hand === 'scanner' || gear.hand === 'survey_controller') {
           // A compact instrument sits within the closed palm, clear of the cuff.
-          plate(hand, 'frame', -0.745, 1.335, 0.084, 0.10, 0.084, 0.16);
+          plate(hand, 'frame', -0.745, 1.335, 0.084, 0.1, 0.084, 0.16);
           plate(hand, 'paint', -0.748, 1.335, 0.09, 0.083, 0.069, 0.142);
-          plate(hand, 'glass', -0.748, 1.378, 0.094, 0.067, 0.008, 0.10);
+          plate(hand, 'glass', -0.748, 1.378, 0.094, 0.067, 0.008, 0.1);
           plate(hand, 'light', -0.748, 1.383, 0.094, 0.051, 0.004, 0.071);
           pivot(hand, 'titanium', -0.748, 1.335, 0.19, 0.025, 0.05, 'z');
           pivot(hand, 'light', -0.748, 1.335, 0.218, 0.019, 0.006, 'z');

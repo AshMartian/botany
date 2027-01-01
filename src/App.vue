@@ -1,4 +1,5 @@
 <template>
+  <GamepadOverlay />
   <SharedConnection />
   <component :is="resolvedComponent"></component>
   <BuildMenu />
@@ -6,7 +7,9 @@
 </template>
 
 <script lang="ts">
-import { defineComponent, computed, onBeforeUnmount } from 'vue';
+import { defineComponent, computed, onBeforeUnmount, onMounted } from 'vue';
+import GamepadOverlay from '@/views/gui/GamepadOverlay.vue';
+import { GamepadInput } from '@/services/GamepadInput';
 import { trackTouchControls } from '@/models/playerSelf/TouchControls';
 import PlayWithFiendsPage from '@/views/PlayWithFiendsPage.vue';
 import LevelPage from '@/views/LevelPage.vue';
@@ -21,6 +24,9 @@ import { useAppStore } from '@/stores/appStore';
 
 export default defineComponent({
   setup() {
+    const gamepad = new GamepadInput();
+    onMounted(() => gamepad.start());
+    onBeforeUnmount(() => gamepad.stop());
     // Use Pinia store instead of Vuex
     const appStore = useAppStore();
     const { currentPage } = storeToRefs(appStore);
@@ -54,6 +60,7 @@ export default defineComponent({
     return { currentPage, resolvedComponent };
   },
   components: {
+    GamepadOverlay,
     SharedConnection,
     MainPage,
     LevelPage,

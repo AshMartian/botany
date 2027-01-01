@@ -305,6 +305,7 @@
   </section>
 </template>
 <script lang="ts">
+import { captureControlPointer } from '@/services/ControlPointer';
 import { reactive, toRefs } from 'vue';
 import type { Frame } from '@/models/common/character/Workshop';
 
@@ -562,7 +563,7 @@ const moving = ref<{ item: Fitting; x: number; y: number }>();
 let origin: { item: Fitting; pointer: number; x: number; y: number } | undefined;
 function startDrag(e: PointerEvent, item: Fitting) {
   if (e.button !== 0 || origin) return;
-  (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+  captureControlPointer(e);
   origin = { item, x: e.clientX, y: e.clientY, pointer: e.pointerId };
 }
 function drag(e: PointerEvent) {

@@ -33,7 +33,7 @@ export function foundationArea(value?: FoundationFootprint): number {
 }
 export function foundationRadius(value?: FoundationFootprint): number {
   if (value?.shape === 'polygon') return Math.max(...value.points.map((p) => Math.hypot(p.x, p.z)));
-  const f = normalizeFoundation(value);
+  const f = value ?? LEGACY_FOUNDATION;
   return f.shape === 'rectangle'
     ? Math.hypot(f.width, f.depth) / 2
     : Math.max(f.width, f.depth) / 2;
@@ -71,7 +71,7 @@ export function foundationDistance(
     s = Math.sin(yaw);
   if (value?.shape === 'polygon')
     return polygonDistance(value.points, dx * c - dz * s, dx * s + dz * c);
-  const f = normalizeFoundation(value);
+  const f = value ?? LEGACY_FOUNDATION;
   const x = Math.abs(dx * c - dz * s),
     z = Math.abs(dx * s + dz * c);
   const a = f.width / 2,

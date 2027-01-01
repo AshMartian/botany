@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { captureControlPointer } from '@/services/ControlPointer';
 import {
   conveyorPath,
   conveyorPorts,
@@ -371,7 +372,7 @@ function down(e: PointerEvent) {
     });
   }
   drag = { id: e.pointerId, start, index, old: { ...d, bends: d.bends.slice() } };
-  svg.value.setPointerCapture(e.pointerId);
+  captureControlPointer(e, svg.value);
   if (index === -1) choose(start);
 }
 function move(e: PointerEvent) {
