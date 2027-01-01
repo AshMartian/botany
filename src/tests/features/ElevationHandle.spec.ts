@@ -75,10 +75,24 @@ it('keeps unselected route bends available as their projected positions move', a
     props: { anchor: { position: { x: 0, y: 0, z: 0 } }, value: 2, label: 'pipe bend' },
   });
   try {
-    await waitFor(() => expect(updates.mock.calls.at(-1)?.[4]).toContainEqual({left:140,right:184,top:80,bottom:124}));
+    await waitFor(() =>
+      expect(updates.mock.calls.at(-1)?.[4]).toContainEqual({
+        left: 140,
+        right: 184,
+        top: 80,
+        bottom: 124,
+      })
+    );
     left = 220;
     pin.style.left = '220px';
-    await waitFor(() => expect(updates.mock.calls.at(-1)?.[4]).toContainEqual({left:220,right:264,top:80,bottom:124}));
+    await waitFor(() =>
+      expect(updates.mock.calls.at(-1)?.[4]).toContainEqual({
+        left: 220,
+        right: 264,
+        top: 80,
+        bottom: 124,
+      })
+    );
   } finally {
     ui.unmount();
     pin.remove();
