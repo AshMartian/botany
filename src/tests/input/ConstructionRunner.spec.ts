@@ -191,3 +191,19 @@ it('releases active movement on blur, disposal and leaving the build session', (
   tick();
   expect(moving()).toBe(false);
 });
+
+it('lets a pilot pan freely and interrupts an explicit approach on a new pan', () => {
+  view.onPan = runner.cancel;
+  const foot = enableMovement(), start = foot.position.clone();
+  view.pan(140, 0);
+  for (let i = 0; i < 8; i++) tick();
+  expect(moving()).toBe(false);
+  // The simulated suit settles vertically under gravity during these ticks.
+  expect([foot.position.x, foot.position.z]).toEqual([start.x, start.z]);
+  runner.pan(focus);
+  tick();
+  expect(moving()).toBe(true);
+  view.pan(-140, 0);
+  tick();
+  expect(moving()).toBe(false);
+});

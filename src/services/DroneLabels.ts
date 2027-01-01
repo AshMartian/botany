@@ -102,6 +102,30 @@ export function layoutLabels(
   return labels;
 }
 
+// Work in IDs before projecting models or tracing paths. A route never expands
+// its whole network of compatible ports. A crowded hub leaves the rest of its
+// connections in the inspector and each run is still directly selectable.
+export function contextualLabels(
+  focus: string | undefined,
+  neighbours: ReadonlySet<string>,
+  compact: boolean,
+  route?: { from?: string; to?: string }
+) {
+  const ids = new Set<string>();
+  if (focus) ids.add(focus);
+  if (route) {
+    if (route.from) ids.add(route.from);
+    if (route.to) ids.add(route.to);
+  } else if (focus) {
+    const limit = compact ? 3 : 5;
+    for (const id of neighbours) {
+      ids.add(id);
+      if (ids.size >= limit) break;
+    }
+  }
+  return ids;
+}
+
 // Only direct neighbours belong to the current inspection. A shared power or
 // water grid can span the entire colony. Hovering one run shows both ends.
 export function connectedLabels(

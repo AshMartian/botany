@@ -10,7 +10,7 @@ import {
   Vector3,
 } from '@babylonjs/core';
 import Camera from '@/models/playerSelf/Camera';
-import Controller from '@/models/playerSelf/Controller';
+import Controller, { tapGameplayMouse } from '@/models/playerSelf/Controller';
 import { usePlayerStore } from '@/stores/playerStore';
 import { usePlayerCameraStore } from '@/stores/playerCameraStore';
 import { useMachineStore } from '@/stores/machineStore';
@@ -44,6 +44,35 @@ afterEach(() => {
 function frame() {
   scene.onBeforeRenderObservable.notifyObservers(scene);
 }
+it('keeps shoulder zoom intact through first-person wheel, pinch and middle-click input', () => {
+  camera.cleanup();
+  const canvas = document.createElement('canvas');
+  document.body.append(canvas);
+  vi.spyOn(scene.getEngine(), 'getRenderingCanvas').mockReturnValue(canvas);
+  camera = new Camera();
+  vi.stubGlobal('camera', camera);
+  const preference = usePlayerCameraStore();
+  const scroll = () => canvas.dispatchEvent(new WheelEvent('wheel', { bubbles: true, deltaY: 100 }));
+  camera.zoomFactor = 1.2;
+  preference.mode = 'first-person';
+  for (let i = 0; i < 8; i++) scroll();
+  expect(camera.zoomFactor).toBe(1.2);
+  camera.zoomByRatio(0.5);
+  expect(camera.zoomFactor).toBe(1.2);
+  tapGameplayMouse(1);
+  expect(camera.zoomFactor).toBe(1.2);
+
+  useMachineStore().workshop = { yaw: 0, pitch: 0, zoom: 1 } as any;
+  scroll();
+  camera.zoomByRatio(1.5);
+  expect(useMachineStore().workshop?.zoom).toBeCloseTo(1.65);
+  useMachineStore().workshop = null;
+  preference.mode = 'third-person';
+  scroll();
+  expect(camera.zoomFactor).toBeCloseTo(1.3);
+  tapGameplayMouse(1);
+  expect(camera.zoomFactor).toBe(1);
+});
 it('mounts the eye on the collision body and never inherits pitch translation', () => {
   usePlayerCameraStore().mode = 'first-person';
   frame();
