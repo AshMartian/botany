@@ -1577,6 +1577,9 @@ function configureIn3D() {
   if (!station.value) return;
   if (residentSite.value && station.value.floorPlan) openSpatial('resident');
   else if (supportsStructurePlan(station.value)) {
+    // Explicit Configure starts at the machine. Connection Back instead
+    // restores the port directly through openSpatial, including its draft.
+    inspector.session(station.value.id).feature = undefined;
     openSpatial('features');
     // The semantic action exposes scene handles without separate size controls.
     void nextTick(() => {
@@ -3399,7 +3402,7 @@ const inspectorSession = computed(() =>
 );
 const aimingLamp = computed(() =>
   sharedInspector.value && station.value?.blueprintId === FLOODLIGHT.id &&
-  inspectorSession.value?.tab === 'manage' && !inspectorSession.value.collapsed && !inspectorSession.value.expanded
+  inspectorSession.value?.tab === 'operate' && !inspectorSession.value.collapsed && !inspectorSession.value.expanded
 );
 function expandInspector(expanded: boolean) {
   dockExpanded.value = expanded;
@@ -3495,6 +3498,8 @@ function resize() {
             : 10
           : Math.max(11, (BuildRegistry.getById(site.blueprintId)?.footprintRadius ?? 3) * 3.5);
     view?.frameStructure(pinPosition(site), rotationYaw(site.rotation), size);
+    // The portrait inspector lens already shifts the centre above the panel.
+    if (featureInspector.value && !inspectorLayout?.matches) view?.centerOn(pinPosition(site));
   }
   if (mode.value === 'road') view?.frameRoads();
   refresh();
@@ -6877,6 +6882,10 @@ footer :deep(.row + .row),
 }
 .world-tools {
   position: relative;
+}
+.world-tools > button[aria-expanded="true"] {
+  position: relative;
+  z-index: 2;
 }
 .tools-shade {
   position: fixed;
