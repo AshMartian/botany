@@ -440,8 +440,15 @@ it.each([false, true])(
       n.sites[2].blueprintId = blueprint;
       n.unit('source').stock = { silicon: 2, regolith: 1, iron: 1 };
       const sites = new Map(n.sites.map((site) => [site.id, site]));
-      if (shared) expect(planConveyors(n.state, sites, () => 1, 1).loads[0]?.item).toBe('silicon');
-      else
+      if (shared) {
+        // An independent base input keeps its normal arbitration with preferred feed.
+        expect(['iron', 'silicon']).toContain(
+          planConveyors(n.state, sites, () => 1, 1).loads[0]?.item
+        );
+        n.unit('source').stock.iron = 0;
+        expect(planConveyors(n.state, sites, () => 1, 1).loads[0]?.item).toBe('silicon');
+        n.unit('source').stock.iron = 1;
+      } else
         expect(
           beltItem(
             n.state,
