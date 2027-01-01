@@ -120,9 +120,9 @@ it('changes a controller binding only after selection, preserving shortcut swaps
     expect(savedRecord('terraform.machine-controls.v1').key).toMatchObject({ E: 'F', F: 'E' });
     await choose(view, 'Toggle standby gamepad', 'RB');
     expect(controls.bindings.pad.Power).toBe('RB');
-    expect(
-      view.getByRole('combobox', { name: 'Toggle standby gamepad' }).querySelector('.build-icon')
-    ).toBeTruthy();
+    const mapped = view.getByRole('combobox', { name: 'Toggle standby gamepad' });
+    expect(mapped.querySelector('.input-binding-hint')?.getAttribute('data-button')).toBe('RB');
+    expect(mapped.getAttribute('aria-description')).toBe('RB');
   } finally {
     window.removeEventListener('keydown', gameKey);
   }
