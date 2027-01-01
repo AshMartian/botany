@@ -98,6 +98,29 @@ export default function scenario() {
         { timeout: 45000 }
       );
       await captureUi(page, info, 'manual-drill-ready.png');
+      await activate(fire);
+      await page.waitForFunction(
+        () => !document.querySelector('[data-testid="arm-fire"]')?.disabled,
+        null,
+        { timeout: 45000 }
+      );
+      await captureUi(page, info, 'manual-drill-fired.png');
+      const parkingSamples = [];
+      const recordParking = setInterval(async () => {
+        try { parkingSamples.push((await observe()).metadata); } catch { /* runner retains page errors */ }
+      }, 100);
+      try {
+        await activate(controls.getByRole('tab', { name: 'Tracks', exact: true }));
+        await page.getByTestId('arm-fire').waitFor({ state: 'hidden' });
+      } finally {
+        clearInterval(recordParking);
+      }
+      qa.log('fired-drill-parking', parkingSamples);
+      check('fired-drill-parked-before-mode-switch',
+        (await observe()).metadata?.toolStage === 'travel');
+      await captureUi(page, info, 'fired-drill-stowed-for-tracks.png');
+      await activate(controls.getByRole('tab', { name: 'Dig', exact: true }));
+      await fire.waitFor();
       await activate(page.getByTestId('arm-bucket'));
       await page.waitForFunction(
         () => !document.querySelector('[data-testid="arm-fire"]')?.disabled,

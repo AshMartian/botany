@@ -4,7 +4,7 @@ import { TerrCTrackMotion } from '@/models/building/TerrCTracks';
 import { Mesh } from '@babylonjs/core';
 import { TerrCToolMotion, TERR_C_TRAVEL_CONTACT } from './TerrCToolMotion';
 import { TerrCHopperView } from './TerrCHopperView';
-import { workArmVisible, workArmOwnsRig } from './WorkArm';
+import { workArmVisible, workArmOwnsRig, workArmParking } from './WorkArm';
 import { solarAnimator } from './SolarAnimation';
 import { climateAt } from '@/models/MarsClimate';
 import { worldPosition } from '@/models/machines/Spatial';
@@ -218,6 +218,7 @@ export function startMachineActivity(scene: Scene) {
         operator.value?.id === site.id && (!unit?.terrC || unit.terrC.phase === 'working');
       const actorOwns = workArmVisible[site.id] && workArmOwnsRig[site.id];
       const travel =
+        workArmParking[site.id] ||
         pilotedExcavator.value === site.id ||
         (!!unit?.terrC && unit.terrC.phase !== 'working') ||
         unit?.mine?.advance !== undefined ||
@@ -294,7 +295,8 @@ export function startMachineActivity(scene: Scene) {
             colony.data.clock,
             scene.getEngine().getDeltaTime() / 1000
           );
-        if (tool.motion) soils.get(site.id)?.update(tool.motion, tool.receiptVolume);
+        if (actorOwns) soils.get(site.id)?.clear();
+        else if (tool.motion) soils.get(site.id)?.update(tool.motion, tool.receiptVolume);
         if (!machines.isMachineEnabled(site.id) || mechanismPower <= 0) soils.get(site.id)?.pause();
         const hidden = !!unit?.borer;
         if (!actorOwns) rig.bucket.setEnabled(true);
@@ -397,7 +399,7 @@ export function startMachineActivity(scene: Scene) {
               clock.elapsed = Math.min(
                 1,
                 clock.elapsed +
-                  Math.min(0.1, scene.getEngine().getDeltaTime() / 1000) * activity.rate
+                  Math.min(4, scene.getEngine().getDeltaTime() / 1000) * activity.rate
               );
               const phase = Math.min(
                 0.999,

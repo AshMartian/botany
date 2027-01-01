@@ -14,6 +14,10 @@ import { registerObjectShadow } from '@/models/scene/ObjectShadows';
 import type { WorldPoint } from '@/models/machines/Spatial';
 import WorldManager from '@/models/terrain/WorldManager';
 import { shallowReactive } from 'vue';
+import { useMachineStore } from '@/stores/machineStore';
+import { useProductionStore } from '@/stores/productionStore';
+import { useColonyStore } from '@/stores/colonyStore';
+import { conditionFactor } from '@/models/machines/ServiceJobs';
 import { advanceManualArm, manualArmState } from '@/models/terrain/ManualArmMotion';
 
 import { getBackhoeRig, poseBackhoeContact } from '@/models/building/BackhoeRig';
@@ -24,6 +28,14 @@ import { TerrCToolMotion, TERR_C_TRAVEL_CONTACT } from './TerrCToolMotion';
 export const workArmReady = shallowReactive<Record<string, boolean>>({});
 export const workArmVisible = shallowReactive<Record<string, boolean>>({});
 export const workArmOwnsRig = shallowReactive<Record<string, boolean>>({});
+export const workArmParking = shallowReactive<Record<string, boolean>>({});
+export interface WorkArmHandle {
+  (): void;
+  requestPark(): void;
+  isParked(): boolean;
+  detach(): void;
+}
+const actors = new WeakMap<TransformNode, WorkArmHandle>();
 export interface ArmPose {
   target: WorldPoint;
   radius: number;
@@ -34,6 +46,7 @@ export interface ArmPose {
   active?: boolean;
   rate?: number;
   travelling?: boolean;
+  parking?: boolean;
   /** Only an authoritative saved cut may create visible carried soil. */
   receipt?: { id: string; volume: number };
 }
@@ -56,6 +69,7 @@ export function mountWorkArm(
     !window.terrainManager?.sampleHeightAtEngine(origin.x - base.x, origin.z - base.z)
   )
     throw Error('Move closer to operate the arm.');
+  if (actors.has(root)) throw Error('Terr-C is still securing its attachment.');
   workArmReady[id] = workArmVisible[id] = workArmOwnsRig[id] = false;
   const previous = scene.activeCamera;
   const cam = new FreeCamera('terr-c-tool-camera', Vector3.Zero(), scene);
@@ -187,37 +201,129 @@ export function mountWorkArm(
     entryRemaining = 3;
   pivot.setEnabled(false);
   let visualTime: number | undefined;
-  const start = scene.onBeforeRenderObservable.add(() => {
-    if (closed) return;
-    if (
-      root.isDisposed() ||
-      !root.isEnabled() ||
-      scene.activeCamera !== cam ||
-      !base.equals(WorldManager.getGlobalPlayerPosition())
-    ) {
-      onLost();
+  let disposeSubscriptions: (() => void) | undefined;
+  let acquired = false,
+    parking = false,
+    parked = false,
+    detached = false;
+  let lastData: ArmPose | undefined;
+  let secureDrill = 0,
+    securingDrill = false;
+  let secureFace: Vector3 | undefined, secureDock: Vector3 | undefined;
+  let lastDrillFace: Vector3 | undefined, lastDrillDock: Vector3 | undefined;
+  const requestPark = () => {
+    parking = true;
+    workArmParking[id] = true;
+    workArmReady[id] = false;
+  };
+  const continuation = (): ArmPose | undefined => {
+    if (!lastData) return undefined;
+    const machine = useMachineStore(),
+      production = useProductionStore(),
+      colony = useColonyStore();
+    const unit = production.data.units[id];
+    const rate =
+      unit?.mine?.workRate ??
+      (machine.powerDispatch?.siteEfficiency?.get(id) ?? machine.powerGridStats.efficiency) *
+        conditionFactor(unit?.condition);
+    return {
+      ...lastData,
+      cutting: false,
+      parking: true,
+      clock: colony.data.clock,
+      active:
+        machine.isMachineEnabled(id) && machine.isMachinePowered(id, 'excavator_01') && rate > 0,
+      rate,
+    };
+  };
+  const detach = () => {
+    requestPark();
+    if (detached) return;
+    const finalPose = pose();
+    if (finalPose) lastData = { ...finalPose, target: { ...finalPose.target } };
+    detached = true;
+    if (!lastData && !acquired) {
+      parked = true;
+      retire();
       return;
     }
-    const data = pose();
+    if (scene.activeCamera === cam) scene.activeCamera = previous?.isDisposed() ? null : previous;
+    cam.dispose();
+    ring.setEnabled(false);
+    // Do not read a Vue component after back-navigation destroys it.
+    pose = continuation;
+  };
+  const retire = () => {
+    if (closed) return;
+    closed = true;
+    delete workArmReady[id];
+    delete workArmVisible[id];
+    delete workArmOwnsRig[id];
+    delete workArmParking[id];
+    actors.delete(root);
+    disposeSubscriptions?.();
+    scene.onBeforeRenderObservable.remove(start);
+    soil.dispose();
+    rig.bucket.setEnabled(true);
+    if (scene.activeCamera === cam) scene.activeCamera = previous?.isDisposed() ? null : previous;
+    pivot.dispose();
+    for (const mat of [steel, dark, ochre, gold, signal]) mat.dispose();
+    cam.dispose();
+  };
+  const acknowledge = () => {
+    parked = true;
+    drill.setEnabled(false);
+    feed.setEnabled(false);
+    ring.setEnabled(false);
+    rig.root.metadata = {
+      ...rig.root.metadata,
+      manualHandoff: true,
+      toolStage: 'travel',
+    };
+    workArmOwnsRig[id] = false;
+    workArmReady[id] = false;
+  };
+  const start = scene.onBeforeRenderObservable.add(() => {
+    if (closed) return;
+    if (root.isDisposed() || scene.isDisposed) {
+      retire();
+      return;
+    }
+    if (
+      !detached &&
+      (scene.activeCamera !== cam || !base.equals(WorldManager.getGlobalPlayerPosition()))
+    ) {
+      detach();
+      onLost();
+    }
+    const data = pose() ?? (parking ? continuation() : undefined);
     if (!data) {
+      if (parking && !acquired) {
+        parked = true;
+        retire();
+        return;
+      }
       pivot.setEnabled(false);
       workArmReady[id] = false;
       soil.pause();
       return;
     }
-    const { cutting, overhead } = data;
+    lastData = {
+      ...data,
+      target: { x: data.target.x, y: data.target.y, z: data.target.z },
+    };
+    if (data.parking) requestPark();
+    const securing = parking || !!data.travelling;
+    const cutting = securing ? false : data.cutting,
+      overhead = data.overhead;
     const requested = data.bucket ? 'bucket' : 'drill';
     motion ??= manualArmState(requested);
-    if (
-      !heldTarget ||
-      (!accepted && motion.tool === requested && data.active !== false && !document.hidden)
-    )
-      heldTarget = { x: data.target.x, y: data.target.y, z: data.target.z };
-    const t = heldTarget;
-    const dx = t.x - origin.x,
+    heldTarget ??= { x: data.target.x, y: data.target.y, z: data.target.z };
+    let t = heldTarget;
+    let dx = t.x - origin.x,
       dz = t.z - origin.z,
       reach = Math.hypot(dx, dz);
-    const dt = Math.min(0.08, scene.getEngine().getDeltaTime() / 1000),
+    const dt = Math.max(0, Math.min(4, scene.getEngine().getDeltaTime() / 1000)),
       blend = 1 - Math.exp(-9 * dt);
     const rate =
       data.rate === undefined
@@ -227,15 +333,39 @@ export function mountWorkArm(
     if (data.clock !== undefined) {
       visualTime ??= data.clock;
       frame = Math.min(dt, Math.max(0, data.clock - visualTime));
-      visualTime = data.active === false || document.hidden ? data.clock : visualTime + frame;
+      visualTime =
+        data.active === false || rate <= 0 || document.hidden ? data.clock : visualTime + frame;
     }
     const poweredDt = data.active !== false && !document.hidden ? frame * rate : 0;
+    if (poweredDt > 0 && !securing && !accepted && motion.tool === requested) {
+      t = heldTarget = { x: data.target.x, y: data.target.y, z: data.target.z };
+      dx = t.x - origin.x;
+      dz = t.z - origin.z;
+      reach = Math.hypot(dx, dz);
+    }
     entryRemaining = Math.max(0, entryRemaining - poweredDt);
-    const previouslyVisible = workArmVisible[id] === true;
-    workArmVisible[id] = entryRemaining === 0;
-    const visible = previouslyVisible && workArmVisible[id];
+    if (!acquired && entryRemaining === 0 && rig.root.metadata?.toolStage === 'travel') {
+      acquired = true;
+      rig.root.metadata = {
+        ...rig.root.metadata,
+        toolStage: 'manual',
+        manualHandoff: false,
+      };
+      if (parking) acknowledge();
+    }
+    const visible = acquired;
+    workArmVisible[id] = visible;
     pivot.setEnabled(visible);
-    workArmOwnsRig[id] = visible;
+    workArmOwnsRig[id] = visible && !parked;
+    if (parked) {
+      if (detached) retire();
+      return;
+    }
+    if (visible)
+      rig.root.metadata = {
+        ...rig.root.metadata,
+        toolStage: securing ? 'stowing' : 'manual',
+      };
     const bearing = Math.atan2(dx, dz);
     if (!Number.isFinite(yaw)) yaw = bearing;
     if (!accepted)
@@ -275,28 +405,68 @@ export function mountWorkArm(
     let bucket = motion.tool === 'bucket';
     if (visible) {
       rig.root.setEnabled(true);
-      if (data.travelling) {
+      if (securing) {
         const drive = scene.getTransformNodeByName('placed_' + id + '_auger_drive');
         if (drive) {
-          travelController ??= new TerrCToolMotion(rig, drive, 'bucket', travelClock);
-          if (accepted) {
-            travelController.acceptReceipt(seenReceipt!, accepted.volume);
-            accepted = undefined;
+          if (
+            !travelController &&
+            !securingDrill &&
+            motion.tool === 'drill' &&
+            lastDrillFace &&
+            lastDrillDock
+          ) {
+            securingDrill = true;
+            secureFace = lastDrillFace.clone();
+            secureDock = lastDrillDock.clone();
           }
-          travelClock += frame;
-          travelController.update(
-            'bucket',
-            true,
-            data.active !== false && !document.hidden,
-            rate,
-            travelClock,
-            frame
-          );
-          if (travelController.motion)
-            soil.update(travelController.motion, travelController.receiptVolume);
-          else soil.clear();
+          let available = poweredDt;
+          if (securingDrill) {
+            const consume = Math.min(available, 0.8 - secureDrill);
+            secureDrill += consume;
+            available -= consume;
+            if (secureDrill >= 0.8 - 1e-8) {
+              secureDrill = 0.8;
+              securingDrill = false;
+              motion.tool = 'bucket';
+              bucket = true;
+              rig.bucket.setEnabled(true);
+            }
+          }
+          if (!securingDrill) {
+            travelController ??= new TerrCToolMotion(
+              rig,
+              drive,
+              'bucket',
+              travelClock,
+              false,
+              secureDrill ? 2.2 : 3
+            );
+            if (accepted) {
+              travelController.acceptReceipt(seenReceipt!, accepted.volume);
+              accepted = undefined;
+            }
+            let remaining = rate > 0 ? available / rate : 0;
+            while (remaining > 1e-8) {
+              const step = Math.min(0.04, remaining);
+              travelClock += step;
+              travelController.update(
+                'bucket',
+                true,
+                true,
+                rate,
+                travelClock,
+                step
+              );
+              remaining -= step;
+            }
+            if (poweredDt > 0) {
+              if (travelController.motion)
+                soil.update(travelController.motion, travelController.receiptVolume);
+              else soil.clear();
+            }
+            if (travelController.stage === 'travel') acknowledge();
+          }
           if (!poweredDt) soil.pause();
-          workArmOwnsRig[id] = travelController.stage !== 'travel';
         }
       } else if (travelController) {
         travelController = undefined;
@@ -364,11 +534,12 @@ export function mountWorkArm(
       }
       if (workArmOwnsRig[id]) rig.bucket.setEnabled(bucket);
     }
+    if (parked) {
+      if (detached) retire();
+      return;
+    }
     workArmReady[id] =
-      visible &&
-      (data.travelling
-        ? travelController?.stage === 'travel'
-        : !accepted && motion.stage === 'ready' && motion.tool === requested);
+      visible && !securing && !accepted && motion.stage === 'ready' && motion.tool === requested;
     const actualWristWorld = rig.bucket.computeWorldMatrix(true).getTranslation();
     const wrist = Vector3.TransformCoordinates(
       actualWristWorld,
@@ -377,31 +548,44 @@ export function mountWorkArm(
     armReach = wrist.z;
     const desired = Math.min(4, reach),
       plunge = motion.cutting ? Math.min(1, motion.stroke / 5) : 0;
-    const face = Vector3.Lerp(
+    let face = Vector3.Lerp(
       wrist,
       new Vector3(0, t.y - origin.y + 0.53 + 0.37 * (1 - plunge), reach),
       motion.deployment
     );
-    drill.setEnabled(!bucket && !data.travelling);
-    feed.setEnabled(!bucket && !data.travelling);
-    if (!bucket) {
+    const outgoingDrill = securingDrill;
+    if (outgoingDrill && secureFace && secureDock)
+      face = Vector3.Lerp(secureFace, secureDock, secureDrill / 0.8);
+    drill.setEnabled(outgoingDrill || (!bucket && !securing));
+    feed.setEnabled(outgoingDrill || (!bucket && !securing));
+    if (!bucket || outgoingDrill) {
       const entry = Vector3.Lerp(
         wrist,
         new Vector3(0, Math.max(-0.47, face.y + 0.02), desired),
         motion.deployment
       );
-      const tip = reach <= 4.01 ? face : entry;
-      housing.position.copyFrom(wrist);
+      const tip = outgoingDrill ? face : reach <= 4.01 ? face : entry;
+      housing.position.copyFrom(outgoingDrill && secureDock ? secureDock : wrist);
       shaft(wrist, tip);
       casing(wrist, Vector3.Lerp(wrist, tip, 0.44));
       stem(tip, reach <= 4.01 ? tip.add(new Vector3(0, 0.01, 0)) : face);
       drill.position.copyFrom(face);
-      spin += poweredDt * (motion.cutting ? 8 : 0);
-      drill.rotation.y = spin;
+      if (!securing) {
+        lastDrillFace = face.clone();
+        lastDrillDock = wrist.clone();
+      }
+      spin += poweredDt * (motion.cutting && !securing ? 8 : 0);
+      const axis = wrist.subtract(face);
+      if (axis.lengthSquared() > 1e-8)
+        drill.rotationQuaternion = Quaternion.FromUnitVectorsToRef(
+          Vector3.Up(),
+          axis.normalize(),
+          new Quaternion()
+        ).multiply(Quaternion.RotationAxis(Vector3.Up(), spin));
     }
     pivot.metadata = {
       manualTool: motion.tool,
-      manualToolStage: accepted ? 'finishing-load' : motion.stage,
+      manualToolStage: securing ? 'stowing' : accepted ? 'finishing-load' : motion.stage,
       manualDeployment: motion.deployment,
       manualStroke: motion.stroke,
       receipt: accepted ? seenReceipt : undefined,
@@ -421,6 +605,7 @@ export function mountWorkArm(
     );
     ring.scaling.setAll(data.radius);
     signal.emissiveColor = Color3.FromHexString(cutting ? '#ffb354' : '#65ffe0');
+    if (detached) return;
     const engine = scene.getEngine(),
       portrait = engine.getRenderWidth() / engine.getRenderHeight() < 0.9;
     const side = portrait ? 8.3 : 10.7,
@@ -442,17 +627,23 @@ export function mountWorkArm(
     );
   });
   scene.activeCamera = cam;
-  return () => {
-    closed = true;
-    delete workArmReady[id];
-    delete workArmVisible[id];
-    delete workArmOwnsRig[id];
-    scene.onBeforeRenderObservable.remove(start);
-    soil.dispose();
-    rig.bucket.setEnabled(true);
-    if (scene.activeCamera === cam) scene.activeCamera = previous?.isDisposed() ? null : previous;
-    pivot.dispose();
-    for (const mat of [steel, dark, ochre, gold, signal]) mat.dispose();
-    cam.dispose();
+  const handle = (() => {
+    requestPark();
+    if (parked) retire();
+    else detach();
+  }) as WorkArmHandle;
+  handle.requestPark = requestPark;
+  handle.isParked = () => parked;
+  handle.detach = () => {
+    if (parked) retire();
+    else detach();
   };
+  actors.set(root, handle);
+  const sceneDisposal = scene.onDisposeObservable.addOnce(retire);
+  const rootDisposal = root.onDisposeObservable.addOnce(retire);
+  disposeSubscriptions = () => {
+    scene.onDisposeObservable.remove(sceneDisposal);
+    root.onDisposeObservable.remove(rootDisposal);
+  };
+  return handle;
 }

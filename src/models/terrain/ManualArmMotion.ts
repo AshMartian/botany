@@ -55,10 +55,14 @@ export function manualBucketStroke(seconds: number, reach: number, floor: number
 }
 /** Keep the outgoing tool visible until fully docked; only then exchange it.
  * The latest requested selection wins, including a reversal during retraction. */
-export function advanceManualArm(state: ManualArmState, input: ManualArmInput, seconds: number) {
+function advanceManualArmStep(state: ManualArmState, input: ManualArmInput, seconds: number) {
   const dt = input.active ? Math.max(0, Math.min(0.08, seconds)) : 0;
   if (input.tool !== state.tool && state.stage !== 'stowing') {
-    state.stowFrom = { ...state.contact, pitch: state.pitch, deployment: state.deployment };
+    state.stowFrom = {
+      ...state.contact,
+      pitch: state.pitch,
+      deployment: state.deployment,
+    };
     state.stage = 'stowing';
   } else if (input.tool === state.tool && state.stage === 'stowing') state.stage = 'deploying';
   if (state.stage === 'stowing') {
@@ -122,10 +126,27 @@ export function advanceManualArm(state: ManualArmState, input: ManualArmInput, s
       dz = target.z - state.contact.z;
     const distance = Math.hypot(dy, dz),
       ratio = Math.min(1, (dt * 6) / Math.max(1e-8, distance));
-    state.contact = { y: state.contact.y + dy * ratio, z: state.contact.z + dz * ratio };
+    state.contact = {
+      y: state.contact.y + dy * ratio,
+      z: state.contact.z + dz * ratio,
+    };
     const pitch = mix(0.42, desired.pitch, state.deployment);
     state.pitch +=
       Math.sign(pitch - state.pitch) * Math.min(Math.abs(pitch - state.pitch), dt * 1.6);
+  }
+  return state;
+}
+
+/** Consume the actual bounded simulation budget, including low frame rates. */
+export function advanceManualArm(state: ManualArmState, input: ManualArmInput, seconds: number) {
+  let remaining = input.active
+    ? Math.max(0, Math.min(4, Number.isFinite(seconds) ? seconds : 0))
+    : 0;
+  if (!remaining) return advanceManualArmStep(state, input, 0);
+  while (remaining > 1e-8) {
+    const dt = Math.min(0.04, remaining);
+    advanceManualArmStep(state, input, dt);
+    remaining -= dt;
   }
   return state;
 }

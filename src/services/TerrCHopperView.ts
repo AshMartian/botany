@@ -193,8 +193,11 @@ export class TerrCHopperView {
         this.batch.committed = true;
       } else this.batch = undefined; // Recall/replan kept custody: cancel presentation.
     }
+    // Departure securing follows an atomic transfer. Never defer its visual tail
+    // until travel resumes, or material would pour from the moving crawler.
+    if (docking && this.batch?.committed) this.batch = undefined;
     const batch = this.batch;
-    const dt = Number.isFinite(seconds) ? clamp(seconds, 0.1) : 0;
+    const dt = Number.isFinite(seconds) ? clamp(seconds, 4) : 0;
     const spent =
       batch && enabled && !source?.blocked && !docking
         ? Math.min(dt, Math.max(0, batch.target - batch.elapsed))

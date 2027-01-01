@@ -157,6 +157,28 @@ it('finishes a finite accepted shower, empties, and closes before the next depar
   expect(JSON.stringify(f.unit)).toBe(committed);
 });
 
+it('finishes a committed receipt before departure securing instead of pouring after travel resumes', () => {
+  const f = fixture();
+  f.view.update(f.unit, 0);
+  f.unit.terrC!.unloading = { elapsed: 0, amount: 8, destination: 'home' };
+  f.frames(5);
+  f.unit.terrC!.unloading.elapsed = 2;
+  f.frames(20);
+  expect(f.read().visualAmount).toBeGreaterThan(0);
+  f.unit.terrC!.hopper = {};
+  delete f.unit.terrC!.unloading;
+  f.unit.terrC!.phase = 'outbound';
+  f.unit.terrC!.stowRemaining = 3;
+  const committed = JSON.stringify(f.unit);
+  f.frames(30);
+  expect(f.read()).toMatchObject({ amount: 0, visualAmount: 0, pouring: false, gate: 0 });
+  expect(JSON.stringify(f.unit)).toBe(committed);
+  delete f.unit.terrC!.stowRemaining;
+  f.root.position.z += 2;
+  f.frames(30);
+  expect(f.read()).toMatchObject({ amount: 0, visualAmount: 0, pouring: false, gate: 0 });
+});
+
 it('cancels an uncommitted pour on recall and owns only its three meshes and two materials', () => {
   const f = fixture();
   f.view.update(f.unit, 0);

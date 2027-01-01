@@ -29,6 +29,8 @@ Keep requested tool, active tool and transition phase distinct. Derive an automa
 
 Use a small explicit phase controller with entry, update and exit responsibilities. Record what permits each transition and what an interruption preserves. Do not turn every animation frame into a saved gameplay transaction.
 
+Distinguish readiness to work from acknowledgement that an attachment is compact enough for travel. Acquire a shared rig only after its previous owner finishes stowing; keep that ownership until a real compact acknowledgement. Back-navigation may release camera/input while a powered-down mechanism retains its lease. Capture newly committed receipts before destroying a UI callback, and use fresh simulation time/power when recovering from an invalid target. Test immediate exit before the first frame and a haul → return while controls remain open. Only one owner may draw carried soil at a time.
+
 | Phase | Visible requirement | Authority and interruption check |
 | --- | --- | --- |
 | Approach/deploy | Grounded chassis; tool clears storage mount and reaches the workface | A valid target permits approach, not an inventory award. Cancel keeps unaccepted stock. |
@@ -50,6 +52,7 @@ Keep streams in the correct moving frame. Test bucket lip to hopper and hopper o
 ## Measure and review the continuous action
 
 1. Run relevant rig, phase, conservation and persistence checks. Cover tool switches both ways, rejected targets, loaded retargeting, return travel, partial/full receivers, low condition, power loss, pause and reload in each affected phase. Exercise reduced frame rates and a large frame gap without duplicate cuts or transfers.
+   Directional negative controls must reverse actual steel geometry or measured movement; force all parent/world matrices before sampling. A passing label or stale transform cannot demonstrate that a backwards scoop would fail.
 2. Have the single QA owner play through ordinary controls with declared fixture funding or a clearly separate fresh-save claim. Show at least two uninterrupted strokes and a complete stow → travel → unload → return sequence. For underground changes, include the actual ramp/landing and receiving route, not just an isolated surface rig.
 3. Capture matched before/after side and front/three-quarter views, plus a revealing second angle of the same continuous timeline. Keep model selection outlines and diagnostic arrows out of the final visual judgment. Inspect contact, loaded lift, reversals, switch boundaries and unloading frame by frame; retain the full-speed video too.
 4. Record source/served revision, save/scenario, cameras, renderer/device, inputs, sampled intervals, receipt identities and quantities, contact/direction/clearance measurements, failures and reload outcomes. Keep traces, videos and measurements outside commits. Distinguish authored poses, measured observations and untested cases.

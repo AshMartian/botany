@@ -11,6 +11,7 @@ import {
   Mesh,
   MeshBuilder,
   PBRMaterial,
+  Quaternion,
   Scene,
   TransformNode,
   Vector3,

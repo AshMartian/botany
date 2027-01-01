@@ -8,7 +8,24 @@ import {
   StandardMaterial,
 } from '@babylonjs/core';
 import { buildBackhoe } from '@/models/building/BackhoeRig';
+import { BackhoeSoilView } from '@/services/BackhoeSoilView';
 import { mountWorkArm, workArmReady, workArmVisible, type ArmPose } from '@/services/WorkArm';
+
+const detachedState = vi.hoisted(() => ({ clock: 0, rate: 1, enabled: true }));
+vi.mock('@/stores/machineStore', () => ({
+  useMachineStore: () => ({
+    isMachineEnabled: () => detachedState.enabled,
+    isMachinePowered: () => detachedState.rate > 0,
+    powerDispatch: { siteEfficiency: new Map([['C', detachedState.rate]]) },
+    powerGridStats: { efficiency: detachedState.rate },
+  }),
+}));
+vi.mock('@/stores/productionStore', () => ({
+  useProductionStore: () => ({ data: { units: { C: { condition: 100 } } } }),
+}));
+vi.mock('@/stores/colonyStore', () => ({
+  useColonyStore: () => ({ data: { clock: detachedState.clock } }),
+}));
 
 vi.mock('@/models/terrain/WorldManager', async () => {
   const { Vector3 } = await import('@babylonjs/core');
@@ -23,7 +40,9 @@ vi.mock('@/models/scene/SurfaceMaterials', async () => {
       positions.flatMap((v, i) => (i % 3 === 0 ? [v, positions[i + 2]] : [])),
   };
 });
-vi.mock('@/models/scene/ObjectShadows', () => ({ registerObjectShadow: () => {} }));
+vi.mock('@/models/scene/ObjectShadows', () => ({
+  registerObjectShadow: () => {},
+}));
 import {
   advanceManualArm,
   manualArmState,
@@ -125,6 +144,7 @@ it('evaluates the actual manual bucket teeth, floor and a flipped-mesh negative 
   const root = new TransformNode('placed_C_root', scene);
   const material = new StandardMaterial('test-metal', scene);
   const rig = buildBackhoe(root, 'placed_C', material, material);
+  rig.root.metadata = { ...rig.root.metadata, toolStage: 'travel' };
   const drive = new TransformNode('placed_C_auger_drive', scene);
   drive.parent = root;
   const originalTerrain = Object.getOwnPropertyDescriptor(window, 'terrainManager');
@@ -235,4 +255,149 @@ it('evaluates the actual manual bucket teeth, floor and a flipped-mesh negative 
     scene.dispose();
     engine.dispose();
   }
+});
+
+it.each(['bucket', 'drill'] as const)(
+  'secures deployed %s at1FPS, detaches on power loss and acknowledges real compactness',
+  (tool) => {
+    const engine = new NullEngine(),
+      scene = new Scene(engine);
+    const root = new TransformNode('placed_C_root', scene),
+      material = new StandardMaterial('metal', scene);
+    const rig = buildBackhoe(root, 'placed_C', material, material);
+    rig.root.metadata.toolStage = 'travel';
+    const drive = new TransformNode('placed_C_auger_drive', scene);
+    drive.parent = root;
+    const originalTerrain = Object.getOwnPropertyDescriptor(window, 'terrainManager');
+    Object.defineProperty(window, 'terrainManager', {
+      configurable: true,
+      value: { sampleHeightAtEngine: () => ({ y: 0 }) },
+    });
+    const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(false);
+    vi.spyOn(engine, 'getDeltaTime').mockReturnValue(1000);
+    const data: ArmPose = {
+      target: { x: 0, y: -0.4, z: 5 },
+      radius: 1.25,
+      bucket: true,
+      cutting: false,
+      overhead: false,
+      active: true,
+      rate: 1,
+      clock: 0,
+    };
+    const tick = (seconds = 1, clock = true) => {
+      if (clock) data.clock! += seconds;
+      scene.onBeforeRenderObservable.notifyObservers(scene);
+    };
+    const handle = mountWorkArm(
+      scene,
+      'C',
+      { x: 0, y: 0, z: 0 },
+      () => data,
+      () => {}
+    );
+    try {
+      for (let i = 0; i < 6; i++) tick();
+      expect(workArmReady.C).toBe(true);
+      expect(rig.root.metadata.toolStage).toBe('manual');
+      const before = rig.bucket.getAbsolutePosition().clone();
+      tick(1, false);
+      expect(
+        Vector3.Distance(before, rig.bucket.computeWorldMatrix(true).getTranslation())
+      ).toBeLessThan(1e-6);
+      if (tool === 'drill') {
+        data.bucket = false;
+        for (let i = 0; i < 3; i++) tick();
+      }
+      expect(workArmReady.C).toBe(true);
+      data.cutting = true;
+      tick();
+      const head = scene.getTransformNodeByName('cutting head')!;
+      const extended = head.position.clone();
+      handle.requestPark();
+      expect(handle.isParked()).toBe(false);
+      if (tool === 'drill') expect(head.isEnabled()).toBe(true);
+      data.active = false;
+      tick();
+      if (tool === 'drill') expect(head.isEnabled()).toBe(true);
+      expect(head.position.equalsWithEpsilon(extended)).toBe(true);
+      detachedState.clock = data.clock!;
+      detachedState.rate = 0;
+      detachedState.enabled = false;
+      handle.detach();
+      expect(scene.activeCamera?.name).not.toBe('terr-c-tool-camera');
+      expect(() =>
+        mountWorkArm(
+          scene,
+          'C',
+          { x: 0, y: 0, z: 0 },
+          () => data,
+          () => {}
+        )
+      ).toThrow(/securing/);
+      detachedState.clock += 10;
+      scene.onBeforeRenderObservable.notifyObservers(scene);
+      expect(handle.isParked()).toBe(false);
+      expect(head.position.equalsWithEpsilon(extended)).toBe(true);
+      detachedState.enabled = true;
+      detachedState.rate = 1;
+      for (let i = 0; i < 4; i++) {
+        detachedState.clock++;
+        scene.onBeforeRenderObservable.notifyObservers(scene);
+      }
+      expect(handle.isParked()).toBe(true);
+      expect(rig.root.metadata.toolStage).toBe('travel');
+      expect(rig.root.metadata.manualHandoff).toBe(true);
+      expect(scene.getTransformNodeByName('cutting head')).toBeNull();
+      expect(workArmVisible.C).toBeUndefined();
+    } finally {
+      scene.dispose();
+      engine.dispose();
+      hidden.mockRestore();
+      if (originalTerrain) Object.defineProperty(window, 'terrainManager', originalTerrain);
+      else delete (window as unknown as { terrainManager?: unknown }).terrainManager;
+    }
+  }
+);
+
+it('consumes one-second frames equivalently to small substeps without losing simulation time', () => {
+  const a = manualArmState('bucket'),
+    b = manualArmState('bucket');
+  for (let i = 0; i < 3; i++) advanceManualArm(a, input, 1);
+  for (let i = 0; i < 150; i++) advanceManualArm(b, input, 0.02);
+  expect(a.deployment).toBeCloseTo(b.deployment);
+  expect(a.contact.y).toBeCloseTo(b.contact.y);
+  expect(a.contact.z).toBeCloseTo(b.contact.z);
+  expect(a.stage).toBe('ready');
+  advanceManualArm(a, { ...input, tool: 'drill' }, 2);
+  for (let i = 0; i < 100; i++) advanceManualArm(b, { ...input, tool: 'drill' }, 0.02);
+  expect(a.tool).toBe('drill');
+  expect(a.stage).toBe('ready');
+  expect(a.contact.z).toBeCloseTo(b.contact.z);
+});
+
+
+it('never displays held soil or pouring for empty, rejected or malformed accepted volume', () => {
+  const engine = new NullEngine(), scene = new Scene(engine);
+  const root = new TransformNode('no-credit', scene);
+  const mat = new StandardMaterial('steel', scene);
+  const rig = buildBackhoe(root, 'empty', mat, mat);
+  const view = new BackhoeSoilView(rig);
+  try {
+    for (const volume of [0, -1, NaN, Infinity]) {
+      view.update({ contact: { x: 0, y: 3, z: -1 }, curl: 0.5, load: 0.5,
+        unload: 0.5, stage: 'unload' }, volume);
+      expect(scene.getMeshByName('empty_backhoe_soil_load')!.isEnabled()).toBe(false);
+      expect(scene.getMeshByName('empty_backhoe_soil_grains')!.isEnabled()).toBe(false);
+    }
+    view.update({ contact: { x: 0, y: 3, z: -1 }, curl: 0.5, load: 0.5,
+      unload: 0.5, stage: 'unload' }, 0.7);
+    expect(scene.getMeshByName('empty_backhoe_soil_load')!.isEnabled()).toBe(true);
+    expect(scene.getMeshByName('empty_backhoe_soil_grains')!.isEnabled()).toBe(true);
+    view.pause();
+    expect(scene.getMeshByName('empty_backhoe_soil_load')!.isEnabled()).toBe(true);
+    expect(scene.getMeshByName('empty_backhoe_soil_grains')!.isEnabled()).toBe(false);
+    view.dispose();
+    expect(scene.getMeshByName('empty_backhoe_soil_load')).toBeNull();
+  } finally { scene.dispose(); engine.dispose(); }
 });

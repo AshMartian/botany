@@ -34,6 +34,7 @@ const stored = computed(() => (unit.value ? stockSize(unit.value.stock) : 0));
 const max = bufferCapacity('excavator_01');
 const aim = ref<Aim>({ tool: 'bucket', heading: 180, reach: 5, pitch: 30 });
 const high = ref(false),
+  parking = ref(false),
   open = ref(false),
   error = ref(''),
   cab = ref<HTMLElement | null>(null);
@@ -56,9 +57,10 @@ const lock = computed(() => {
   if (!machines.isMachineEnabled(props.id) || !machines.isMachinePowered(props.id, 'excavator_01'))
     return 'Restore power to Terr-C';
   if (unit.value?.condition === 0) return 'Repair Terr-C';
-  if (workArmReady[props.id] === false) return 'Changing attachment…';
   if (unit.value?.terrC && unit.value.terrC.phase !== 'working')
     return unit.value.status || 'Returning home';
+  if (parking.value) return 'Securing attachment…';
+  if (workArmReady[props.id] === false) return 'Changing attachment…';
   if (unit.value?.drill && unit.value.drill.travel > 0)
     return unit.value.drill.phase === 'return'
       ? unit.value.status || 'Returning ore drill home'
@@ -68,7 +70,7 @@ const lock = computed(() => {
   if (!target.value) return 'End of feed · change the heading';
   return '';
 });
-let dispose: (() => void) | undefined;
+let dispose: ReturnType<typeof mountWorkArm> | undefined;
 function enter() {
   if (!site.value || !anchor.value || !production.ready) {
     emit('feedback', 'Waiting for Terr-C to load · close Drive and move closer if needed');
@@ -85,12 +87,14 @@ function enter() {
     tool: vein.value ? 'vein' : unit.value?.excavationPlan?.mode === 'tunnel' ? 'bore' : 'bucket',
   };
   try {
+    let lastTarget = target.value;
     dispose = mountWorkArm(
       window.scene,
       props.id,
       anchor.value,
       () => {
-        const t = target.value;
+        const t = target.value ?? lastTarget;
+        if (t) lastTarget = t;
         return t
           ? {
               target: t.center,
@@ -127,16 +131,25 @@ function leave() {
   if (!open.value) return;
   if (open.value && !buildings.worldBuild && !props.embedded) window.miniMap?.show();
   window.removeEventListener('keydown', key, true);
-  open.value = false;
-  operator.value = undefined;
   dispose?.();
   dispose = undefined;
+  open.value = false;
+  operator.value = undefined;
 }
 onBeforeUnmount(leave);
 watch(
   () => !!unit.value?.terrC,
   () => {
     if (!pending.value && props.embedded) {
+      leave();
+      enter();
+    }
+  }
+);
+watch(
+  () => unit.value?.terrC?.phase,
+  (phase) => {
+    if (phase === 'working' && props.embedded && open.value && dispose?.isParked()) {
       leave();
       enter();
     }
@@ -162,17 +175,21 @@ watch([lock, pending, () => operator.value?.result?.status], () => {
     );
 });
 async function park() {
-  if (pending.value || workArmReady[props.id] === false) {
-    const powered =
-      machines.isMachineEnabled(props.id) &&
-      machines.isMachinePowered(props.id, 'excavator_01') &&
-      unit.value?.condition !== 0;
-    if (powered) {
-      emit('feedback', 'Finishing cut and securing attachment…');
-      return false;
+  if (parking.value) return false;
+  const powered = () =>
+    machines.isMachineEnabled(props.id) &&
+    machines.isMachinePowered(props.id, 'excavator_01') &&
+    unit.value?.condition !== 0;
+  parking.value = true;
+  const handle = dispose;
+  try {
+    // Retain the player's exit/mode intent while the already-issued stroke saves.
+    // This does not start another stroke or require another confirmation.
+    while (pending.value && powered() && open.value && dispose === handle) {
+      emit('feedback', 'Finishing cut before securing attachment…');
+      await new Promise((resolve) => setTimeout(resolve, 50));
     }
-    if (pending.value) {
-      // Cancel only unfinished work. Accepted cuts, stock and carried material stay intact.
+    if (pending.value && open.value) {
       const saved = await production.transact(({ production: state }) => {
         const u = state.units[props.id];
         if (u) u.progress = 0;
@@ -183,9 +200,21 @@ async function park() {
         return false;
       }
     }
+    handle?.requestPark();
+    while (open.value && dispose === handle && handle && !handle.isParked()) {
+      if (!powered()) {
+        // The camera can return while the world actor retains its lease and
+        // resumes the physical stow when power returns.
+        handle.detach();
+        break;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    leave();
+    return true;
+  } finally {
+    parking.value = false;
   }
-  leave();
-  return true;
 }
 defineExpose({ park });
 
@@ -221,7 +250,7 @@ function key(e: KeyboardEvent) {
   }
   if (e.code === 'KeyV' && !e.repeat) high.value = !high.value;
   if (e.code === 'Space' && !e.repeat) fire();
-  if (vein.value || pending.value) return;
+  if (vein.value || pending.value || parking.value) return;
   const turn = Number(e.code === 'KeyD') - Number(e.code === 'KeyA');
   aim.value.heading = (aim.value.heading + turn * 3 + 360) % 360;
   const delta = Number(e.code === 'KeyW') - Number(e.code === 'KeyS');
@@ -272,7 +301,7 @@ function key(e: KeyboardEvent) {
             :key="m"
             :data-testid="'arm-' + m"
             :aria-pressed="aim.tool === m"
-            :disabled="pending"
+            :disabled="pending || parking"
             @click="aim.tool = m"
           >
             {{ m === 'bucket' ? 'Bucket' : 'Rock drill' }}
@@ -288,11 +317,11 @@ function key(e: KeyboardEvent) {
               v-model.number="aim.heading"
               min="0"
               max="359"
-              :disabled="pending"
+              :disabled="pending || parking"
           /></label>
           <label v-if="aim.tool === 'bore'"
             >Down angle <kbd>W / S</kbd><strong>{{ aim.pitch }}°</strong>
-            <input type="range" v-model.number="aim.pitch" min="0" max="60" :disabled="pending"
+            <input type="range" v-model.number="aim.pitch" min="0" max="60" :disabled="pending || parking"
           /></label>
           <label v-else
             >Reach <kbd>W / S</kbd><strong>{{ aim.reach.toFixed(2) }} m</strong>
@@ -302,7 +331,7 @@ function key(e: KeyboardEvent) {
               min="3.5"
               max="7"
               step=".25"
-              :disabled="pending"
+              :disabled="pending || parking"
           /></label>
         </div>
         <div v-if="aim.tool !== 'bucket'" class="arm-feed">

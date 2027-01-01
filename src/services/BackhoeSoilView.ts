@@ -16,7 +16,7 @@ import {
   type BucketMotion,
 } from '@/models/terrain/BackhoeMotion';
 
-/** Two lazy, bounded decorative meshes per working bucket. No terrain or inventory writes. */
+/** Three bounded decorative meshes per working bucket. No terrain or inventory writes. */
 export class BackhoeSoilView {
   private load: Mesh;
   private grains: Mesh;
@@ -94,14 +94,15 @@ export class BackhoeSoilView {
     this.debris.setEnabled(false);
   }
   update(motion: BucketMotion, volume: number, cut?: ScoopContact) {
-    const size = Math.min(1, Math.cbrt(volume / 0.7));
-    this.load.setEnabled(motion.load > 0.015);
+    const accepted = Number.isFinite(volume) && volume > 0;
+    const size = accepted ? Math.min(1, Math.cbrt(volume / 0.7)) : 0;
+    this.load.setEnabled(accepted && motion.load > 0.015);
     const height = 0.38 * size * motion.load;
     this.load.scaling.set(1.05 * size, height, 0.62 * size);
     // The mound base stays seated as measured volume and load diminish.
     this.load.position.y = -0.8;
     const cutting =
-      !!cut && volume > 0 && motion.stage === 'lift' && motion.load > 0 && motion.load < 1;
+      !!cut && accepted && motion.stage === 'lift' && motion.load > 0 && motion.load < 1;
     this.debris.setEnabled(cutting);
     if (cutting && cut) {
       for (let i = 0; i < 24; i++) {
@@ -111,7 +112,7 @@ export class BackhoeSoilView {
       this.debris.thinInstanceBufferUpdated('matrix');
       this.debris.thinInstanceRefreshBoundingInfo(true);
     }
-    const pouring = motion.stage === 'unload' && motion.unload > 0 && motion.unload < 1;
+    const pouring = accepted && motion.stage === 'unload' && motion.unload > 0 && motion.unload < 1;
     this.grains.setEnabled(pouring);
     if (!pouring) return;
     // Short deterministic shower into the rear hopper. Mars gravity, 12 instances,
@@ -123,8 +124,8 @@ export class BackhoeSoilView {
       new Vector3(0, -0.77, -0.82),
       bucket.getWorldMatrix().multiply(inverse)
     );
+    const gravity = Vector3.TransformNormal(new Vector3(0, -3.71, 0), inverse);
     for (let i = 0; i < 12; i++) {
-      const gravity = Vector3.TransformNormal(new Vector3(0, -3.71, 0), inverse);
       const point = backhoeGrain(lip, (motion.unload + i / 12) % 1, i, gravity);
       const matrix = Matrix.Translation(point.x, point.y, point.z);
       this.grains.thinInstanceSetMatrixAt(i, matrix, false);
