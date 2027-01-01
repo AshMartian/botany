@@ -359,11 +359,15 @@ export class GamepadInput {
     // dismiss its current connection, route or inspector. Reuse Done so locks,
     // placement cancellation and canvas focus follow the normal UI action.
     if (worldMenuContext() && !useMachineStore().isOpen) {
-      const done = document.querySelector<HTMLButtonElement>(
-        '[data-testid=world-build-view] [data-gamepad-close]'
-      );
-      if (done) {
-        if (!done.disabled) done.click();
+      const world = document.querySelector<HTMLElement>('[data-testid=world-build-view]');
+      const done = world?.querySelector<HTMLButtonElement>('[data-gamepad-close]');
+      const owner = menuRoot();
+      if (
+        done &&
+        !world?.closest('[inert]') &&
+        (owner === document.body || world?.contains(owner))
+      ) {
+        if (visibleControl(done)) done.click();
         return;
       }
     }

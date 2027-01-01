@@ -149,7 +149,9 @@ include an overview, oblique view, ground view and action mappings.
   connection regression demonstrated that the opener's Escape only returned
   from connection detail, leaving the drone menu open. Contextual toggles now
   invoke the existing Done button, including its pending-operation lock and
-  normal focus return. B/Escape retains hierarchical Back behavior.
+  normal focus return. B/Escape retains hierarchical Back behavior. Independent
+  review added an active-layer guard: a covering Craft/catalog dialog dismisses
+  first; its inert world Done cannot activate underneath it.
 - Final combined verification is pending for the additional saved-A opener,
   alternate RT selection/hold and menu-to-field carry suppression repairs.
   The dedicated connection regression pays for a wire through controller UI;

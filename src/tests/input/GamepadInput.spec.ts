@@ -264,6 +264,31 @@ it('selects once with RT in an A-owned world menu and consumes the closing press
   tap(0);
   expect(gamepadUI.opener).toBeNull();
 });
+it('dismisses a covering catalog before using the world Done action', () => {
+  const buildings = useBuildingStore();
+  buildings.enterWorldBuild('connection');
+  gamepadUI.opener = { menu: buildings.worldBuild!, pad: 0 };
+  document.body.innerHTML =
+    '<section data-testid="world-build-view" inert><button data-gamepad-close>Done</button></section><div role="dialog" id="catalog"><button id="close">Close catalog</button></div>';
+  const world = document.querySelector<HTMLElement>('section')!;
+  const done = vi.fn(() => buildings.exitWorldBuild());
+  world.querySelector<HTMLButtonElement>('button')!.onclick = done;
+  const catalog = document.getElementById('catalog')!;
+  catalog.addEventListener('keydown', (event) => {
+    if ((event as KeyboardEvent).code !== 'Escape') return;
+    event.preventDefault();
+    catalog.remove();
+    world.removeAttribute('inert');
+  });
+  document.getElementById('close')!.focus();
+  tap(0);
+  expect(catalog.isConnected).toBe(false);
+  expect(done).not.toHaveBeenCalled();
+  expect(buildings.worldBuild).not.toBeNull();
+  tap(0);
+  expect(done).toHaveBeenCalledTimes(1);
+  expect(buildings.worldBuild).toBeNull();
+});
 it('keeps selection tied to its world object and restores text and placement ownership', () => {
   const buildings = useBuildingStore();
   useMachineControlsStore().bindings.pad.F = 'A';

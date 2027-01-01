@@ -161,6 +161,24 @@ for (const width of [1280, 390]) {
       )
       .toBe(true);
     await expect(ui).toBeVisible();
+    // A covering Craft dialog owns dismissal; its inert drone Done must never
+    // activate underneath it. The next A then closes the reachable world UI.
+    await pad.focus(ui.getByRole('button', { name: /^Site tools/ }));
+    await pad.tap(7);
+    await pad.focus(
+      page
+        .getByRole('menu', { name: 'Site tools', exact: true })
+        .getByRole('menuitem', { name: 'Craft', exact: true })
+    );
+    await pad.tap(7);
+    const catalog = page.getByTestId('build-menu-overlay');
+    await expect(catalog).toBeVisible();
+    await expect(ui).toHaveAttribute('inert', '');
+    await pad.tap(0);
+    await expect(catalog).toBeHidden();
+    await expect(ui).toBeVisible();
+    await expect(ui).not.toHaveAttribute('inert');
+    await captureUi(page, info, `connection-catalog-return-${width}.png`);
     await page.evaluate(async () => {
       const pp = '/src/stores/playerStore.ts',
         player = (await import(pp)).usePlayerStore();
