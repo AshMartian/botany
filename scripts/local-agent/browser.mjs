@@ -26,6 +26,7 @@ import {
   walkKey,
   cachedAutopilot,
   cachedWalk,
+  interactionSnapshot,
 } from './contract.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
@@ -188,7 +189,7 @@ await context.addInitScript(instrument);
 await page.evaluate(instrument);
 let serial = 0;
 async function state() {
-  return page.evaluate(() => {
+  const snapshot = await page.evaluate(() => {
     const stores = window.__colonyStores(),
       g = window.__GAME_DEBUG__.getState();
     const inv = stores.get('inventory'),
@@ -229,6 +230,11 @@ async function state() {
       polarHarvest: !!stores
         .get('player')
         ?.interactions.some((action) => action.alias === 'G' && !action.disabled),
+      interactions: (stores.get('player')?.interactions ?? []).slice(0, 20).map((a) => ({
+        text: a.text, key: a.key, disabled: !!a.disabled, targetId: a.targetId, alias: a.alias,
+        detail: a.detail, resourceItemId: a.resourceItemId, resourceIntent: a.resourceIntent, resourceDelta: a.resourceDelta,
+        cooldownReadyAt: a.cooldown?.readyAt, cooldownDurationMs: a.cooldown?.durationMs, pending: a.cooldown?.pending,
+      })),
       identity: { id: inv.currentPlayerId, ...g.multiplayer },
       navigation: nav
         ? {
@@ -276,6 +282,11 @@ async function state() {
       camera: window.scene?.activeCamera
         ? {
             name: window.scene.activeCamera.name,
+            rotation: {
+              x: window.scene.activeCamera.rotation.x,
+              y: window.scene.activeCamera.rotation.y,
+              z: window.scene.activeCamera.rotation.z,
+            },
             position: {
               x: window.scene.activeCamera.position.x,
               y: window.scene.activeCamera.position.y,
@@ -319,6 +330,7 @@ async function state() {
       view: document.querySelector('[data-testid="world-build-view"]') ? 'drone' : 'ground',
     };
   });
+  return { ...snapshot, interactions: interactionSnapshot(snapshot.interactions) };
 }
 async function observe(focus = '') {
   const s = await state();
@@ -381,6 +393,7 @@ async function observe(focus = '') {
     terrainRadius: s.terrainRadius,
     terrainChart: s.terrainChart,
     polarHarvest: s.polarHarvest,
+    interactions: s.interactions,
     navigation: s.navigation,
     quests: await page.evaluate(readQuestSnapshot),
     ship: s.ship,
@@ -716,7 +729,7 @@ const server = createServer(async (req, res) => {
       };
       log('quest-observation', result);
     } else if (
-      ['act', 'walk_to', 'waypoint', 'fly_to', 'ship', 'view', 'name', 'quest'].includes(
+      ['act', 'walk_to', 'waypoint', 'fly_to', 'ship', 'view', 'name', 'quest', 'look', 'gather'].includes(
         body.command
       )
     ) {

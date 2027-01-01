@@ -27,6 +27,8 @@ teleport, replace the clock or inject simulation ticks.
 | `colony_quests()` | Read current/next/selected quests, hints, progress, tracking and turn-in state with the latest operator goal. Shared completion can include other players. |
 | `colony_quest(action,id?)` | Open/close the normal journal, track an incomplete observed quest ID or turn in a completed unclaimed quest. No direct progress writes. |
 | `colony_walk_to(x,z,seconds=15)`               | Calibrate actual movement and steer with WASD toward a waypoint, for at most 20 seconds. Return actual progress, arrival, obstruction or timeout. No image needed. |
+| `colony_look(dx=0,dy=80)` | Aim through a bounded native right-button drag. Positive dy looks down. Returns observed rotation changes. |
+| `colony_gather(item='regolith',strikes=3,seconds=10)` | Press the offered F resource action, respecting cooldowns and outpost boundaries. Stops on a changed target or unconfirmed gain. Reports personal pack deltas. |
 | `colony_act(...)`                              | Press a game key, hold movement up to 3 seconds, click a current UI ref, fill a short field, click ground, pan, scroll, inspect, wait, checkpoint or reload.       |
 | `colony_screenshot()`                          | Optional live image for a vision-capable reviewer; the LFM text player uses structured observations.                                                               |
 | `colony_report(category,observed,hypothesis?)` | Queue local evidence, separating reported observations from possible explanations.                                                                                 |
@@ -51,6 +53,8 @@ node scripts/local-agent/manage.mjs state
 node scripts/local-agent/manage.mjs quests
 node scripts/local-agent/manage.mjs quest track QUEST_ID
 node scripts/local-agent/manage.mjs walk-to 4256 3744 15
+node scripts/local-agent/manage.mjs look 0 80
+node scripts/local-agent/manage.mjs gather regolith 3 10
 node scripts/local-agent/manage.mjs press KeyB
 node scripts/local-agent/manage.mjs inspect BUILDING_ID
 node scripts/local-agent/manage.mjs checkpoint
@@ -172,6 +176,44 @@ stop terraform-colony-research` to stop thinking; stop `terraform-colony-player`
 to checkpoint and disconnect. The world remains saved. Stop the research worker
 before updating its profile or controller, then resume after verification.
 
+The installer also writes an **opt-in** campaign timer; it does not enable it.
+For repeated useful batches, acknowledge the current ledger, resume the goal and
+start the timer:
+
+```sh
+node scripts/local-agent/campaign.mjs start
+node scripts/local-agent/manage.mjs steer resume
+systemctl --user start terraform-colony-campaign.timer
+node scripts/local-agent/campaign.mjs status
+```
+
+It checks once a minute and starts only the existing research worker. It requires
+the same player, exact model alias through shared local inference, valid terrain
+coverage and an unpaused goal. An active worker prevents another launch.
+Unavailable inference backs off up to five minutes without restarting Docker,
+fetching weights or creating another host. New incidents, worker failures or a
+completed batch without measured changes to position, pack or owned structures
+hold for review. UI clicks, time and shared production alone cannot keep it
+running. Review the ledger, fix the constraint and run `campaign.mjs start` to
+acknowledge before resuming. The four-hour player limit still applies; this timer
+does not silently reconnect a stopped player.
+
+```sh
+node scripts/local-agent/campaign.mjs pause
+systemctl --user stop terraform-colony-campaign.timer
+node scripts/local-agent/manage.mjs steer pause
+```
+
+Pause stops a worker only when its invocation matches one launched by this
+supervisor. A stale `campaign.lock` needs owner review; do not clear it to run a
+second worker. Browser/research scratch stays on disk and each service has a
+256 MiB swap allowance. Profiles and the research ledger remain durable.
+
+Fresh model turns receive a compact measured continuation instead of prior model
+reasoning. Hermes usage receipts retain token counts and exit reason. An explicit
+iteration-budget stop can continue only after a normal action produced a measured
+personal change, with no incident or failed receipt. Other nonzero exits hold.
+
 ## Performance, research and the second model
 
 Rolling median/p95 frame intervals and inference wall time are operational
@@ -186,6 +228,18 @@ continuous movement. A second planning/review model is outside this milestone.
 If commissioned later, it should consume compact evidence through the same
 controls, with its actual memory and latency measured alongside the browser.
 Do not download or host a second model as an implicit fallback.
+
+Ashbox already defines `lfm3-harbor-hermes-4090` in the common host. Select it in
+the player's private `config.json`, then run `manage.mjs profile` to route this
+campaign through the same FIFO endpoint to the 4090. Keep the real 65,536 context:
+installed Hermes requires at least 64,000, separately from short six-call turns.
+
+Installed Qwen4 Q4 shards total about 30.64 GiB before projector and KV cache. Its
+existing separate serving profile uses CPU offload and 8K context; it cannot
+replace this Hermes profile or be assumed to fit alongside LFM. That container
+is outside the common host's GPU matrix. A compact planning pass needs coordinated
+routing, measured memory/latency and a distinct short-context contract before
+enabling it. No Q3 download or alternate host is implied.
 
 ## Harness decision and evidence
 

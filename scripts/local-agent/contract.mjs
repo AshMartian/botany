@@ -132,6 +132,11 @@ export function progressKey(s) {
               position: [s.camera.position.x, s.camera.position.y, s.camera.position.z].map((v) =>
                 Math.round(v * 10)
               ),
+              rotation: s.camera.rotation
+                ? [s.camera.rotation.x, s.camera.rotation.y, s.camera.rotation.z].map((v) =>
+                    Math.round(v * 100)
+                  )
+                : null,
             }
           : null,
       })
@@ -336,4 +341,44 @@ export function progressTracker(initial) {
     previous = key;
     return unchanged;
   };
+}
+
+export function interactionSnapshot(rows) {
+  if (!Array.isArray(rows)) return [];
+  return rows.slice(0, 20).flatMap((row) => {
+    if (!row || typeof row.text !== 'string' || typeof row.key !== 'string' || !/^[A-Z0-9]$/i.test(row.key)) return [];
+    const result = { text: row.text.slice(0, 240), key: row.key.toUpperCase(), disabled: !!row.disabled };
+    for (const key of ['targetId', 'alias', 'detail', 'resourceItemId', 'resourceIntent'])
+      if (typeof row[key] === 'string') result[key] = row[key].slice(0, 240);
+    for (const key of ['resourceDelta', 'cooldownReadyAt', 'cooldownDurationMs'])
+      if (Number.isFinite(row[key])) result[key] = row[key];
+    if (typeof row.pending === 'boolean') result.pending = row.pending;
+    return [result];
+  });
+}
+export function lookInput(body) {
+  const dx = body.dx ?? 0, dy = body.dy ?? 80;
+  if (![dx, dy].every(Number.isFinite) || Math.hypot(dx, dy) < 8 || Math.hypot(dx, dy) > 300)
+    throw Error('Look requires a physical drag of 8–300 pixels. Positive dy looks down.');
+  return { dx, dy };
+}
+export function gatherInput(body) {
+  const item = body.item ?? 'regolith', strikes = body.strikes ?? 3, seconds = body.seconds ?? 10;
+  if (typeof item !== 'string' || !/^[a-z][a-z0-9_]{0,47}$/.test(item) ||
+      !Number.isInteger(strikes) || strikes < 1 || strikes > 3 || !Number.isFinite(seconds) || seconds < 1 || seconds > 10)
+    throw Error('Gather requires an item ID, 1–3 strikes and a 1–10 second budget.');
+  return { item, strikes, seconds };
+}
+export function gatherAction(s, item, zone) {
+  if (s.placing || s.ship?.piloting || s.ship?.busy || s.view !== 'ground' || s.camera?.name !== 'player')
+    throw Error('Return to the walking player and finish placement before gathering.');
+  guardInteraction('KeyF', s, zone);
+  const action = interactionSnapshot(s.interactions).find((a) => a.key === 'F' && a.resourceItemId === item &&
+    (a.resourceDelta === undefined || a.resourceDelta > 0) && /^(collect|mine|dig|pickup)$/i.test(a.resourceIntent ?? '')) ?? null;
+  if (action && s.sites.some((site) => site.id === action.targetId && !site.owned))
+    throw Error('Gathering from another player’s structure is excluded.');
+  return action;
+}
+export function packCount(pack, item) {
+  return (pack ?? []).reduce((n, row) => n + (row.id === item && Number.isFinite(row.quantity) ? row.quantity : 0), 0);
 }
