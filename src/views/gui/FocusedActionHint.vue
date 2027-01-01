@@ -37,9 +37,9 @@ function update() {
     visible.value = false;
     return;
   }
-  keyboard.value = e.matches('[data-gamepad-hold]')
-    ? 'Space'
-    : e.getAttribute('aria-keyshortcuts')?.split(' ')[0]?.replace('Escape', 'Esc') || 'Enter';
+  // Picker shortcut metadata can describe option commands, not activation of
+  // the focused control. Dedicated action components own those shortcuts.
+  keyboard.value = e.matches('[data-gamepad-hold]') ? 'Space' : 'Enter';
   const range = document.createRange();
   range.selectNodeContents(e);
   const contents = range.getBoundingClientRect();

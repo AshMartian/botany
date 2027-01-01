@@ -88,6 +88,17 @@ include an overview, oblique view, ground view and action mappings.
   delivered four regolith to storage. The planned pump site intersected the
   active quarry and was correctly rejected. Water-service candidates now start
   40 m forward of the original base origin, clear of that excavation.
+- `gamepad-colony-10`: paid placement reached all 19 structures. Connecting the
+  second garden exposed an offscreen map pin in the harness. Connection setup now
+  uses the existing source/destination pickers through controller navigation.
+- `gamepad-colony-11`: the retained-save service continuation passed all three
+  pipes, two 14-seed gardens, four resident arrivals, pump interruption/recovery,
+  and 300 simulation seconds without a service shortage. Minimum food was
+  4.9867 and minimum stored water was 34.3037 L. Both gardens harvested again.
+  PlayStation Build at 390 px, input/mutation audits and durable service reload
+  passed. The final water-collection step failed because the harness remained
+  on Operate; it now selects the tank's Inventory tab before bottling. This run
+  remains a failed diagnostic continuation, not the clean campaign acceptance.
 - Verification of the sustained campaign is pending.
 
 Targeted checks currently pass: type checking, 75 UI/input tests in ten files,

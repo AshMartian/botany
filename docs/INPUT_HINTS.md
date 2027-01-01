@@ -27,8 +27,9 @@ menu activation. Use `binding="place"` only where the placement handler actually
 accepts F. A catalog's Build button uses Enter/A, since F does not select a tile.
 
 The global `FocusedActionHint` supplies a nearby activation badge for ordinary
-native menu buttons that do not contain an explicit hint. It uses their real
-`aria-keyshortcuts` when supplied, or Enter for focused activation. It uses the
+native menu buttons that do not contain an explicit hint. It uses Enter for focused
+activation, or Space for a marked hold action. Option-command `aria-keyshortcuts`
+metadata does not change that activation key. It uses the
 alternate RT selection binding if A closes the current machine console. It
 observes focus and geometry without inserting content into other components or
 changing their layout. Controller prompts share the input router’s exact menu-context predicate, so an on-foot Jump never advertises Select. Pointer mode follows the hovered action. Generic activation is shown only for the current action;
