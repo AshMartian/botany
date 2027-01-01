@@ -118,6 +118,9 @@ export default {
       docked
     );
     check('no-early-hopper-award', docked.total === initial.total, docked);
+    await page.waitForFunction(id =>
+      !!window.scene.getTransformNodeByName('placed_' + id + '_root')?.metadata?.terrCHopper?.pouring,
+      aliases.mine, { timeout: 15000 });
     await page.screenshot({ path: path.join(qa.out, 'landing-active-discharge.png') });
     await activate(inspector.getByRole('button', { name: 'Pause building', exact: true }));
     const paused = await read();

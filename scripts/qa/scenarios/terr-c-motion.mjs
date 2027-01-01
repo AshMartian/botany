@@ -309,6 +309,9 @@ export default function scenario() {
       );
       await qa.checkpoint('new-manual-load-hauls-with-dig-open');
       await qa.waitFor(s => s.production.units[id].terrC?.unloading?.elapsed >= .8, 60000);
+      await qa.page.waitForFunction(id =>
+        !!window.scene.getTransformNodeByName('placed_' + id + '_root')?.metadata?.terrCHopper?.pouring,
+        id, { timeout: 15000 });
       const { captureUi: captureClose } = await uiAuditHelper();
       await captureClose(qa.page, { project: { metadata: { uiAudit: true } },
         outputPath: n => path.join(qa.out, n) }, 'close-normal-hopper-unload.png');
