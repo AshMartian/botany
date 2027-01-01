@@ -700,8 +700,7 @@ export function prepareVolumeFillMaterial(
     // actual ellipsoid. Valid empty intersections have no stamp to serialize
     // and need no reconstruction metadata. Keep all NONEMPTY sector material;
     // this is not a per-sector volume threshold or partial-stroke truncation.
-    if (!mesh.triVerts.length)
-      return { origin: { ...patch.origin }, positions: [], indices: [] };
+    if (!mesh.triVerts.length) return { origin: { ...patch.origin }, positions: [], indices: [] };
     const tolerance = deposit.tolerance();
     if (!Number.isFinite(tolerance) || tolerance < 0 || tolerance > 0.001)
       throw new Error('Soil precision limit reached · aim at a simpler floor.');
@@ -815,14 +814,34 @@ export function measureFilledChange(
     }
     a = runtime().Manifold.union(before);
     b = runtime().Manifold.union(after);
-    const added = terrainWork('fill.measure.volume', () => b!.volume() - a!.volume());
+    assertSolidStatus(a);
+    assertSolidStatus(b);
+    const added = terrainWork('fill.measure.volume', () => {
+      const beforeVolume = a!.volume(),
+        afterVolume = b!.volume(),
+        change = afterVolume - beforeVolume;
+      if (![beforeVolume, afterVolume, change].every(Number.isFinite))
+        throw new Error('Invalid backfill volume geometry.');
+      return change;
+    });
     if (added < -1e-5) throw new Error('Backfill cannot remove existing terrain.');
     if (added <= 1e-6) return 0;
     pieces.push(...b.decompose());
     for (const piece of pieces) {
       const contact = piece.intersect(a);
       try {
-        if (piece.volume() > 1e-6 && contact.volume() <= 1e-6)
+        assertSolidStatus(piece);
+        assertSolidStatus(contact);
+        const volume = piece.volume(),
+          bearing = contact.volume();
+        if (!Number.isFinite(volume) || !Number.isFinite(bearing))
+          throw new Error('Invalid backfill bearing geometry.');
+        // A fixed 1 mL contact floor rejected a valid 9 mL fragment whose 2 mm
+        // bearing overlap was 0.105 mL. Keep that limit for larger bodies, but
+        // require positive contact above 0.1% for smaller components. Zero
+        // contact is still refused; no component or material is discarded.
+        const requiredBearing = Math.min(1e-6, volume * 0.001);
+        if (volume > 1e-6 && bearing <= requiredBearing)
           throw new Error('Backfill needs supported ground · aim at the floor.');
       } finally {
         contact.delete();

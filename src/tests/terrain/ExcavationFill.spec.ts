@@ -8,6 +8,7 @@ import {
   buildVolumePatch,
   previewVolumeCut,
   measureVolumeCutRegions,
+  measureFilledChange,
   prepareVolumeFillMaterial,
 } from '@/models/terrain/VolumeKernel';
 import {
@@ -832,23 +833,39 @@ it('refuses fragmented support before constructing its many shells, without trun
   expect(JSON.stringify(state)).toBe(before);
 });
 
-
 it('accepts a first meaningful Raise on the retained fractional four-sector rough cavity', () => {
-  const { state, request } = JSON.parse(readFileSync('src/tests/fixtures/terrain/fresh-boundary-fill.json', 'utf8'));
+  const { state, request } = JSON.parse(
+    readFileSync('src/tests/fixtures/terrain/fresh-boundary-fill.json', 'utf8')
+  );
   expect(isExcavation(state)).toBe(true);
   const before = JSON.stringify(state);
   const patches = Object.values(state.patches) as SavedVolumePatch[];
   const originalVolume = patches.reduce((sum, patch) => sum + buildVolumePatch(patch).volume, 0);
-  const targets: FillTarget[] = patches.map(patch => ({ patch, billable: true, voids: [], fill: {
-    id: request.id, afterCut: patch.cuts.length, afterFall: patch.settlements?.length ?? 0,
-    brush: { id: request.id, center: request.center, radius: request.radius }, verticalScale: request.verticalScale,
-  }}));
+  const targets: FillTarget[] = patches.map((patch) => ({
+    patch,
+    billable: true,
+    voids: [],
+    fill: {
+      id: request.id,
+      afterCut: patch.cuts.length,
+      afterFall: patch.settlements?.length ?? 0,
+      brush: { id: request.id, center: request.center, radius: request.radius },
+      verticalScale: request.verticalScale,
+    },
+  }));
   const result = prepareExcavationFill(state, targets);
   expect(result.addedVolume).toBeGreaterThanOrEqual(0.005);
   expect(JSON.stringify(state)).toBe(before);
   const payment = backfillPayment(state.manualRemainder, result.addedVolume);
-  expect(payment.regolith * 4 + state.manualRemainder - payment.remainder).toBeCloseTo(result.addedVolume, 7);
-  const committed = {...result.state, manualRemainder: payment.remainder, filledVolume: result.addedVolume};
+  expect(payment.regolith * 4 + state.manualRemainder - payment.remainder).toBeCloseTo(
+    result.addedVolume,
+    7
+  );
+  const committed = {
+    ...result.state,
+    manualRemainder: payment.remainder,
+    filledVolume: result.addedVolume,
+  };
   expect(isExcavation(committed)).toBe(true);
   for (const patch of patches) {
     expect(committed.patches[patch.key].cuts).toEqual(patch.cuts);
@@ -856,6 +873,117 @@ it('accepts a first meaningful Raise on the retained fractional four-sector roug
   }
   clearVolumeKernelCache();
   const restored = JSON.parse(JSON.stringify(committed));
-  const restoredVolume = (Object.values(restored.patches) as SavedVolumePatch[]).reduce((sum, patch) => sum + buildVolumePatch(patch).volume, 0);
-  expect(restoredVolume-originalVolume).toBeCloseTo(result.addedVolume, 4);
+  const restoredVolume = (Object.values(restored.patches) as SavedVolumePatch[]).reduce(
+    (sum, patch) => sum + buildVolumePatch(patch).volume,
+    0
+  );
+  expect(restoredVolume - originalVolume).toBeCloseTo(result.addedVolume, 4);
+});
+
+it('rotates the soil footprint with a non-grid chart yaw and cold-reloads its literal soil', () => {
+  const p = sector();
+  const first = applyExcavation(
+    newExcavation(),
+    [p],
+    {
+      id: 'flat-bearing-floor',
+      center: { x: 4, y: -1, z: 4 },
+      radius: 3,
+      axis: { x: 0, y: 2, z: 0 },
+      quarryColumn: true,
+    },
+    false
+  );
+  const old = first.state.patches[p.key];
+  const ordinary = target(old, 4, -2.8);
+  const angle = 0.37; // Deliberately not a cardinal or ordinary grid angle.
+  const a = prepareExcavationFill(first.state, [ordinary]);
+  const b = prepareExcavationFill(first.state, [
+    { ...ordinary, fill: { ...ordinary.fill, id: 'turned-fill', yaw: angle } },
+  ]);
+  expect(a.addedVolume).toBeGreaterThan(0.005);
+  expect(b.addedVolume).toBeCloseTo(a.addedVolume, 4);
+  const plain = a.state.patches[p.key].fills!.at(-1)!.material!;
+  const turned = b.state.patches[p.key].fills!.at(-1)!.material!;
+  const footprint = (positions: number[], yaw: number) => {
+    const xs: number[] = [],
+      zs: number[] = [];
+    for (let i = 0; i < positions.length; i += 3) {
+      const x = positions[i] - 4,
+        z = positions[i + 2] - 4;
+      xs.push(Math.cos(yaw) * x + Math.sin(yaw) * z + 4);
+      zs.push(-Math.sin(yaw) * x + Math.cos(yaw) * z + 4);
+    }
+    return [Math.min(...xs), Math.max(...xs), Math.min(...zs), Math.max(...zs)];
+  };
+  const expected = footprint(plain.positions, angle),
+    actual = footprint(turned.positions, 0);
+  actual.forEach((v, i) => expect(v).toBeCloseTo(expected[i], 4));
+  const payment = backfillPayment(first.state.manualRemainder, b.addedVolume);
+  expect(payment.regolith * 4 + first.state.manualRemainder - payment.remainder).toBeCloseTo(
+    b.addedVolume,
+    7
+  );
+  const before = buildVolumePatch(b.state.patches[p.key]);
+  clearVolumeKernelCache();
+  const restored = JSON.parse(JSON.stringify(b.state.patches[p.key]));
+  expect(restored.cuts).toEqual(old.cuts);
+  expect(buildVolumePatch(restored).volume).toBeCloseTo(before.volume, 6);
+  expect(footprint(restored.fills.at(-1).material.positions, 0)).toEqual(actual);
+});
+
+it('still refuses a tiny truly detached soil piece alongside a larger terrain body', () => {
+  const p = sector(),
+    first = applyExcavation(newExcavation(), [p], cut(), true),
+    old = first.state.patches[p.key];
+  // An 8 mL cube, half a metre above the cavity floor, has ZERO bearing.
+  // Such a crumb may accompany a meaningful multi-sector stroke; small size
+  // does not exempt it from the same physical support rule.
+  const x = 3.99,
+    y = 7.49,
+    z = 3.99,
+    w = 0.02;
+  const positions = [
+    x,
+    y + w,
+    z,
+    x + w,
+    y + w,
+    z,
+    x,
+    y + w,
+    z + w,
+    x + w,
+    y + w,
+    z + w,
+    x,
+    y,
+    z,
+    x + w,
+    y,
+    z,
+    x,
+    y,
+    z + w,
+    x + w,
+    y,
+    z + w,
+  ];
+  const indices = [0, 2, 3, 0, 3, 1, 4, 5, 7, 4, 7, 6];
+  for (const [a, b] of [
+    [0, 1],
+    [1, 3],
+    [3, 2],
+    [2, 0],
+  ])
+    indices.push(a, b, a + 4, b, b + 4, a + 4);
+  const fill = target(old).fill;
+  const after = {
+    ...old,
+    fills: [{ ...fill, material: { origin: { ...p.origin }, positions, indices } }],
+  };
+  expect(isExcavation({ ...first.state, patches: { [p.key]: after } })).toBe(true);
+  expect(() =>
+    measureFilledChange([{ before: old, after, beforeVoids: [], afterVoids: [] }])
+  ).toThrow(/Backfill needs supported ground/);
 });

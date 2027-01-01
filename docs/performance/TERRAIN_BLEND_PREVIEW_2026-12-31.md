@@ -3,6 +3,10 @@
 Status: implementation draft, not released. Final rendered acceptance is pending.
 All January 1 browser, compiler and model work uses the canonical shared-host
 admission lane. No preview or draft commit is claimed as a production release.
+The clean public build83432e16 retains both the prior polar/cave registration
+release5dba1c02 and AO/read-view releasef5c5fcff; their source/module identity is
+recorded separately in `production-terrain-before14.json`. This new preview and
+hybrid-fill milestone is not yet served.
 
 The current artifact adds a reused 72-segment auger envelope and hybrid native/CSG
 shovel editing, with worker preparation overlapping rendered tool contact. It
@@ -372,3 +376,37 @@ The release remains on hold. A guarded, retained-state per-sector probe will
 localize tolerance/topology growth and distinguish valid empty sectors from
 unstable support geometry. The existing precision, support and payment limits
 remain intact; no production approximation is qualified yet.
+
+Probe14 identifies an exact empty diagonal sector: valid status, zero triangles,
+zero volume and tolerance sentinel `−1`. Checking that sentinel as nonempty
+stamp metadata caused a false precision refusal. The correction returns no
+material after status validation, before checking nonempty reconstruction
+metadata. The other three sectors retain their complete material, including a
+nonempty 2.676 L corner. No per-sector volume floor is introduced.
+
+After that repair, the positive regression reaches a distinct support refusal.
+Probe15 preserves all four old body components and identifies a 9.293 mL piece
+with 0.1055 mL positive bearing contact (about 1.14%). The old fixed 1 mL contact
+requirement rejects that small, bearing piece. The candidate retains the old
+limit for components of at least one litre and requires contact exceeding 0.1%
+for smaller components: `min(1e−6, componentVolume × .001)` in cubic metres.
+Status and finite-volume checks precede acceptance. No geometry is simplified,
+component discarded, depletion reset or fractional soil rounded away. A new
+8 mL genuinely detached cube must still be refused. The captured first-fill
+regression must succeed meaningfully and cold-reload with conserved volume.
+
+The half-millimetre and slope experiments did not cure the empty sentinel.
+The rooted-brush prototype failed its diagnostic setup with an undefined local
+binding and was never applied. Its review checkpoint expired without a build
+or browser qualification. Neither experiment is claimed as a shipped geometric
+improvement. Independent source review accepts the narrow contact criterion
+for the measured case; rendered qualification remains pending.
+
+Run16 uses a direct paid-fill fixture: a declared saved cavity whose earlier
+excavator retains the removed-soil credit, two owned bags and zero loose player
+soil. The first meaningful Raise must quote and consume a bag. Only then does
+ordinary Bore/Dig/Smooth/Flatten continue, with exact per-stroke conservation,
+old-cut/ore/native-height retention and reload. No balance is rewritten during
+play, and no repeated saturated fills are used to force payment. Full terrain
+and input tests, 128 fill/re-dig cycles, historical replay, a new production
+artifact, all three input profiles and the broad boundary suite remain pending.

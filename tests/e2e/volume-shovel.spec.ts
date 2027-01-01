@@ -116,10 +116,10 @@ async function soil(page: Page) {
   });
 }
 
-// Owned tools, two bag units, 3.44 m³ recovered soil and flat RAW are declared engineering setup.
-// Restore the bore before re-digging, so newly dug fractional soil does not
-// invalidate the paid-fill premise. All actions/ledgers use the compiled runtime.
-test('shovel digs and blends a real auger cavity across native sectors with conserved fill and reload', async ({
+// Engineering setup: one saved cavity dug by an earlier worker, its retained
+// soil credit, owned tools/two bags and flat RAW. First restore that OLD cavity
+// using an actual quoted bag; then Bore/Dig/Smooth/Flatten through normal input.
+test('shovel restores a saved cave then deepens and blends it with conserved soil and reload', async ({
   page,
 }, info) => {
   const touch = !!info.project.use.hasTouch,
@@ -148,7 +148,17 @@ test('shovel digs and blends a real auger cavity across native sectors with cons
   await page.goto('/?quality=' + (touch ? 'low' : 'balanced'));
   await press(page, info, /^play/i);
   await ready(page);
-  await page.evaluate(async () => {
+  const prepared = JSON.parse(
+    fs.readFileSync('src/tests/fixtures/terrain/fresh-boundary-fill.json', 'utf8')
+  ).state;
+  // The old cavity's removed soil remains credited to its earlier excavator,
+  // not to this player's loose balance. No stock or ledger changes occur after
+  // this declared setup; the very first meaningful Raise must spend a bag.
+  prepared.removedVolume -= 3.44;
+  prepared.manualRemainder = 0;
+  prepared.autoOrdinal = { 'prepared-excavator': 1 };
+  prepared.autoRemainder = { 'prepared-excavator': prepared.removedVolume };
+  await page.evaluate(async (knownCave) => {
     const s = (document.querySelector('#app') as any).__vue_app__.config.globalProperties.$pinia._s,
       inv = s.get('inventory');
     for (const [id, index] of [
@@ -162,48 +172,22 @@ test('shovel digs and blends a real auger cavity across native sectors with cons
       });
     }
     await inv.addItem(inv.currentPlayerId, inv.createItemFromId('regolith', 2));
-    // Prior recovered soil is declared before any input. 3.44m³ leaves a smaller
-    // fraction than the first meaningful fill after collection. The first real bore
-    // crosses the four-m³ collection threshold; restoring its cavity then
-    // genuinely requires bag material, without repeatedly filling a closed top.
     await s.get('production').transact(({ production }: any) => {
-      production.excavation = {
-        version: 1,
-        patches: {},
-        removedVolume: 3.44,
-        manualRemainder: 3.44,
-        autoOrdinal: {},
-      };
-      return 'Prepared owned recovered soil';
+      production.excavation = knownCave;
+      return 'Prepared saved cave and prior worker credit';
     });
     await inv.equipItem(inv.currentPlayerId, inv.getItemById('auger').stackId);
     (window as any).camera.meshHead.rotation.x = 0.7;
-  });
+  }, prepared);
+  await expect
+    .poll(() =>
+      page.evaluate(() => window.scene.meshes.filter((m) => m.metadata?.volumetricTerrain).length)
+    )
+    .toBeGreaterThanOrEqual(4);
   await ready(page);
   const inputCounter = await countUiClicks(page, touch ? 'pointerup' : false);
   await expect(page.getByRole('button', { name: /^Bore\b/ }).first()).toBeEnabled();
   await captureUi(page, info, 'auger-envelope.png');
-  const beforeBore = await soil(page);
-  await press(page, info, /^Bore\b/);
-  await expect
-    .poll(() =>
-      page.evaluate(() => {
-        const p = (
-          document.querySelector('#app') as any
-        ).__vue_app__.config.globalProperties.$pinia._s.get('production');
-        return p.data.excavation?.removedVolume ?? 0;
-      })
-    )
-    .toBeGreaterThan(beforeBore.excavation.removedVolume);
-  await ready(page);
-  const afterBore = await soil(page);
-  expect(afterBore.regolith).toBeGreaterThan(beforeBore.regolith);
-  expect(
-    4 * (afterBore.regolith - beforeBore.regolith) +
-      afterBore.excavation.manualRemainder -
-      beforeBore.excavation.manualRemainder
-  ).toBeCloseTo(afterBore.excavation.removedVolume - beforeBore.excavation.removedVolume, 5);
-  record({ phase: 'bore', before: beforeBore, after: afterBore });
   const shovel = page.locator('.hotbar-container:not(.inventory-mode) [data-inventory-index="1"]');
   if (touch) await shovel.tap();
   else await shovel.click();
@@ -246,6 +230,7 @@ test('shovel digs and blends a real auger cavity across native sectors with cons
     const s = (document.querySelector('#app') as any).__vue_app__.config.globalProperties.$pinia._s;
     return s.get('player').interactions.find((a: any) => a.key === 'F')?.resourceDelta ?? 0;
   });
+  expect(quotedFill).toBeLessThan(0);
   if (quotedFill < 0) await captureUi(page, info, 'shovel-paid-fill-quote.png');
   await beginTerrainLatency(page, 'Raise', 'filledVolume');
   await press(page, info, /^Raise\b/);
@@ -267,6 +252,34 @@ test('shovel digs and blends a real auger cavity across native sectors with cons
     expect(afterFill.excavation.patches[key].cuts).toEqual(patch.cuts);
   record({ phase: 'fill', before: beforeFill, after: afterFill, added });
   await assertTerrainAlbedo(page, info, 'shovel-backfill');
+  const auger = page.locator('.hotbar-container:not(.inventory-mode) [data-inventory-index="0"]');
+  if (touch) await auger.tap();
+  else await auger.click();
+  await expect(page.getByRole('button', { name: /^Bore\b/ }).first()).toBeEnabled();
+  const beforeBore = await soil(page);
+  await press(page, info, /^Bore\b/);
+  await expect
+    .poll(() =>
+      page.evaluate(() => {
+        const p = (
+          document.querySelector('#app') as any
+        ).__vue_app__.config.globalProperties.$pinia._s.get('production');
+        return p.data.excavation?.removedVolume ?? 0;
+      })
+    )
+    .toBeGreaterThan(beforeBore.excavation.removedVolume);
+  await ready(page);
+  const afterBore = await soil(page);
+  expect(afterBore.regolith).toBeGreaterThanOrEqual(beforeBore.regolith);
+  expect(
+    4 * (afterBore.regolith - beforeBore.regolith) +
+      afterBore.excavation.manualRemainder -
+      beforeBore.excavation.manualRemainder
+  ).toBeCloseTo(afterBore.excavation.removedVolume - beforeBore.excavation.removedVolume, 5);
+  record({ phase: 'bore', before: beforeBore, after: afterBore });
+  if (touch) await shovel.tap();
+  else await shovel.click();
+  if (!(await options.isVisible())) await page.locator('.tool-overlay .tool-title').tap();
   const digMode = options.getByRole('button', { name: 'Dig', exact: true });
   if (touch) await digMode.tap();
   else await digMode.click();
@@ -327,45 +340,8 @@ test('shovel digs and blends a real auger cavity across native sectors with cons
     expect(after.ore).toEqual(before.ore);
     record({ phase: mode, before, after, worldSoil });
   }
-  // Rough cuts vary slightly. At most two additional meaningful floor layers
-  // can use the recovered fraction before payment; never force saturated edits.
-  if (!log.some((row: any) => row.before.regolith > row.after.regolith)) {
-    if (touch) await raise.tap();
-    else await raise.click();
-    for (
-      let i = 0;
-      i < 2 && !log.some((row: any) => row.before.regolith > row.after.regolith);
-      i++
-    ) {
-      const paidAim = await aimCavity(page, 'Raise', info);
-      expect('failed' in paidAim).toBe(false);
-      const before = await soil(page);
-      const quoted = await page.evaluate(() => {
-        const s = (document.querySelector('#app') as any).__vue_app__.config.globalProperties.$pinia
-          ._s;
-        return s.get('player').interactions.find((a: any) => a.key === 'F')?.resourceDelta ?? 0;
-      });
-      if (quoted < 0) await captureUi(page, info, 'shovel-paid-fill-quote.png');
-      await press(page, info, /^Raise\b/);
-      await expect
-        .poll(async () => (await soil(page)).excavation.filledVolume ?? 0)
-        .toBeGreaterThan(before.excavation.filledVolume ?? 0);
-      await ready(page);
-      const after = await soil(page),
-        added = after.excavation.filledVolume - (before.excavation.filledVolume ?? 0);
-      expect(added).toBeGreaterThanOrEqual(0.005);
-      expect(before.regolith - after.regolith).toBe(Math.max(0, -quoted));
-      expect(
-        (before.regolith - after.regolith) * 4 +
-          before.excavation.manualRemainder -
-          after.excavation.manualRemainder
-      ).toBeCloseTo(added, 5);
-      expect(after.ore).toEqual(before.ore);
-      record({ phase: 'meaningful-paid-fill', before, after, added, quoted });
-    }
-  }
-  // At least one meaningful, quoted stroke must consume an actual bag unit.
-  // Saturated-cavity refusal is covered separately; it cannot fund this claim.
+  // The first restoration paid for old excavation before new digging. It may
+  // be recovered by later work, but a quoted debit must actually have occurred.
   expect(log.some((row: any) => row.before.regolith > row.after.regolith)).toBe(true);
   await assertTerrainAlbedo(page, info, 'shovel-blended');
   const final = await soil(page),
