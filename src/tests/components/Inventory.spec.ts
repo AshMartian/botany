@@ -101,13 +101,14 @@ describe('Inventory Component', () => {
   test('should display 27 inventory slots', () => {
     const { getAllByRole } = renderInventory({ isInventoryOpen: true });
 
-    // Inventory slots are represented as divs with class 'inventory-slot'
-    // We need to filter because there might be other divs in the component
-    const slots = getAllByRole('generic').filter((element) =>
-      element.classList.contains('inventory-slot')
-    );
+    // Empty slots remain visible but cannot be activated by menu navigation.
+    const slots = getAllByRole('button', { name: 'Empty inventory slot' });
 
-    expect(slots.length).toBe(27);
+    expect(slots).toHaveLength(27);
+    for (const slot of slots) {
+      expect(slot).toHaveAttribute('aria-disabled', 'true');
+      expect(slot).toHaveAttribute('tabindex', '-1');
+    }
   });
 
   test('should display an item in the correct slot', async () => {

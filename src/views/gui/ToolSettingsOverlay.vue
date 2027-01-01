@@ -129,7 +129,7 @@ import { TouchActionGesture } from './TouchActionGesture';
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 import { equipment, gearId } from '@/models/inventory/Equipment';
 import { getItemIconById } from '@/models/inventory/ItemIconRegistry';
-import { isGameplayInputBlocked } from '@/models/playerSelf/ControllerJoystick';
+import { isWorldUIBlocked } from '@/models/playerSelf/ControllerJoystick';
 import { acceptsShortcut, gameplayCode } from '@/models/playerSelf/GameplayKeyboard';
 import { useAppStore } from '@/stores/appStore';
 import { useBuildingStore } from '@/stores/buildingStore';
@@ -144,7 +144,7 @@ const inventory = useInventoryStore();
 const buildings = useBuildingStore();
 const id = computed(() => gearId(inventory.loadout.hand?.id));
 const panel = computed(() =>
-  id.value && !isGameplayInputBlocked() && !buildings.isPlacing
+  id.value && !isWorldUIBlocked() && !buildings.isPlacing
     ? toolSettings[id.value]?.()
     : undefined
 );

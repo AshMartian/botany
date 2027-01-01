@@ -1,3 +1,5 @@
+import { GamepadInput } from '@/services/GamepadInput';
+import { useMachineStore } from '@/stores/machineStore';
 import '@/stores/terrainStore';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { nextTick } from 'vue';
@@ -238,4 +240,43 @@ it('limits a held steering command to the same bend and gradient the tracks will
   expect(drive()).toBe(true);
   expect(rig.heading).toBe(cab.heading);
   expect(rig.pitch).toBe(cab.pitch);
+});
+
+it('holds a focused cab control through the Space path used by gamepad A and releases on blur', () => {
+  vi.useFakeTimers();
+  const cab = useBorerStore(),
+    view = render(BorerCab),
+    forward = view.getByTestId('borer-forward');
+  forward.focus();
+  const event = (type: string) =>
+    forward.dispatchEvent(
+      new KeyboardEvent(type, { bubbles: true, cancelable: true, code: 'Space', key: ' ' })
+    );
+  event('keydown');
+  expect(cab.throttle).toBe(1);
+  event('keyup');
+  expect(cab.throttle).toBe(0);
+  event('keydown');
+  expect(cab.throttle).toBe(1);
+  forward.dispatchEvent(new FocusEvent('blur'));
+  expect(cab.throttle).toBe(0);
+});
+
+it('retains the cab F lower control when the global gamepad/menu router is installed', () => {
+  vi.useFakeTimers();
+  useMachineStore().isOpen = true;
+  const cab = useBorerStore(),
+    router = new GamepadInput();
+  router.start();
+  render(BorerCab);
+  try {
+    const before = cab.pitch;
+    key('KeyF');
+    key('KeyF', 'keyup');
+    expect(cab.pitch).toBe(before - 1);
+    expect(cab.activeId).toBe('dock');
+    expect(useMachineStore().isOpen).toBe(true);
+  } finally {
+    router.stop();
+  }
 });

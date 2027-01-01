@@ -14,7 +14,7 @@ import {
 export { commands, padButtons, keys, titles, type Command } from '@/models/ControlBindings';
 const defaults = (): Bindings => ({
   key: { F: 'F', E: 'E', Power: 'Q' },
-  pad: { F: 'A', E: 'X', Power: '' },
+  pad: { F: 'RT', E: 'X', Power: 'Y' },
 });
 const storageKey = 'terraform.machine-controls.v1';
 function load(): Bindings {

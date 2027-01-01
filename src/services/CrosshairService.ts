@@ -4,7 +4,7 @@ import { useSurveyToolStore } from '@/stores/surveyToolStore';
 import { inspectionReach, resourceInspection, showResourceInspection } from './ResourceInspection';
 import { interiorTarget } from './InteriorTarget';
 import { connectionTarget } from './ConnectionTarget';
-import { MachinePad, useMachineControlsStore } from '@/stores/machineControlsStore';
+import { useMachineControlsStore } from '@/stores/machineControlsStore';
 import { hideBrush } from './ToolPreview';
 import {
   actionIdentity,
@@ -173,35 +173,10 @@ class CrosshairService {
     this.scene = globalThis.scene;
     this.registerInteractionHandler(this.surveyHandler);
 
-    const controls = useMachineControlsStore(),
-      pad = new MachinePad();
-    let supported = typeof navigator.getGamepads === 'function';
-    // Set up the observer for continuous raycast
+    // Global gamepad ownership lives in GamepadInput, including before a mission.
     this.observer = this.scene.onBeforeRenderObservable.add(() => {
       this.performCrosshairRaycast();
       this.repeatHeldActions();
-      if (!supported) return;
-      let pads;
-      try {
-        pads = navigator.getGamepads();
-      } catch {
-        supported = false;
-        controls.connected = false;
-        return;
-      }
-      const { connected, press } = pad.sample(pads);
-      if (controls.connected !== connected) controls.connected = connected;
-      if (
-        !press ||
-        !useMachineGlanceStore().card ||
-        !this.currentHit ||
-        document.hidden ||
-        !document.hasFocus() ||
-        document.activeElement?.closest('input,select,textarea,[contenteditable=true]')
-      )
-        return;
-      const action = controls.lookup('pad', press);
-      if (action) this.interact(action);
     });
 
     this.isInitialized = true;
