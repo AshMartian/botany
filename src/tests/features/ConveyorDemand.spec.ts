@@ -508,7 +508,7 @@ it.each([false, true])(
         super(['iron', 'silicon']);
       }
       preferredCargo(source: boolean) {
-        return source ? ['silicon', 'iron'] : [];
+        return source ? ['silicon'] : [];
       }
     }
     const blueprint = 'demand-experiment-preferred-source';
@@ -535,3 +535,33 @@ it.each([false, true])(
     }
   }
 );
+
+it('keeps source cargo preference inside its route so active work beats preferred overflow', () => {
+  class Source extends FixedAutomation {
+    constructor() {
+      super(['iron', 'silicon']);
+    }
+    preferredCargo(source: boolean) {
+      return source ? ['silicon'] : [];
+    }
+  }
+  const blueprint = 'demand-experiment-route-scoped-preference';
+  AutomationRegistry.register(blueprint, new Source());
+  try {
+    const n = factory(true);
+    n.sites[0].blueprintId = blueprint;
+    n.unit('source').stock = { silicon: 2, iron: 2 };
+    const first = planConveyors(
+      n.state,
+      new Map(n.sites.map((site) => [site.id, site])),
+      () => 1,
+      1
+    ).loads[0];
+    expect(first).toMatchObject({ item: 'iron', to: 'work' });
+    n.tick(100);
+    expect(n.unit('work').stock.iron).toBe(2);
+    expect(n.unit('overflow').stock.silicon).toBe(2);
+  } finally {
+    AutomationRegistry.unregister(blueprint);
+  }
+});

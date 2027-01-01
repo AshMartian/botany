@@ -569,14 +569,18 @@ export function planConveyors(
       const inputs = receiverOwned
         ? receiverInputs
         : automationCapability(choice.source.blueprintId).preferredCargo(true);
-      const rank = inputs.indexOf(choice.item);
+      const index = inputs.indexOf(choice.item);
+      const rank = !receiverOwned && index < 0 ? inputs.length : index;
       return (
         rank <= 0 ||
         !choices.some(
           (other) =>
             (receiverOwned
               ? other.destination.id === choice.destination.id
-              : other.source.id === choice.source.id) &&
+              : other.source.id === choice.source.id &&
+                other.destination.id === choice.destination.id &&
+                other.path.length === choice.path.length &&
+                other.path.every((line, i) => line.id === choice.path[i].id)) &&
             inputs.indexOf(other.item) >= 0 &&
             inputs.indexOf(other.item) < rank
         )
