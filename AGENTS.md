@@ -2,6 +2,13 @@ Treat RESOURCE_INDEX.md as your baseline, not a CAGE. Before building any new sy
 
 For gameplay feature acceptance or strategy experiments, follow [the one-agent playtesting standard](docs/AGENT_PLAYTESTING.md). One QA owner selects the site, tests layouts and distances, inspects the live 3D colony, plays through normal controls, and records outcomes and reload evidence. Keep prepared fixtures distinct from funded fresh-save strategy claims.
 
+## Share Ashbox resources
+
+- Browser QA, builds, dependency installation and compiler/test workers share one host-wide admission lane. Use the guarded npm scripts. For `npm ci`, custom commands or older worktrees, wrap the command with `node /mnt/sammy/code/Terraform-Together/scripts/qa/host-resources.mjs run --kind=install -- npm ci` (choose `browser`, `build`, `types` or `test` as appropriate). Inspect ownership and headroom with the same launcher's `status` command.
+- Keep one QA owner and one bounded run. Do not bypass a queued or blocked run with a new port, TMPDIR, direct binary or retry in another worktree. Resource admission failure is **blocked**, not a gameplay failure. Stop your own job and confirm its helpers are gone before retrying. Never kill an unrelated browser or preview.
+- Code editing and lightweight isolated checks can run in parallel. Persistent game clients and development previews are outside this exclusive lane; explicitly own and stop them when idle, and coordinate them during resource pressure. See [admission and incident evidence](docs/QA_RESOURCE_INCIDENT_2026-12-31.md).
+- `/tmp`, `/dev/shm` and `/run/user` are RAM-backed on Ashbox and can occupy swap long after a job exits. Keep large dependencies, build toolchains and durable evidence on disk. Record scratch ownership and resume commands; reclaim only verified disposable caches or byte-identical duplicates. Preserve player profiles, saves and unique evidence. Do not reset swap to hide occupied temporary storage.
+
 ## Ship a verified local game on Ashbox
 
 - The canonical checkout is `/mnt/sammy/code/Terraform-Together`. **Local main** is the only release source for https://ashbox.tailb01c12.ts.net:4175/. A commit in a separate clone, GitHub push, Vite preview or old `ipad-release` branch does not publish here.
