@@ -205,6 +205,7 @@
               @pointerup.prevent="release(axis.axis)"
               @pointercancel="release(axis.axis)"
               @lostpointercapture="release(axis.axis)"
+              data-gamepad-hold
               @keydown.space.prevent="service()?.setInput({ [axis.axis]: direction })"
               @keyup.space.prevent="release(axis.axis)"
               @blur="release(axis.axis)"
@@ -219,6 +220,7 @@
   </section>
 </template>
 <script setup lang="ts">
+import { captureControlPointer } from '@/services/ControlPointer';
 import { computed, onBeforeUnmount, watch } from 'vue';
 import { Matrix, Quaternion, Vector3 } from '@babylonjs/core';
 import { rocketThrustDirection } from '@/models/starship/FlightDynamics';
@@ -302,7 +304,7 @@ function throttle(event: Event) {
   service()?.setThrottle(Number((event.target as HTMLInputElement).value) / 100);
 }
 function press(event: PointerEvent, axis: 'pitch' | 'yaw' | 'roll', direction: number) {
-  (event.currentTarget as HTMLElement).setPointerCapture(event.pointerId);
+  captureControlPointer(event);
   service()?.setInput({ [axis]: direction });
 }
 function release(axis: 'pitch' | 'yaw' | 'roll') {

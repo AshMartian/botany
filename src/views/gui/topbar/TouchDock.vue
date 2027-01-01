@@ -120,7 +120,7 @@
 <script setup lang="ts">
 import WorldBuildIcon from '../WorldBuildIcon.vue';
 import { computed, ref, watch, onMounted, onBeforeUnmount } from 'vue';
-import { isGameplayInputBlocked } from '@/models/playerSelf/ControllerJoystick';
+import { isWorldUIBlocked } from '@/models/playerSelf/ControllerJoystick';
 import { useInventoryStore } from '@/stores/inventoryStore';
 import { useBuildingStore } from '@/stores/buildingStore';
 import { useMachineStore } from '@/stores/machineStore';
@@ -140,7 +140,7 @@ const app = useAppStore(),
   buildings = useBuildingStore(),
   machine = useMachineStore(),
   survey = useSurveyToolStore();
-const blocked = computed(isGameplayInputBlocked);
+const blocked = computed(isWorldUIBlocked);
 const navigationButton = ref<HTMLButtonElement>();
 function closeNavigation() {
   app.touchNavigationOpen = false;

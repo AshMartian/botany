@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { captureControlPointer } from '@/services/ControlPointer';
 import {
   Camera,
   Color3,
@@ -27,7 +28,7 @@ function down(e: PointerEvent, key: string) {
   if (e.button !== 0) return;
   emit('select', key);
   drag = { id: e.pointerId, x: e.clientX, angle: key === props.selected ? yaw.value : 0 };
-  (e.currentTarget as HTMLElement).setPointerCapture?.(e.pointerId);
+  captureControlPointer(e);
 }
 function move(e: PointerEvent) {
   if (drag?.id === e.pointerId) yaw.value = drag.angle + (e.clientX - drag.x) * 0.023;

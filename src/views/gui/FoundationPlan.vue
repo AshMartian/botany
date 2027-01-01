@@ -1,11 +1,12 @@
 <script setup lang="ts">
+import { captureControlPointer } from '@/services/ControlPointer';
 import WorldBuildIcon from './WorldBuildIcon.vue';
 import type { FoundationFootprint } from '@/models/building/FoundationFootprint';
 const props = defineProps<{ shape: FoundationFootprint }>();
 const emit = defineEmits<{ (e: 'change', shape: FoundationFootprint): void }>();
 function resize(e: PointerEvent) {
   const svg = e.currentTarget as SVGSVGElement;
-  if (e.type === 'pointerdown' && e.button === 0) svg.setPointerCapture(e.pointerId);
+  if (e.type === 'pointerdown' && e.button === 0) captureControlPointer(e, svg);
   if (!svg.hasPointerCapture(e.pointerId)) return;
   const p = new DOMPoint(e.clientX, e.clientY).matrixTransform(svg.getScreenCTM()!.inverse());
   emit('change', { ...props.shape, width: p.x / 10, depth: p.y / 10 });

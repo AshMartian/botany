@@ -57,6 +57,7 @@
 </template>
 
 <script setup lang="ts">
+import { captureControlPointer } from '@/services/ControlPointer';
 import {mapImageRect,mapTileInView,mapTilesOverlap,mapTilePriority} from '@/models/navigation/MapViewTiles';
 import { usePerformanceStore } from '@/stores/performanceStore';
 import performanceService from '@/services/PerformanceService';
@@ -852,7 +853,7 @@ function down(event: PointerEvent): void {
   stopCoast();
   lastPan = { x: event.clientX, y: event.clientY, time: performance.now() };
   pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
-  canvas.value.setPointerCapture(event.pointerId);
+  captureControlPointer(event, canvas.value);
   if (pointers.size >= 2) {
     pinch = { distance: pointerDistance(), span: span.value };
     drag = null;

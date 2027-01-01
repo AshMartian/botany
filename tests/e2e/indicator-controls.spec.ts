@@ -1,7 +1,9 @@
 import { test, expect, type Page } from '@playwright/test';
+import { seedLegacyTerrainLocation } from './helpers/excavatorReview';
 import { chooseOption } from './helpers/selection';
 
 async function spawn(page: Page, distance = 5) {
+  await seedLegacyTerrainLocation(page);
   await page.goto('/?quality=low');
   const play = page.locator('.play .button').first();
   if (await page.evaluate(() => navigator.maxTouchPoints > 0)) await play.tap({ timeout: 45000 });
@@ -94,7 +96,8 @@ test('inspect a pole, remap keys and use a held gamepad button once', async ({ p
   });
   await spawn(page);
   await page.evaluate(async () => {
-    const stores = (document.querySelector('#app') as any).__vue_app__.config.globalProperties.$pinia._s;
+    const stores = (document.querySelector('#app') as any).__vue_app__.config.globalProperties
+      .$pinia._s;
     const inv = stores.get('inventory');
     await inv.addItem(inv.currentPlayerId, inv.createItemFromId('auger'));
     await inv.equipItem(inv.currentPlayerId, inv.getItemById('auger').stackId);
@@ -167,6 +170,18 @@ test('inspect a pole, remap keys and use a held gamepad button once', async ({ p
   await page.waitForTimeout(700);
   await button(3, true);
   await expect.poll(state).toMatchObject({ open: true });
+  await button(3, false);
+  await page.waitForTimeout(150);
+  await button(3, true);
+  await expect.poll(state).toMatchObject({ open: false });
+  await button(3, false);
+  await page.waitForTimeout(700);
+  // Actual aimed-console entry and the unchanged initial dialog focus.
+  await aim(page, 'pole');
+  await page.keyboard.press('KeyF');
+  await expect.poll(state).toMatchObject({ open: true });
+  await page.keyboard.press('KeyF');
+  await expect.poll(state).toMatchObject({ open: false });
   expect(errors).toEqual([]);
 });
 test('a distant indicator is read only and an obstruction hides it', async ({ page }) => {
