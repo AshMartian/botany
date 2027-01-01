@@ -67,8 +67,9 @@ async function tabMeasurements(qa,panel,label,count) {
           const rects=[...range.getClientRects()].filter(r=>r.width>0&&r.height>0);
           const lines=new Set(rects.map(r=>Math.round(r.top*2)/2)).size;
           const style=getComputedStyle(span);
+          const icons=[...button.querySelectorAll('svg.build-icon')].map(icon=>{const r=icon.getBoundingClientRect();return {display:getComputedStyle(icon).display,x:r.x,y:r.y,w:r.width,h:r.height,bottom:r.bottom};});
           return {label:span.textContent.trim(),x:b.x,y:b.y,w:b.width,h:b.height,
-            fontSize:parseFloat(style.fontSize),selected:button.getAttribute('aria-selected'),focused:document.activeElement===button,focusVisible:button.matches(':focus-visible'),outline:getComputedStyle(button).outline,lines,textRects:rects.map(r=>({x:r.x,y:r.y,w:r.width,h:r.height})),
+            icons,fontSize:parseFloat(style.fontSize),selected:button.getAttribute('aria-selected'),focused:document.activeElement===button,focusVisible:button.matches(':focus-visible'),outline:getComputedStyle(button).outline,lines,textRects:rects.map(r=>({x:r.x,y:r.y,w:r.width,h:r.height})),
             inside:b.x>=0&&b.y>=0&&b.right<=innerWidth&&b.bottom<=innerHeight,
             textInside:rects.every(r=>r.x>=b.x&&r.right<=b.right&&r.y>=b.y&&r.bottom<=b.bottom),
             hit:button.contains(document.elementFromPoint(b.x+b.width/2,b.y+b.height/2)),
@@ -80,6 +81,7 @@ async function tabMeasurements(qa,panel,label,count) {
   qa.check(label,samples.every(s=>s.panel.w>0&&s.panel.h>0&&s.panel.inside&&s.panel.overflow<=1&&
     s.tabs.length===count&&s.tabs.every(t=>t.w>=44&&t.h>=44&&t.fontSize>=11&&t.inside&&t.hit&&t.overflow<=1)),samples);
   qa.check(label + '-singleline', samples.every(s=>s.tabs.every(t=>t.lines===1&&t.textInside)),samples);
+  qa.check(label + '-icon-layout',samples.every(s=>s.tabs.every(t=>t.icons.length===1&&(s.viewport.h<=450?t.icons.every(i=>i.display==='none'&&i.w===0&&i.h===0):s.viewport.w<=360?t.icons.every(i=>i.display!=='none'&&i.w>0&&i.h>0&&i.bottom<=Math.min(...t.textRects.map(r=>r.y))):true))),samples);
   await qa.checkpoint(label);
 }
 export default function(options={}) {

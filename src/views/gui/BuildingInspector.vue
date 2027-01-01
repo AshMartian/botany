@@ -622,7 +622,7 @@ footer span {
     flex-direction: row;
     font-size: 11px;
   }
-  nav svg {
+  .building-inspector nav[role='tablist'] :deep(.build-icon) {
     display: none;
   }
   nav {
