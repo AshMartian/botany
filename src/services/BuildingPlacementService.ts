@@ -13,6 +13,7 @@ import {
 import {
   DEFAULT_FOOTPRINT_RADIUS,
   previewBoundary,
+  siteBoundary,
   structureConflicts,
 } from '@/models/building/StructureBoundaries';
 import { requestGamePointer } from '@/models/playerSelf/PointerLook';
@@ -99,6 +100,13 @@ export const placementReach = (b: IBuildObject) => b.floorPlan ? 18
   : b.id === 'industrial_factory_01' && b.previewFactoryExpansion
     ? Math.max(MAX_PLAYER_PLACEMENT_DIST, (b.footprintRadius ?? 6.3) + 8)
     : MAX_PLAYER_PLACEMENT_DIST;
+export function placementGroundFootprint(
+  blueprint: Pick<IBuildObject, 'id' | 'foundationFootprint' | 'previewFactoryExpansion'>
+) {
+  return blueprint.id === 'industrial_factory_01'
+    ? factoryFootprint(blueprint.previewFactoryExpansion)
+    : blueprint.foundationFootprint;
+}
 const RAYCAST_THROTTLE_MS = 50; // Fallback throttle when TerrainManager is unavailable
 const CAMERA_POS_EPSILON_SQ = 1e-5;
 const CAMERA_DIR_EPSILON_SQ = 1e-6;
@@ -856,7 +864,7 @@ export default class BuildingPlacementService {
       const blendRadius = innerRadius + 2.5;
       const modManager = TerrainModificationManager.getInstance();
       modManager.setScene(this.scene);
-      const footprint = this.currentBlueprint.foundationFootprint;
+      const footprint = placementGroundFootprint(this.currentBlueprint);
       const chunkId = this.lastHitChunkId;
       const plan = performanceService.measure('build.earthworks', () =>
         modManager.previewFlattenAtPoint(
@@ -1283,12 +1291,14 @@ export default class BuildingPlacementService {
     if (!ground || b.foundationId) return;
     if (b.blueprintId === 'pipe_joint_01')
       return { change: undefined, yieldQty: 0, flatten: undefined };
-    const radius = workRadius(b);
+    const boundary = siteBoundary(b, useProductionStore().data, WorldManager.getSpatialOrigin());
+    const radius = boundary.radius;
     const terrain = TerrainModificationManager.getInstance();
     terrain.setScene(this.scene);
-    const shape = b.foundationFootprint
-      ? { footprint: b.foundationFootprint, yaw: rotationYaw(b.rotation) }
-      : undefined;
+    const groundShape = b.blueprintId === 'industrial_factory_01'
+      ? factoryFootprint(useProductionStore().data.units[b.id]?.expanded)
+      : boundary.shape;
+    const shape = groundShape ? { footprint: groundShape, yaw: boundary.yaw } : undefined;
     const preview = (height: number) =>
       terrain.previewFlattenAtPoint(ground.chunkId, x, z, height, radius, radius + 2.5, shape);
     const quote = preview(y);
@@ -1439,8 +1449,9 @@ export default class BuildingPlacementService {
       const groundPoint = this.lastHitGroundPoint.clone();
       const innerRadius = this.currentBlueprint.footprintRadius ?? 2.2;
       const blendRadius = innerRadius + 2.5;
-      const footprint = this.currentBlueprint.foundationFootprint
-        ? { footprint: this.currentBlueprint.foundationFootprint, yaw: this.currentRotationY }
+      const groundShape = placementGroundFootprint(this.currentBlueprint);
+      const footprint = groundShape
+        ? { footprint: groundShape, yaw: this.currentRotationY }
         : undefined;
       const cuts =
         this.currentBlueprint.id === 'pipe_joint_01' && !this.buildingStore.worldBuild?.moving

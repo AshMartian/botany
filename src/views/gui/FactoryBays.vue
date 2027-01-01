@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useTerrainStore } from '@/stores/terrainStore';
 import { cycleSeconds } from '@/models/machines/ProcessorQueue';
 import { recoverSoil } from '@/models/machines/RegolithRecovery';
 import { machineSectionTarget } from './hubNavigation';
@@ -61,12 +62,19 @@ const stock = computed(() => unit.value?.stock ?? {});
 const used = computed(() => usedCapacity(unit.value));
 const expanded = computed(() => unit.value?.expanded ?? false);
 const count = computed(() => factoryBayCount(expanded.value));
+const terrain = useTerrainStore();
 const belts = computed(() => unit.value?.belts ?? []);
 const meter = computed(() => unit.value?.meter);
 const entry = useBuildingStore().worldBuild;
 const focusBelt = entry?.focusId === props.siteId ? entry.floorBelt : undefined;
 const editing = ref(props.layout || (retained?.editing ?? !!focusBelt));
 const starter = ref<FactoryStarter>(retained?.starter ?? 'ore');
+const expansionQuote = computed(() => {
+  terrain.lastUpdated;
+  return editing.value && moduleCount(expanded.value) < MAX_FLOOR_MODULES
+    ? production.factoryExpansionQuote(props.siteId)
+    : { cost: EXPANSION_COST, fill: 0, yieldQty: 0, issue: undefined };
+});
 const line = computed(() => starterLine(starter.value, expanded.value, unit.value?.residue));
 const quantities = (record: Record<string, number>, byId = false) =>
   Object.entries(record)
@@ -499,7 +507,7 @@ function move(item: string, quantity: number, direction: 'deposit' | 'withdraw')
       <div class="actions">
         <span
           class="cost"
-          v-for="(q, k) in EXPANSION_COST"
+          v-for="(q, k) in expansionQuote.cost"
           :key="k"
           :class="{ short: materials.count(k) < q }"
           ><ResourceItemIcon :item="k" decorative />{{ k }} {{ materials.count(k) }} / {{ q }}</span
@@ -508,11 +516,13 @@ function move(item: string, quantity: number, direction: 'deposit' | 'withdraw')
       <button
         type="button"
         data-testid="factory-expand"
-        :disabled="pending || !materials.canFund(EXPANSION_COST)"
-        @click="submit(() => production.expandFactory(props.siteId))"
+        :disabled="pending || !!expansionQuote.issue || !materials.canFund(expansionQuote.cost)"
+        @click="submit(() => production.expandFactory(props.siteId, moduleCount(expanded), expansionQuote.fill, expansionQuote.yieldQty))"
       >
         {{ expanded ? 'Add floor module · ' + (count + 8) + ' bays' : 'Expand to 8 bays' }}
       </button>
+      <small v-if="expansionQuote.issue" role="status">{{ expansionQuote.issue }}</small>
+      <small v-else-if="expansionQuote.yieldQty">Leveling returns {{ expansionQuote.yieldQty }} Regolith</small>
     </details>
     <div class="editor">
       <div class="bar">

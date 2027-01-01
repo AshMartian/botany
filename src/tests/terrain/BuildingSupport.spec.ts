@@ -1,3 +1,7 @@
+import { factoryFootprint } from '@/models/building/FactoryLayout';
+import { foundationDistance } from '@/models/building/FoundationFootprint';
+import { useTerrainStore } from '@/stores/terrainStore';
+import WorldManager from '@/models/terrain/WorldManager';
 import { createCraftedItem } from '@/models/building/CraftingRecipe';
 import 'fake-indexeddb/auto';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -256,4 +260,111 @@ it('quotes the same fill after a short move as the vacated terrain requires', ()
   const actual = terrain.flattenTerrainAtPoint('0_0', x, center, 11, 2, 4.5);
   expect(actual.fillVolume).toBeCloseTo(moveQuote.fillVolume);
   expect(actual.regolithNeeded).toBe(moveQuote.regolithNeeded);
+});
+
+
+it.each([0, Math.PI / 4, Math.PI / 2])(
+  'levels a full expanded factory and its grid border, including small bumps, at yaw %s',
+  (yaw) => {
+    useBuildingStore().placedBuildings = [];
+    const terrain = TerrainModificationManager.getInstance();
+    const positions = mesh.getVerticesData('position')!;
+    for (let i = 1; i < positions.length; i += 3) positions[i] = 10.015;
+    mesh.updateVerticesData('position', positions);
+    const footprint = factoryFootprint(2);
+    const radius = Math.hypot(footprint.width, footprint.depth) / 2;
+    const shape = { footprint, yaw };
+    const quote = terrain.previewFlattenAtPoint('0_0', center, center, 10, radius, radius + 2.5, shape);
+    expect(quote.vertexDeltas.length).toBeGreaterThan(250);
+    const actual = terrain.flattenTerrainAtPoint('0_0', center, center, 10, radius, radius + 2.5, shape);
+    expect(actual.vertexDeltas).toEqual(quote.vertexDeltas);
+    const graded = mesh.getVerticesData('position')!;
+    let border = 0;
+    for (let i = 0; i < graded.length; i += 3) {
+      const distance = foundationDistance(footprint, graded[i] - center, graded[i + 2] - center, yaw);
+      if (distance <= 128 / 127) {
+        expect(graded[i + 1]).toBeCloseTo(10, 5);
+        if (distance > 0) border++;
+      }
+    }
+    expect(border).toBeGreaterThan(40);
+    // Every triangle interpolating a physical floor edge has level corners.
+    for (const x of [-footprint.width / 2, 0, footprint.width / 2]) {
+      for (const z of [-footprint.depth / 2, 0, footprint.depth / 2]) {
+        const worldX = center + x * Math.cos(yaw) + z * Math.sin(yaw);
+        const worldZ = center + z * Math.cos(yaw) - x * Math.sin(yaw);
+        const gx = Math.floor(worldX * 127 / 128), gz = Math.floor(worldZ * 127 / 128);
+        for (const dx of [0, 1]) for (const dz of [0, 1])
+          expect(graded[index(gx + dx, gz + dz) + 1]).toBeCloseTo(10, 5);
+      }
+    }
+  }
+);
+
+it('persists the same exact support height on both copies of a chunk seam', async () => {
+  useBuildingStore().placedBuildings = [];
+  const neighbour = mesh.clone('terrain_chunk_1_0');
+  if (!neighbour) throw Error('Could not create seam fixture');
+  neighbour.makeGeometryUnique();
+  neighbour.position.x = 128;
+  for (const [target, height] of [[mesh, 10.015], [neighbour, 9.985]] as const) {
+    const positions = target.getVerticesData('position')!;
+    for (let i = 1; i < positions.length; i += 3) positions[i] = height;
+    target.updateVerticesData('position', positions);
+  }
+  const terrain = TerrainModificationManager.getInstance();
+  terrain.flattenTerrainAtPoint('0_0', 127, center, 10, 4, 6.5);
+  expect(mesh.getVerticesData('position')![index(127, 64) + 1]).toBe(10);
+  expect(neighbour.getVerticesData('position')![index(0, 64) + 1]).toBe(10);
+  await vi.waitFor(() => {
+    for (const [id, x] of [['0_0', 127], ['1_0', 0]] as const) {
+      const saved = useTerrainStore().chunks[WorldManager.persistenceKey(id)];
+      expect(saved?.vertexData.find((p) => p.x === x && p.y === 64)?.height).toBe(10);
+    }
+  });
+});
+
+it('quotes and funds expansion grading once, rejecting a shortage or changed fill quote before touching ground', async () => {
+  const { useProductionStore } = await import('@/stores/productionStore');
+  const { useInventoryStore } = await import('@/stores/inventoryStore');
+  const { usePlayerStore } = await import('@/stores/playerStore');
+  const player = 'factory-ground';
+  usePlayerStore().setPlayerId(player);
+  const inventory = useInventoryStore();
+  inventory.maxInventorySize = 100;
+  for (const [id, q] of [['iron', 30], ['wire', 20], ['power_core', 4]] as const)
+    await inventory.addItem(player, createCraftedItem(id, q));
+  useBuildingStore().placedBuildings = [{
+    id: 'factory', blueprintId: 'industrial_factory_01', factoryLayout: 1,
+    position: { x: center, y: 10.3, z: center },
+    rotation: { x: 0, y: 0, z: 0, w: 1 }, placedByPlayerId: player,
+  }];
+  vi.stubGlobal('terrainManager', {
+    sampleHeightAtEngine: () => ({ y: 10, chunkId: '0_0' }),
+  });
+  const production = useProductionStore();
+  const quote = production.factoryExpansionQuote('factory');
+  expect(quote.fill).toBeGreaterThan(0);
+  expect(quote.cost.Regolith).toBe(quote.fill);
+  expect(await production.expandFactory('factory', 0, quote.fill)).toBe(false);
+  expect(production.message).toMatch(/Regolith/i);
+  expect(mesh.getVerticesData('position')![index(64, 64) + 1]).toBe(10);
+  await inventory.addItem(player, createCraftedItem('regolith', quote.fill));
+  expect(await production.expandFactory('factory', 0, quote.fill + 1)).toBe(false);
+  expect(production.message).toMatch(/Ground changed/);
+  expect(await production.expandFactory('factory', 0, quote.fill, quote.yieldQty + 1)).toBe(false);
+  expect(production.message).toMatch(/Ground changed/);
+  const quantity = (id: string) => inventory.items.filter((i) => i.id === id).reduce((n, i) => n + i.quantity, 0);
+  expect(quantity('iron')).toBe(30);
+  expect(await production.expandFactory('factory', 0, quote.fill), production.message).toBe(true);
+  expect(production.data.units.factory.expanded).toBe(true);
+  expect(quantity('iron')).toBe(24);
+  expect(quantity('regolith')).toBe(0);
+  expect(mesh.getVerticesData('position')![index(64, 64) + 1]).toBeCloseTo(10.3, 5);
+  await vi.waitFor(() => {
+    const row = useTerrainStore().chunks[WorldManager.persistenceKey('0_0')];
+    expect(row?.vertexData.find((p) => p.x === 64 && p.y === 64)?.height).toBeCloseTo(10.3, 5);
+  });
+  expect(await production.load()).toBe(true);
+  expect(production.data.units.factory.expanded).toBe(true);
 });

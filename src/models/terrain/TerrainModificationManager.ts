@@ -1,3 +1,4 @@
+import { factoryFootprint } from '@/models/building/FactoryLayout';
 import { type RoomOwner } from '@/services/shared/SharedActions';
 import type { RecordTerrainChange } from '@/services/GameSaves';
 import { structureUpgrade } from '@/models/building/StructureUpgrades';
@@ -8,7 +9,7 @@ import { activeOreFrame, engineToOre } from './OreCoordinates';
 import { isExcavatedSector } from './ExcavationSupport';
 import { useProductionStore } from '@/stores/productionStore';
 import { brushRadius, shovelPlan, type EarthSample, type ShovelMode } from './ShovelBrush';
-import { foundationContains, rotationYaw } from '../building/FoundationFootprint';
+import { foundationContains, foundationRadius, rotationYaw } from '../building/FoundationFootprint';
 import type { FlattenFootprint } from './TerrainEarthworks';
 import { Mesh, VertexBuffer, Scene as BabylonScene } from '@babylonjs/core';
 import { useBuildingStore } from '@/stores/buildingStore';
@@ -76,7 +77,8 @@ export default class TerrainModificationManager {
     dig = false
   ): (x: number, z: number) => false | 'excavation' | 'foundation' {
     const margin = this.chunkSize / (this.resolution - 1);
-    const excavation = useProductionStore().data.excavation;
+    const state = useProductionStore().data;
+    const excavation = state.excavation;
     const origin = engineToOre({ x: 0, y: 0, z: 0 });
     const footprints = useBuildingStore()
       .placedBuildings.filter(
@@ -88,7 +90,9 @@ export default class TerrainModificationManager {
       )
       .map((site) => ({
         ...site.position,
-        footprint: site.foundationFootprint,
+        footprint: site.blueprintId === 'industrial_factory_01'
+          ? factoryFootprint(state.units[site.id]?.expanded)
+          : site.foundationFootprint,
         yaw: rotationYaw(site.rotation),
         radius:
           (dig && site.blueprintId === DOME
@@ -454,7 +458,8 @@ export default class TerrainModificationManager {
           currentDelta[2] += d.delta;
           chunkUpdates.set(d.vertexIndex, currentDelta);
         }
-        if (room) this.processBatchUpdate(targetChunkId, 0.05, room);
+        // A support plane must retain even sub-centimetre corrections.
+        this.processBatchUpdate(targetChunkId, 1e-6, room);
       }
 
       if (innerRadius > 0 && targetMesh.metadata?.terrainChunk?.paintSplatAtLocal) {
@@ -542,7 +547,11 @@ export default class TerrainModificationManager {
     const spacing = this.chunkSize / (this.resolution - 1);
     const vertexX = Math.round(localX / spacing);
     const vertexZ = Math.round(localZ / spacing);
-    const radiusVertices = Math.max(1, Math.ceil(blendRadius / spacing));
+    const boundsRadius = Math.max(
+      blendRadius,
+      footprint ? foundationRadius(footprint.footprint) + Math.max(0, blendRadius - innerRadius) : 0
+    ) + spacing * Math.SQRT2;
+    const radiusVertices = Math.max(1, Math.ceil(boundsRadius / spacing));
 
     const candidates: Array<{ chunkId: string; chunkX: number; chunkY: number; mesh: Mesh }> = [
       { chunkId, chunkX, chunkY, mesh: primaryMesh },
@@ -589,10 +598,12 @@ export default class TerrainModificationManager {
         chunkSize: this.chunkSize,
         centerLocalX: engineX - candidate.mesh.position.x,
         centerLocalZ: engineZ - candidate.mesh.position.z,
-        targetHeight,
+        targetHeight: targetHeight - candidate.mesh.position.y,
         innerRadius,
         blendRadius,
         footprint,
+        // Include the diagonal corners of the surrounding grid-cell ring.
+        supportMargin: spacing * Math.SQRT2,
       });
 
       plan.vertexDeltas = plan.vertexDeltas.filter(

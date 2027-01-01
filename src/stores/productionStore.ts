@@ -1,3 +1,6 @@
+import TerrainModificationManager from '@/models/terrain/TerrainModificationManager';
+import WorldDropService from '@/services/WorldDropService';
+import { Vector3 } from '@babylonjs/core';
 import { localRoads } from '@/services/RoadWorks';
 import { roadBarriers } from '@/services/RoadSurvey';
 import { siteBoundary, structureConflicts } from '@/models/building/StructureBoundaries';
@@ -176,6 +179,38 @@ import {
   type ProductionSite,
   type ProductionState,
 } from '@/models/machines/Production';
+
+interface FactoryEarthworks {
+  cost: Record<string, number>;
+  fill: number;
+  yieldQty: number;
+  radius: number;
+  issue?: string;
+  flatten?: (room?: RoomOwner) => void;
+}
+function quoteFactoryEarthworks(site: ProductionSite, expanded: FactoryExpansion): FactoryEarthworks {
+  const shape = factoryFootprint(expanded);
+  const radius = Math.hypot(shape.width, shape.depth) / 2;
+  const result: FactoryEarthworks = { cost: { ...EXPANSION_COST }, fill: 0, yieldQty: 0, radius };
+  if (site.foundationId || !globalThis.terrainManager) return result;
+  const { x, y, z } = site.position;
+  const ground = globalThis.terrainManager.sampleHeightAtEngine(x, z);
+  if (!ground || !globalThis.scene || globalThis.scene.isDisposed) {
+    result.issue = 'Wait for the ground beside the factory to load.';
+    return result;
+  }
+  const terrain = TerrainModificationManager.getInstance();
+  terrain.setScene(globalThis.scene);
+  const footprint = { footprint: shape, yaw: rotationYaw(site.rotation) };
+  const plan = terrain.previewFlattenAtPoint(ground.chunkId, x, z, y, radius, radius + 2.5, footprint);
+  result.fill = plan.regolithNeeded;
+  result.yieldQty = plan.regolithYield;
+  if (result.fill) result.cost.Regolith = result.fill;
+  result.flatten = (room) => {
+    terrain.flattenTerrainAtPoint(ground.chunkId, x, z, y, radius, radius + 2.5, footprint, room);
+  };
+  return result;
+}
 
 function factorySlots(production: ProductionState, site: ProductionSite, index = 0) {
   if (site.blueprintId !== 'industrial_factory_01' || site.factoryLayout !== 1)
@@ -785,109 +820,142 @@ export const useProductionStore = defineStore('production', {
         return 'Machine moved. Connected belts follow its new position.';
       });
     },
-    async expandFactory(id: string, expected?: number): Promise<boolean> {
+    factoryExpansionQuote(id: string) {
+      const plan = quoteFactoryEarthworks(
+        this.site(id), moduleCount(this.data.units[id]?.expanded) + 1
+      );
+      return { cost: plan.cost, fill: plan.fill, yieldQty: plan.yieldQty, issue: plan.issue };
+    },
+    async expandFactory(
+      id: string, expected?: number, expectedFill?: number, expectedYield?: number
+    ): Promise<boolean> {
       const requested = expected ?? moduleCount(this.data.units[id]?.expanded);
-      return this.transact((draft) => {
-        const site = this.site(id);
-        const bays = factorySlots(draft.production, site);
-        const suit = suitPosition(site);
-        const unit = draft.production.units[id];
-        if (moduleCount(unit.expanded) !== requested) throw Error('Floor changed. Review the new section before expanding again.');
-        const next = requested + 1;
-        if (next > MAX_FLOOR_MODULES) throw Error('Maximum floor size reached.');
-        const oldEdge = 6 + floorExtension(unit.expanded);
-        const newEdge = 6.8 + floorExtension(next);
-        if (
-          suit &&
-          Math.abs(suit.x) >= oldEdge &&
-          Math.abs(suit.x) <= newEdge + 0.3 &&
-          Math.abs(suit.z) <= 5.85
-        )
-          throw Error('Move clear of the side walls before expanding the floor.');
-        const origin = WorldManager.getSpatialOrigin();
-        const shape = factoryFootprint(next);
-        const boundary = {
-          ...siteBoundary(site, draft.production, origin),
-          shape,
-          radius: Math.hypot(shape.width, shape.depth) / 2,
-        };
-        const neighbours = planningSites(
-          draft.production,
-          useBuildingStore().placedBuildings,
-          origin
-        ).filter((s) => s.id !== id);
-        const conflict = structureConflicts(
-          boundary,
-          neighbours,
-          draft.production,
-          origin,
-          0.3
-        ).next().value;
-        if (conflict) throw Error(conflict.issue);
-        const corners = footprintPolygon(
-          shape,
-          site.position.x,
-          site.position.z,
-          rotationYaw(site.rotation)
-        );
-        if (site.foundationId) {
-          const pad = useBuildingStore().placedBuildings.find((s) => s.id === site.foundationId);
+      return withSharedMutation(async (room) => {
+        const grading: { value?: FactoryEarthworks } = {};
+        const success = await this.transact((draft) => {
+          const site = this.site(id);
+          const bays = factorySlots(draft.production, site);
+          const suit = suitPosition(site);
+          const unit = draft.production.units[id];
+          if (moduleCount(unit.expanded) !== requested) throw Error('Floor changed. Review the new section before expanding again.');
+          const next = requested + 1;
+          if (next > MAX_FLOOR_MODULES) throw Error('Maximum floor size reached.');
+          const oldEdge = 6 + floorExtension(unit.expanded);
+          const newEdge = 6.8 + floorExtension(next);
           if (
-            !pad ||
-            corners.some(
-              (p) =>
-                !foundationContains(
-                  pad.foundationFootprint,
-                  p.x - pad.position.x,
-                  p.z - pad.position.z,
-                  rotationYaw(pad.rotation)
-                )
-            )
+            suit &&
+            Math.abs(suit.x) >= oldEdge &&
+            Math.abs(suit.x) <= newEdge + 0.3 &&
+            Math.abs(suit.z) <= 5.85
           )
-            throw Error('Enlarge the supporting foundation before adding a floor section.');
-        } else if (globalThis.terrainManager) {
-          for (let x = -shape.width / 2; x <= shape.width / 2; x += 1) {
-            for (const z of [-5.4, 0, 5.4]) {
-              if (Math.abs(x) < oldEdge) continue;
-              const yaw = rotationYaw(site.rotation);
-              const sample = globalThis.terrainManager.sampleHeightAtEngine(
-                site.position.x + x * Math.cos(yaw) + z * Math.sin(yaw),
-                site.position.z + z * Math.cos(yaw) - x * Math.sin(yaw)
-              );
-              if (!sample || Math.abs(sample.y - site.position.y) > 0.8)
-                throw Error('Level the ground beside the factory before adding a floor section.');
+            throw Error('Move clear of the side walls before expanding the floor.');
+          const origin = WorldManager.getSpatialOrigin();
+          const shape = factoryFootprint(next);
+          const boundary = {
+            ...siteBoundary(site, draft.production, origin),
+            shape,
+            radius: Math.hypot(shape.width, shape.depth) / 2,
+          };
+          const neighbours = planningSites(
+            draft.production,
+            useBuildingStore().placedBuildings,
+            origin
+          ).filter((s) => s.id !== id);
+          const conflict = structureConflicts(
+            boundary,
+            neighbours,
+            draft.production,
+            origin,
+            0.3
+          ).next().value;
+          if (conflict) throw Error(conflict.issue);
+          const corners = footprintPolygon(
+            shape,
+            site.position.x,
+            site.position.z,
+            rotationYaw(site.rotation)
+          );
+          if (site.foundationId) {
+            const pad = useBuildingStore().placedBuildings.find((s) => s.id === site.foundationId);
+            if (
+              !pad ||
+              corners.some(
+                (p) =>
+                  !foundationContains(
+                    pad.foundationFootprint,
+                    p.x - pad.position.x,
+                    p.z - pad.position.z,
+                    rotationYaw(pad.rotation)
+                  )
+              )
+            )
+              throw Error('Enlarge the supporting foundation before adding a floor section.');
+          } else if (globalThis.terrainManager) {
+            for (let x = -shape.width / 2; x <= shape.width / 2; x += 1) {
+              for (const z of [-5.4, 0, 5.4]) {
+                if (Math.abs(x) < oldEdge) continue;
+                const yaw = rotationYaw(site.rotation);
+                const sample = globalThis.terrainManager.sampleHeightAtEngine(
+                  site.position.x + x * Math.cos(yaw) + z * Math.sin(yaw),
+                  site.position.z + z * Math.cos(yaw) - x * Math.sin(yaw)
+                );
+                if (!sample || Math.abs(sample.y - site.position.y) > 0.8)
+                  throw Error('Level the ground beside the factory before adding a floor section.');
+              }
             }
           }
-        }
-        const floorBox = {
-          id,
-          x: site.position.x,
-          z: site.position.z,
-          yaw: boundary.yaw,
-          halfX: shape.width / 2,
-          halfZ: 5.6,
-          bottom: site.position.y,
-          top: site.position.y + 6,
-        };
-        const foreignLines = allLines(draft.production).filter((l) => l.from !== id && l.to !== id);
-        const barriers = obstacles(
-          useBuildingStore().placedBuildings,
-          foreignLines,
-          undefined,
-          (key) => draft.production.units[key]?.expanded ?? false
-        ).filter((b) => b.id.startsWith('utility:'));
-        if (barriers.some((b) => overlaps(volume(floorBox), volume(b))))
-          throw Error('Reroute the nearby utility before adding a floor section.');
-        if (
-          roadBarriers(localRoads(draft.production.roads)).some((b) =>
-            overlaps(volume(floorBox), volume(b))
+          const floorBox = {
+            id,
+            x: site.position.x,
+            z: site.position.z,
+            yaw: boundary.yaw,
+            halfX: shape.width / 2,
+            halfZ: 5.6,
+            bottom: site.position.y,
+            top: site.position.y + 6,
+          };
+          const foreignLines = allLines(draft.production).filter((l) => l.from !== id && l.to !== id);
+          const barriers = obstacles(
+            useBuildingStore().placedBuildings,
+            foreignLines,
+            undefined,
+            (key) => draft.production.units[key]?.expanded ?? false
+          ).filter((b) => b.id.startsWith('utility:'));
+          if (barriers.some((b) => overlaps(volume(floorBox), volume(b))))
+            throw Error('Reroute the nearby utility before adding a floor section.');
+          if (
+            roadBarriers(localRoads(draft.production.roads)).some((b) =>
+              overlaps(volume(floorBox), volume(b))
+            )
           )
-        )
-          throw Error('Move the nearby road before adding a floor section.');
-        payConstruction(draft, EXPANSION_COST);
-        unit.expanded = next === 1 ? true : next;
-        while (bays.length < factoryBayCount(unit.expanded)) bays.push(null);
-        return 'Floor expanded. ' + bays.length + ' machine slots available.';
+            throw Error('Move the nearby road before adding a floor section.');
+          const ground = quoteFactoryEarthworks(site, next);
+          if (ground.issue) throw Error(ground.issue);
+          if (
+            (expectedFill !== undefined && ground.fill !== expectedFill) ||
+            (expectedYield !== undefined && ground.yieldQty !== expectedYield)
+          ) throw Error('Ground changed. Review the leveling cost and return before expanding.');
+          payConstruction(draft, ground.cost);
+          grading.value = ground;
+          unit.expanded = next === 1 ? true : next;
+          while (bays.length < factoryBayCount(unit.expanded)) bays.push(null);
+          return 'Floor expanded. ' + bays.length + ' machine slots available.';
+        }, false, room);
+        const ground = grading.value;
+        if (success && ground) {
+          ground.flatten?.(room);
+          if (ground.yieldQty) {
+            const site = this.site(id);
+            await WorldDropService.grantOrDropRegolith({
+              scene: globalThis.scene ?? null,
+              playerId: usePlayerStore().selfPlayerId || 'local_player',
+              quantity: ground.yieldQty,
+              aroundPosition: new Vector3(site.position.x, site.position.y, site.position.z),
+              footprintRadius: ground.radius,
+            }, room);
+          }
+        }
+        return success;
       });
     },
     async connectBelt(id: string, from: number, to: number, item: string): Promise<boolean> {
