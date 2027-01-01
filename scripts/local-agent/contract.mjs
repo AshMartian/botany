@@ -260,6 +260,38 @@ export function cachedAutopilot(manifest, state) {
   return cachedFlight(manifest, state, state.navigation.waypoint);
 }
 
+// Arrival belongs to the observed actor, not just a remotely parked ship.
+// Geographic points must be finite and inside the raster before wrapping X.
+export function flightOutcome(state, target, feedback = state?.ship?.error || '') {
+  const ship = state?.ship;
+  const valid = (point) =>
+    Number.isFinite(point?.x) &&
+    Number.isFinite(point?.z) &&
+    point.x >= 0 &&
+    point.x < MAP_WIDTH &&
+    point.z >= 0 &&
+    point.z < MAP_HEIGHT;
+  const distance = (point) => (valid(target) && valid(point) ? mapDistance(point, target) : null);
+  const distanceRemaining = distance(ship?.position ?? ship?.anchor);
+  const actorDistanceRemaining = distance(state?.position);
+  const active = !!(ship?.busy || (ship?.piloting && ship.mode === 'autopilot'));
+  const arrived =
+    !active &&
+    !!ship?.landed &&
+    distanceRemaining !== null &&
+    distanceRemaining < 46 &&
+    actorDistanceRemaining !== null &&
+    actorDistanceRemaining < 46;
+  return {
+    status: arrived ? 'arrived' : valid(target) && !feedback && active ? 'in-flight' : 'blocked',
+    arrived,
+    distanceRemaining,
+    actorDistanceRemaining,
+    ship,
+    feedback,
+  };
+}
+
 export function allowedWhilePaused(body) {
   return (
     body.operator === true &&

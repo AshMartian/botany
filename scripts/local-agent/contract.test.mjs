@@ -11,6 +11,7 @@ import {
   playerName,
   cachedTarget,
   cachedAutopilot,
+  flightOutcome,
   cachedWalk,
   allowedWhilePaused,
   guardInteraction,
@@ -241,4 +242,89 @@ test('the third no-op is detected from startup and an operator resets the baseli
   assert.equal(track(s, true), 0);
   assert.equal(track(s), 1);
   assert.equal(track({ ...s, ui: 'changed' }), 0);
+});
+
+test('flight arrival requires the actor and landed ship near the destination', () => {
+  const target = { x: 4000, z: 3744 };
+  const ship = Object.freeze({ landed: true, position: target, fuel: 0.6 });
+  const near = Object.freeze({ position: target, ship });
+  const remote = flightOutcome({ position: { x: 4200, z: 3744 }, ship }, target);
+  assert.equal(remote.arrived, false);
+  assert.equal(remote.status, 'blocked');
+  assert.equal(remote.distanceRemaining, 0);
+  assert.equal(remote.actorDistanceRemaining, 200);
+  const first = flightOutcome(near, target);
+  assert.equal(first.arrived, true);
+  assert.equal(first.status, 'arrived');
+  assert.deepEqual(flightOutcome(near, target), first);
+  assert.equal(ship.fuel, 0.6);
+  assert.equal(
+    flightOutcome({ ...near, ship: { landed: true, anchor: target } }, target).arrived,
+    true
+  );
+  assert.equal(flightOutcome({ ...near, ship: { position: target } }, target).arrived, false);
+});
+
+test('busy transfer and piloted autopilot cannot claim touchdown', () => {
+  const target = { x: 4000, z: 3744 };
+  for (const flight of [{ busy: true }, { piloting: true, mode: 'autopilot' }]) {
+    const result = flightOutcome(
+      { position: target, ship: { landed: true, position: target, ...flight } },
+      target
+    );
+    assert.equal(result.arrived, false);
+    assert.equal(result.status, 'in-flight');
+  }
+});
+
+test('flight outcomes reject missing, nonfinite and out-of-map coordinates', () => {
+  const target = { x: 4000, z: 3744 };
+  const invalid = [
+    undefined,
+    {},
+    { x: NaN, z: 3744 },
+    { x: 4000, z: Infinity },
+    { x: -1, z: 3744 },
+    { x: MAP_WIDTH, z: 3744 },
+    { x: 4000, z: -1 },
+    { x: 4000, z: MAP_HEIGHT },
+  ];
+  for (const point of invalid) {
+    const missingActor = flightOutcome(
+      { position: point, ship: { landed: true, position: target } },
+      target
+    );
+    assert.equal(missingActor.arrived, false);
+    assert.equal(missingActor.status, 'blocked');
+    assert.equal(missingActor.actorDistanceRemaining, null);
+    const missingShip = flightOutcome(
+      { position: target, ship: { landed: true, position: point } },
+      target
+    );
+    assert.equal(missingShip.arrived, false);
+    assert.equal(missingShip.distanceRemaining, null);
+    assert.equal(
+      flightOutcome({ position: target, ship: { landed: true, position: target } }, point).arrived,
+      false
+    );
+  }
+  assert.equal(flightOutcome({ position: target }, target).arrived, false);
+});
+
+test('flight arrival wraps the longitude seam and keeps the strict landing tolerance', () => {
+  const target = { x: 0, z: 3744 };
+  const state = {
+    position: { x: MAP_WIDTH - 4, z: 3744 },
+    ship: { landed: true, position: { x: 2, z: 3744 } },
+  };
+  const result = flightOutcome(state, target);
+  assert.equal(result.arrived, true);
+  assert.equal(result.actorDistanceRemaining, 4);
+  assert.equal(result.distanceRemaining, 2);
+  assert.equal(flightOutcome({ ...state, position: { x: 46, z: 3744 } }, target).arrived, false);
+  assert.equal(
+    flightOutcome({ ...state, ship: { landed: true, position: { x: 46, z: 3744 } } }, target)
+      .arrived,
+    false
+  );
 });

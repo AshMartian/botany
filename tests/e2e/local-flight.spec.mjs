@@ -157,6 +157,9 @@ test('set an exact waypoint, cancel and correct coordinates, fly Pioneer and rel
           rotation: { x: camera.rotation.x, y: camera.rotation.y, z: camera.rotation.z },
         },
         player: g.playerPosition,
+        position: g.playerPosition
+          ? window.__colonyGeographic(g.playerPosition)
+          : g.geographicOrigin,
         shipYaw: window.scene.getTransformNodeByName('pioneer-shuttle')?.rotation.y,
         placing: stores.get('building').isPlacing,
         ui: document.body.innerText,
@@ -164,10 +167,10 @@ test('set an exact waypoint, cancel and correct coordinates, fly Pioneer and rel
     });
   const control = createControls({ page, state, manifest });
   const record = async (name, extra = {}) => {
-    const { ship, navigation, camera, player, shipYaw } = await state();
+    const { ship, navigation, camera, player, position, shipYaw } = await state();
     await writeFile(
       info.outputPath(name + '.json'),
-      JSON.stringify({ ship, navigation, camera, player, shipYaw, ...extra }, null, 2)
+      JSON.stringify({ ship, navigation, camera, player, position, shipYaw, ...extra }, null, 2)
     );
     console.log(name, navigation, ship.anchor, ship.fuel, ship.mode, ship.status, extra);
   };
@@ -336,7 +339,8 @@ test('set an exact waypoint, cancel and correct coordinates, fly Pioneer and rel
   expect(tracking.status).toBe('in-flight');
   await record('tracking', { status: tracking.status });
   await expect.poll(async () => (await state()).ship.busy, { timeout: 90000 }).toBeFalsy();
-  const landed = (await state()).ship;
+  const landing = await state();
+  const landed = landing.ship;
   await record('landed', {
     missing: [...missing],
     distanceToRequestedTarget: Math.hypot(landed.anchor.x - target.x, landed.anchor.z - target.z),
@@ -346,6 +350,10 @@ test('set an exact waypoint, cancel and correct coordinates, fly Pioneer and rel
     ),
     verticalAnchorDifference: landed.anchor.y - originAnchor.y,
     fuelUsed: fuel - landed.fuel,
+    actorDistanceToRequestedTarget: Math.hypot(
+      landing.position.x - target.x,
+      landing.position.z - target.z
+    ),
   });
   expect(landed.error).toBe('');
   expect(landed.landed).toBeTruthy();

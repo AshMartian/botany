@@ -36,9 +36,23 @@ funded fresh-colony strategy.
 * Desktop and 390×844 emulated touch recovered from a declared one-time waypoint
   save rejection. Prior point and fuel survived; normal retry and reopen/reload
   retained the new point. Keyboard entry is emulated, not physical-device evidence.
-* Identity run **06** and independent UI review are pending. Run 04 verified
-  primary name/reconnect paths but failed a late quest helper and exposed a
-  detached projected nameplate. It remains a failed run.
+* Identity run **06 passed** in 46.2 seconds, with TypeScript and five layout
+  regressions green. Desktop/touch near/far head gaps were 8.212, 8.268, 7.622
+  and 8.132 CSS pixels. Names preserved casing at 14px with normal spacing;
+  the displaced desktop-far label used a 61.78px leader attached within 3px.
+  No own label, head, local-body or reticle overlap was observed. Normal name
+  updates, delayed 503/reopen/retry and rejoining retained ID, pack and name.
+* Quest entry/track/close used four desktop clicks. Touch used three taps with
+  the quest already tracked, issuing no extra Track action. The independent
+  [UI audit passed](LOCAL_AGENT_NAVIGATION_UI_AUDIT_2027-01-01.md) for these
+  demonstrated paths; successful reward turn-in remains outside this evidence.
+* Focused run **07 passed** all 19 updated flight contracts and the desktop flight
+  replay (1.3 minutes). The actor landed 16.6433 map units from the requested
+  point, the ship 14. Reserve changed 0.3 → 0.2650566701 → 0.2295316594.
+  Return anchor was 3758,3744; actor horizontal position 3758,3753 survived reload
+  with zero measured drift. Repeated arrival spent no fuel or waypoint request.
+  Missing terrain tiles were empty. Vertical pose was not asserted because the
+  first reload sample was still settling.
 
 Machine evidence includes `evidence/navigation-03/**/acceptance.json`,
 `controller-acceptance.json`, videos, traces and ground/oblique/above views.
@@ -55,6 +69,9 @@ the QA configuration was fixed. Run 04's late helper toggled an already tracked
 quest; its correction is separate from the real nameplate attachment repair.
 Run 05 stopped at TypeScript before a browser opened because the quest test's
 JavaScript import lacked a declaration; a typed snapshot declaration repairs it.
+Code review then found that flight arrival checked a parked ship without requiring
+the actor nearby. The correction requires both positions near the destination;
+its focused contracts and desktop flight replay passed in run 07.
 Original failures remain retained alongside later runs.
 
 ## Model and campaign limits

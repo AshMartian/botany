@@ -5,6 +5,7 @@ import {
   cachedTarget,
   cachedFlight,
   cachedAutopilot,
+  flightOutcome,
   mapDistance,
   playerName,
 } from './contract.mjs';
@@ -83,29 +84,16 @@ export function createControls({ page, state, config, data, manifest }) {
       throw Error('Flight observation budget is 0–20 seconds.');
     const initial = await state();
     const target = cachedFlight(manifest, initial, body);
-    const report = (ship, feedback = '') => {
-      const p = ship?.position ?? ship?.anchor;
-      const distanceRemaining = p ? mapDistance(p, target) : null;
-      const active = ship?.busy || (ship?.piloting && ship.mode === 'autopilot');
-      const arrived =
-        !active && !!ship?.landed && distanceRemaining !== null && distanceRemaining < 46;
-      return {
-        status: arrived ? 'arrived' : !feedback && active ? 'in-flight' : 'blocked',
-        arrived,
-        distanceRemaining,
-        ship,
-        feedback,
-      };
-    };
+    const report = (snapshot, feedback) => flightOutcome(snapshot, target, feedback);
     const before = initial.ship;
     const repeat =
       lastFlight && Math.hypot(lastFlight.x - target.x, lastFlight.z - target.z) < 1e-7;
-    const observed = report(before, before?.error);
+    const observed = report(initial);
     if (observed.arrived) return observed;
     if (before?.busy || (before?.piloting && before.mode === 'autopilot')) {
       if (!repeat)
         return report(
-          before,
+          initial,
           'A ship operation is already running. Observe it before issuing another flight.'
         );
     } else {
@@ -116,7 +104,7 @@ export function createControls({ page, state, config, data, manifest }) {
       if (await risk.isVisible()) {
         if (body.acknowledgeRisk !== true)
           return report(
-            (await state()).ship,
+            await state(),
             'Review the atlas warning and explicitly acknowledge the landing risk to proceed.'
           );
         if (!(await risk.isChecked())) await risk.check();
@@ -124,7 +112,7 @@ export function createControls({ page, state, config, data, manifest }) {
       const fly = button('Fly shuttle to destination');
       if (!(await fly.isEnabled())) {
         const reason = await page.locator('.prototype-section').innerText();
-        return report((await state()).ship, reason);
+        return report(await state(), reason);
       }
       await fly.click();
       lastFlight = target;
@@ -140,8 +128,7 @@ export function createControls({ page, state, config, data, manifest }) {
       if (!active) break;
       await sleep(Math.min(400, Math.max(0, end - Date.now())));
     }
-    const current = (await state()).ship;
-    return report(current, current?.error);
+    return report(await state());
   }
   async function ship(body) {
     const actions = {
