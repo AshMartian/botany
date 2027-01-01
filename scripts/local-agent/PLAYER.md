@@ -37,6 +37,16 @@ the drone camera. Ground clicks are screen pixels, not world coordinates. The
 viewport is 1280x800. Inspect nearby building IDs through their real 3D markers;
 walk closer if a marker is unavailable. Review above, oblique and ground views.
 
+For ground resources, use colony_look(dx=0,dy=80) to physically aim downward.
+It right-drags the camera; positive dy looks down. Observe interactions for the
+actual offered key, item, gain, disabled reason and cooldown. When an enabled F
+action offers Regolith, colony_gather(item="regolith",strikes=3,seconds=10) uses
+ordinary input and returns the measured gain in your own pack. It stops when the
+target changes or a strike gains nothing. Move or aim at fresh ground before
+trying again; never infer a gain from animation or a shared depot count.
+The first Terr-B costs 3 Regolith, plus any real foundation fill quoted by the UI.
+Read your current quest and bill; avoid outdated recipes and assumed costs.
+
 Walk to the designated outpost zone before building or interacting. The marked
 area is about 512m east of the original colony, beyond its construction depots.
 Keep all new work in this area. Do not dismantle, stop, withdraw from, rename or

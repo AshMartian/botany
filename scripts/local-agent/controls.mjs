@@ -8,6 +8,10 @@ import {
   flightOutcome,
   mapDistance,
   playerName,
+  lookInput,
+  gatherInput,
+  gatherAction,
+  packCount,
 } from './contract.mjs';
 import { readQuestSnapshot } from './quests.mjs';
 export function createControls({ page, state, config, data, manifest }) {
@@ -426,5 +430,64 @@ export function createControls({ page, state, config, data, manifest }) {
       quests: await page.evaluate(readQuestSnapshot),
     };
   }
-  return (body) => ({ waypoint, fly_to: fly, ship, view, name, quest })[body.command](body);
+  async function paused() {
+    return data ? JSON.parse(await fs.readFile(path.join(data, 'goal.json'), 'utf8')).paused === true : false;
+  }
+  async function look(body) {
+    const delta = lookInput(body), before = await state();
+    if (await paused()) throw Error('Campaign paused by its operator.');
+    if (before.placing || before.ship?.piloting || before.ship?.busy || before.view !== 'ground' || before.camera?.name !== 'player')
+      throw Error('Return to the walking player and finish placement before looking.');
+    const point = await page.evaluate(({ dx, dy }) => {
+      const canvas = document.getElementById('canvas'), r = canvas?.getBoundingClientRect();
+      if (!r) return null;
+      for (const fx of [0.5, 0.4, 0.6, 0.3, 0.7]) for (const fy of [0.5, 0.6, 0.4, 0.7, 0.3]) {
+        const x = r.left + r.width * fx, y = r.top + r.height * fy;
+        if (x + dx < r.left + 8 || x + dx > r.right - 8 || y + dy < r.top + 8 || y + dy > r.bottom - 8) continue;
+        if ([{ x, y }, { x: x + dx, y: y + dy }].every((p) => document.elementFromPoint(p.x, p.y) === canvas)) return { x, y };
+      }
+      return null;
+    }, delta);
+    if (!point) throw Error('The native look gesture is covered by a panel. Close it first.');
+    await page.mouse.move(point.x, point.y);
+    await page.mouse.down({ button: 'right' });
+    try { await page.mouse.move(point.x + delta.dx, point.y + delta.dy, { steps: 6 }); }
+    finally { await page.mouse.up({ button: 'right' }); }
+    await sleep(400);
+    const after = await state(), a = before.camera?.rotation, b = after.camera?.rotation;
+    const changed = !!a && !!b && ['x', 'y', 'z'].some((key) => Math.abs(b[key] - a[key]) > 0.0001);
+    return { status: changed ? 'progress' : 'blocked', changed, before: before.camera, camera: after.camera,
+      interactions: after.interactions, feedback: changed ? '' : 'Native drag produced no observed camera rotation.' };
+  }
+  async function gather(body) {
+    const input = gatherInput(body), initial = await state();
+    if (await paused()) throw Error('Campaign paused by its operator.');
+    gatherAction(initial, input.item, config.zone);
+    const before = packCount(initial.pack, input.item), deadline = Date.now() + input.seconds * 1000;
+    let current = initial, attempts = 0, stopReason = 'time-budget';
+    while (attempts < input.strikes && Date.now() < deadline) {
+      if (await paused()) { stopReason = 'paused'; break; }
+      current = await state();
+      const action = gatherAction(current, input.item, config.zone);
+      if (!action) { stopReason = 'matching-action-unavailable'; break; }
+      if (action.disabled || action.pending || action.cooldownReadyAt > Date.now()) {
+        if (action.pending || action.cooldownReadyAt > Date.now()) { await sleep(Math.min(150, Math.max(0, deadline - Date.now()))); continue; }
+        stopReason = action.detail || action.text; break;
+      }
+      const prior = packCount(current.pack, input.item);
+      if (await paused()) { stopReason = 'paused'; break; }
+      await page.locator('#canvas').focus();
+      await page.keyboard.press('KeyF'); attempts++;
+      const confirmBy = Math.min(deadline, Date.now() + 2500);
+      do {
+        await sleep(Math.min(100, Math.max(0, confirmBy - Date.now()))); current = await state();
+      } while (Date.now() < confirmBy && packCount(current.pack, input.item) <= prior);
+      if (packCount(current.pack, input.item) <= prior) { stopReason = 'no-confirmed-pack-gain'; break; }
+      stopReason = attempts === input.strikes ? 'strike-limit' : 'time-budget';
+    }
+    const after = packCount(current.pack, input.item), gained = after - before;
+    return { status: gained > 0 ? 'progress' : 'blocked', item: input.item, attempts, before, after, gained,
+      stopReason, position: current.position, interactions: current.interactions };
+  }
+  return (body) => ({ waypoint, fly_to: fly, ship, view, name, quest, look, gather })[body.command](body);
 }

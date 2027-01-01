@@ -55,6 +55,8 @@ test('CLI attributes operator and agent calls distinctly and reports controller 
     ['walk-to', '4256', '3744', '2'],
     ['inspect', 'site-id'],
     ['checkpoint'],
+    ['look', '0', '80'],
+    ['gather', 'regolith', '3', '10'],
     ['name', 'Chosen operator'],
   ]) {
     const r = await invoke(data, args);
@@ -62,6 +64,9 @@ test('CLI attributes operator and agent calls distinctly and reports controller 
     assert.equal(bodies.at(-1).operator, true);
   }
   assert.equal(bodies.at(-1).chosenBy, 'operator');
+  const look = bodies.find((b) => b.command === 'look'), gather = bodies.find((b) => b.command === 'gather');
+  assert.deepEqual({ dx: look.dx, dy: look.dy }, { dx: 0, dy: 80 });
+  assert.deepEqual({ item: gather.item, strikes: gather.strikes, seconds: gather.seconds }, { item: 'regolith', strikes: 3, seconds: 10 });
   let r = await invoke(data, ['name', 'Chosen agent'], { TERRAFORM_AGENT_CALLER: 'agent' });
   assert.equal(r.code, 0, r.stderr);
   assert.equal(bodies.at(-1).operator, false);

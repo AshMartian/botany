@@ -15,6 +15,7 @@ if (!command || ['help', '--help', '-h'].includes(command)) {
   prepare | pack [X Z [radiusTiles]] | profile [python] | doctor
   state | quests | quest open|close|track|turn-in [ID] | goal | report | checkpoint
   walk-to X Z [seconds] | press KEY | inspect BUILDING_ID
+  look [DX DY] | gather [ITEM [strikes [seconds]]]
   waypoint X Z | fly-to X Z [seconds] [--acknowledge-risk]
   ship summon|watch|board|exit|land|refuel|autopilot-on|autopilot-off
   view player|atlas|overview|oblique|ship-chase|ship-orbit|ship-overhead
@@ -28,6 +29,8 @@ No model hosting or weight provisioning is installed.`);
 if (command === 'goal' && args.length) command = 'steer';
 
 const commands = {
+  look: () => ({ command: 'look', dx: Number(args[0] ?? 0), dy: Number(args[1] ?? 80) }),
+  gather: () => ({ command: 'gather', item: args[0] ?? 'regolith', strikes: Number(args[1] ?? 3), seconds: Number(args[2] ?? 10) }),
   state: () => ({ command: 'observe' }),
   quests: () => ({ command: 'quests' }),
   quest: () => ({ command: 'quest', action: args[0], id: args[1] }),

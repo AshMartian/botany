@@ -67,6 +67,18 @@ def colony_walk_to(x: float, z: float, seconds: float = 15) -> dict:
 
 
 @mcp.tool()
+def colony_look(dx: float = 0, dy: float = 80) -> dict:
+    """Look through one native right-drag of 8-300 screen pixels while walking. Positive dy looks down; dx turns sideways. Close panels first. Returns actual camera rotation and offered interactions; changed=false means no observed aim progress. Does not set camera/game state, move the player or fire an interaction."""
+    return call({'command': 'look', 'dx': dx, 'dy': dy})
+
+
+@mcp.tool()
+def colony_gather(item: str = 'regolith', strikes: int = 3, seconds: float = 10) -> dict:
+    """Gather only the currently offered item-matching F collect/mine/dig/pickup action in your outpost, clear of others' structures. An omitted yield is allowed; explicit zero/negative yield is refused. Aim with colony_look and observe interactions first. At most3 presses and10seconds; cooldown waits use real time. Stops when the action changes, is unavailable or personal pack gain is unconfirmed. Returns actual pack before/after/gained; no shared withdrawals, grants, synthetic ticks or direct mutations."""
+    return call({'command': 'gather', 'item': item, 'strikes': strikes, 'seconds': seconds})
+
+
+@mcp.tool()
 def colony_waypoint(x: float, z: float) -> dict:
     """Set and persist exact GLOBAL map coordinates through Atlas inputs. Limited to prepared offline terrain. Does not move the player or spend fuel."""
     return call({'command':'waypoint', **locals()})

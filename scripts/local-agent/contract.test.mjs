@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { createControls } from './controls.mjs';
 import {
   localURL,
   mapDistance,
@@ -20,6 +21,11 @@ import {
   MAP_WIDTH,
   MAP_HEIGHT,
   CAP_CHART_EDGE,
+  interactionSnapshot,
+  lookInput,
+  gatherInput,
+  gatherAction,
+  packCount,
 } from './contract.mjs';
 test('offline endpoints reject remote hosts, credentials and non-HTTP protocols', () => {
   for (const s of [
@@ -242,6 +248,108 @@ test('the third no-op is detected from startup and an operator resets the baseli
   assert.equal(track(s, true), 0);
   assert.equal(track(s), 1);
   assert.equal(track({ ...s, ui: 'changed' }), 0);
+});
+
+test('interaction observations expose bounded scalar fields without game objects or functions', () => {
+  const rows = interactionSnapshot([{ text: 'Collect Regolith', key: 'f', targetId: 'terrain-1', disabled: false,
+    resourceItemId: 'regolith', resourceDelta: 1, resourceIntent: 'Collect', cooldownReadyAt: 123,
+    cooldownDurationMs: 800, pending: true, mesh: { secret: true }, run: () => {} },
+    { text: 'Bad', key: { toString() { throw Error('No coercion'); } } }, { key: 'F', text: {} }]);
+  assert.equal(rows.length, 1); assert.equal(rows[0].key, 'F'); assert.equal(rows[0].cooldownReadyAt, 123);
+  assert.equal(rows[0].pending, true); assert.ok(!('mesh' in rows[0])); assert.ok(!('run' in rows[0]));
+  assert.ok(Object.values(rows[0]).every((value) => ['string', 'number', 'boolean'].includes(typeof value)));
+  assert.equal(interactionSnapshot(Array.from({ length: 50 }, () => ({ text: 'x', key: 'F' }))).length, 20);
+});
+
+test('look and gather inputs reject taps, oversized drags and unbounded strike budgets', () => {
+  assert.deepEqual(lookInput({}), { dx: 0, dy: 80 });
+  for (const body of [{ dx: 0, dy: 0 }, { dx: 7, dy: 0 }, { dx: 301, dy: 0 }, { dx: NaN }, { dy: '80' }]) assert.throws(() => lookInput(body));
+  assert.deepEqual(gatherInput({}), { item: 'regolith', strikes: 3, seconds: 10 });
+  for (const body of [{ strikes: 4 }, { strikes: 0 }, { strikes: 1.5 }, { seconds: 11 }, { seconds: 0 }, { item: '../save' }]) assert.throws(() => gatherInput(body));
+  for (const command of ['look', 'gather']) assert.equal(allowedWhilePaused({ command, operator: true }), false);
+});
+
+const gatherZone = { x: 4256, z: 3744, radius: 64 };
+function gatheringState() {
+  return { position: { ...gatherZone }, sites: [], placing: false, view: 'ground', camera: { name: 'player', rotation: { x: 0, y: 0, z: 0 } },
+    pack: [{ id: 'regolith', quantity: 0 }], interactions: [{ key: 'F', text: 'Collect Regolith', disabled: false,
+      resourceItemId: 'regolith', resourceDelta: 1, resourceIntent: 'Collect', targetId: 'terrain-1' }] };
+}
+test('gathering requires matching positive offered F and protects outpost ownership', () => {
+  const s = gatheringState();
+  assert.equal(gatherAction(s, 'regolith', gatherZone).key, 'F');
+  assert.equal(gatherAction(s, 'soil', gatherZone), null);
+  for (const change of [{ key: 'E' }, { resourceDelta: -1 }, { resourceIntent: 'build' }])
+    assert.equal(gatherAction({ ...s, interactions: [{ ...s.interactions[0], ...change }] }, 'regolith', gatherZone), null);
+  assert.throws(() => gatherAction({ ...s, position: { x: 3744, z: 3744 } }, 'regolith', gatherZone), /outpost/);
+  assert.throws(() => gatherAction({ ...s, sites: [{ x: 4260, z: 3744, owned: false }] }, 'regolith', gatherZone), /other players/);
+  assert.throws(() => gatherAction({ ...s, sites: [{ id: 'terrain-1', x: 4300, z: 3744, owned: false }] }, 'regolith', gatherZone), /another player/);
+  for (const change of [{ placing: true }, { ship: { piloting: true } }, { view: 'drone' }]) assert.throws(() => gatherAction({ ...s, ...change }, 'regolith', gatherZone));
+  assert.equal(packCount([{ id: 'regolith', quantity: 2 }, { id: 'regolith', quantity: 4 }, { id: 'soil', quantity: 50 }], 'regolith'), 6);
+});
+
+test('native mining offers may omit yield but never override explicit zero or negative yield', () => {
+  const s = gatheringState();
+  for (const intent of ['collect', 'mine', 'dig', 'pickup']) {
+    const action = { ...s.interactions[0], resourceItemId: 'iron', resourceIntent: intent };
+    delete action.resourceDelta;
+    assert.equal(gatherAction({ ...s, interactions: [action] }, 'iron', gatherZone).resourceItemId, 'iron');
+    assert.equal(gatherAction({ ...s, interactions: [action] }, 'aluminium', gatherZone), null);
+    for (const resourceDelta of [0, -1])
+      assert.equal(gatherAction({ ...s, interactions: [{ ...action, resourceDelta }] }, 'iron', gatherZone), null);
+  }
+});
+
+test('bounded native look rotation counts as action progress while jitter and unchanged aim still stall', () => {
+  const s = { position: { x: 4256, z: 3744 }, ui: 'same', camera: { name: 'player', position: { x: 1, y: 2, z: 3 }, rotation: { x: 0, y: 0, z: 0 } } };
+  const rotated = (x) => ({ ...s, camera: { ...s.camera, rotation: { x, y: 0, z: 0 } } });
+  assert.equal(progressKey(s), progressKey(rotated(0.00001)));
+  assert.notEqual(progressKey(s), progressKey(rotated(0.032)));
+  const track = progressTracker(s);
+  for (const x of [0.032, 0.064, 0.096]) assert.equal(track(rotated(x)), 0);
+  assert.deepEqual([track(rotated(0.096)), track(rotated(0.096)), track(rotated(0.096))], [1, 2, 3]);
+});
+
+test('gather macro issues at most three normal presses and returns only actual personal gain', async (t) => {
+  let clock = 1000; t.mock.method(Date, 'now', () => clock);
+  const s = gatheringState(), presses = [];
+  const page = { locator: () => ({ focus: async () => {} }),
+    keyboard: { press: async (key) => { presses.push(key); s.pack[0].quantity++; } },
+    waitForTimeout: async (ms) => { clock += ms; } };
+  const control = createControls({ page, state: async () => structuredClone(s), config: { zone: gatherZone } });
+  const result = await control({ command: 'gather', item: 'regolith', strikes: 3, seconds: 10 });
+  assert.deepEqual(presses, ['KeyF', 'KeyF', 'KeyF']);
+  assert.equal(result.gained, 3); assert.equal(result.before, 0); assert.equal(result.after, 3);
+  assert.equal(result.stopReason, 'strike-limit'); assert.equal(result.status, 'progress');
+});
+
+test('gather never repeats an unconfirmed strike or invents gain from a visible offer', async (t) => {
+  let clock = 1000; t.mock.method(Date, 'now', () => clock);
+  const s = gatheringState(); let presses = 0;
+  s.interactions[0].resourceIntent = 'mine'; delete s.interactions[0].resourceDelta;
+  const page = { locator: () => ({ focus: async () => {} }), keyboard: { press: async () => { presses++; } }, waitForTimeout: async (ms) => { clock += ms; } };
+  const control = createControls({ page, state: async () => structuredClone(s), config: { zone: gatherZone } });
+  const result = await control({ command: 'gather' });
+  assert.equal(presses, 1); assert.equal(result.gained, 0); assert.equal(result.status, 'blocked');
+  assert.equal(result.stopReason, 'no-confirmed-pack-gain'); assert.ok(clock <= 11000);
+  s.interactions[0].resourceItemId = 'soil';
+  const mismatch = await control({ command: 'gather' });
+  assert.equal(presses, 1); assert.equal(mismatch.stopReason, 'matching-action-unavailable');
+});
+
+test('look uses a native right drag, always releases it and measures actual rotation', async () => {
+  const s = gatheringState(), buttons = []; let dragging = false;
+  const page = { evaluate: async () => ({ x: 500, y: 300 }), waitForTimeout: async () => {}, mouse: {
+    move: async () => { if (dragging) s.camera.rotation.x += 0.2; },
+    down: async ({ button }) => { buttons.push(['down', button]); dragging = true; },
+    up: async ({ button }) => { buttons.push(['up', button]); dragging = false; },
+  } };
+  const control = createControls({ page, state: async () => structuredClone(s), config: { zone: gatherZone } });
+  assert.equal((await control({ command: 'look', dx: 0, dy: 80 })).changed, true);
+  assert.deepEqual(buttons, [['down', 'right'], ['up', 'right']]);
+  page.mouse.move = async () => { if (dragging) throw Error('Pointer failure'); };
+  await assert.rejects(control({ command: 'look' }), /Pointer failure/);
+  assert.equal(dragging, false);
 });
 
 test('flight arrival requires the actor and landed ship near the destination', () => {
