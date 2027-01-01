@@ -47,7 +47,8 @@ export class BackhoeSoilView {
     const triangle = (a: number[], b: number[], c: number[]) => {
       const first = positions.length / 3;
       positions.push(...a, ...b, ...c);
-      indices.push(first, first + 1, first + 2);
+      // Babylon's left-handed face normal uses (a-b) × (c-b).
+      indices.push(first, first + 2, first + 1);
     };
     for (let i = 0; i < 12; i++) {
       const a = point(0, i),

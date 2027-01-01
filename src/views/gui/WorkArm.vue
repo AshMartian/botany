@@ -182,6 +182,7 @@ async function park() {
     unit.value?.condition !== 0;
   parking.value = true;
   const handle = dispose;
+  const current = () => open.value && dispose === handle;
   try {
     // Retain the player's exit/mode intent while the already-issued stroke saves.
     // This does not start another stroke or require another confirmation.
@@ -189,6 +190,7 @@ async function park() {
       emit('feedback', 'Finishing cut before securing attachment…');
       await new Promise((resolve) => setTimeout(resolve, 50));
     }
+    if (!current()) return !open.value;
     if (pending.value && open.value) {
       const saved = await production.transact(({ production: state }) => {
         const u = state.units[props.id];
@@ -200,6 +202,7 @@ async function park() {
         return false;
       }
     }
+    if (!current()) return !open.value;
     handle?.requestPark();
     while (open.value && dispose === handle && handle && !handle.isParked()) {
       if (!powered()) {
@@ -210,8 +213,11 @@ async function park() {
       }
       await new Promise((resolve) => setTimeout(resolve, 50));
     }
-    leave();
-    return true;
+    if (current()) {
+      leave();
+      return true;
+    }
+    return !open.value;
   } finally {
     parking.value = false;
   }

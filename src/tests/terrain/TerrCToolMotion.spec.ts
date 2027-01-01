@@ -96,6 +96,17 @@ it('moves tread shoes only with real translation or turning, and reverses with t
     motion.update();
     expect(belt.metadata.leftTravel).toBeCloseTo(0.09);
     expect(belt.metadata.rightTravel).not.toBeCloseTo(0.09);
+    r.rotation.y = 1.2;
+    motion.update();
+    expect(belt.metadata.leftTravel).toBeCloseTo(1.08);
+    const beforeGap = belt.metadata.leftTravel;
+    r.position.addInPlace(new Vector3(Math.sin(1.2) * 8, 0, Math.cos(1.2) * 8));
+    motion.update();
+    expect(belt.metadata.leftTravel).not.toBeCloseTo(beforeGap);
+    const beforeWarp = belt.metadata.leftTravel;
+    r.position.x += 1000;
+    motion.update();
+    expect(belt.metadata.leftTravel).toBe(beforeWarp);
   } finally {
     s.dispose();
     e.dispose();

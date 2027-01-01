@@ -74,7 +74,9 @@ export class TerrCTrackMotion {
     if (this.previous) {
       const delta = at.subtract(this.previous),
         turn = Math.atan2(Math.sin(heading - this.heading), Math.cos(heading - this.heading));
-      if (delta.length() < 5 && Math.abs(turn) < 0.5) {
+      // A slow render can contain a full second of a legitimate turn or up to
+      // four seconds of bounded travel. Skip only a distant chart/reload warp.
+      if (delta.length() < 16) {
         const distance = Vector3.Dot(delta, forward);
         this.left = wrap(this.left + distance + turn * 0.9);
         this.right = wrap(this.right + distance - turn * 0.9);

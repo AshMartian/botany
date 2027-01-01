@@ -384,6 +384,11 @@ it('never displays held soil or pouring for empty, rejected or malformed accepte
   const rig = buildBackhoe(root, 'empty', mat, mat);
   const view = new BackhoeSoilView(rig);
   try {
+    const load = scene.getMeshByName('empty_backhoe_soil_load')!;
+    const positions = load.getVerticesData(VertexBuffer.PositionKind)!;
+    const normals = load.getVerticesData(VertexBuffer.NormalKind)!;
+    for (let i = 0; i < positions.length; i += 3)
+      if (positions[i + 1] > 0.6) expect(normals[i + 1]).toBeGreaterThan(0);
     for (const volume of [0, -1, NaN, Infinity]) {
       view.update({ contact: { x: 0, y: 3, z: -1 }, curl: 0.5, load: 0.5,
         unload: 0.5, stage: 'unload' }, volume);

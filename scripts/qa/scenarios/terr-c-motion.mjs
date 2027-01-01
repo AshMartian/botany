@@ -75,6 +75,8 @@ export default function scenario() {
         }
         const previousReceipt = (await observe()).metadata?.manualReceipt;
         await activate(fire);
+        await page.waitForTimeout(1500);
+        await captureUi(page, info, 'manual-cut-' + stroke + '-contact.png');
         const samples = [];
         const until = Date.now() + 45000;
         let accepted = false;
@@ -111,6 +113,7 @@ export default function scenario() {
       }, 100);
       try {
         await activate(controls.getByRole('tab', { name: 'Tracks', exact: true }));
+        await captureUi(page, info, 'manual-drill-securing.png');
         await page.getByTestId('arm-fire').waitFor({ state: 'hidden' });
       } finally {
         clearInterval(recordParking);
