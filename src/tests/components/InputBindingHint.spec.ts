@@ -66,3 +66,15 @@ it('advertises the alternate select button when A is mapped to closing the conso
   await nextTick();
   expect(view.container.querySelector('[data-button=A]')).not.toBeNull();
 });
+
+it('draws the physical D-pad direction with an accessible standalone label', () => {
+  const view = render(InputBindingHint, {
+    props: { device: 'gamepad', gamepad: 'Right', decorative: false },
+  });
+  expect(
+    view.getByRole('img', { name: 'Right button' }).querySelector('svg[data-dpad=Right]')
+  ).not.toBeNull();
+  expect(view.container.querySelector('path[transform]')?.getAttribute('transform')).toBe(
+    'rotate(90 12 12)'
+  );
+});

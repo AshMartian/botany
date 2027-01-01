@@ -301,11 +301,16 @@ it('keeps the real tool controls rendered while controller navigation owns them'
   inventory.items = [{ ...item, stackId: 'tool-fixture', position: { type: 'hotbar', index: 0 } }];
   inventory.setActiveHotbarSlot(0);
   const view = render(ToolSettingsOverlay);
+  gamepadUI.active = true;
+  await nextTick();
+  expect(view.container.querySelector('.tool-title [data-button=Right]')).not.toBeNull();
+  expect(view.container.textContent).not.toContain('F · Bore');
   expect(view.getByRole('slider', { name: 'Dig radius' })).toBeTruthy();
   tap(15);
   await nextTick();
   expect(view.getByRole('slider', { name: 'Dig radius' })).toBeTruthy();
   expect(gamepadUI.scope?.isConnected).toBe(true);
+  expect(view.container.querySelector('.tool-title [data-button=Right]')).toBeNull();
   tap(1);
   await nextTick();
   expect(gamepadUI.scope).toBeNull();

@@ -21,6 +21,12 @@ const label = computed(() =>
   pad.value ? controllerLabel(button.value ?? '', family.value) : button.value
 );
 const shape = computed(() => pad.value && ['A', 'B', 'X', 'Y'].includes(button.value ?? ''));
+const direction = computed(
+  () => pad.value && ['Up', 'Right', 'Down', 'Left'].includes(button.value ?? '')
+);
+const directionTurn = computed(
+  () => ['Up', 'Right', 'Down', 'Left'].indexOf(button.value ?? '') * 90
+);
 const keyGlyph = computed(
   () =>
     (
@@ -59,6 +65,23 @@ const keyGlyph = computed(
       <circle v-else-if="button === 'B'" cx="12" cy="12" r="8" />
       <path v-else-if="button === 'X'" d="M5 5h14v14H5z" />
       <path v-else d="m12 4 9 16H3z" />
+    </svg>
+    <svg
+      v-else-if="direction"
+      :data-dpad="button"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      stroke-width="1.5"
+      aria-hidden="true"
+    >
+      <path d="M8 3h8v5h5v8h-5v5H8v-5H3V8h5z" opacity=".5" />
+      <path
+        d="m9 8 3-3 3 3Z"
+        fill="currentColor"
+        stroke-linejoin="round"
+        :transform="`rotate(${directionTurn} 12 12)`"
+      />
     </svg>
     <kbd v-else-if="!pad" :data-key="keyGlyph" />
     <span v-else class="button-letter" :data-glyph="label" />

@@ -3,6 +3,7 @@
 // production ticks, clock changes, teleports or post-setup grants are permitted.
 export default function (options = {}) {
   const catalogOnly = options.until === 'catalog';
+  const fromHaul = options.from === 'haul';
   return {
     mode: 'fixture',
     input: 'gamepad',
@@ -30,6 +31,8 @@ export default function (options = {}) {
     },
     async run(qa) {
       const { page, pad } = qa;
+      if (fromHaul && !qa.resumed)
+        throw Error('Hauling continuation requires an exact saved colony');
       const ui = page.getByTestId('world-build-view');
       const inspector = page.getByTestId('building-inspector');
       const arrival = (await qa.state()).game.playerPosition;
@@ -96,161 +99,172 @@ export default function (options = {}) {
         await pad.activate(ui.locator('[data-pin=' + JSON.stringify(qa.aliases[to]) + ']'));
         await pad.activate(ui.getByTestId('world-connect'));
       }
-      await qa.inspect('replicator');
-      await pad.choose(
-        inspector.getByRole('combobox', { name: 'Building task', exact: true }),
-        'orders'
-      );
-      await pad.choose(
-        inspector.getByRole('combobox', { name: 'Automatic recipe', exact: true }),
-        'craft_wire'
-      );
-      const quantity = inspector.getByRole('spinbutton', { name: 'Batches', exact: true });
-      await pad.focus(quantity);
-      await pad.tap(15);
-      await pad.tap(14);
-      qa.check('controller-quantity-commits', (await quantity.inputValue()) === '1');
-      await pad.activate(inspector.getByTestId('queue-order'));
-      await qa.waitFor(
-        (s) => s.production.units[qa.aliases.replicator]?.status === 'Waiting for ingredients'
-      );
-      await qa.checkpoint('recipe-missing-input');
-      await pad.activate(inspector.getByRole('button', { name: 'Load 2 Iron', exact: true }));
-      await qa.waitFor(
-        (s) => (s.production.units[qa.aliases.replicator]?.stock.wire ?? 0) >= 3,
-        90_000
-      );
-      const packCount = (s, id) =>
-        s.inventory.filter((i) => i.id === id).reduce((n, i) => n + i.quantity, 0);
-      const beforeWire = packCount(await qa.state(), 'wire');
-      await pad.activate(
-        inspector.getByRole('button', { name: 'Take 3 Wire to pack', exact: true })
-      );
-      await qa.waitFor(
-        (s) =>
-          !s.production.units[qa.aliases.replicator].stock.wire &&
-          packCount(s, 'wire') === beforeWire + 3
-      );
-      qa.check(
-        'component-crafted-and-collected',
-        !(await qa.state()).production.units[qa.aliases.replicator].stock.wire
-      );
-      await pad.choose(
-        inspector.getByRole('combobox', { name: 'Automatic recipe', exact: true }),
-        'craft_shovel'
-      );
-      await pad.activate(inspector.getByTestId('queue-order'));
-      await pad.activate(inspector.getByRole('button', { name: 'Load 2 Iron', exact: true }));
-      await qa.waitFor(
-        (s) => (s.production.units[qa.aliases.replicator]?.stock.shovel ?? 0) >= 1,
-        90_000
-      );
-      await pad.activate(
-        inspector.getByRole('button', { name: 'Take 1 Survey Shovel to pack', exact: true })
-      );
-      await qa.waitFor(
-        (s) =>
-          !s.production.units[qa.aliases.replicator].stock.shovel && packCount(s, 'shovel') >= 1
-      );
-      await qa.walk();
-      await pad.tap(8);
-      const shovel = page.getByRole('button', { name: 'Survey Shovel', exact: true });
-      const pages = page.locator('.inventory-panel .pages button');
-      for (let i = 0; i < (await pages.count()) && !(await shovel.isVisible()); i++)
-        await pad.activate(pages.nth(i));
-      await pad.activate(shovel);
-      await pad.activate(page.getByRole('button', { name: 'Wield', exact: true }));
-      await page.waitForFunction(
-        () => window.__colonyStores().get('inventory').loadout.hand?.id === 'shovel'
-      );
-      await qa.checkpoint('controller-equipped-shovel');
-      await pad.tap(8);
-      // Leave the paid machine footprints before testing a ground tool.
-      await pad.walkTo({ x: origin.x + 30, z: origin.z + 8 }, 1.5);
-      await pad.axes(0, -0.7, 0, 1);
-      await page.waitForTimeout(750);
-      await pad.axes();
-      await page.waitForFunction(() =>
-        window
-          .__colonyStores()
-          .get('player')
-          .interactions.some((a) => a.key === 'F' && a.resourceItemId === 'regolith' && !a.disabled)
-      );
-      const feedstock = (await qa.state()).inventory
-        .filter((i) => i.id === 'regolith')
-        .reduce((n, i) => n + i.quantity, 0);
-      await qa.checkpoint('controller-shovel-action');
-      let mined = false;
-      for (let attempt = 1; attempt <= 5 && !mined; attempt++) {
-        qa.log('controller-dig-hold', { attempt, limitMs: 9000 });
-        await pad.button(7, true);
-        try {
-          await qa.waitFor(
-            (s) =>
-              s.inventory.filter((i) => i.id === 'regolith').reduce((n, i) => n + i.quantity, 0) >
-              feedstock,
-            9000
-          );
-          mined = true;
-        } catch (error) {
-          if (!String(error).includes('Gameplay condition timed out')) throw error;
-        } finally {
-          await pad.button(7, false);
-          await pad.frames();
-        }
-      }
-      qa.check('controller-crafts-equips-and-digs', mined, {
-        before: feedstock,
-        after: (await qa.state()).inventory
+      if (fromHaul) {
+        const saved = await qa.state();
+        qa.check(
+          'operational-continuation-prerequisites',
+          saved.production.units[qa.aliases.replicator]?.produced?.wire >= 3 &&
+            saved.production.units[qa.aliases.refinery]?.produced?.iron >= 1 &&
+            saved.inventory.some((i) => i.id === 'shovel' && i.quantity >= 1)
+        );
+        qa.note(
+          'Exact-save diagnostic continuation after verified crafting, digging and refining. Earlier paid work and finite stocks are retained; the clean full replay still runs every phase.'
+        );
+      } else {
+        await qa.inspect('replicator');
+        await pad.choose(
+          inspector.getByRole('combobox', { name: 'Building task', exact: true }),
+          'orders'
+        );
+        await pad.choose(
+          inspector.getByRole('combobox', { name: 'Automatic recipe', exact: true }),
+          'craft_wire'
+        );
+        const quantity = inspector.getByRole('spinbutton', { name: 'Batches', exact: true });
+        await pad.focus(quantity);
+        await pad.tap(15);
+        await pad.tap(14);
+        qa.check('controller-quantity-commits', (await quantity.inputValue()) === '1');
+        await pad.activate(inspector.getByTestId('queue-order'));
+        await qa.waitFor(
+          (s) => s.production.units[qa.aliases.replicator]?.status === 'Waiting for ingredients'
+        );
+        await qa.checkpoint('recipe-missing-input');
+        await pad.activate(inspector.getByRole('button', { name: 'Load 2 Iron', exact: true }));
+        await qa.waitFor(
+          (s) => (s.production.units[qa.aliases.replicator]?.stock.wire ?? 0) >= 3,
+          90_000
+        );
+        const packCount = (s, id) =>
+          s.inventory.filter((i) => i.id === id).reduce((n, i) => n + i.quantity, 0);
+        const beforeWire = packCount(await qa.state(), 'wire');
+        await pad.activate(
+          inspector.getByRole('button', { name: 'Take 3 Wire to pack', exact: true })
+        );
+        await qa.waitFor(
+          (s) =>
+            !s.production.units[qa.aliases.replicator].stock.wire &&
+            packCount(s, 'wire') === beforeWire + 3
+        );
+        qa.check(
+          'component-crafted-and-collected',
+          !(await qa.state()).production.units[qa.aliases.replicator].stock.wire
+        );
+        await pad.choose(
+          inspector.getByRole('combobox', { name: 'Automatic recipe', exact: true }),
+          'craft_shovel'
+        );
+        await pad.activate(inspector.getByTestId('queue-order'));
+        await pad.activate(inspector.getByRole('button', { name: 'Load 2 Iron', exact: true }));
+        await qa.waitFor(
+          (s) => (s.production.units[qa.aliases.replicator]?.stock.shovel ?? 0) >= 1,
+          90_000
+        );
+        await pad.activate(
+          inspector.getByRole('button', { name: 'Take 1 Survey Shovel to pack', exact: true })
+        );
+        await qa.waitFor(
+          (s) =>
+            !s.production.units[qa.aliases.replicator].stock.shovel && packCount(s, 'shovel') >= 1
+        );
+        await qa.walk();
+        await pad.tap(8);
+        const shovel = page.getByRole('button', { name: 'Survey Shovel', exact: true });
+        const pages = page.locator('.inventory-panel .pages button');
+        for (let i = 0; i < (await pages.count()) && !(await shovel.isVisible()); i++)
+          await pad.activate(pages.nth(i));
+        await pad.activate(shovel);
+        await pad.activate(page.getByRole('button', { name: 'Wield', exact: true }));
+        await page.waitForFunction(
+          () => window.__colonyStores().get('inventory').loadout.hand?.id === 'shovel'
+        );
+        await qa.checkpoint('controller-equipped-shovel');
+        await pad.tap(8);
+        // Leave the paid machine footprints before testing a ground tool.
+        await pad.walkTo({ x: origin.x + 30, z: origin.z + 8 }, 1.5);
+        await pad.axes(0, -0.7, 0, 1);
+        await page.waitForTimeout(750);
+        await pad.axes();
+        await page.waitForFunction(() =>
+          window
+            .__colonyStores()
+            .get('player')
+            .interactions.some(
+              (a) => a.key === 'F' && a.resourceItemId === 'regolith' && !a.disabled
+            )
+        );
+        const feedstock = (await qa.state()).inventory
           .filter((i) => i.id === 'regolith')
-          .reduce((n, i) => n + i.quantity, 0),
-      });
-      await qa.inspect('refinery');
-      await pad.choose(
-        inspector.getByRole('combobox', { name: 'Building task', exact: true }),
-        'orders'
-      );
-      const refinery = inspector.getByTestId('refinery-panel');
-      await pad.activate(refinery.getByRole('button', { name: 'Batches', exact: true }));
-      await pad.activate(refinery.getByRole('button', { name: 'Iron', exact: true }));
-      const wetRecovery = refinery.getByRole('checkbox');
-      if (await wetRecovery.isChecked()) await pad.activate(wetRecovery);
-      await pad.activate(refinery.getByTestId('queue-order'));
-      await pad.activate(inspector.getByRole('button', { name: /Load 2 Iron Ore/ }));
-      await qa.waitFor(
-        (s) => (s.production.units[qa.aliases.refinery]?.stock.iron ?? 0) >= 1,
-        90_000
-      );
-      const beforeIron = packCount(await qa.state(), 'iron');
-      await pad.activate(refinery.getByRole('button', { name: 'Collect Iron', exact: true }));
-      await qa.waitFor(
-        (s) =>
-          !s.production.units[qa.aliases.refinery].stock.iron && packCount(s, 'iron') > beforeIron
-      );
-      qa.check(
-        'ore-refined-and-collected',
-        !(await qa.state()).production.units[qa.aliases.refinery].stock.iron
-      );
-      await qa.inspect('hauler');
-      if ((await qa.state()).production.units[qa.aliases.hauler]?.autopilot) {
-        await pad.activate(inspector.getByTestId('console-autopilot'));
-        await qa.waitFor((s) => !s.production.units[qa.aliases.hauler]?.autopilot, 120_000);
+          .reduce((n, i) => n + i.quantity, 0);
+        await qa.checkpoint('controller-shovel-action');
+        let mined = false;
+        for (let attempt = 1; attempt <= 5 && !mined; attempt++) {
+          qa.log('controller-dig-hold', { attempt, limitMs: 9000 });
+          await pad.button(7, true);
+          try {
+            await qa.waitFor(
+              (s) =>
+                s.inventory.filter((i) => i.id === 'regolith').reduce((n, i) => n + i.quantity, 0) >
+                feedstock,
+              9000
+            );
+            mined = true;
+          } catch (error) {
+            if (!String(error).includes('Gameplay condition timed out')) throw error;
+          } finally {
+            await pad.button(7, false);
+            await pad.frames();
+          }
+        }
+        qa.check('controller-crafts-equips-and-digs', mined, {
+          before: feedstock,
+          after: (await qa.state()).inventory
+            .filter((i) => i.id === 'regolith')
+            .reduce((n, i) => n + i.quantity, 0),
+        });
+        await qa.inspect('refinery');
+        await pad.choose(
+          inspector.getByRole('combobox', { name: 'Building task', exact: true }),
+          'orders'
+        );
+        const refinery = inspector.getByTestId('refinery-panel');
+        await pad.activate(refinery.getByRole('button', { name: 'Batches', exact: true }));
+        await pad.activate(refinery.getByRole('button', { name: 'Iron', exact: true }));
+        const wetRecovery = refinery.getByRole('checkbox');
+        if (await wetRecovery.isChecked()) await pad.activate(wetRecovery);
+        await pad.activate(refinery.getByTestId('queue-order'));
+        await pad.activate(inspector.getByRole('button', { name: /Load 2 Iron Ore/ }));
+        await qa.waitFor(
+          (s) => (s.production.units[qa.aliases.refinery]?.stock.iron ?? 0) >= 1,
+          90_000
+        );
+        const beforeIron = packCount(await qa.state(), 'iron');
+        await pad.activate(refinery.getByRole('button', { name: 'Collect Iron', exact: true }));
+        await qa.waitFor(
+          (s) =>
+            !s.production.units[qa.aliases.refinery].stock.iron && packCount(s, 'iron') > beforeIron
+        );
+        qa.check(
+          'ore-refined-and-collected',
+          !(await qa.state()).production.units[qa.aliases.refinery].stock.iron
+        );
       }
+      await qa.inspect('hauler');
+      await pad.activate(inspector.getByRole('button', { name: /^(Set|Edit) route$/ }));
+      const haul = ui.locator('.haul-editor');
       await pad.choose(
-        inspector.getByRole('combobox', { name: 'Pickup buffer', exact: true }),
+        haul.getByRole('combobox', { name: 'Pickup', exact: true }),
         qa.aliases.excavator
       );
       await pad.choose(
-        inspector.getByRole('combobox', { name: 'Drop-off buffer', exact: true }),
+        haul.getByRole('combobox', { name: 'Delivery', exact: true }),
         qa.aliases.storage
       );
       await pad.choose(
-        inspector.getByRole('combobox', { name: 'Cargo resource', exact: true }),
+        haul.getByRole('combobox', { name: 'Rover cargo', exact: true }),
         'regolith'
       );
-      await pad.activate(
-        inspector.getByRole('button', { name: 'Save transport route', exact: true })
-      );
+      await pad.activate(haul.getByRole('button', { name: 'Save route', exact: true }));
       await qa.waitFor(
         (s) => (s.production.units[qa.aliases.storage]?.stock.regolith ?? 0) > 0,
         120_000

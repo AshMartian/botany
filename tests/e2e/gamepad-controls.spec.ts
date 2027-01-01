@@ -142,6 +142,9 @@ for (const viewport of [
       inv.setActiveHotbarSlot(0);
     });
     await expect(page.locator('.tool-title')).toBeVisible();
+    await expect(page.locator('.tool-title [data-button=Right]')).toBeVisible();
+    await expect(page.getByText('F · Bore into ground or walls', { exact: true })).toBeHidden();
+    await captureUi(page, info, `gamepad-tool-entry-${viewport.width}.png`);
     await tap(page, 15);
     await page.waitForFunction(() => !!document.activeElement?.closest('.tool-overlay'));
     await focusWithPad(page, 'Dig radius');
