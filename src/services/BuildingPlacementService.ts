@@ -1,5 +1,6 @@
 import { factoryFootprint } from '@/models/building/FactoryLayout';
 import { type RoomOwner } from '@/services/shared/SharedActions';
+import { performanceService } from '@/services/PerformanceService';
 import { conveyorSites } from '@/models/machines/ConveyorNetwork';
 import { moveCost, moveIssue } from '@/models/machines/Relocation';
 import {
@@ -495,7 +496,12 @@ export default class BuildingPlacementService {
       this.previousPlacementValid = false;
 
       this.placementObserver = this.scene.onBeforeRenderObservable.add(() => {
-        this.updatePlacement();
+        const started = performanceService.begin();
+        try {
+          this.updatePlacement();
+        } finally {
+          performanceService.end('build.placement', started);
+        }
       });
     } catch (error) {
       if (generation !== this.placementGeneration) return;
@@ -850,17 +856,21 @@ export default class BuildingPlacementService {
       const blendRadius = innerRadius + 2.5;
       const modManager = TerrainModificationManager.getInstance();
       modManager.setScene(this.scene);
-      const plan = modManager.previewFlattenAtPoint(
-        this.lastHitChunkId,
-        this.lastHitGroundPoint.x,
-        this.lastHitGroundPoint.z,
-        this.lastHitGroundPoint.y,
-        innerRadius,
-        blendRadius,
-        this.currentBlueprint.foundationFootprint
-          ? { footprint: this.currentBlueprint.foundationFootprint, yaw: this.currentRotationY }
-          : undefined,
-        this.buildingStore.worldBuild?.moving?.id
+      const footprint = this.currentBlueprint.foundationFootprint;
+      const chunkId = this.lastHitChunkId;
+      const plan = performanceService.measure('build.earthworks', () =>
+        modManager.previewFlattenAtPoint(
+          chunkId,
+          this.lastHitGroundPoint.x,
+          this.lastHitGroundPoint.z,
+          this.lastHitGroundPoint.y,
+          innerRadius,
+          blendRadius,
+          footprint
+            ? { footprint, yaw: this.currentRotationY }
+            : undefined,
+          this.buildingStore.worldBuild?.moving?.id
+        )
       );
       earthworks = {
         regolithNeeded: plan.regolithNeeded,

@@ -4254,6 +4254,7 @@ onBeforeUnmount(() => {
         @track="trackSupply"
         @open-station="consoleFor"
         :current="blueprint"
+        :supply-position="home"
         :open="marketOpen"
         :locked="locked"
         @choose="chooseBlueprint($event)"
