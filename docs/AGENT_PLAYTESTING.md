@@ -5,7 +5,7 @@ One QA owner should be able to reproduce the setup, inspect the real 3D colony, 
 ## First run
 
 ```sh
-npm ci
+node /mnt/sammy/code/Terraform-Together/scripts/qa/host-resources.mjs run --kind=install -- npm ci
 npm run qa:colony -- --label=colony-compact-01 --variant=compact
 npm run qa:colony -- --label=colony-spread-01 --variant=spread
 ```
@@ -53,6 +53,12 @@ Fresh scenarios must use the atlas UI to travel. Its transfer is currently a pro
 Fixture setup bypasses costs, placement validation and progression locks. It does **not** verify that a player can construct that layout. Test construction through `qa.place` or the normal build UI separately, including rejected placement, costs and correction. No hidden grants, direct store writes, teleport, clock replacement or injected simulation ticks are allowed after setup. The runner blocks developer debug mutations and permits trusted atlas UI travel during play. That guard is diagnostic, not a security sandbox: review the scenario source and trace for direct imports or other mutations before accepting a fresh-save claim.
 
 A fixture may declare `terrain: 'flat'` for repeatable clearance checks. The runner replaces incoming RAW terrain with a constant height before loading the scene and records that assistance. Omit it for natural planetary terrain. Fresh scenarios reject this option; a flat fixture cannot establish natural-site suitability. A fixture may also declare `clock: <nonnegative simulation seconds>` as initial setup for dawn/dusk/weather trials. It is durably set before the fixture reload and input-play boundary, and recorded in setup. Fresh scenarios reject it. Never replace the clock or inject ticks during play.
+
+## Shared host budget
+
+On Ashbox, npm QA commands queue through one host-wide resource lane shared with builds, type checks and the local publisher. Check the owner and queue with `node scripts/qa/host-resources.mjs status`. For custom runners or older worktrees, wrap the command with `node /mnt/sammy/code/Terraform-Together/scripts/qa/host-resources.mjs run --kind=browser -- <command> [args...]`.
+
+Keep one QA owner and one browser trial at a time. A full lane or low headroom is **blocked**; do not start another browser, port or cache to work around it. Keep failed artifacts and retry with a new label after the owned process tree is closed. Code review and small isolated checks can continue in parallel. Watch-mode tests hold the lane; prefer `test:ci` for unattended verification. Persistent clients and ordinary development previews remain explicitly owned outside the lane and must stop when idle or during resource pressure. See the [resource runbook and RCA](QA_RESOURCE_INCIDENT_2026-12-31.md).
 
 ## Write a scenario
 

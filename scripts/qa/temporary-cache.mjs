@@ -1,9 +1,11 @@
 import { lstatSync, mkdirSync, mkdtempSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { assertQaAdmission } from './host-resources.mjs';
 
 // Each QA server gets its own optimizer. Evidence directories should only hold results.
 export function temporaryViteCache() {
+  assertQaAdmission();
   const uid = process.getuid?.();
   const base = path.join(tmpdir(), `terraform-vite-${uid ?? 'local'}`);
   mkdirSync(base, { recursive: true, mode: 0o700 });
