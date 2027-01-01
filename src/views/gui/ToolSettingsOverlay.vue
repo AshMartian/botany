@@ -124,9 +124,7 @@
       >
         Discoveries
       </button>
-      <small v-if="!glance.card && (!gamepadUI.active || !panel.keyboardHint)">{{
-        panel.hint
-      }}</small>
+      <small v-if="!glance.card && panelHint">{{ panelHint }}</small>
       <div v-if="id !== 'scanner' && panel.status" role="status">{{ panel.status }}</div>
     </div>
     <small v-if="locked && !gamepadUI.active" class="unlock"
@@ -158,6 +156,9 @@ const buildings = useBuildingStore();
 const id = computed(() => gearId(inventory.loadout.hand?.id));
 const panel = computed(() =>
   id.value && !isWorldUIBlocked() && !buildings.isPlacing ? toolSettings[id.value]?.() : undefined
+);
+const panelHint = computed(() =>
+  gamepadUI.active && panel.value?.keyboardHint ? panel.value.controllerHint : panel.value?.hint
 );
 // Keep the finding visible when a long completion message adds guidance.
 // The full message remains available in More.

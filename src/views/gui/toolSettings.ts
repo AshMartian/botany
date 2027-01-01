@@ -28,6 +28,7 @@ export interface ToolPanel {
   progress?: number;
   hint: string;
   keyboardHint?: boolean;
+  controllerHint?: string;
   status?: string;
 }
 
@@ -48,6 +49,10 @@ export const toolSettings: Partial<Record<EquipmentId, () => ToolPanel>> = {
         },
       ],
       keyboardHint: true,
+      controllerHint:
+        survey.mode === 'Nearby'
+          ? '24 m ore sweep · water ' + survey.waterRadius + ' m'
+          : '48 m / 30° cone',
       hint:
         survey.mode === 'Nearby'
           ? 'F · 24 m ore sweep · water ' + survey.waterRadius + ' m'
@@ -73,6 +78,7 @@ export const toolSettings: Partial<Record<EquipmentId, () => ToolPanel>> = {
     return {
       controls: [],
       keyboardHint: true,
+      controllerHint: 'Aim at terrain to launch a scout',
       hint: 'Aim at terrain · F launches a scout',
       status:
         survey.scouts.filter((s) => s.status === 'Ready').length +
@@ -119,6 +125,7 @@ export const toolSettings: Partial<Record<EquipmentId, () => ToolPanel>> = {
         },
       ],
       keyboardHint: true,
+      controllerHint: 'Bore into ground or walls',
       hint: 'F · Bore into ground or walls',
       status: tool.status || (!tool.ready ? 'Preparing terrain…' : ''),
     };
@@ -166,6 +173,7 @@ export const toolSettings: Partial<Record<EquipmentId, () => ToolPanel>> = {
         },
       ],
       keyboardHint: true,
+      controllerHint: tool.oreOnly ? 'Mine deposits only' : 'Mine deposits or dig',
       hint: tool.oreOnly ? 'F · Mine deposits only' : 'F · Mine deposits or dig',
     };
   },

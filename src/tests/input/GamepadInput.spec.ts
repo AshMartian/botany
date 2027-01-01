@@ -18,6 +18,7 @@ import { useAppStore } from '@/stores/appStore';
 import { useInventoryStore } from '@/stores/inventoryStore';
 import { useBuildingStore } from '@/stores/buildingStore';
 import { useMachineStore } from '@/stores/machineStore';
+import { useSurveyToolStore } from '@/stores/surveyToolStore';
 import { useMachineControlsStore } from '@/stores/machineControlsStore';
 import { crosshairService } from '@/services/CrosshairService';
 let input: GamepadInput, now: number;
@@ -415,4 +416,22 @@ it('shares menu context with action prompts, including pointer and software keyb
   expect(gamepadMenuActive()).toBe(true);
   gamepadUI.editing = null;
   expect(gamepadMenuActive()).toBe(false);
+});
+
+it('retains scanner range information while removing keyboard-only controller guidance', async () => {
+  const inventory = useInventoryStore(),
+    item = inventory.createItemFromId('scanner');
+  if (!item) throw Error('Missing scanner fixture');
+  inventory.items = [
+    { ...item, stackId: 'scanner-fixture', position: { type: 'hotbar', index: 0 } },
+  ];
+  inventory.setActiveHotbarSlot(0);
+  gamepadUI.active = true;
+  const view = render(ToolSettingsOverlay);
+  expect(view.container.textContent).toContain('24 m ore sweep');
+  expect(view.container.textContent).not.toContain('F ·');
+  useSurveyToolStore().mode = 'Directional';
+  await nextTick();
+  expect(view.container.textContent).toContain('48 m / 30° cone');
+  expect(view.container.textContent).not.toContain('R changes mode');
 });
