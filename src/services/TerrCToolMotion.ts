@@ -2,9 +2,9 @@ import { TransformNode, Vector3 } from '@babylonjs/core';
 import { ensureAuger, poseBackhoeContact, type BackhoeRig } from '@/models/building/BackhoeRig';
 import { BACKHOE_HOPPER, type BucketMotion } from '@/models/terrain/BackhoeMotion';
 import { retractOreRig } from '@/models/building/OreRig';
-// Preserve the original (-0.35, +0.60) bearing-to-contact offset after
-// moving the bearing outboard, keeping the folded bucket clear of the head.
-export const TERR_C_TRAVEL_CONTACT = new Vector3(-1.0, 1.7, 0.45);
+// Stow the closed bucket outboard of the fixed drill head, with clearance
+// for the complete shell and cheeks rather than the contact point alone.
+export const TERR_C_TRAVEL_CONTACT = new Vector3(-1.6, 1.7, 0.45);
 /** Fold around the side instead of crossing the turntable axis. A straight
  * contact lerp can hide an almost instantaneous half-turn of the long boom. */
 function sideFold(pivot: Vector3, from: Vector3, to: Vector3, fraction: number) {

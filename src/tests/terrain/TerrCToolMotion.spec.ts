@@ -163,7 +163,14 @@ it.each([
                   )
                 )
                   throw new Error(
-                    `${mesh.name} penetrates ${box.name}, frame ${frame}, triangle ${i / 3}`
+                    `${mesh.name} penetrates ${box.name}, frame ${frame}, triangle ${i / 3}: ` +
+                    JSON.stringify({
+                      points: [points[indices[i]], points[indices[i + 1]], points[indices[i + 2]]].map(point => point.asArray()),
+                      contact: tool.motion?.contact,
+                      curl: tool.motion?.curl,
+                      yaw: rig.root.rotation.y,
+                      wrist: rig.root.metadata?.target,
+                    })
                   );
               }
             }
