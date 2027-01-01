@@ -170,6 +170,10 @@ export default class Controller {
               'Camera view not saved',
               'Press V to try again.'
             );
+          // Explain the reverted view before queued quest announcements.
+          const failure = notices.queue.find((notice) => notice.id === this.cameraFailureNotice);
+          if (failure && notices.queue[0] !== failure)
+            notices.queue = [failure, ...notices.queue.filter((notice) => notice.id !== failure.id)];
         } else if (!view.storageMessage && this.cameraFailureNotice !== undefined) {
           notices.dismiss(this.cameraFailureNotice);
           this.cameraFailureNotice = undefined;

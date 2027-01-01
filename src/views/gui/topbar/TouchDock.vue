@@ -111,7 +111,9 @@
     </nav>
     <p v-if="camera.storageMessage" class="camera-error" role="alert">
       {{ camera.storageMessage }}
-      <button :disabled="camera.saving" @click="activate(() => camera.toggleMode())">Retry</button>
+      <button :disabled="camera.saving" @click="activate(() => camera.toggleMode())">
+        {{ camera.saving ? 'Saving…' : 'Retry' }}
+      </button>
     </p>
   </div>
 </template>
@@ -237,6 +239,9 @@ button {
 .camera-error button {
   display: inline-grid;
   padding: 4px 12px;
+}
+.camera-error button:disabled {
+  opacity: 0.55;
 }
 .touch-hud-handle.expanded {
   width: 156px;

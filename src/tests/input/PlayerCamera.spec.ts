@@ -173,11 +173,12 @@ it('toggles once on V and leaves text, menus, placement and flight input alone',
   }
 });
 
-it('explains a desktop V save failure once and clears the notice after a successful retry', async () => {
+it('prioritizes a desktop V save failure once and clears it after a successful retry', async () => {
   useAppStore().isMobile = false;
   const controller = new Controller();
   const view = usePlayerCameraStore();
   const notices = useNotificationStore();
+  const questId = notices.notify('quest', 'Quest complete', 'Gather Iron');
   let fail = true;
   const toggle = vi.spyOn(view, 'toggleMode').mockImplementation(async () => {
     view.request++;
@@ -189,18 +190,19 @@ it('explains a desktop V save failure once and clears the notice after a success
   };
   try {
     await press();
-    expect(notices.queue).toHaveLength(1);
+    expect(notices.queue).toHaveLength(2);
     expect(notices.queue[0]).toMatchObject({
       title: 'Camera view not saved',
       detail: 'Press V to try again.',
     });
     const noticeId = notices.queue[0].id;
+    expect(notices.queue[1].id).toBe(questId);
     await press();
-    expect(notices.queue.map((notice) => notice.id)).toEqual([noticeId]);
+    expect(notices.queue.map((notice) => notice.id)).toEqual([noticeId, questId]);
     fail = false;
     await press();
     expect(toggle).toHaveBeenCalledTimes(3);
-    expect(notices.queue).toEqual([]);
+    expect(notices.queue.map((notice) => notice.id)).toEqual([questId]);
   } finally {
     controller.cleanup();
   }

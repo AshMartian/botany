@@ -19,7 +19,7 @@ import { useInventoryStore } from '@/stores/inventoryStore';
 import { collectionReach } from '@/models/common/character/ToolMotion';
 import { collectionMotion } from '@/models/common/character/ActionMotion';
 import { useMachineGlanceStore } from '@/stores/machineGlanceStore';
-import { centerViewRay } from '@/models/scene/ViewRay';
+import { centerViewRay, isPlayerViewMesh } from '@/models/scene/ViewRay';
 import { pickWorldRay } from '@/models/terrain/TerrainRayPicker';
 import performanceService from '@/services/PerformanceService';
 // src/services/CrosshairService.ts
@@ -281,6 +281,7 @@ class CrosshairService {
     const ray = centerViewRay(camera, Math.max(range, inspectionReach(tool)));
     const arm = new PickingInfo();
     const targetPredicate = (mesh: AbstractMesh) => {
+      if (isPlayerViewMesh(mesh, playerStore.selfPlayerId)) return false;
       // These meshes are visible to the reticle only. Keep ordinary geometry
       // in the same depth comparison so a wall still obscures the controls.
       if (

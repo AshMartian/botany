@@ -25,6 +25,7 @@ const MAX_DIST_CAMERA_Y = 0.4;
 const SHOULDER_OFFSET_X = -0.5; // Offset to the right for over-the-shoulder view
 const SHOULDER_OFFSET_Y = -0.244; // Reserve the lower frame for the desktop tool belt.
 const SHOULDER_OFFSET_Z = -0.3; // Slight forward offset to prevent clipping
+const UPWARD_BOOM_STANDOFF = 0.85;
 
 // Zoom configuration
 const MIN_ZOOM = 0.7; // Minimum zoom (closest to player)
@@ -286,7 +287,13 @@ export default class Camera {
     // when an upward look would put the camera underground.
     const sin = Math.sin(yaw),
       cos = Math.cos(yaw);
-    const back = distance * Math.cos(pitch) - up * Math.sin(pitch);
+    let back = distance * Math.cos(pitch) - up * Math.sin(pitch);
+    if (!workshop && pitch < -Math.PI / 3) {
+      // Ground avoidance raises the boom at steep upward angles. Keep it
+      // behind the arms as well, so a portrait view has a clear overhead aim.
+      const weight = Scalar.SmoothStep(0, 1, (-pitch - Math.PI / 3) / (Math.PI / 6));
+      back = Math.hypot(back, UPWARD_BOOM_STANDOFF * weight);
+    }
     const offset = new Vector3(
       side * cos - back * sin,
       distance * Math.sin(pitch) + up * Math.cos(pitch),
