@@ -1,4 +1,6 @@
 import { expect, it } from 'vitest';
+import { excavationZones } from '@/models/building/ExcavationFootprint';
+import { registerPoint } from '@/models/terrain/GeologyRegistration';
 import { DOME } from '@/models/biology/Biosphere';
 import { BuildRegistry } from '@/models/building/BuildRegistry';
 import {
@@ -200,22 +202,62 @@ it('uses the same narrow rotated boundary to protect connection routes', () => {
 });
 
 it('matches the expanded factory saved by construction, and preserves legacy move bounds', () => {
-  const bp=BuildRegistry.getById('industrial_factory_01')!;
-  const p={x:0,y:0,z:0};
-  const modern={id:'factory',blueprintId:bp.id,position:p,factoryLayout:1 as const};
-  const legacy={...modern,factoryLayout:undefined};
-  expect(previewBoundary(bp,p,0).contours).toEqual(siteBoundary(modern,newProduction(),origin).contours);
-  expect(previewBoundary({...bp,placementFactoryLayout:0},p,0).contours)
-    .toEqual(siteBoundary(legacy,newProduction(),origin).contours);
+  const bp = BuildRegistry.getById('industrial_factory_01')!;
+  const p = { x: 0, y: 0, z: 0 };
+  const modern = { id: 'factory', blueprintId: bp.id, position: p, factoryLayout: 1 as const };
+  const legacy = { ...modern, factoryLayout: undefined };
+  expect(previewBoundary(bp, p, 0).contours).toEqual(
+    siteBoundary(modern, newProduction(), origin).contours
+  );
+  expect(previewBoundary({ ...bp, placementFactoryLayout: 0 }, p, 0).contours).toEqual(
+    siteBoundary(legacy, newProduction(), origin).contours
+  );
 });
 
 it('matches an expanded factory move preview to its saved occupied contours', () => {
-  const bp=BuildRegistry.getById('industrial_factory_01')!;
-  const p={x:0,y:0,z:0};
-  const saved={id:'factory',blueprintId:bp.id,position:p,factoryLayout:1 as const};
-  const state=newProduction();
-  unitFor(state,saved.id).expanded=2;
-  expect(previewBoundary({...bp,placementFactoryLayout:1,previewFactoryExpansion:2,
-    foundationFootprint:{shape:'rectangle',width:20.8,depth:14.6}},p,0).contours)
-    .toEqual(siteBoundary(saved,state,origin).contours);
+  const bp = BuildRegistry.getById('industrial_factory_01')!;
+  const p = { x: 0, y: 0, z: 0 };
+  const saved = { id: 'factory', blueprintId: bp.id, position: p, factoryLayout: 1 as const };
+  const state = newProduction();
+  unitFor(state, saved.id).expanded = 2;
+  expect(
+    previewBoundary(
+      {
+        ...bp,
+        placementFactoryLayout: 1,
+        previewFactoryExpansion: 2,
+        foundationFootprint: { shape: 'rectangle', width: 20.8, depth: 14.6 },
+      },
+      p,
+      0
+    ).contours
+  ).toEqual(siteBoundary(saved, state, origin).contours);
+});
+
+it('shows only intersecting planned openings and distinguishes the rig being moved', () => {
+  const state = newProduction();
+  const base = { x: 100, y: 8, z: 200 };
+  const opening = [
+    { x: 97, z: 197 },
+    { x: 103, z: 197 },
+    { x: 103, z: 203 },
+    { x: 97, z: 203 },
+  ];
+  unitFor(state, 'drill').quarryPlan = {
+    version: 1,
+    id: 'face',
+    frame: 'raster',
+    registration: registerPoint('face', base, 'raster', 8),
+    base,
+    surfaceY: 8,
+    yaw: 0,
+    stageDepth: 6,
+    opening,
+  };
+  const hit = excavationZones(candidate, state, base, 'raster');
+  expect(hit).toHaveLength(1);
+  expect(hit[0]).toMatchObject({ kind: 'opening', id: 'drill' });
+  expect(hit[0].points[0]).toEqual({ x: -3, z: -3 });
+  expect(excavationZones(candidate, state, base, 'raster', 'drill')).toEqual([]);
+  expect(excavationZones(candidate, state, { ...base, x: 112 }, 'raster')).toEqual([]);
 });

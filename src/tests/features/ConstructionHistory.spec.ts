@@ -517,10 +517,8 @@ test('moving Terr-C releases only the old work order through undo, redo and relo
     expect(state.groundSpent.old).toBe(1);
   }
   checkReleased();
-  expect(await p.configureQuarry(id, quarry('second', { x: 7, y: 0, z: 5 }))).toBe(true);
   expect(await b.undoConstruction()).toMatchObject({ id });
   checkReleased();
-  expect(await p.configureQuarry(id, quarry('third'))).toBe(true);
   expect(await b.redoConstruction()).toMatchObject({ id });
   checkReleased();
   await init();
@@ -744,3 +742,26 @@ test('verified conveyor move, undo and redo keep the same load, edit credit and 
     vi.unstubAllGlobals();
   }
 });
+
+for (const action of ['undo', 'redo'] as const)
+  test(action + ' cannot silently cancel a newer Terr-C order', async () => {
+    const { id } = rig;
+    const b = useBuildingStore(),
+      p = useProductionStore();
+    await add(3);
+    await seedSites([rig]);
+    b.placedBuildings.push(structuredClone(rig));
+    b.worldBuild = { focusId: '', moving: { id, planned: false } };
+    b.selectBlueprintToBuild(rig.blueprintId);
+    b.setPlacementStatus(true);
+    expect(await b.confirmPlacement(new Vector3(7, 0, 5), turn, flat)).toBe(true);
+    if (action === 'redo') expect(await b.undoConstruction()).toMatchObject({ id });
+    const base = { x: action === 'redo' ? 0 : 7, y: 0, z: 5 };
+    expect(await p.configureQuarry(id, quarry('new', base))).toBe(true);
+    const balance = total();
+    expect(await (action === 'redo' ? b.redoConstruction() : b.undoConstruction())).toBeNull();
+    expect(b.placementError).toMatch(/Quarry assigned.*Move/);
+    expect(p.data.units[id].quarryPlan?.id).toBe('new');
+    expect(total()).toBe(balance);
+    expect(b.placedBuildings[0].position.x).toBe(base.x);
+  });

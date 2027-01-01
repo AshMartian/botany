@@ -34,6 +34,8 @@ import {
 } from '@/models/building/UtilityJunction';
 import { freightConflict } from './RoadWorks';
 import { DOME } from '@/models/biology/Biosphere';
+import { shallowPitGrade } from '@/models/terrain/TerrainEarthworks';
+import { isExcavatedSector } from '@/models/terrain/ExcavationSupport';
 import { excavationZones } from '@/models/building/ExcavationFootprint';
 import { planBackfill, quoteBackfill } from '@/models/terrain/ExcavationFill';
 import { debitConstructionMaterials } from '@/models/machines/MaterialAccess';
@@ -360,8 +362,14 @@ export default class BuildingPlacementService {
       return 'Site changed. Reopen Manage.';
     const ground = window.terrainManager?.sampleHeightAtEngine(x, z);
     if (!player || !ground || !Number.isFinite(ground.y)) return 'Return to the construction site';
-    const shape = site.factoryLayout === 1 ? factoryFootprint(useProductionStore().data.units[site.id]?.expanded) : site.foundationFootprint;
-    const radius = site.factoryLayout === 1 && shape ? Math.hypot(shape.width, shape.depth) / 2 : workRadius(site);
+    const shape =
+      site.factoryLayout === 1
+        ? factoryFootprint(useProductionStore().data.units[site.id]?.expanded)
+        : site.foundationFootprint;
+    const radius =
+      site.factoryLayout === 1 && shape
+        ? Math.hypot(shape.width, shape.depth) / 2
+        : workRadius(site);
     const bp = {
       ...source,
       footprintRadius: radius,
@@ -719,6 +727,30 @@ export default class BuildingPlacementService {
                 ) && d <= reach;
           }
         }
+        if (
+          !snap &&
+          targetChunkId &&
+          terrainManager &&
+          this.currentBlueprint.id !== 'pipe_joint_01'
+        ) {
+          const p = engineToOre(targetGroundPoint);
+          const radius = this.currentBlueprint.footprintRadius ?? 2.2;
+          // Only raise the anchor if native grading can actually reach the low spot.
+          if (
+            !isExcavatedSector(
+              useProductionStore().data.excavation,
+              p.x,
+              p.z,
+              radius + WorldManager.chunkSize / 127,
+              activeOreFrame()
+            )
+          )
+            targetGroundPoint.y = shallowPitGrade(
+              targetGroundPoint,
+              radius,
+              (x, z) => terrainManager.sampleHeightAtEngine(x, z)?.y
+            );
+        }
         this.targetGhostPosition.copyFrom(targetGroundPoint);
         this.lastPlacementPosition.copyFrom(this.targetGhostPosition);
         this.lastHitGroundPoint.copyFrom(targetGroundPoint);
@@ -878,9 +910,7 @@ export default class BuildingPlacementService {
           this.lastHitGroundPoint.y,
           innerRadius,
           blendRadius,
-          footprint
-            ? { footprint, yaw: this.currentRotationY }
-            : undefined,
+          footprint ? { footprint, yaw: this.currentRotationY } : undefined,
           this.buildingStore.worldBuild?.moving?.id,
           this.currentBlueprint?.id === DOME
         )
@@ -1010,34 +1040,56 @@ export default class BuildingPlacementService {
         : this.buildingStore.placedBuildings;
   }
 
-  private digZones(candidate: ReturnType<typeof previewBoundary>, state = useProductionStore().data, skip?: string) {
-    return excavationZones(candidate, state, engineToOre(candidate.position), activeOreFrame(), skip);
+  private digZones(
+    candidate: ReturnType<typeof previewBoundary>,
+    state = useProductionStore().data,
+    skip?: string
+  ) {
+    return excavationZones(
+      candidate,
+      state,
+      engineToOre(candidate.position),
+      activeOreFrame(),
+      skip
+    );
   }
 
   private movingRig(target: Vector3) {
     const moving = this.buildingStore.worldBuild?.moving;
     if (!moving) return;
     const source = this.buildingStore.moveSource();
-    return source && movesExcavatorHome(source,{position:target}) ? moving.id : undefined;
+    return source && movesExcavatorHome(source, { position: target }) ? moving.id : undefined;
   }
 
   private repairPlan(state = useProductionStore().data) {
-    if (!this.currentBlueprint || !this.hasValidRayHit || !this.lastWithinPlayerRange ||
-        !this.buildingStore.isPlacing || !state.excavation || this.stackPreview) return;
-    const candidate = previewBoundary(this.currentBlueprint,this.targetGhostPosition,this.currentRotationY,this.foundationId);
-    const zones = this.digZones(candidate,state);
-    if (!zones.length || zones.some(zone => zone.kind === 'opening')) return;
-    const ids = zones.map(zone => zone.id);
+    if (
+      !this.currentBlueprint ||
+      !this.hasValidRayHit ||
+      !this.lastWithinPlayerRange ||
+      !this.buildingStore.isPlacing ||
+      !state.excavation ||
+      this.stackPreview
+    )
+      return;
+    const candidate = previewBoundary(
+      this.currentBlueprint,
+      this.targetGhostPosition,
+      this.currentRotationY,
+      this.foundationId
+    );
+    const zones = this.digZones(candidate, state);
+    if (!zones.length || zones.some((zone) => zone.kind === 'opening')) return;
+    const ids = zones.map((zone) => zone.id);
     const plan = planBackfill(state.excavation, ids, activeOreFrame());
-    if (plan) return {plan, key:JSON.stringify(ids)};
+    if (plan) return { plan, key: JSON.stringify(ids) };
   }
 
-  private fillReview?: { cost:number; signature:string; key:string };
+  private fillReview?: { cost: number; signature: string; key: string };
 
   public fillQuote() {
     const review = this.repairPlan();
     if (!review) throw Error('Deep or reserved excavation · move the preview');
-    this.fillReview = { ...quoteBackfill(review.plan), key:review.key };
+    this.fillReview = { ...quoteBackfill(review.plan), key: review.key };
     return this.fillReview.cost;
   }
 
@@ -1046,18 +1098,23 @@ export default class BuildingPlacementService {
     this.fillReview = undefined;
     if (!quote) throw Error('Check fill again');
     const production = useProductionStore();
-    const paid = await production.transact(draft => {
+    const paid = await production.transact((draft) => {
       const review = this.repairPlan(draft.production);
-      if (!review || review.key !== quote.key || JSON.stringify(review.plan.originals) !== quote.signature)
+      if (
+        !review ||
+        review.key !== quote.key ||
+        JSON.stringify(review.plan.originals) !== quote.signature
+      )
         throw Error('Excavation changed · check fill again');
-      debitConstructionMaterials(draft, {Regolith:quote.cost}, useMaterialStore().sources());
+      debitConstructionMaterials(draft, { Regolith: quote.cost }, useMaterialStore().sources());
       const excavation = draft.production.excavation!;
-      const patches = {...excavation.patches};
+      const patches = { ...excavation.patches };
       for (const patch of review.plan.patches) patches[patch.key] = patch;
-      draft.production.excavation = {...excavation, patches};
+      draft.production.excavation = { ...excavation, patches };
       return 'Ground filled';
     });
     if (!paid) throw Error(production.message || 'Could not fill ground');
+    this.lastWorldAim = null;
     this.clearEarthworksDebounce();
     this.evaluateEarthworksNow();
   }
@@ -1080,7 +1137,11 @@ export default class BuildingPlacementService {
       WorldManager.getSpatialOrigin(),
       WorldManager.chunkSize / 127
     );
-    return { candidate, blockers: Array.from(conflicts, ({ boundary }) => boundary), zones:this.digZones(candidate,undefined,this.movingRig(this.targetGhostPosition)) };
+    return {
+      candidate,
+      blockers: Array.from(conflicts, ({ boundary }) => boundary),
+      zones: this.digZones(candidate, undefined, this.movingRig(this.targetGhostPosition)),
+    };
   }
 
   private validatePosition(
@@ -1095,9 +1156,6 @@ export default class BuildingPlacementService {
     if (!bp) {
       return false;
     }
-
-    if (!completing && probeExclusion === undefined && target === this.targetGhostPosition && this.earthworksBlock)
-      return this.blocked(this.earthworksBlock);
 
     const candidateX = target.x;
     const candidateZ = target.z;
@@ -1123,11 +1181,12 @@ export default class BuildingPlacementService {
       this.buildingStore.placementError = null;
     const moving =
       !completing && probeExclusion === undefined && this.buildingStore.worldBuild?.moving;
-    const zones = this.digZones(candidate,undefined,moving ? this.movingRig(target) : undefined);
-    if (zones.some(zone => zone.kind === 'opening'))
+    const zones = this.digZones(candidate, undefined, moving ? this.movingRig(target) : undefined);
+    if (zones.some((zone) => zone.kind === 'opening'))
       return this.blocked('Active quarry · move Terr-C or choose another spot');
     if (zones.length) {
-      if (probeExclusion === undefined) this.buildingStore.placementError = EXCAVATION_SUPPORT_MESSAGE;
+      if (probeExclusion === undefined)
+        this.buildingStore.placementError = EXCAVATION_SUPPORT_MESSAGE;
       return this.blocked('Excavation · fill shallow ground or move clear');
     }
     if (moving) {
@@ -1171,6 +1230,14 @@ export default class BuildingPlacementService {
       !!completing
     ))
       return this.blocked(issue);
+
+    if (
+      !completing &&
+      probeExclusion === undefined &&
+      target === this.targetGhostPosition &&
+      this.earthworksBlock
+    )
+      return this.blocked(this.earthworksBlock);
 
     const lines = allLines(useProductionStore().data);
     if (lines?.length && bp.id !== 'hauler_01') {
@@ -1232,7 +1299,10 @@ export default class BuildingPlacementService {
                   deck.feet?.some((p) => conveyorIntersects([p, { ...p, y: p.ground }], box))
               )
             : boundaryTouchesRun(
-                previewBoundary(bp, target, yaw, foundationId), path, runClearance[line.kind])
+                previewBoundary(bp, target, yaw, foundationId),
+                path,
+                runClearance[line.kind]
+              )
         ) {
           this.routeConflict =
             cuts.length && line.kind === 'belt'
@@ -1335,12 +1405,23 @@ export default class BuildingPlacementService {
     const radius = boundary.radius;
     const terrain = TerrainModificationManager.getInstance();
     terrain.setScene(this.scene);
-    const groundShape = b.blueprintId === 'industrial_factory_01'
-      ? factoryFootprint(useProductionStore().data.units[b.id]?.expanded)
-      : boundary.shape;
+    const groundShape =
+      b.blueprintId === 'industrial_factory_01'
+        ? factoryFootprint(useProductionStore().data.units[b.id]?.expanded)
+        : boundary.shape;
     const shape = groundShape ? { footprint: groundShape, yaw: boundary.yaw } : undefined;
     const preview = (height: number) =>
-      terrain.previewFlattenAtPoint(ground.chunkId, x, z, height, radius, radius + 2.5, shape, undefined, b.blueprintId === DOME);
+      terrain.previewFlattenAtPoint(
+        ground.chunkId,
+        x,
+        z,
+        height,
+        radius,
+        radius + 2.5,
+        shape,
+        undefined,
+        b.blueprintId === DOME
+      );
     const quote = preview(y);
     const extra = quote.regolithNeeded - site.fill;
     const change: GroundChange | undefined = extra > 0 ? { extra } : undefined;

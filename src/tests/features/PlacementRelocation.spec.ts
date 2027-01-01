@@ -67,28 +67,38 @@ it('fits a no-earthworks pipe junction between nearby outdoor replicators withou
   const validate = (placement as any).validatePosition.bind(placement);
   const junction = BuildRegistry.getById('pipe_joint_01')!;
   expect(validate(junction, new Vector3(0, 0, 6))).toBe(true);
-  expect(validate(junction, new Vector3(0.3, 0, 6))).toBe(false);
+  // 0.88 m half-width + 0.45 m fitting + 0.25 m clearance.
+  expect(validate(junction, new Vector3(0.65, 0, 6))).toBe(true);
+  expect(validate(junction, new Vector3(0.7, 0, 6))).toBe(false);
   // Earthworking machines retain the terrain-vertex margin.
   buildings.placedBuildings = [site('left', 0, 6)];
-  expect(validate(design, new Vector3(3.5, 0, 6))).toBe(false);
+  expect(validate(design, new Vector3(2.75, 0, 6))).toBe(false);
+  expect(validate(design, new Vector3(2.8, 0, 6))).toBe(true);
 });
 it('keeps intact ground buildable within a sector and resolves the local support footprint', () => {
-  const state = newExcavation(), production = useProductionStore();
-  const target = new Vector3(0,0,6), center = engineToOre(target);
-  const cut = { id:'pit', center:{x:center.x+6,y:center.y,z:center.z},radius:1 };
-  state.patches.test = {frame:activeOreFrame(), origin:{x:center.x-1,y:-32,z:center.z-4},
-    width:8,depth:8,cuts:[cut]} as SavedVolumePatch;
+  const state = newExcavation(),
+    production = useProductionStore();
+  const target = new Vector3(0, 0, 6),
+    center = engineToOre(target);
+  const cut = { id: 'pit', center: { x: center.x + 6, y: center.y, z: center.z }, radius: 1 };
+  state.patches.test = {
+    frame: activeOreFrame(),
+    origin: { x: center.x - 1, y: -32, z: center.z - 4 },
+    width: 8,
+    depth: 8,
+    cuts: [cut],
+  } as SavedVolumePatch;
   production.data.excavation = state;
   const validate = (placement as any).validatePosition.bind(placement);
-  expect(validate(design,target)).toBe(true);
+  expect(validate(design, target)).toBe(true);
   cut.center.x = center.x;
-  expect(validate(design,target)).toBe(false);
+  expect(validate(design, target)).toBe(false);
   expect(placement.routeConflict).toMatch(/excavation/i);
-  cut.center.y = center.y-80;
-  expect(validate(design,target)).toBe(true);
+  cut.center.y = center.y - 80;
+  expect(validate(design, target)).toBe(true);
   cut.center.y = center.y;
-  Object.assign(cut, {backfilled:true});
-  expect(validate(design,target)).toBe(true);
+  Object.assign(cut, { backfilled: true });
+  expect(validate(design, target)).toBe(true);
 });
 
 it('places a pipe fitting without earthworks in an excavated sector but still protects its support', () => {
@@ -135,7 +145,10 @@ it('suggests clear ground within reach, consumes repeat yaw once, and never redi
   const buildings = useBuildingStore();
   buildings.placedBuildings.push(site('first'));
   const proposal = placement.suggestAim(design, { x: 0, z: 6 })!;
-  expect(Math.hypot(proposal.x, proposal.z - 6)).toBeGreaterThan(4);
+  // Generated defaults must clear both measured faces and one terrain vertex.
+  const gapX = Math.max(0, Math.abs(proposal.x) - 2 * 0.88);
+  const gapZ = Math.max(0, Math.abs(proposal.z - 6) - 2 * 0.6);
+  expect(Math.hypot(gapX, gapZ)).toBeGreaterThanOrEqual(WorldManager.chunkSize / 127);
   expect(Math.hypot(proposal.x, proposal.z)).toBeLessThanOrEqual(14);
   const distant = placement.suggestAim(design, { x: 0, z: 17.8 })!;
   expect(Math.hypot(distant.x, distant.z)).toBeLessThanOrEqual(14);

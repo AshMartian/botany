@@ -1,6 +1,6 @@
-import { frameHeadingDelta } from './PlanetTopology';
+import { frameHeadingDelta, PLANET_WIDTH } from './PlanetTopology';
 import { geologyBounds, geologyPoint } from './GeologyRegistration';
-import type { ExcavationState } from './ExcavationState';
+import type { ExcavationState, SavedVolumePatch } from './ExcavationState';
 import type { VolumeBrush, VolumeProtectedColumn } from './VolumeTypes';
 
 /** Conservative across grades: the cylinder fits inside its axis plus a radius. */
@@ -24,15 +24,31 @@ export function brushHitsColumn(cut: VolumeBrush, column: VolumeProtectedColumn)
 
 export function* openCuts(
   state: ExcavationState,
-  frame: 'raster' | 'north' | 'south'
+  frame: 'raster' | 'north' | 'south',
+  area?: { x: number; z: number; radius: number }
 ) {
   for (const patch of Object.values(state.patches)) {
     if ((patch.frame ?? 'raster') !== frame && !patch.registration) continue;
+    if (area && patch.origin) {
+      const b = geologyBounds(patch, frame);
+      const x =
+        area.x -
+        (frame === 'raster'
+          ? Math.round((area.x - (b.minX + b.maxX) / 2) / PLANET_WIDTH) * PLANET_WIDTH
+          : 0);
+      if (
+        x < b.minX - area.radius ||
+        x > b.maxX + area.radius ||
+        area.z < b.minZ - area.radius ||
+        area.z > b.maxZ + area.radius
+      )
+        continue;
+    }
+    const angle = patch.registration
+      ? frameHeadingDelta(patch.frame ?? 'raster', frame, patch.registration.geographic)
+      : 0;
     for (const savedCut of patch.cuts) {
       if (savedCut.backfilled) continue;
-      const angle = patch.registration
-        ? frameHeadingDelta(patch.frame ?? 'raster', frame, patch.registration.geographic)
-        : 0;
       const axis = savedCut.axis;
       const cut = {
         ...savedCut,
@@ -61,30 +77,73 @@ export function intersectsExcavationSupport(
   frame: 'raster' | 'north' | 'south' = 'raster'
 ): boolean {
   if (!state || columns.length === 0) return false;
-  for (const {cut} of openCuts(state, frame))
+  for (const { cut } of openCuts(state, frame))
     if (columns.some((column) => brushHitsColumn(cut, column))) return true;
   return false;
 }
 
-/** A replaced sector has an immutable native-height snapshot. Native earthworks
- * must not alter it or its shared border vertices until volumetric fill/rebase
- * is implemented. A margin tests a circular neighbourhood around the point. */
+/** Keep the entire triangle fan at a cavity's edge immutable. Elsewhere
+ * placement may grade native terrain, including shared grid vertices. */
+function touchesCut(patch: SavedVolumePatch, x: number, z: number, spacing: number) {
+  const column = { x, z, radius: spacing * Math.SQRT2, top: Infinity, bottom: -Infinity };
+  return patch.cuts.some((c) => !c.backfilled && brushHitsColumn(c, column));
+}
+
+export function gradedSector(patch: SavedVolumePatch, native: number[]) {
+  if (patch.settlements?.length || native.length !== patch.heights.length) return patch;
+  const spacing = patch.width / (patch.nx - 1);
+  let changed = false;
+  const heights = patch.heights.map((height, i) => {
+    if (
+      !Number.isFinite(native[i]) ||
+      Math.abs(height - native[i]) < 1e-6 ||
+      native[i] <= patch.origin.y ||
+      touchesCut(
+        patch,
+        patch.origin.x + (i % patch.nx) * spacing,
+        patch.origin.z + Math.floor(i / patch.nx) * spacing,
+        spacing
+      )
+    )
+      return height;
+    changed = true;
+    return native[i];
+  });
+  return changed ? { ...patch, heights } : patch;
+}
+
+/** Only construction grades have a live native grid to replay. Sculpting,
+ * remote surveys, settled bodies and other charts retain sector protection. */
 export function isExcavatedSector(
   state: ExcavationState | undefined,
   globalX: number,
   globalZ: number,
   margin = 0,
-  frame: 'raster' | 'north' | 'south' = 'raster'
+  frame: 'raster' | 'north' | 'south' = 'raster',
+  grading = false
 ): boolean {
   if (!state) return false;
   const radius = Math.max(0, margin);
   for (const patch of Object.values(state.patches)) {
     if ((patch.frame ?? 'raster') !== frame && !patch.registration) continue;
-    if (patch.cuts?.length && patch.cuts.every(c => c.backfilled)) continue;
+    if (patch.cuts?.length && patch.cuts.every((c) => c.backfilled)) continue;
     const b = geologyBounds(patch, frame);
-    const dx = Math.max(b.minX - globalX, globalX - b.maxX, 0);
+    const x =
+      frame === 'raster'
+        ? globalX - Math.round((globalX - (b.minX + b.maxX) / 2) / PLANET_WIDTH) * PLANET_WIDTH
+        : globalX;
+    const dx = Math.max(b.minX - x, x - b.maxX, 0);
     const dz = Math.max(b.minZ - globalZ, globalZ - b.maxZ, 0);
-    if (dx ** 2 + dz ** 2 <= radius ** 2 + 1e-10) return true;
+    if (dx ** 2 + dz ** 2 > radius ** 2 + 1e-10) continue;
+    if (
+      grading &&
+      patch.resolution &&
+      !patch.settlements?.length &&
+      (patch.frame ?? 'raster') === frame &&
+      !touchesCut(patch, x, globalZ, radius)
+    )
+      continue;
+    return true;
   }
   return false;
 }

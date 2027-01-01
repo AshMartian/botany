@@ -28,6 +28,7 @@ import { isGameplayInputBlocked } from '@/models/playerSelf/ControllerJoystick';
 import WorldManager from '@/models/terrain/WorldManager';
 import { sceneGroundNavigation } from './RoverService';
 import { obstacles } from './DistrictObstacles';
+import { useProductionStore } from '@/stores/productionStore';
 import { crosshairService, isTapPickup } from './CrosshairService';
 
 type Point = { x: number; y: number; z: number };
@@ -38,11 +39,17 @@ export interface TapTarget {
   mesh?: AbstractMesh;
   hit?: PickingInfo;
 }
-export function walkingGround(scene: Scene): GroundEnvironment {
+export function walkingGround(scene: Scene, preciseBuildings = false): GroundEnvironment {
   const env = localGround(sceneGroundNavigation(scene).ground);
   const origin = WorldManager.getTerrainOrigin();
   const foot = scene.getMeshByName('playerFoot_' + usePlayerStore().selfPlayerId);
-  const boxes = obstacles(useBuildingStore().placedBuildings);
+  const units = preciseBuildings ? useProductionStore().data.units : undefined;
+  const boxes = obstacles(
+    useBuildingStore().placedBuildings,
+    [],
+    undefined,
+    units ? (id) => units[id]?.expanded ?? false : undefined
+  );
   return {
     ...env,
     profile: TAP_PROFILE,
@@ -56,6 +63,7 @@ export function walkingGround(scene: Scene): GroundEnvironment {
           x: b.x + origin.x,
           z: b.z + origin.z,
           radius: Math.hypot(b.halfX, b.halfZ),
+          box: preciseBuildings ? { halfX: b.halfX, halfZ: b.halfZ, yaw: b.yaw } : undefined,
         })),
     ],
   };

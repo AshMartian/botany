@@ -46,19 +46,24 @@ export function previewBoundary(
   yaw: number,
   foundationId?: string
 ): Boundary {
-  const contours = blueprint.foundationFootprint && blueprint.id !== 'industrial_factory_01' ? undefined : structureContours(
-    {
-      id: 'preview',
-      blueprintId: blueprint.id,
-      position,
-      rotation: { x: 0, y: Math.sin(yaw / 2), z: 0, w: Math.cos(yaw / 2) },
-      floorPlan: blueprint.floorPlan,
-      factoryLayout: blueprint.id === 'industrial_factory_01' &&
-        blueprint.placementFactoryLayout !== 0 ? 1 : undefined,
-    },
-    blueprint,
-    blueprint.previewFactoryExpansion
-  );
+  const contours =
+    blueprint.foundationFootprint && blueprint.id !== 'industrial_factory_01'
+      ? undefined
+      : structureContours(
+          {
+            id: 'preview',
+            blueprintId: blueprint.id,
+            position,
+            rotation: { x: 0, y: Math.sin(yaw / 2), z: 0, w: Math.cos(yaw / 2) },
+            floorPlan: blueprint.floorPlan,
+            factoryLayout:
+              blueprint.id === 'industrial_factory_01' && blueprint.placementFactoryLayout !== 0
+                ? 1
+                : undefined,
+          },
+          blueprint,
+          blueprint.previewFactoryExpansion
+        );
   return {
     contours,
     blueprintId: blueprint.id,
@@ -167,7 +172,9 @@ export function* structureConflicts(
     const name = BuildRegistry.getById(site.blueprintId)?.name ?? 'another structure';
     const obstacle = state.worksites?.[site.id] ? name + ' blueprint' : name;
     const issue =
-      'Too close to ' + obstacle + (gap ? ' · move ' + Math.ceil(gap * 10) / 10 + ' m away' : ' · move or rotate the preview');
+      'Too close to ' +
+      obstacle +
+      (gap ? ' · move ' + Math.ceil(gap * 10) / 10 + ' m away' : ' · move or rotate the preview');
     yield { boundary: other, issue };
   }
 }

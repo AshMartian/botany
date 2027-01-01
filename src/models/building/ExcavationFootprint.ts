@@ -18,10 +18,10 @@ function capsule(center: Point2, axis: Point2, radius: number) {
   const result: Point2[] = [];
   for (const sign of [1, -1])
     for (let i = 0; i <= 12; i++) {
-      const a = angle + (i - 6) * Math.PI / 12;
+      const a = angle + ((i - 6) * Math.PI) / 12;
       result.push({
-        x: center.x + sign * (axis.x + radius * Math.cos(a) / Math.cos(Math.PI / 24)),
-        z: center.z + sign * (axis.z + radius * Math.sin(a) / Math.cos(Math.PI / 24)),
+        x: center.x + sign * (axis.x + (radius * Math.cos(a)) / Math.cos(Math.PI / 24)),
+        z: center.z + sign * (axis.z + (radius * Math.sin(a)) / Math.cos(Math.PI / 24)),
       });
     }
   return result;
@@ -43,32 +43,46 @@ export function excavationZones(
     x: position.x + (p.x - global.x),
     z: position.z + (p.z - global.z),
   });
-  const outlines = candidate.contours ?? [boundaryOutline(candidate)];
+  let contours = candidate.contours;
+  const outlines = () => (contours ??= [boundaryOutline(candidate)]);
   for (const [id, unit] of Object.entries(state.units ?? {})) {
     if (id === moving || !unit.quarryPlan) continue;
     const points = quarryInFrame(unit.quarryPlan, frame, undefined, global).opening.map(local);
-    if (outlines.some(shape => touchesOutline(shape, points)))
+    if (outlines().some((shape) => touchesOutline(shape, points)))
       result.push({ kind: 'opening', id, points });
   }
   if (!state.excavation) return result;
-  const piers = candidate.blueprintId === 'terrain_pad_01'
-    ? foundationFootings(candidate.shape, candidate.yaw).map(p => ({ x: p.x + position.x, z: p.z + position.z }))
-    : undefined;
+  const piers =
+    candidate.blueprintId === 'terrain_pad_01'
+      ? foundationFootings(candidate.shape, candidate.yaw).map((p) => ({
+          x: p.x + position.x,
+          z: p.z + position.z,
+        }))
+      : undefined;
   const seen = new Set<string>();
-  for (const {cut} of openCuts(state.excavation, frame)) {
+  for (const { cut } of openCuts(state.excavation, frame, { ...global, radius: radius + 0.8 })) {
     if (seen.has(cut.id)) continue;
     seen.add(cut.id);
-    const axis = cut.axis ?? {x:0,y:0,z:0};
+    const axis = cut.axis ?? { x: 0, y: 0, z: 0 };
     const rise = Math.abs(axis.y);
     const gap = Math.max(global.y - 40 - cut.center.y - rise, cut.center.y - rise - global.y, 0);
     if (gap > cut.radius) continue;
     const center = local(cut.center);
-    if (frame === 'raster') center.x += Math.round((position.x-center.x)/PLANET_WIDTH)*PLANET_WIDTH;
+    if (frame === 'raster')
+      center.x += Math.round((position.x - center.x) / PLANET_WIDTH) * PLANET_WIDTH;
     const margin = Math.sqrt(cut.radius ** 2 - gap ** 2) + (piers ? 0.55 : 0.7);
-    if (Math.hypot(center.x-position.x, center.z-position.z) > radius + Math.hypot(axis.x,axis.z) + margin*1.01) continue;
+    if (
+      Math.hypot(center.x - position.x, center.z - position.z) >
+      radius + Math.hypot(axis.x, axis.z) + margin * 1.01
+    )
+      continue;
     const points = capsule(center, axis, margin);
-    if (piers ? piers.some(p => touchesOutline(points,[p])) : outlines.some(shape => touchesOutline(shape,points)))
-      result.push({kind:'cut', id:cut.id, points});
+    if (
+      piers
+        ? piers.some((p) => touchesOutline(points, [p]))
+        : outlines().some((shape) => touchesOutline(shape, points))
+    )
+      result.push({ kind: 'cut', id: cut.id, points });
   }
   return result;
 }

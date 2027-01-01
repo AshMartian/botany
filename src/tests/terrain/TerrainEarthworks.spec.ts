@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { computeFlattenPlan } from '@/models/terrain/TerrainEarthworks';
+import { computeFlattenPlan, shallowPitGrade } from '@/models/terrain/TerrainEarthworks';
 
 function makeGridPositions(
   resolution: number,
@@ -155,4 +155,12 @@ describe('TerrainEarthworks', () => {
     expect(d4).toBeGreaterThan(d5);
     expect(d5).toBeGreaterThan(d6);
   });
+});
+
+it('repairs a shallow center depression without raising a slope or guessing on unloaded ground', () => {
+  const center = { x: 0, y: 7, z: 0 };
+  expect(shallowPitGrade(center, 2, () => 8)).toBe(8);
+  expect(shallowPitGrade(center, 2, (x) => 7 + x)).toBe(7);
+  expect(shallowPitGrade(center, 2, () => 11)).toBe(7);
+  expect(shallowPitGrade(center, 2, (x) => (x < 0 ? undefined : 8))).toBe(7);
 });

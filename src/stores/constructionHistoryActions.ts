@@ -89,6 +89,9 @@ function verifyStructure(
   )
     throw Error(unavailable);
   if (!current) return;
+  // History cannot implicitly cancel a new work order assigned after the edit.
+  if (state.units[id]?.quarryPlan && (!target || movesExcavatorHome(current, target)))
+    throw Error('Quarry assigned. Use Move to end the order and relocate Terr-C.');
   if (
     linkedQuarry(store.placedBuildings, id) ||
     state.quarryFreight?.some(

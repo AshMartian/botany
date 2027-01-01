@@ -75,7 +75,7 @@ import { useInventoryStore } from '@/stores/inventoryStore';
 import { useMaterialStore } from '@/stores/materialStore';
 import ResidentPlan from './ResidentPlan.vue';
 import ConstructionQueue from './ConstructionQueue.vue';
-import { moveCost, MOVE_FEE } from '@/models/machines/Relocation';
+import { moveCost, MOVE_FEE, movesExcavatorHome } from '@/models/machines/Relocation';
 import {
   progressOf,
   queueOf,
@@ -2680,11 +2680,18 @@ async function prepareGround() {
     filling.value = false;
   }
 }
+const endsQuarry = computed(() => {
+  const move = moving.value;
+  return !!(move && !move.planned && colony.aim && production.data.units[move.id]?.quarryPlan &&
+    movesExcavatorHome(buildings.moveSource(), { position: { ...colony.aim, y: 0 } }));
+});
 const placementHint = computed(() => {
   if (mode.value !== 'structure' || drawing.value) return;
   if (busy.value || historyPending.value) return { label: 'Working…', reason: 'Saving changes…' };
   if (sizing.value) return { label: 'Sizing', reason: 'Release to check the fill cost.' };
   if (buildings.placementBlock) {
+    if (runner?.status.value === 'blocked' && /reach|suit/.test(buildings.placementBlock))
+      return { label: 'Path blocked', reason: 'Path blocked · middle-click a clear spot or move the preview.' };
     if (runner?.clearing.value)
       return { label: 'Moving clear', reason: 'Terr-A is moving clear of the site.' };
     const reason = buildings.placementBlock;
@@ -3240,6 +3247,13 @@ function up(e: PointerEvent, cancel = false) {
   if (!g || g.pointer !== e.pointerId) return;
   if (cancel || (mode.value === 'belt' && !surfaceElement.value?.contains(document.elementFromPoint(e.clientX, e.clientY))))
     return cancelGesture();
+  if (e.button === 1 && !g.moved && !floorOpen.value && !locked.value) {
+    const point = ground(e);
+    cancelGesture();
+    if (point) runner?.redirect(point);
+    else message.value = 'Pick loaded ground for Terr-A.';
+    return;
+  }
   if (g.doubleLine && !g.moved) {
     const line = plan.lines.find((run) => run.id === g.doubleLine);
     lastRunTap = undefined;
@@ -3809,6 +3823,7 @@ onBeforeUnmount(() => {
       tabindex="-1"
       aria-label="Construction terrain"
       data-testid="world-ground"
+      :data-walk="runner?.status.value"
       @contextmenu.prevent
       @auxclick.prevent
       @wheel.prevent="!turning && controls?.wheel($event)"
@@ -4288,7 +4303,7 @@ onBeforeUnmount(() => {
       </button>
       <InfoTooltip
         label="Camera controls"
-        text="Pan with WASD, arrows, right drag or two fingers. Terr-A follows. Middle drag or twist to orbit. Scroll or pinch to zoom."
+        text="Middle-click ground to direct Terr-A. Middle drag or twist to orbit. Pan with WASD, arrows, right drag or two fingers. Scroll or pinch to zoom."
       />
     </aside>
     <div
@@ -4747,10 +4762,10 @@ onBeforeUnmount(() => {
             <WorldBuildIcon name="back" />Cancel move
           </button>
           <strong>{{ design.name }}</strong>
-          <span>{{ MOVE_FEE }} Regolith</span>
-          <span v-if="cost.Regolith > MOVE_FEE"
-            >Fill · {{ cost.Regolith - MOVE_FEE }} Regolith</span
-          >
+          <span data-testid="move-cost">{{ cost.Regolith }} Regolith</span>
+          <span v-if="cost.Regolith > MOVE_FEE">
+            {{ MOVE_FEE }} move + {{ cost.Regolith - MOVE_FEE }} fill
+          </span>
         </div>
         <div class="row" v-else-if="fitting">
           <span
@@ -5197,16 +5212,16 @@ onBeforeUnmount(() => {
       />
       <div v-if="mode === 'structure' && !drawing" class="construction-actions">
         <div
-          v-if="placementHint"
+          v-if="placementHint || endsQuarry"
           id="placement-reason"
           data-testid="placement-reason"
           role="status"
         >
           <WorldBuildIcon name="warning" />
-          <template v-if="footprint?.fillKey && buildings.placementBlock.startsWith('Excavation')">
-            <span>{{ fillError || (fillPrice ? 'Shallow excavation' : 'Excavation') }}</span>
+          <span v-if="!placementHint">Moving ends this quarry order and resets digging progress.</span>
+          <template v-else-if="footprint?.fillKey && buildings.placementBlock.startsWith('Excavation')">
+            <span>{{ fillError || (fillPrice ? 'Fill stays if you cancel.' : 'Excavation') }}</span>
             <button
-              v-if="!fillError"
               data-testid="fill-ground"
               :disabled="locked || filling || materials.count('Regolith') < fillPrice"
               @click="prepareGround"
@@ -5263,7 +5278,7 @@ onBeforeUnmount(() => {
           v-else-if="!drawing"
           data-testid="world-place"
           :class="{ stacking: stackTarget }"
-          :aria-describedby="placementHint ? 'placement-reason' : undefined"
+          :aria-describedby="placementHint || endsQuarry ? 'placement-reason' : undefined"
           :disabled="locked || !readyToBuild"
           @click="activePlacement()?.confirmPlacementAttempt()"
         >

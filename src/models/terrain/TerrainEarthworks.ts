@@ -1,4 +1,8 @@
-import { foundationDistance, foundationRadius, type FoundationFootprint } from '../building/FoundationFootprint';
+import {
+  foundationDistance,
+  foundationRadius,
+  type FoundationFootprint,
+} from '../building/FoundationFootprint';
 export interface FlattenFootprint {
   footprint: FoundationFootprint;
   yaw: number;
@@ -23,8 +27,10 @@ export interface EarthworksPlan {
 
 export function flatteningBlockMessage(blocked: EarthworksPlan['blocked']): string {
   if (blocked === 'loading') return 'Ground loading · wait for the floor border.';
-  if (blocked === 'foundation') return 'Leave clear ground around the structure before leveling its border.';
-  if (blocked === 'excavation') return 'Existing excavation reaches the floor border. Move the structure.';
+  if (blocked === 'foundation')
+    return 'Leave clear ground around the structure before leveling its border.';
+  if (blocked === 'excavation')
+    return 'Existing excavation reaches the floor border. Move the structure.';
   return '';
 }
 
@@ -105,7 +111,11 @@ export function computeFlattenPlan(params: ComputeFlattenPlanParams): Earthworks
   const outerRadius = blendRadius + supportMargin;
   const boundsRadius = Math.max(
     outerRadius,
-    params.footprint ? foundationRadius(params.footprint.footprint) + supportMargin + Math.max(0, blendRadius - innerRadius) : 0
+    params.footprint
+      ? foundationRadius(params.footprint.footprint) +
+          supportMargin +
+          Math.max(0, blendRadius - innerRadius)
+      : 0
   );
   const minX = Math.max(0, Math.floor((centerLocalX - boundsRadius) / spacing));
   const maxX = Math.min(resolution - 1, Math.ceil((centerLocalX + boundsRadius) / spacing));
@@ -168,4 +178,26 @@ export function computeFlattenPlan(params: ComputeFlattenPlanParams): Earthworks
     regolithYield,
     vertexDeltas,
   };
+}
+
+/** A shovel pit at the cursor should be filled to its lip, not turn the
+ * whole site into a crater. Ignore a slope, a cliff or a partially loaded rim. */
+export function shallowPitGrade(
+  center: { x: number; y: number; z: number },
+  radius: number,
+  sample: (x: number, z: number) => number | undefined
+): number {
+  const rim: number[] = [];
+  const reach = Math.min(3, Math.max(1.5, radius));
+  for (let i = 0; i < 8; i++) {
+    const angle = (i * Math.PI) / 4;
+    const y = sample(center.x + reach * Math.sin(angle), center.z + reach * Math.cos(angle));
+    if (y === undefined || !Number.isFinite(y)) return center.y;
+    rim.push(y);
+  }
+  rim.sort((a, b) => a - b);
+  const grade = (rim[3] + rim[4]) / 2;
+  return rim[1] >= center.y + 0.2 && rim[6] - rim[1] <= 0.6 && grade - center.y <= 2.5
+    ? grade
+    : center.y;
 }

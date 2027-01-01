@@ -8,7 +8,6 @@ import { gasPipe, isGas, gasPorts } from '../machines/PipeMedia';
 import { percentages, sameFork, validSplit, type Split } from '../machines/BranchFlow';
 import { runPath, runClearance } from './RunPath';
 import { requiredBufferItem, bufferMismatch, servesMeals } from '../machines/PlanetIndustry';
-import { planRadius } from '@/models/building/FloorPlan';
 import {
   allowsConveyorPort,
   conveyorAnchors,
@@ -379,6 +378,7 @@ export function quoteLine(
           return 'Raise the belt or bend around ' + (bp?.name ?? 'the structure') + '.';
         continue;
       }
+      const upgrade = structureUpgrade(s);
       if (
         bp &&
         boundaryTouchesRun(
@@ -386,10 +386,9 @@ export function quoteLine(
             {
               ...bp,
               placementFactoryLayout: s.factoryLayout ?? 0,
+              previewFactoryExpansion: context.expanded?.(s.id),
               floorPlan: s.floorPlan,
-              previewScale: structureUpgrade(s)
-                ? { width: structureUpgrade(s)!.width, height: 1 }
-                : undefined,
+              previewScale: upgrade ? { width: upgrade.width, height: 1 } : undefined,
             },
             s.position,
             rotationYaw(s.rotation)

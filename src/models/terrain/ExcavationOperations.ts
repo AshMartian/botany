@@ -1,3 +1,4 @@
+import { gradedSector } from './ExcavationSupport';
 import { compactQuarryColumns } from './QuarryColumns';
 import {
   measureVolumeCutRegions,
@@ -86,11 +87,12 @@ export function applyExcavation(
       (sectors.has(sectorId(candidate)) && sectors.get(sectorId(candidate)) !== candidate.key)
     )
       throw new Error('Conflicting excavation sector.');
-    // Native leveling resumes after the last void closes. Reuse the live
-    // grid on the next dig while retaining all previously removed mineral.
-    const originalSource = existing?.cuts.length && existing.cuts.every(c => c.backfilled)
-      ? {...existing, heights: candidate.heights}
-      : existing ?? candidate;
+    // A live grid may have been graded since the last cut. Keep all
+    // mineral history and the original vertices touching existing cavities.
+    const originalSource =
+      existing && existing !== candidate && candidate.cuts.length
+        ? gradedSector(existing, candidate.heights)
+        : (existing ?? candidate);
     const source =
       candidate.origin.y < originalSource.origin.y
         ? { ...originalSource, origin: { ...originalSource.origin, y: candidate.origin.y } }
