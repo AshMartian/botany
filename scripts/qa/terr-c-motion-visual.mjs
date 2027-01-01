@@ -64,14 +64,14 @@ async function main() {
     await page.waitForFunction(() => !!window.terrCMotionLab, null, { timeout: 120000 });
     await page.evaluate(() => window.terrCMotionLab.ready());
     contract = await page.evaluate(() => window.terrCMotionLab.contract);
-    // Compile the lazily built basic auger before judging mechanics; this does not test cold-load shader latency.
+    // Compile the lazily built actual ore rig before judging mechanics; this does not test cold-load shader latency.
     await page.evaluate(async () => {
-      window.terrCMotionLab.pose(14);
+      window.terrCMotionLab.pose(17.1);
       await window.terrCMotionLab.ready();
       window.terrCMotionLab.pose(0);
       await window.terrCMotionLab.ready();
     });
-    // Full-speed continuous 28.4 s; both cameras are simultaneous views of one scene.
+    // Full-speed continuous 31.4 s; both cameras are simultaneous views of one scene.
     playback = await page.evaluate(() => window.terrCMotionLab.play());
     const shot = async (name, seconds, options = {}) => {
       const data = await page.evaluate(
@@ -92,11 +92,15 @@ async function main() {
     await shot('04-loaded-lift', 2.65);
     await shot('05-bucket-pour', 4.7);
     await shot('06-stow-before-drill', 10.75);
-    await shot('07-drill-deployed', 14);
-    await shot('08-arm-ready', 18.05);
-    await shot('09-travel-stowed', 23.5);
-    await shot('10-hopper-discharge', 26.5);
-    await shot('11-empty-gate-secured', 28.4);
+    await shot('07-drill-deployed', 17.1);
+    await shot('07a-drill-axis-withdrawal', 17.65);
+    await shot('07b-cutter-withdrawn', 18.55);
+    await shot('07c-carriage-fold', 19.65);
+    await shot('07d-drill-docked', 20.2);
+    await shot('08-arm-ready', 20.95);
+    await shot('09-travel-stowed', 26.5);
+    await shot('10-hopper-discharge', 29.5);
+    await shot('11-empty-gate-secured', 31.4);
     await shot('12-paused-loaded-pose', 3, { paused: true });
     await shot('13-diagnostic-teeth-heel', 2, { diagnostics: true });
     await shot('14-yaw90-contact', 2, { yawDegrees: 90, diagnostics: true });
@@ -207,7 +211,7 @@ async function main() {
           acceptance:
             'Captured synthetic evidence awaiting independent visual judgment; not a normal-input gameplay or terrain-custody acceptance pass',
           shaderWarmup:
-            'Basic auger deployed/rewound before continuous playback; no cold-load shader-latency claim',
+            'Actual ore rig deployed/rewound before continuous playback; no cold-load shader-latency claim',
           video:
             'Context video includes loading, then continuous full-speed dual-camera playback, then sampled poses; playback times are fixture simulation seconds, not video timestamps',
         },

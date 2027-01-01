@@ -26,7 +26,12 @@ import { backhoeMotion } from '../../src/models/terrain/BackhoeMotion';
 import type { ScoopContact } from '../../src/models/terrain/BackhoeMotion';
 import type { ProductionUnit } from '../../src/models/machines/Production';
 import { BackhoeSoilView } from '../../src/services/BackhoeSoilView';
-import { TerrCToolMotion } from '../../src/services/TerrCToolMotion';
+import { updateOreRig } from '../../src/models/building/OreRig';
+import { engineToOre } from '../../src/models/terrain/OreCoordinates';
+import WorldManager from '../../src/models/terrain/WorldManager';
+import type { ProductionSite } from '../../src/models/machines/Production';
+import type { OreDeposit } from '../../src/models/terrain/UndergroundOre';
+import { TerrCToolMotion, TERR_C_TRAVEL_CONTACT } from '../../src/services/TerrCToolMotion';
 import { TerrCHopperView } from '../../src/services/TerrCHopperView';
 import { TerrCTrackMotion, poseTerrCTracks } from '../../src/models/building/TerrCTracks';
 
@@ -36,12 +41,12 @@ if (!canvas) throw Error('Terr-C fixture requires a canvas');
 const engine = new Engine(canvas, true, { preserveDrawingBuffer: true, stencil: true });
 const scene = new Scene(engine);
 scene.clearColor = new Color4(0.12, 0.16, 0.19, 1);
-const side = new ArcRotateCamera('side', 0, 1.25, 14, new Vector3(0, 1.7, 1.7), scene);
+const side = new ArcRotateCamera('side', 0, 1.25, 18, new Vector3(0, 0.6, 3), scene);
 const threeQuarter = new ArcRotateCamera(
   'three-quarter',
   -1.05,
   1.05,
-  15,
+  18,
   side.target.clone(),
   scene
 );
@@ -66,6 +71,7 @@ function patch(name: string, x0: number, x1: number, z0: number, z1: number, y: 
   const mesh = MeshBuilder.CreateGround(name, { width: x1 - x0, height: z1 - z0 }, scene);
   mesh.position.set((x0 + x1) / 2, y, (z0 + z1) / 2);
   mesh.parent = yard;
+  mesh.layerMask = 2;
   mesh.material = y < 0 ? floorMaterial : groundMaterial;
 }
 patch('ground-left', -15, -0.9, -15, 15, 0);
@@ -84,6 +90,9 @@ wallData.normals = [];
 VertexData.ComputeNormals(wallData.positions, wallData.indices, wallData.normals);
 wallData.applyToMesh(walls);
 walls.parent = yard;
+walls.layerMask = 2;
+side.layerMask = 1;
+threeQuarter.layerMask = 3;
 walls.material = floorMaterial;
 floorMaterial.backFaceCulling = false;
 
@@ -157,13 +166,13 @@ const overlay = document.createElement('div');
 overlay.style.cssText =
   'position:fixed;inset:0;pointer-events:none;color:#f5f5ed;font:14px system-ui;text-shadow:0 1px 3px #000';
 overlay.innerHTML =
-  '<span style="position:absolute;left:16px;top:12px">SIDE · same timeline</span><span style="position:absolute;left:calc(50% + 16px);top:12px">THREE-QUARTER · same timeline</span><span data-phase style="position:absolute;left:16px;bottom:12px"></span><span data-diagnostic style="position:absolute;left:16px;bottom:38px">Diagnostic only: green inward pull · cyan teeth · red heel</span><span style="position:absolute;right:16px;bottom:12px">Synthetic rig/receipts · no terrain or stock awards</span>';
+  '<span style="position:absolute;left:16px;top:12px">SIDE · terrain cutaway · same timeline</span><span style="position:absolute;left:calc(50% + 16px);top:12px">THREE-QUARTER · same timeline</span><span data-phase style="position:absolute;left:16px;bottom:12px"></span><span data-diagnostic style="position:absolute;left:16px;bottom:38px">Diagnostic only: green inward pull · cyan teeth · red heel</span><span style="position:absolute;right:16px;bottom:12px">Synthetic rig/receipts · no terrain or stock awards</span>';
 document.body.append(overlay);
 const phaseLabel = overlay.querySelector('[data-phase]') as HTMLElement;
 const diagnosticLabel = overlay.querySelector('[data-diagnostic]') as HTMLElement;
 
 const cut: ScoopContact = { start: { x: 0, y: -0.15, z: 5 }, end: { x: 0, y: -0.15, z: 3.9 } };
-const duration = 28.4,
+const duration = 31.4,
   hz = 60;
 const travelEnd = new Vector3(0.9, 0, -0.6);
 let tick = 0,
@@ -184,7 +193,7 @@ const smooth = (n: number) => {
   return t * t * (3 - 2 * t);
 };
 function rootFrame(time: number) {
-  const u = smooth((time - 22) / 3);
+  const u = smooth((time - 25) / 3);
   const rotation = Matrix.RotationY(yaw);
   root.position.copyFrom(Vector3.TransformCoordinates(travelEnd.scale(u), rotation));
   root.rotation.y = yaw + 0.6 * u;
@@ -192,7 +201,7 @@ function rootFrame(time: number) {
 }
 function unitAt(time: number): ProductionUnit {
   const delivered = Math.min(2, Math.max(0, Math.floor(time / 5)));
-  const amount = time >= 28 ? 0 : 4 + delivered;
+  const amount = time >= 31 ? 0 : 4 + delivered;
   return {
     stock: {},
     batches: 0,
@@ -209,13 +218,30 @@ function unitAt(time: number): ProductionUnit {
       yaw: 0,
       route: { position: 0, work: 1, unload: 0 },
       ...(amount ? { hopper: { Regolith: amount } } : {}),
-      ...(time >= 25 && time < 28
-        ? { unloading: { elapsed: time - 25, amount: 6, destination: 'home' as const } }
+      ...(time >= 28 && time < 31
+        ? { unloading: { elapsed: time - 28, amount: 6, destination: 'home' as const } }
         : {}),
     },
   };
 }
+function oreAt(time: number) {
+  const home = WorldManager.toGlobal(Vector3.Zero());
+  const site: ProductionSite = {
+    id: 'motion_probe', blueprintId: 'excavator_01', position: Vector3.Zero(),
+    globalPosition: { x: home.x, y: home.y, z: home.z },
+  };
+  const center = engineToOre(Vector3.TransformCoordinates(new Vector3(0, -6, 10), Matrix.RotationY(yaw)));
+  const surface = engineToOre(new Vector3(0, 0, 0));
+  const deposit: OreDeposit = { id: 'synthetic-vein', itemId: 'iron_ore', center,
+    surfaceY: surface.y, radius: 3.75, capacity: 48, spent: 0 };
+  const unit: ProductionUnit = { stock: {}, batches: 0,
+    progress: Math.min(5, Math.max(0, (time - 13.6) * 1.6)), oreCursor: 2,
+    oreDepositId: deposit.id, drill: { phase: 'boring', travel: 1, stroke: 2 } };
+  return { site, deposit, unit };
+}
 function reset() {
+  const savedOre = oreAt(0);
+  updateOreRig(drive, savedOre.site, undefined, undefined, 0);
   hopper.dispose();
   hopper = new TerrCHopperView(root);
   tick = 0;
@@ -227,7 +253,7 @@ function reset() {
   tracks = new TerrCTrackMotion(crawlerNode, trackMesh);
   yard.rotation.y = yaw;
   pullArrow.rotation.y = yaw;
-  const target = Vector3.TransformCoordinates(new Vector3(0, 1.7, 1.7), Matrix.RotationY(yaw));
+  const target = Vector3.TransformCoordinates(new Vector3(0, 0.6, 3), Matrix.RotationY(yaw));
   side.target.copyFrom(target);
   threeQuarter.target.copyFrom(target);
   side.alpha = -yaw;
@@ -243,7 +269,6 @@ function reset() {
 }
 function step(time: number, dt: number) {
   rootFrame(time);
-  tracks.update();
   // Complete the exact end-of-pour boundary before issuing the authored tool request.
   // Otherwise the previous60Hz sample still contains a small residual load.
   if (time === 10) {
@@ -257,8 +282,8 @@ function step(time: number, dt: number) {
     controller.receiptPending = false;
     rig.root.metadata = { ...rig.root.metadata, bucketLoad: 0 };
   }
-  const request = time >= 10 && time < 14.2 ? 'drill' : 'bucket';
-  const travel = time >= 18.4;
+  const request = time >= 10 && time < 17.2 ? 'drill' : 'bucket';
+  const travel = time >= 21.4;
   const working = controller.update(request, travel, true, 1, time, dt);
   if (time < 10 && working) {
     const cycle = time / 5 + 0.52,
@@ -278,9 +303,21 @@ function step(time: number, dt: number) {
     if (controller.active === 'bucket' && controller.motion)
       soil.update(controller.motion, controller.receiptVolume);
     else soil.clear();
-    // Only the basic procedural auger, not a live depth/ore navigation claim.
-    if (working && controller.active === 'drill') drive.rotation.y = time * 5;
+    if (working && controller.active === 'drill') {
+      const authored = oreAt(time);
+      updateOreRig(drive, authored.site, authored.unit, authored.deposit, dt);
+      drive.rotation.y += dt * 5;
+    }
+    if (controller.active === 'bucket' && time >= 20.2 && time < 21.4) {
+      const deployed = controller.stage === 'deploying' ? controller.deployment : 1;
+      poseBackhoeContact(
+        rig,
+        Vector3.Lerp(TERR_C_TRAVEL_CONTACT, new Vector3(cut.start.x, cut.start.y, cut.start.z), deployed),
+        1 - deployed
+      );
+    }
   }
+  tracks.update();
   hopper.update(unitAt(time), dt, true);
 }
 function measure() {
@@ -321,6 +358,10 @@ function measure() {
       curl: motion.curl,
       load: time < 10 ? motion.load : 0,
     },
+    oreRig: { cutter: drive.computeWorldMatrix(true).getTranslation().asArray(),
+      crawler: crawlerNode.position.asArray(),
+      chuck: scene.getTransformNodeByName('motion_probe_chuck')?.position.asArray(),
+      enabled: drive.isEnabled(), parent: drive.parent?.name },
     hopper: root.metadata?.terrCHopper ?? null,
     tracks: { ...trackMesh.metadata },
     receiver: root.metadata?.terrCHopper?.receiverWorld,
@@ -380,18 +421,18 @@ function render() {
     toolTimeline: {
       drillRequested: 10,
       drillReady: 13.6,
-      bucketRequested: 14.2,
-      bucketReady: 17.8,
-      travelRequested: 18.4,
-      travelStarts: 22,
-      travelEnds: 25,
+      bucketRequested: 17.2,
+      bucketReady: 20.8,
+      travelRequested: 21.4,
+      travelStarts: 25,
+      travelEnds: 28,
     },
-    unload: { start: 25, seconds: 3, amount: 6 },
+    unload: { start: 28, seconds: 3, amount: 6 },
     toothRegion: 'Actual bucket batch fixed vertices: local y<-0.64,z<-0.5',
     views:
-      'Two viewports render the same scene and exact simulation time; no mirrored or separate takes',
+      'Same scene and exact timeline. Left omits prepared terrain for a declared cutaway; right retains terrain. No separate takes.',
     limits:
-      'Static prepared recess; no colony, digging-credit, paid progression, live drill-depth or physical-device performance claim',
+      'Static prepared recess; no colony, digging-credit, paid progression, paid drill-depth or physical-device performance claim',
   },
   pose(seconds: number, options = {}) {
     playing = false;
@@ -407,7 +448,7 @@ function render() {
   play(seconds = duration) {
     if (playing) throw Error('A continuous fixture playback is already running');
     if (seconds <= 0 || seconds > duration)
-      throw Error('Fixture playback exceeds the declared 28.4 seconds');
+      throw Error('Fixture playback exceeds the declared 31.4 seconds');
     seek(0, { yawDegrees: 0, reversed: false, diagnostics: false });
     samples = [];
     lastSample = -1;

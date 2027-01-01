@@ -105,6 +105,16 @@ function assemble(drive: TransformNode) {
   });
   const bearing = new TransformNode(prefix + '_ore_bearing', scene);
   bearing.parent = mount;
+  // A newly requested attachment starts from the hardware already visible at
+  // the dock; its lazy links have not received a bore pose yet.
+  const inverse = station.computeWorldMatrix(true).clone().invert();
+  const head = Vector3.TransformCoordinates(chuck.computeWorldMatrix(true).getTranslation(), inverse);
+  const center = Vector3.TransformCoordinates(drive.computeWorldMatrix(true).getTranslation(), inverse);
+  cap.position.copyFrom(head);
+  bearing.position.copyFrom(center);
+  link(shaft, head, center.add(up.scale(bitLength / 2)));
+  rod.setEnabled(false);
+  boom.setEnabled(false);
   return {
     station,
     crawler,
@@ -123,6 +133,8 @@ function assemble(drive: TransformNode) {
     progress: -1,
     elapsed: 0,
     travel: 0,
+    compact: false,
+    redeploy: undefined as { from: OreRigPose; elapsed: number } | undefined,
   };
 }
 const rigs = new WeakMap<TransformNode, ReturnType<typeof assemble>>();
@@ -173,10 +185,23 @@ export function updateOreRig(
       drive.parent = home ? rig.crawler : rig.station;
       drive.position.copyFrom(rig.rest);
       rig.key = '';
+      rig.compact = false;
+      rig.redeploy = undefined;
+      retracts.delete(drive);
     }
     return;
   }
   if (!rig) rigs.set(drive, (rig = assemble(drive)));
+  const redeployRequested = drive.metadata?.oreRedeploy === true;
+  if (rig.compact && !redeployRequested && seconds <= 0) return;
+  if (redeployRequested) {
+    delete drive.metadata.oreRedeploy;
+    rig.redeploy = { from: capturePose(rig, drive), elapsed: 0 };
+    rig.compact = false;
+  } else if (rig.compact && seconds > 0) {
+    rig.redeploy = { from: capturePose(rig, drive), elapsed: 0 };
+    rig.compact = false;
+  }
   const { station, crawler, chuck, mount, bearing } = rig;
   const world = station.computeWorldMatrix(true);
   const origin = station.getAbsolutePosition();
@@ -265,48 +290,138 @@ export function updateOreRig(
   link(rig.shaft, head, distance > bitLength ? joint : top, drive.rotation.y);
   if (distance > bitLength) link(rig.rod, joint, top);
   else rig.rod.setEnabled(false);
+  if (rig.redeploy) {
+    const target = capturePose(rig, drive);
+    rig.redeploy.elapsed = Math.min(3, rig.redeploy.elapsed + Math.max(0, seconds));
+    const t = smooth(rig.redeploy.elapsed / 3);
+    applyPose(rig, drive, interpolatePose(rig.redeploy.from, target, t));
+    if (t === 1) rig.redeploy = undefined;
+  }
 }
 
-const retracts = new WeakMap<
-  TransformNode,
-  { crawler: Vector3; parts: { mesh: Mesh; at: Vector3; length: number }[] }
->();
-/** Withdraw actual shaft/carriage before changing attachments. No work/custody writes. */
-export function retractOreRig(drive: TransformNode, fraction: number) {
-  const rig = rigs.get(drive);
-  if (!rig) return;
-  let snapshot = retracts.get(drive);
-  if (!snapshot || fraction <= 0) {
-    snapshot = {
-      crawler: rig.crawler.position.clone(),
-      parts: [rig.shaft, rig.rod, rig.boom].map((mesh) => ({
-        mesh,
-        at: mesh.position.clone(),
-        length: mesh.scaling.y,
-      })),
-    };
-    retracts.set(drive, snapshot);
-  }
-  const t = Math.max(0, Math.min(1, fraction));
-  for (const { mesh, at, length } of snapshot.parts) {
-    mesh.scaling.y = Math.max(0.001, length * (1 - t));
-    mesh.position.copyFrom(Vector3.Lerp(at, rig.cap.position, t));
-  }
-  rig.crawler.position.copyFrom(
-    Vector3.Lerp(snapshot.crawler, rig.home, Math.max(0, (t - 0.5) * 2))
+type Rig = ReturnType<typeof assemble>;
+type OreRigPose = {
+  crawler: Vector3;
+  crawlerRotation: Quaternion;
+  head: Vector3;
+  joint: Vector3;
+  center: Vector3;
+  axis: Vector3;
+};
+const smooth = (n: number) => {
+  const t = clamp(n);
+  return t * t * (3 - 2 * t);
+};
+function capturePose(rig: Rig, drive: TransformNode): OreRigPose {
+  const inverse = rig.station.computeWorldMatrix(true).clone().invert();
+  const relative = drive.computeWorldMatrix(true).multiply(inverse);
+  const head = rig.cap.position.clone();
+  const shaft = rig.shaft.computeWorldMatrix(true).multiply(inverse);
+  const a = Vector3.TransformCoordinates(new Vector3(0, 0.5, 0), shaft);
+  const b = Vector3.TransformCoordinates(new Vector3(0, -0.5, 0), shaft);
+  return {
+    crawler: rig.crawler.position.clone(),
+    crawlerRotation:
+      rig.crawler.rotationQuaternion?.clone() ?? Quaternion.FromEulerVector(rig.crawler.rotation),
+    head,
+    joint: Vector3.Distance(a, head) > Vector3.Distance(b, head) ? a : b,
+    center: Vector3.TransformCoordinates(Vector3.Zero(), relative),
+    axis: Vector3.TransformNormal(up, relative).normalize(),
+  };
+}
+function interpolatePose(from: OreRigPose, to: OreRigPose, t: number): OreRigPose {
+  return {
+    crawler: Vector3.Lerp(from.crawler, to.crawler, t),
+    crawlerRotation: Quaternion.Slerp(from.crawlerRotation, to.crawlerRotation, t),
+    head: Vector3.Lerp(from.head, to.head, t),
+    joint: Vector3.Lerp(from.joint, to.joint, t),
+    center: Vector3.Lerp(from.center, to.center, t),
+    axis: Vector3.Lerp(from.axis, to.axis, t).normalize(),
+  };
+}
+function applyPose(rig: Rig, drive: TransformNode, pose: OreRigPose) {
+  rig.crawler.position.copyFrom(pose.crawler);
+  rig.crawler.rotationQuaternion = null;
+  rig.crawler.rotation.copyFrom(pose.crawlerRotation.toEulerAngles());
+  const relative = rig.crawler
+    .computeWorldMatrix(true)
+    .multiply(rig.station.computeWorldMatrix(true).clone().invert());
+  rig.chuck.position.copyFrom(Vector3.TransformCoordinates(pose.head, relative.clone().invert()));
+  rig.chuck.rotationQuaternion = Quaternion.RotationYawPitchRoll(
+    0,
+    rig.crawler.rotation.x,
+    rig.crawler.rotation.z
+  ).invert();
+  rig.cap.position.copyFrom(pose.head);
+  rig.cap.rotation.y = rig.crawler.rotation.y;
+  rig.bearing.position.copyFrom(pose.center);
+  rig.bearing.rotationQuaternion = Quaternion.FromUnitVectorsToRef(
+    up,
+    pose.axis,
+    Quaternion.Identity()
   );
+  drive.parent = rig.bearing;
+  drive.position.setAll(0);
+  drive.rotationQuaternion = null;
+  drive.rotation.x = drive.rotation.z = 0;
+  const top = pose.center.add(pose.axis.scale(bitLength / 2));
+  link(rig.boom, Vector3.TransformCoordinates(chuckHome, relative), pose.head);
+  link(rig.shaft, pose.head, pose.joint, drive.rotation.y);
+  link(rig.rod, pose.joint, top);
+}
+const retracts = new WeakMap<TransformNode, OreRigPose>();
+/** Withdraw the actual cutter, telescope its links, then return the head and crawler.
+ * The caller supplies a held fraction; no wall-clock or resource writes occur here. */
+export function retractOreRig(drive: TransformNode, fraction: number): boolean {
+  const rig = rigs.get(drive);
+  if (!rig) return false;
+  if (rig.compact) return true;
+  if (!rig.mount.isEnabled() || !rig.cap.isEnabled()) return false;
+  let from = retracts.get(drive);
+  if (!from || fraction <= 0) {
+    from = capturePose(rig, drive);
+    retracts.set(drive, from);
+    rig.redeploy = undefined;
+  }
+  const t = clamp(fraction),
+    withdraw = smooth(t / 0.45),
+    fold = smooth((t - 0.45) / 0.55),
+    returning = smooth((t - 0.7) / 0.3);
+  const withdrawal = Math.max(0, Vector3.Dot(from.head.subtract(from.center), from.axis) - 0.88);
+  const withdrawn = from.center.add(from.axis.scale(withdrawal));
+  const compact = rig.rest.add(new Vector3(0, 0.9, 0));
+  const center =
+    t <= 0.45
+      ? Vector3.Lerp(from.center, withdrawn, withdraw)
+      : Vector3.Lerp(withdrawn, compact, fold);
+  const axis = Vector3.Lerp(from.axis, up, fold).normalize();
+  const head = Vector3.Lerp(from.head, rig.home.add(chuckHome), fold);
+  const top = center.add(axis.scale(bitLength / 2));
+  const joint = t <= 0.45 ? Vector3.Lerp(from.joint, top, withdraw) : top;
+  applyPose(rig, drive, {
+    crawler: Vector3.Lerp(from.crawler, rig.home, returning),
+    crawlerRotation: Quaternion.Slerp(from.crawlerRotation, Quaternion.Identity(), returning),
+    head,
+    joint,
+    center,
+    axis,
+  });
   if (t === 1) {
-    rig.mount.setEnabled(false);
-    rig.cargo.setEnabled(false);
+    // The bit already has this exact transform before reparenting.
     drive.parent = rig.station;
-    drive.position.copyFrom(rig.rest);
+    drive.position.copyFrom(compact);
+    drive.rotationQuaternion = null;
+    drive.rotation.x = drive.rotation.z = 0;
+    rig.crawler.position.copyFrom(rig.home);
     rig.crawler.rotation.setAll(0);
     rig.chuck.position.copyFrom(chuckHome);
     rig.chuck.rotationQuaternion = null;
     rig.chuck.rotation.setAll(0);
-    drive.rotationQuaternion = null;
-    drive.rotation.x = drive.rotation.z = 0;
+    rig.mount.setEnabled(false);
+    rig.cargo.setEnabled(false);
     rig.key = '';
+    rig.compact = true;
     retracts.delete(drive);
   }
+  return true;
 }

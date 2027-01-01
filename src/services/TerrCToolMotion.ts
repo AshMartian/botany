@@ -85,6 +85,8 @@ export class TerrCToolMotion {
     }
     if (this.stage === 'travel' && !travel && dt > 0) {
       this.active = request;
+      if (request === 'drill')
+        this.drive.metadata = { ...this.drive.metadata, oreRedeploy: true };
       this.elapsed = 0;
       this.stage = 'deploying';
     }
@@ -130,8 +132,7 @@ export class TerrCToolMotion {
         }
         poseBackhoeContact(this.rig, contact, curl);
       } else {
-        retractOreRig(this.drive, t);
-        this.drive.position.y = this.rest.y + 0.9 * t;
+        if (!retractOreRig(this.drive, t)) this.drive.position.y = this.rest.y + 0.9 * t;
       }
       if (t === 1) {
         this.active = request;
@@ -139,6 +140,8 @@ export class TerrCToolMotion {
         if (this.active === 'bucket') poseBackhoeContact(this.rig, TERR_C_TRAVEL_CONTACT, 1);
         this.elapsed = 0;
         this.stage = travel ? 'travel' : 'deploying';
+        if (!travel && request === 'drill')
+          this.drive.metadata = { ...this.drive.metadata, oreRedeploy: true };
       }
     }
     if (this.stage === 'travel') {

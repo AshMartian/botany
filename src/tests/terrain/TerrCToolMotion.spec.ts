@@ -11,6 +11,8 @@ import {
 } from '@babylonjs/core';
 import { buildBackhoe, poseBackhoeContact } from '@/models/building/BackhoeRig';
 import { TerrCToolMotion, TERR_C_TRAVEL_CONTACT } from '@/services/TerrCToolMotion';
+import { MINE_WIDTH } from '@/models/terrain/MinePath';
+import { QUARRY_WORK_CLEARANCE } from '@/models/terrain/QuarryPlan';
 it('finishes an accepted load, stows, then exchanges hardware; pause cannot advance the exchange', () => {
   const e = new NullEngine(),
     s = new Scene(e),
@@ -63,6 +65,16 @@ it('reconstructs a safe in-transit pose and freezes with a stopped simulation cl
       y: TERR_C_TRAVEL_CONTACT.y,
       z: TERR_C_TRAVEL_CONTACT.z,
     });
+    // A tucked wrist alone cannot prove travel clearance: evaluate the entire
+    // boom, stick, bucket and real hydraulic batches against the mine envelope.
+    for (const mesh of rig.root.getChildMeshes()) {
+      mesh.computeWorldMatrix(true);
+      for (const p of mesh.getBoundingInfo().boundingBox.vectorsWorld) {
+        expect(p.y).toBeGreaterThanOrEqual(0);
+        expect(p.y).toBeLessThan(QUARRY_WORK_CLEARANCE);
+        expect(Math.abs(p.x)).toBeLessThan(MINE_WIDTH / 2);
+      }
+    }
     for (let i = 0; i < 100; i++) tool.update('drill', false, true, 1, 10, 0.1);
     expect(tool.stage).not.toBe('working');
     expect(tool.active).toBe('bucket');
