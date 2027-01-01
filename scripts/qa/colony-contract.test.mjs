@@ -16,6 +16,7 @@ test('fresh strategy trials reject each kind of setup assistance', () => {
     { layout: [{ name: 'depot', blueprint: 'storage_depot_01', x: 0, z: 8 }] },
     { inventory: { iron: 1 } },
     { terrain: 'flat' },
+    { clock: 0 },
   ])
     assert.throws(() => validateScenario({ ...fresh(), ...setup }), /Fresh runs cannot seed/);
   assert.equal(validateScenario(fresh()).mode, 'fresh');
@@ -107,4 +108,11 @@ test('starting fuel is a finite fixture-only tank fraction, including empty and 
   }
   for (const startingFuel of [null, '10', -0.1, 1.1, NaN, Infinity])
     assert.throws(() => validateScenario({ ...scenario(), startingFuel }), /startingFuel/);
+});
+
+test('only fixtures may declare an initial durable clock', () => {
+  const base = scenario();
+  assert.equal(validateScenario({ ...base, clock: 840 }).clock, 840);
+  for (const clock of [-1, NaN, Infinity])
+    assert.throws(() => validateScenario({ ...base, clock }), /Fixture clock/);
 });

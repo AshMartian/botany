@@ -2,7 +2,7 @@ import { climateActive, climateAt } from '@/models/MarsClimate';
 import WorldManager from '@/models/terrain/WorldManager';
 import type { Lineage } from '@/models/biology/Biosphere';
 import { toRaw } from 'vue';
-import { Mesh, Scene, TransformNode } from '@babylonjs/core';
+import { InstancedMesh, Mesh, Scene, TransformNode } from '@babylonjs/core';
 import type { IBuildObject } from '@/models/building/BuildObject';
 import { createBuildingModel } from '@/models/building/BuildingModel';
 
@@ -59,7 +59,12 @@ function followRotor(clock: TransformNode, hub: TransformNode, root: TransformNo
 }
 
 const templates = new WeakMap<Scene, Map<string, Promise<TransformNode>>>();
-export async function placedStructure(blueprint: IBuildObject, prefix: string, scene: Scene, lineage?: Lineage) {
+export async function placedStructure(
+  blueprint: IBuildObject,
+  prefix: string,
+  scene: Scene,
+  lineage?: Lineage
+) {
   const type = blueprint.proceduralPreset;
   if (!type || blueprint.prefabPath || !shared.has(type))
     return createBuildingModel(blueprint, prefix, scene, lineage);
@@ -77,7 +82,8 @@ export async function placedStructure(blueprint: IBuildObject, prefix: string, s
       for (const m of model.getChildMeshes()) {
         m.isVisible = false;
         m.isPickable = false;
-        m.receiveShadows = true;
+        if (m instanceof InstancedMesh) m.sourceMesh.receiveShadows = true;
+        else m.receiveShadows = true;
       }
       return model;
     });
@@ -102,7 +108,9 @@ export async function placedStructure(blueprint: IBuildObject, prefix: string, s
           ? child.material && (child.material.alpha < 1 || child.material.metadata?.growLamp)
             ? child.clone(name, parent, true)
             : child.createInstance(name)
-          : new TransformNode(name, scene);
+          : child instanceof InstancedMesh
+            ? child.sourceMesh.createInstance(name)
+            : new TransformNode(name, scene);
       node.parent = parent;
       node.position.copyFrom(child.position);
       node.scaling.copyFrom(child.scaling);

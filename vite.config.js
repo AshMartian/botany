@@ -10,6 +10,8 @@ export default defineConfig({
     {
       name: 'shared-colony-development-api',
       async configureServer(server) {
+        // Model/component tests must not open or modify a developer's shared colony database.
+        if (server.config.mode === 'test') return;
         const { createColonies } = await import('./src/server/colonies.mjs');
         const colonies = createColonies({ filename: process.env.TERRAFORM_COLONY_DB || path.join(server.config.root, 'node_modules/.terraform-colonies/dev.sqlite') });
         server.middlewares.use((req,res,next) => {
