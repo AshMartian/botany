@@ -8,7 +8,7 @@ export default function (options = {}) {
   return {
     mode: 'fixture',
     input: 'gamepad',
-    timeout: 1_800_000,
+    timeout: 2_700_000,
     controller: options.controller ?? 'xbox',
     hypothesis: catalogOnly
       ? 'A controller can browse and repeat paid catalog construction with visible action mappings at a constrained viewport, then inspect and reload the buildings.'
@@ -292,6 +292,44 @@ export default function (options = {}) {
         qa.check('physical-extraction-and-hauling', (await qa.state()).production.hauled > 0);
         await qa.checkpoint('working-production-and-logistics');
       }
+      // Completed industry is available for later use, but its idle draw must
+      // not consume the settlement's night reserve. These are real controls.
+      for (const name of ['replicator', 'refinery', 'excavator']) {
+        if (!(await qa.state()).colony.disabled[qa.aliases[name]]) {
+          await qa.inspect(name);
+          await pad.activate(
+            inspector.getByRole('button', { name: 'Pause building', exact: true })
+          );
+          await qa.waitFor((s) => s.colony.disabled[qa.aliases[name]]);
+        }
+      }
+      const managedPower = await qa.state();
+      qa.check(
+        'idle-industry-paused',
+        ['replicator', 'refinery', 'excavator'].every(
+          (name) => managedPower.colony.disabled[qa.aliases[name]]
+        ),
+        managedPower.colony.disabled
+      );
+      await qa.inspect('reserve');
+      await qa.checkpoint('power-reserve-charging');
+      const chargeStart = await qa.state();
+      qa.log('wait-for-generated-reserve', { requiredKwh: 5, timeoutMs: 1_200_000 });
+      const charged = await qa.waitFor(
+        (s) => (s.production.units[qa.aliases.reserve]?.reserveKwh ?? 0) >= 5,
+        1_200_000
+      );
+      qa.check(
+        'power-reserve-charged-from-generation',
+        charged.production.units[qa.aliases.reserve].reserveKwh >= 5,
+        {
+          beforeKwh: chargeStart.production.units[qa.aliases.reserve]?.reserveKwh ?? 0,
+          afterKwh: charged.production.units[qa.aliases.reserve].reserveKwh,
+          startClock: chargeStart.colony.clock,
+          endClock: charged.colony.clock,
+        }
+      );
+      await qa.checkpoint('charged-colony-reserve');
       // Natural ice is observed only; picking, payment and connections remain pad inputs.
       const pump = (await qa.state()).sites.find((s) => s.id === qa.aliases.pump);
       const ice = pump
@@ -366,11 +404,9 @@ export default function (options = {}) {
           (await qa.state()).production.soy[qa.aliases[name]].planted === 14
         );
       }
-      await qa.waitFor((s) => s.colony.settlers >= 4, 240_000);
-      await qa.checkpoint('resident-arrival');
-      // Disable arrivals while measuring a stable cohort, without removing jobs.
-      await qa.inspect('landing');
-      await pad.activate(inspector.getByRole('button', { name: 'Pause building', exact: true }));
+      // Fill the tank, then use its real reserve while the landing pad draws
+      // arrival power. After arrivals stop, the pump replaces that load.
+      await qa.waitFor((s) => (s.colony.stored[qa.aliases.tank] ?? 0) >= 15, 180_000);
       await qa.inspect('pump');
       const beforePause = await qa.state();
       await pad.activate(inspector.getByRole('button', { name: 'Pause building', exact: true }));
@@ -381,6 +417,18 @@ export default function (options = {}) {
         paused.colony.stored[qa.aliases.tank] > 0 && !paused.colony.shortageReasons.length,
         paused.colony
       );
+      await qa.waitFor((s) => s.colony.settlers >= 4, 240_000);
+      await qa.checkpoint('resident-arrival');
+      const supplied = await qa.state();
+      qa.check(
+        'water-reserve-covers-arrivals',
+        supplied.colony.stored[qa.aliases.tank] > 0 && !supplied.colony.shortageReasons.length,
+        { water: supplied.colony.stored[qa.aliases.tank], settlers: supplied.colony.settlers }
+      );
+      // Disable arrivals while measuring a stable cohort, without removing jobs.
+      await qa.inspect('landing');
+      await pad.activate(inspector.getByRole('button', { name: 'Pause building', exact: true }));
+      await qa.inspect('pump');
       await pad.activate(inspector.getByRole('button', { name: 'Resume building', exact: true }));
       await qa.waitFor(
         (s) =>
@@ -425,12 +473,17 @@ export default function (options = {}) {
       const start = await qa.state();
       let minFood = start.colony.food,
         minWater = Infinity,
+        minReserveKwh = start.production.units[qa.aliases.reserve].reserveKwh,
         samples = 0,
         lastClock = -Infinity;
       await qa.waitFor((s) => {
         const water = s.colony.stored[qa.aliases.tank] ?? 0;
         minFood = Math.min(minFood, s.colony.food);
         minWater = Math.min(minWater, water);
+        minReserveKwh = Math.min(
+          minReserveKwh,
+          s.production.units[qa.aliases.reserve].reserveKwh
+        );
         samples++;
         if (s.colony.clock >= lastClock + 5) {
           lastClock = s.colony.clock;
@@ -465,6 +518,7 @@ export default function (options = {}) {
           endClock: end.colony.clock,
           minFood,
           minWater,
+          minReserveKwh,
           samples,
           settlers: end.colony.settlers,
         }

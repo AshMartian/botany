@@ -11,7 +11,8 @@ supplies include manufactured components; this does not prove fresh-save funding
 or indefinite sustainability on finite ice.
 
 ```sh
-npm run qa:gamepad-colony -- --label=gamepad-colony-full-01
+# Ashbox: owned private managed storage (mode 700; outside RAM/home).
+TERRAFORM_QA_ROOT=/mnt/TeeBee/agent-sandboxes/gpad-qa npm run qa:gamepad-colony -- --label=gamepad-colony-full-02
 # Separate constrained catalog regression; not a sustained-colony result:
 npm run qa:gamepad-colony -- --label=gamepad-colony-phone-01 --profile=touch --controller=playstation --until=catalog
 ```
@@ -34,6 +35,7 @@ passes from the tile to its button.
 
 The run measures paid structures and receipts, a missing-ingredient recipe and
 recovery, collected wire, a crafted/equipped shovel and actual digging, refined ore, physical extraction and hauling,
+idle-industry shutdown and a 5 kWh bank charged by live generation,
 water and irrigation, seeded auto-sow gardens, housing, recreation, arrivals,
 reserve-backed pump interruption and recovery, four supplied residents across a
 300-second ration interval, production during ground play,
@@ -112,10 +114,23 @@ include an overview, oblique view, ground view and action mappings.
   structures, then exposed a harness assumption: a new save has no `lines` array
   before its first connection. Empty connection lists now use the normal empty
   default. Its original failure save and source identity are retained.
+- `gamepad-colony-14`: combined types, 76 input/UI tests and 25 runner/storage
+  checks passed. The new manager rejected the shared default QA root's existing
+  group/other access before colony startup. The shared directory was preserved;
+  subsequent trials use the owned private managed root shown above.
+- `gamepad-colony-15`: the exact full01 save continued without grants and passed
+  both wire runs, crafting/collection/equipment/digging (regolith 130 → 131),
+  refining, hauling, all 19 paid structures, three pipes and both sown gardens.
+  Arrival stalled at one resident with `Habitat power`: the bank was empty at
+  simulation clock 972. This is a real supply-planning failure. Completed idle
+  industry now pauses through the controller UI; the bank must reach 5 kWh from
+  live generation before service construction. A filled tank supplies gardens
+  and arrivals while the pump is paused, then the pump replaces landing demand
+  after the cohort is established. No clock, funding or power rules change.
 - Verification of the complete sustained campaign is pending.
 
 Targeted checks currently pass: type checking, 76 UI/input tests in eleven files,
-and ten runner-contract checks. The final combined source needs its release
+and 25 runner/storage/cache checks. The final combined source needs its release
 checks and successful full replay before this is an acceptance pass.
 
 Independent rendered review found the right-side Build glyphs readable without
@@ -144,6 +159,10 @@ focused hints now use Enter (Space for marked hold actions); a regression covers
 E/F/Q option metadata. Independent review closed that finding.
 
 Durable local evidence: `/mnt/TeeBee/agent-sandboxes/gamepad-colony-evidence-2027-01-01/`. Only this task’s ignored artifacts were moved from the pressured primary volume; all failure saves and traces are retained.
+Managed scratch/manifests use `/mnt/TeeBee/agent-sandboxes/gpad-qa/`; profiles and
+unique evidence remain protected. The full scenario allows 45 minutes, including
+up to 20 minutes of real generation/charging; the owned QA batch is bounded to
+50 minutes and runs one clean campaign.
 
 Diagnostic continuations accept `--from=haul` or `--from=services` only with an
 exact retained save and its prior report. They verify saved production/tool or
