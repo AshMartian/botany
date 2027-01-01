@@ -174,6 +174,14 @@ export function createPioneerPlanetScene(scene: Scene, view = PIONEER_PLANET_VIE
     terrainVisibility.delete(mesh);
   });
   const prior = { fog: scene.fogEnabled, clear: scene.clearColor.clone() };
+  const surfaceColor = new Color4();
+  // An orbital fade may outlive several weather samples or a camera change.
+  // The clear buffer already contains the space blend, so never feed it back.
+  const surfaceClear = () => {
+    const horizon: Color3 | undefined =
+      scene.metadata?.skyProjection?.horizon ?? scene.metadata?.horizon;
+    return horizon ? surfaceColor.set(horizon.r, horizon.g, horizon.b, 1) : prior.clear;
+  };
   const sky = scene.getMeshByName('Mars sky');
   const skyVisibility = sky?.visibility ?? 1;
   let active = false;
@@ -259,12 +267,12 @@ export function createPioneerPlanetScene(scene: Scene, view = PIONEER_PLANET_VIE
         clearance > Math.min(view.fogExitAltitude, e.planet.atmosphere.top * 0.2);
       if (active) {
         scene.fogEnabled = false;
-        Color4.LerpToRef(prior.clear, spaceColor, space, clearColor);
+        Color4.LerpToRef(surfaceClear(), spaceColor, space, clearColor);
         scene.clearColor.copyFrom(clearColor);
         if (sky) sky.visibility = skyVisibility * (1 - space);
       } else {
         scene.fogEnabled = prior.fog;
-        if (wasActive) scene.clearColor.copyFrom(prior.clear);
+        if (wasActive) scene.clearColor.copyFrom(surfaceClear());
         if (sky) sky.visibility = skyVisibility;
       }
       camera.maxZ = Math.max(6000, (e.planet.radius * 5 + Math.max(0, h) * 3) / k);
@@ -280,7 +288,7 @@ export function createPioneerPlanetScene(scene: Scene, view = PIONEER_PLANET_VIE
       appliedFade = 0;
       scene.fogEnabled = prior.fog;
       if (sky) sky.visibility = skyVisibility;
-      if (active) scene.clearColor.copyFrom(prior.clear);
+      if (active) scene.clearColor.copyFrom(surfaceClear());
       active = false;
     },
     dispose() {

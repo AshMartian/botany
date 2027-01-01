@@ -1,6 +1,6 @@
 import { finishTerrainLightDefines, terrainLightDefaults } from './TerrainLightDefines';
 import { TERRAIN_BIOME_GLSL } from './TerrainSurfaceStyle';
-import { marsSky } from '../scene/MarsSky';
+import { bindSkyRotation, marsSky } from '../scene/MarsSky';
 import { sunDirection } from '../scene/SunShadows';
 import { engineToOre } from './OreCoordinates';
 import {
@@ -146,6 +146,7 @@ export class TerrainBiomePlugin extends MaterialPluginBase {
         { name: 'tbSectorOffset', size: 3, type: 'vec3' },
         { name: 'tbHorizon', size: 3, type: 'vec3' },
         { name: 'tbSun', size: 3, type: 'vec3' },
+        { name: 'tbSkyFrame', size: 4, type: 'vec4' },
         { name: 'tbZenith', size: 4, type: 'vec4' },
         ...tracks.map((name) => ({ name, size: 4, type: 'vec4' })),
         { name: 'tbView', size: 3, type: 'vec3' },
@@ -158,7 +159,7 @@ export class TerrainBiomePlugin extends MaterialPluginBase {
       `,
       fragment: `
         uniform vec3 tbHorizon, tbSun, tbView;
-        uniform vec4 tbZenith;
+        uniform vec4 tbZenith, tbSkyFrame;
         ${tracks.map((name) => 'uniform vec4 ' + name + ';').join('\n')}
         uniform float tbHeightScale;
         uniform float tbUvTileScale;
@@ -208,12 +209,14 @@ export class TerrainBiomePlugin extends MaterialPluginBase {
     subMesh?: SubMesh
   ): void {
     if (_scene) {
-      const horizon = _scene.clearColor;
+      const sky = _scene.metadata?.skyProjection;
+      const horizon = sky?.horizon ?? _scene.clearColor;
       const zenith = _scene.metadata?.zenith ?? horizon;
       const player =
         globalThis.camera?.meshHead?.getAbsolutePosition() ?? _scene.activeCamera?.globalPosition;
       uniformBuffer.updateFloat3('tbHorizon', horizon.r, horizon.g, horizon.b);
-      const sun = _scene.metadata?.toSun;
+      const sun = sky?.sun ?? _scene.metadata?.toSun;
+      bindSkyRotation(uniformBuffer, 'tbSkyFrame', sky?.sceneToSky);
       uniformBuffer.updateFloat3('tbSun', sun?.x ?? -sunDirection.x, sun?.y ?? -sunDirection.y, sun?.z ?? -sunDirection.z);
       uniformBuffer.updateFloat4(
         'tbZenith',
@@ -360,7 +363,7 @@ export class TerrainBiomePlugin extends MaterialPluginBase {
             float tb_far = tbView.z > 500. ? 247. : 123.;
             if (tb_distance > tb_far*.53) {
               vec3 sky = tbHorizon;
-              vec3 direction = normalize(vPositionW.xyz-vEyePosition.xyz);
+              vec3 direction = marsSkyRay(normalize(vPositionW.xyz-vEyePosition.xyz), tbSkyFrame);
               sky = tbView.z > 250. ? marsSky(direction, tbHorizon,tbZenith.rgb,tbSun,tbZenith.a)
                 : marsLight(direction, tbHorizon,tbZenith.rgb,tbSun,tbZenith.a);
               finalColor.rgb = mix(finalColor.rgb, sky, smoothstep(tb_far*.53,tb_far,tb_distance));
@@ -375,7 +378,7 @@ export class TerrainBiomePlugin extends MaterialPluginBase {
           // for navigation at night without turning the solar light back on.
           float tb_night = 1. - smoothstep(-.12, .14, tbSun.y);
           finalAmbient += tb_night * vec3(.10,.22,.47) * surfaceAlbedo *
-            (.60 + .4 * max(0.,dot(normalW, normalize(vec3(.3,.8,-.5)))));
+            (.60 + .4 * max(0.,dot(marsSkyRay(normalW, tbSkyFrame), normalize(vec3(.3,.8,-.5)))));
           finalAmbient *= tb_ao;
           #if defined(REFLECTION) && !defined(UNLIT)
             finalIrradiance *= tb_ao;

@@ -84,6 +84,7 @@ export function nativeFlightFrame(
   return {
     radial,
     address,
+    chart: origin.chart,
     point,
     toNative,
     toFlight,
@@ -221,14 +222,11 @@ export function flightScenePose(
   previousHeading?: number
 ) {
   const far = flightAttitudeQuaternion(state);
-  const rotation =
-    weight === 0
-      ? far
-      : Quaternion.Slerp(
-          far,
-          flightAttitudeQuaternion(reframeFlightAttitude(state, frame.toNative)),
-          weight
-        );
+  const near = flightAttitudeQuaternion(reframeFlightAttitude(state, frame.toNative));
+  const rotation = weight === 0 ? far : Quaternion.Slerp(far, near, weight);
+  // Cancel the body attitude for lighting and sky rays. The camera keeps its
+  // own interpolation between radial up and the terrain's vertical axis.
+  const sceneToSky = near.multiply(rotation.conjugate()).normalize();
   const heading = chaseHeading(rotation, previousHeading);
   return {
     position: Vector3.Lerp(
@@ -239,6 +237,7 @@ export function flightScenePose(
     rotation,
     heading,
     nose: Vector3.Up().applyRotationQuaternion(rotation),
+    sceneToSky,
     up: Vector3.Lerp(vector(frame.radial).normalize(), Vector3.UpReadOnly, weight).normalize(),
   };
 }

@@ -26,6 +26,7 @@ import {
 import { createPioneerStairs } from '@/models/starship/PioneerStairs';
 import { createPioneerLandingDust } from '@/models/starship/PioneerLandingDust';
 import { createPioneerFlightCamera } from '@/services/PioneerFlightCamera';
+import { setSkyObserver } from '@/models/scene/Atmosphere';
 import { createStarship } from '@/models/starship/StarshipModel';
 import WorldManager from '@/models/terrain/WorldManager';
 import BuildingSpawnService from './BuildingSpawnService';
@@ -1245,11 +1246,12 @@ export function startPersonalStarship(scene: Scene): PersonalStarship {
     state.flight = null;
     state.flightEnvironment = null;
     state.flightGeographicAnchor = null;
+    planetScene.restore();
     if (state.watching && watchPrior) scene.activeCamera = watchPrior;
     if (state.watching) app.cinematicActive = watchPriorActive;
     state.watching = false;
     state.cameraAvailable = false;
-    planetScene.restore();
+    if (pilotCamera) setSkyObserver(pilotCamera);
     flightCamera?.dispose();
     flightCamera = null;
     pilotCamera = null;
@@ -1521,7 +1523,16 @@ export function startPersonalStarship(scene: Scene): PersonalStarship {
     ship.root.setEnabled(true);
     drawMarker(observing ? { frame, weight, e } : undefined);
     flightCamera?.update(pose.position, pose.heading, dt, pose);
-    if (pilotCamera && observing) planetScene.update(f, e, pilotCamera, geo, globeOnly);
+    if (pilotCamera && observing) {
+      if (scene.activeCamera === pilotCamera)
+        setSkyObserver(pilotCamera, {
+          address: frame.address,
+          origin: geo,
+          chart: frame.chart,
+          sceneToSky: pose.sceneToSky,
+        });
+      planetScene.update(f, e, pilotCamera, geo, globeOnly);
+    }
   }
   const sync = scene.onBeforeRenderObservable.add(() => {
     if (!current() || impactUnconfirmed) return;
@@ -2216,6 +2227,7 @@ export function startPersonalStarship(scene: Scene): PersonalStarship {
     app.cinematicActive = false;
     window.miniMap?.show();
     if (pilotPrior && !scene.isDisposed) scene.activeCamera = pilotPrior;
+    if (pilotCamera) setSkyObserver(pilotCamera);
     flightCamera?.dispose();
     flightCamera = null;
     pilotCamera = null;
@@ -2818,10 +2830,13 @@ export function startPersonalStarship(scene: Scene): PersonalStarship {
       state.watching = enabled;
       state.cameraAvailable = enabled && !!directedManager;
       directedManager?.setEnabled(enabled);
-      if (enabled) scene.activeCamera = activeCamera;
-      else if (watchPrior) {
-        scene.activeCamera = watchPrior;
+      if (enabled) {
+        scene.activeCamera = activeCamera;
+        if (autonomous && state.flight) drawFlight(state.flight, environment(), 0);
+      } else {
         if (autonomous) planetScene.restore();
+        if (watchPrior) scene.activeCamera = watchPrior;
+        if (pilotCamera) setSkyObserver(pilotCamera);
       }
     },
     async setAutopilot(enabled = true, destination?: MapPoint) {
@@ -3150,11 +3165,20 @@ export function startPersonalStarship(scene: Scene): PersonalStarship {
             if (watchPrior && scene.activeCamera === activeCamera) scene.activeCamera = watchPrior;
           }
         }
-        if (current()) endPilot(false);
-        else pilotCamera?.dispose();
+        if (current()) {
+          if (autonomous && state.watching && scene.activeCamera === pilotCamera) handle.watch(false);
+          endPilot(false);
+        } else if (pilotCamera) {
+          setSkyObserver(pilotCamera);
+          pilotCamera.dispose();
+          pilotCamera = null;
+        }
         owners.delete(state.$state);
       }
       disposed = true;
+      // A replacement scene may already own the shared ship state. Retire
+      // this scene's observer even if we can no longer end the pilot session.
+      if (pilotCamera) setSkyObserver(pilotCamera);
       if (autonomous) {
         flightCamera?.dispose();
         flightCamera = null;

@@ -8,7 +8,11 @@ Manual takeover cancels a pending command and preserves motion. Failed landing c
 
 The map distinguishes the green shuttle target from the waypoint and shows finite route fuel, protected landing reserve, burn windows and time to final approach. Actual guidance and speculative map previews have separate state. Flight controls retain Chase, Orbit and Top cameras, navball pitch/yaw stick, independent roll/throttle, SAS and manual takeover.
 
-## Verification in progress
+## Latest checkpoint
+
+Draft `b37502b0` passed guarded run 22: type checking, 603 tests in 57 files and 141 browser checks across the complete journey, uncrewed Summon, touch controls and isolated save-retry trials. Run 23 verified the complete silent journey movie, including three live Earth parking circuits, and a fresh portrait opening. Production remains pending: independent Astra review confirmed a sudden lighting discontinuity during geographic reframing. The proposed observer-frame correction needs fresh runtime and visual verification. Earlier failures below remain historical evidence, rather than current acceptance claims.
+
+## Verification history
 
 This document is a draft acceptance record, **not a production completion claim**.
 
@@ -31,7 +35,7 @@ This document is a draft acceptance record, **not a production completion claim*
 
 Logs are retained on the home disk under `~/.cache/pioneer-safe-*`. The sole gameplay QA owner has prepared normal-input trials in `playtest-results/colony/pioneer-safe-prep/`.
 
-## Current acceptance checkpoint
+## Run 13 checkpoint
 
 At draft `ab7dfa1e`, guarded run 13 passed type checking and all 403 affected tests in forty files. Separate prepared daylight and retained nighttime descents passed fourteen and thirteen checks, respectively. Independent Astra review accepted the sampled globe/native transitions; this does not establish every altitude or physical mobile hardware.
 
@@ -116,6 +120,20 @@ The failed flight still supplies measured observations: 1,214 samples, no skippe
 `pioneer-retry-02` passed all 25 checks with the declared isolated quota failure. One visible landing retry retained the ship root within 1.82×10⁻¹² native units, kept 36.7366652% fuel and cleared matching error/pending state. A later normal menu checkpoint first reported the deliberately latched earlier worker failure; the second explicit Return click succeeded and restored the exact walked position. Global failure acknowledgement remains fail-closed and is not broadly cleared by ship settlement.
 
 Independent Astra review remains **Revise**. The ascent compass oscillated 090/270 around a physically vertical nose, requiring a meaningful shared heading fallback. The parked diversion warning still described braking and needs a confirmed-landing receipt. Sampled dense Chase images show a gradual sky transition through 6,000 m and continuous camera; no sampled recurrence of the earlier inflight polygons is claimed as a causal fix. The full three-lap live opening, portrait intro, completed journey film, physical-device coverage and served revision remain pending. All run 21 helpers, scope, ticket and port were confirmed clear before candidate edits.
+
+## Guarded runs 22 and 23
+
+`pioneer-journey-06` passed all 49 checks at clean `b37502b0`: normal opening, site choice, shore landing, walk, seven paid refills from **prepared** methane/oxygen, physical stair boarding, ascent, orbital destination selection, continuous flight, second touchdown, stair exit, checkpoint, reload and walking. This is a complete gameplay journey, not a funded full-tank strategy claim. The separately funded single-refill trial above establishes only its measured polar strategy.
+
+The first shore touchdown was X 816/Z 6304 at 90°. Stable orbit reached apoapsis 7,158.96 m and periapsis 6,004.45 m above the 6,000 m atmosphere, with 45.41458% fuel. The second accepted target was X 6824/Z 3754, initially 63.2 km away. The map forecast 262 seconds to approach, 28.2843 percentage points of fuel and 17.1303% remaining, protecting 10 points for landing plus 1.5 points of uncertainty. Actual approach took 261.7763 seconds with 17.18509% remaining. Contact followed at 0.384136 m/s, 0.564189 physical metres from the accepted target, with 14.03562% fuel. Command to touchdown took 279.9319 seconds and consumed 31.37896 points. Cumulative ground travel from launch was 63.71677 km; this single route does not establish a maximum range or extrapolate below its final fuel level.
+
+Twelve geographic transitions retained the accepted destination and route clock. Dense captures around the first transition show continuous world pose and camera framing, followed by a finite bank correction. Euler roll changes at a coordinate rebase are not themselves a physical snap. Across 440 engine-off atmospheric samples, speed rose from 296.287 to 313.984 m/s while specific mechanical energy decreased by 2,110.664 J/kg; gravity and drag both act, so this is not an isolated aerodynamic measurement. Exit, saved walking position, ship pose and fuel survived reload exactly.
+
+`pioneer-uncrewed-04` passed 22 checks: the requested waypoint selected a nearby free pad, the ship flew under Watch without moving the robot, contact was 0.39716 m/s and the persisted result was 0.41298 physical metres from pad centre. `pioneer-ui-16` passed 45 checks at emulated 390×844 and 844×390, including separate joystick/roll/throttle, actual target and command cost, refusal/correction, landing, exit, water changes and reload. `pioneer-retry-03` passed 25 checks with a declared one-shot quota fault, preserving pose and fuel through an explicit landing-save retry. The intentionally latched global save failure still required a normal explicit checkpoint retry.
+
+Run 23 fully decoded and hashed the raw and exported recordings. The 508.36-second silent movie has 16 contiguous chapters; three complete parking circuits, transfer restart, arrival, surface play, orbital flight and the second landing are visible. The portrait opening passed four checks and reached site choice through normal Play. Chromium touch emulation does not establish physical-device experience. All owned helpers, admission tickets and ports were cleared after both runs.
+
+Independent Astra review retained **Revise** for a bright-tan to dark-violet transition between movie 399.20 and 399.24 seconds. The atmosphere sampled flat camera coordinates rather than the physical flight subpoint and projected a local Sun into the wrong scene frame. The proposed correction keeps the existing surface/subpoint daylight model; it does not implement altitude-aware eclipse geometry. A separate Atlas missing-disk event appears in one 40 ms video sample bracketed by normal frames and in a checkpoint still. Its renderer cause is unverified; no sustained outage or causal link to water was established. The historical black-polygon defect did not recur in the full raw movie scan, which does not prove its cause or removal. Distant resource silhouettes remain separate existing fog debt.
 
 ## Known coordinate limit
 

@@ -15,7 +15,7 @@ import {
 } from '@babylonjs/core';
 import type { LiveMapTile, LiveMapRequest } from '@/models/navigation/LiveMapTypes';
 import type { LiveMapTileAdapter } from '@/models/navigation/LiveMapTileAdapter';
-import { marsSky } from '@/models/scene/MarsSky';
+import { bindSkyRotation, marsSky } from '@/models/scene/MarsSky';
 import {
   flightFrameRadius,
   localPositionToPlanet,
@@ -60,17 +60,20 @@ class FlightRegolithLight extends MaterialPluginBase {
         { name: 'flightView', size: 4, type: 'vec4' },
         { name: 'flightHorizon', size: 3, type: 'vec3' },
         { name: 'flightSun', size: 3, type: 'vec3' },
+        { name: 'flightSkyFrame', size: 4, type: 'vec4' },
         { name: 'flightZenith', size: 4, type: 'vec4' },
       ],
       vertex: 'uniform vec4 flightView;',
       fragment:
-        'uniform vec3 flightAmbient, flightHorizon, flightSun; uniform vec4 flightView, flightZenith;',
+        'uniform vec3 flightAmbient, flightHorizon, flightSun; uniform vec4 flightView, flightZenith, flightSkyFrame;',
     };
   }
 
   bindForSubMesh(buffer: UniformBuffer, scene: Scene) {
     // 1 - smoothstep(-0.12, 0.14, sun.y), as on the native terrain.
-    const sun = scene.metadata?.toSun;
+    const sky = scene.metadata?.skyProjection;
+    const sun = sky?.sun ?? scene.metadata?.toSun;
+    bindSkyRotation(buffer, 'flightSkyFrame', sky?.sceneToSky);
     const up = sun?.y ?? 1;
     const t = Math.max(0, Math.min(1, (up + 0.12) / 0.26));
     const night = 1 - t * t * (3 - 2 * t);
@@ -79,7 +82,7 @@ class FlightRegolithLight extends MaterialPluginBase {
       globalThis.camera?.meshHead?.getAbsolutePosition() ?? scene.activeCamera?.globalPosition;
     buffer.updateFloat4('flightView', eye?.x ?? 0, eye?.z ?? 0, scene.fogEnd, this.approach.haze);
     if (!this.approach.haze) return;
-    const horizon = scene.clearColor,
+    const horizon = sky?.horizon ?? scene.clearColor,
       zenith = scene.metadata?.zenith ?? horizon;
     buffer.updateFloat3('flightHorizon', horizon.r, horizon.g, horizon.b);
     buffer.updateFloat3('flightSun', sun?.x ?? 0, up, sun?.z ?? 0);
@@ -106,7 +109,7 @@ class FlightRegolithLight extends MaterialPluginBase {
       CUSTOM_FRAGMENT_DEFINITIONS: marsSky,
       CUSTOM_FRAGMENT_BEFORE_FINALCOLORCOMPOSITION: `
         finalAmbient += flightAmbient * surfaceAlbedo *
-          (.60 + .4 * max(0., dot(normalW, normalize(vec3(.3, .8, -.5)))));
+          (.60 + .4 * max(0., dot(marsSkyRay(normalW, flightSkyFrame), normalize(vec3(.3, .8, -.5)))));
       `,
       // TerrainMaterial fades the outer streamed belt to the sky in display
       // space. Use that same belt and viewpoint on both sides of the join.
@@ -116,7 +119,7 @@ class FlightRegolithLight extends MaterialPluginBase {
           float belt = flightView.z > 500. ? 247. : 123.;
           float haze = flightView.w * smoothstep(.53 * belt, belt, rangeXZ);
           if (haze > 0.) {
-            vec3 dir = normalize(vPositionW.xyz - vEyePosition.xyz);
+            vec3 dir = marsSkyRay(normalize(vPositionW.xyz - vEyePosition.xyz), flightSkyFrame);
             vec3 sky = flightView.z > 250.
               ? marsSky(dir, flightHorizon, flightZenith.rgb, flightSun, flightZenith.a)
               : marsLight(dir, flightHorizon, flightZenith.rgb, flightSun, flightZenith.a);

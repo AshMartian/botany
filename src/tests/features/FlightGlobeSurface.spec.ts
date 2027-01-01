@@ -4,6 +4,7 @@ import {
   DirectionalLight,
   NullEngine,
   PBRMaterial,
+  Quaternion,
   Scene,
   type UniformBuffer,
   Vector3,
@@ -105,7 +106,8 @@ it('adapts the bare globe, overview and detail to night without turning on the s
     }
     const light = material.pluginManager!.getPlugin('FlightRegolithLight')!;
     const updateFloat3 = vi.fn();
-    const buffer = { updateFloat3, updateFloat4: vi.fn() } as unknown as UniformBuffer;
+    const updateFloat4 = vi.fn();
+    const buffer = { updateFloat3, updateFloat4 } as unknown as UniformBuffer;
     for (const up of [-0.26, 0.01, 0.5]) {
       toSun.y = up;
       light.bindForSubMesh(buffer, scene, engine, mesh.subMeshes[0]);
@@ -113,6 +115,14 @@ it('adapts the bare globe, overview and detail to night without turning on the s
     expect(updateFloat3.mock.calls[0]).toEqual(['flightAmbient', 0.1, 0.22, 0.47]);
     expect(updateFloat3.mock.calls[1][1]).toBeCloseTo(0.05);
     expect(updateFloat3.mock.calls[2]).toEqual(['flightAmbient', 0, 0, 0]);
+    expect(updateFloat4).toHaveBeenCalledWith('flightSkyFrame', 0, 0, 0, 1);
+    // The sun is high in the launch frame but below the observer's horizon.
+    const sceneToSky = Quaternion.RotationAxis(Vector3.Right(), Math.PI);
+    scene.metadata.skyProjection = { sun: toSun.applyRotationQuaternion(sceneToSky), sceneToSky };
+    light.bindForSubMesh(buffer, scene, engine, mesh.subMeshes[0]);
+    expect(updateFloat3).toHaveBeenLastCalledWith('flightAmbient', 0.1, 0.22, 0.47);
+    expect(updateFloat4).toHaveBeenCalledWith('flightSkyFrame', ...sceneToSky.asArray());
+    delete scene.metadata.skyProjection;
     expect(sun.intensity).toBe(0);
   };
   try {
@@ -190,6 +200,23 @@ it('retains coarse coverage while replacing detail within nine GPU patches and t
       expect(surface.mesh.isEnabled()).toBe(true);
     }
     expect(surface.diagnostics().patches).toBe(9);
+    // The orbital clear colour can still be fading from space at this point.
+    const light = surface.mesh.material!.pluginManager!.getPlugin('FlightRegolithLight')!;
+    const updateFloat3 = vi.fn();
+    scene.metadata = {
+      toSun: Vector3.Up(),
+      skyProjection: {
+        sceneToSky: Quaternion.RotationAxis(Vector3.Right(), Math.PI),
+        sun: Vector3.Down(),
+        horizon: { r: 0.15, g: 0.16, b: 0.23 },
+      },
+    };
+    light.bindForSubMesh(
+      { updateFloat3, updateFloat4: vi.fn() } as unknown as UniformBuffer,
+      scene, engine, surface.mesh.subMeshes[0]
+    );
+    expect(updateFloat3).toHaveBeenCalledWith('flightSun', 0, -1, 0);
+    expect(updateFloat3).toHaveBeenCalledWith('flightHorizon', 0.15, 0.16, 0.23);
     // Asynchronous replacements during approach must also land behind native
     // chunks, without clipping them or masking the overview with stale depth.
     const details = scene.meshes.filter((m) => m.name.startsWith('Pioneer globe detail'));

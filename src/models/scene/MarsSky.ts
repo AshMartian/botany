@@ -1,6 +1,17 @@
+import type { Quaternion, UniformBuffer } from '@babylonjs/core';
+
+export function bindSkyRotation(buffer: UniformBuffer, name: string, q?: Quaternion) {
+  buffer.updateFloat4(name, q?.x ?? 0, q?.y ?? 0, q?.z ?? 0, q?.w ?? 1);
+}
+
 // Shared by the dome and the distant edge of the streamed heightfield.
 // Inputs and result use display space, after terrain tone mapping.
 export const marsSky = `
+// Quaternion from rendered axes into the observer's local sky. On foot this
+// is the identity. Sun, horizon and view ray all use the same tangent basis.
+vec3 marsSkyRay(vec3 ray, vec4 q) {
+  return ray + 2. * cross(q.xyz, cross(q.xyz, ray) + q.w * ray);
+}
 // Broad suspended dust and a distant, eroded skyline. Sampling a
 // circle in noise space keeps the horizon continuous through north.
 float marsHash(vec2 p) {

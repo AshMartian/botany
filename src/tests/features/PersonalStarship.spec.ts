@@ -10,7 +10,9 @@ import { journey05Departure } from '../starship/journey05';
 import { useNavigationStore } from '@/stores/navigationStore';
 import { useAppStore } from '@/stores/appStore';
 import 'fake-indexeddb/auto';
-import { NullEngine, Scene, MeshBuilder, TransformNode, Vector3, Color3 } from '@babylonjs/core';
+import { NullEngine, Scene, MeshBuilder, TransformNode, Vector3, Color3, FreeCamera } from '@babylonjs/core';
+import { installAtmosphere } from '@/models/scene/Atmosphere';
+import { sampleMars } from '@/models/MarsClimate';
 import WorldManager from '@/models/terrain/WorldManager';
 import { chartAt, frameHeadingDelta } from '@/models/terrain/PlanetTopology';
 import { localPosition } from '@/models/machines/Spatial';
@@ -3380,15 +3382,65 @@ it.each([
   }
 }, 15_000);
 
+it('retires a stale piloted observer without changing the replacement scene or shared flight', async () => {
+  const old = await runtimeShip(undefined, undefined, 'profile');
+  let replacement: Awaited<ReturnType<typeof runtimeShip>> | undefined;
+  try {
+    installAtmosphere(old.scene, (p) => sampleMars(p, 0, 3744));
+    expect(old.handle.pilot(), old.state.error).toBe(true);
+    const oldCamera = old.scene.activeCamera;
+    expect(old.scene.metadata.skyProjection).toBeDefined();
+    replacement = await runtimeShip(old.player.selfPlayerId!, undefined, 'profile');
+    expect(replacement.state.$state).toBe(old.state.$state);
+    installAtmosphere(replacement.scene, (p) => sampleMars(p, 500, 3744));
+    expect(replacement.handle.pilot(), replacement.state.error).toBe(true);
+    const camera = replacement.scene.activeCamera;
+    const observer = replacement.scene.metadata.skyProjection;
+    const flight = replacement.state.flight;
+    expect(observer).toBeDefined();
+    old.handle.dispose();
+    expect(old.scene.activeCamera).toBe(oldCamera);
+    expect(old.scene.metadata.skyProjection).toBeUndefined();
+    expect(replacement.scene.activeCamera).toBe(camera);
+    expect(replacement.scene.metadata.skyProjection).toBe(observer);
+    expect(replacement.state.piloting).toBe(true);
+    expect(replacement.state.flight).toBe(flight);
+  } finally {
+    replacement?.dispose();
+    old.dispose();
+  }
+});
+
+it('returns sky observation to the walking camera when disposing Watch', async () => {
+  const r = await runtimeShip(undefined, undefined, 'profile');
+  try {
+    const walking = new FreeCamera('walk', new Vector3(0, 22, 0), r.scene);
+    r.scene.activeCamera = walking;
+    installAtmosphere(r.scene, (p) => sampleMars(p, 0, 3744));
+    expect(await r.handle.summon(), r.state.error).toBe(true);
+    r.handle.watch(true);
+    expect(r.scene.metadata.skyProjection).toBeDefined();
+    r.handle.dispose();
+    expect(r.scene.activeCamera).toBe(walking);
+    expect(r.scene.metadata.skyProjection).toBeUndefined();
+  } finally {
+    r.dispose();
+  }
+});
+
 it('keeps private polar Watch on the globe and saves the touchdown pose in the support chart', async () => {
   const r = await runtimeShip(undefined, undefined, 'profile');
   try {
+    const walking = new FreeCamera('walk', new Vector3(0, 22, 0), r.scene);
+    r.scene.activeCamera = walking;
+    installAtmosphere(r.scene, (p) => sampleMars(p, 0, 3744));
     vi.spyOn(r.engine, 'getDeltaTime').mockReturnValue(20);
     const actor = r.scene.getMeshByName('playerFoot_' + r.player.selfPlayerId)!;
     const before = actor.position.clone(), origin = WorldManager.getSpatialOrigin();
     expect(await r.handle.summon(), r.state.error).toBe(true);
     await r.handle.setAutopilot(false);
     r.handle.watch(true);
+    expect(r.scene.metadata.skyProjection).toBeDefined();
     const cap = { x: 4608, z: 208, chart: 'north' as const };
     const terrain = holdLandingTerrain(cap);
     // Prepared remote coast. The site is on the north cap and the walking
@@ -3413,7 +3465,15 @@ it('keeps private polar Watch on the globe and saves the touchdown pose in the s
     const visible = nativeScenePosition(r.state.flight!.position, e, geo);
     expect(Math.abs(raw.x - visible.x)).toBeGreaterThan(40);
     expect(body.position.x).toBeCloseTo(raw.x, 6);
+    const frame = nativeFlightFrame(r.state.flight!.position, e, geo);
+    const up = new Vector3(frame.radial.x, frame.radial.y, frame.radial.z).normalize();
+    const projected = up.applyRotationQuaternion(r.scene.metadata.skyProjection.sceneToSky);
+    expect(Vector3.Distance(projected, Vector3.Up())).toBeLessThan(1e-6);
     r.handle.watch(false);
+    expect(r.scene.activeCamera).toBe(walking);
+    expect(r.scene.metadata.skyProjection).toBeUndefined();
+    const local = sampleMars(WorldManager.toGlobal(walking.position), 0, 3744);
+    expect(r.scene.metadata.toSun.y).toBeCloseTo(local.up, 6);
     r.scene.onBeforeRenderObservable.notifyObservers(r.scene);
     expect(body.position.x).toBeCloseTo(nativeScenePosition(r.state.flight!.position, e, geo).x, 6);
     await advanceUntil(r, () => r.state.landed, 180);

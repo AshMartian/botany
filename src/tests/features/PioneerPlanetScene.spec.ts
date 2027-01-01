@@ -1,15 +1,20 @@
 import { expect, it, vi } from 'vitest';
+import { createPinia, getActivePinia, setActivePinia } from 'pinia';
 import {
   Color4,
   FreeCamera,
   MeshBuilder,
   NullEngine,
+  Quaternion,
   Scene,
   type UniformBuffer,
   Vector3,
   TransformNode,
 } from '@babylonjs/core';
 import { createPioneerPlanetScene } from '@/services/PioneerPlanetScene';
+import { installAtmosphere, setSkyObserver } from '@/models/scene/Atmosphere';
+import { sampleMars } from '@/models/MarsClimate';
+import * as tiles from '@/models/navigation/LiveMapTileAdapter';
 import { flightMetresPerSceneUnit } from '@/models/starship/FlightSceneFrame';
 import { COMPRESSED_MARS, PIONEER_VEHICLE } from '@/models/starship/PlanetFlightConfig';
 
@@ -53,6 +58,7 @@ it('presents a curved reference surface in space, preserves radial camera framin
     expect(camera.maxZ).toBeGreaterThan(100000);
     adapter.restore();
     expect(scene.fogEnabled).toBe(true);
+    expect(scene.clearColor.asArray()).toEqual([0.8, 0.5, 0.3, 1]);
     expect(sky.visibility).toBe(0.8);
     expect(terrain.visibility).toBe(0.7);
     expect(scene.getMeshByName('Pioneer curved Mars')!.isEnabled()).toBe(false);
@@ -92,6 +98,53 @@ function surfaceHeightTick(
     globeOnly
   );
 }
+
+it('fades from the current twilight horizon and preserves fresh walking light on Watch return', () => {
+  const prior = getActivePinia();
+  setActivePinia(createPinia());
+  const engine = new NullEngine(), scene = new Scene(engine);
+  const walking = new FreeCamera('walk', Vector3.Zero(), scene);
+  const watch = new FreeCamera('watch', Vector3.Zero(), scene);
+  const point = { x: 0, z: 4608 };
+  let seconds = 0;
+  installAtmosphere(scene, () => sampleMars(point, seconds, 0));
+  scene.activeCamera = walking;
+  scene.onBeforeRenderObservable.notifyObservers(scene);
+  const startup = scene.clearColor.clone();
+  const map = vi.spyOn(tiles, 'getLiveMapTileAdapter').mockImplementation(() => {
+    throw Error('No terrain tiles in this sky fixture');
+  });
+  const adapter = createPioneerPlanetScene(scene);
+  try {
+    seconds = 500;
+    scene.activeCamera = watch;
+    setSkyObserver(watch, {
+      address: point, origin: point, chart: 'raster', sceneToSky: Quaternion.Identity(),
+    });
+    const twilight = scene.clearColor.clone();
+    expect(twilight.r).toBeLessThan(startup.r);
+    // At k=1 the fade spans 520–6000 m above datum, with a 20 m launch site.
+    surfaceHeightTick(adapter, watch, 3240);
+    expect(scene.getMeshByName('Mars sky')!.visibility).toBeCloseTo(0.5, 6);
+    const half = Color4.Lerp(twilight, new Color4(0.001, 0.002, 0.007, 1), 0.5);
+    expect(scene.clearColor.asArray()).toEqual(half.asArray());
+    surfaceHeightTick(adapter, watch, 1000);
+    expect(scene.clearColor.asArray()).toEqual(twilight.asArray());
+    surfaceHeightTick(adapter, watch, 3240);
+    seconds = 840;
+    scene.activeCamera = walking;
+    const native = scene.clearColor.clone();
+    expect(native.r).toBeLessThan(twilight.r);
+    expect(scene.metadata.skyProjection).toBeUndefined();
+    adapter.restore();
+    expect(scene.clearColor.asArray()).toEqual(native.asArray());
+  } finally {
+    adapter.dispose();
+    engine.dispose();
+    map.mockRestore();
+    setActivePinia(prior);
+  }
+});
 
 it.each([1, flightMetresPerSceneUnit(COMPRESSED_MARS)])(
   'matches the native sky belt before terrain fades in and restores orbital depth at %f metres per unit',
