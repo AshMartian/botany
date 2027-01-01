@@ -10,8 +10,12 @@ export function createGoalSession({ room, readSnapshot, createControl, consumeRe
       throw Error('A connected, matching shared-world social identity is required.');
     if (self && snapshot.self !== self) throw Error('Local player identity changed; stop and review before accepting controls.');
     if (!control) {
-      self = snapshot.self; control = createControl(self); control.recover(); binding = control.status().binding;
-      for (const intent of control.pendingResumeIntents()) resumeOutbox.set(intent.sourceMessageId, intent);
+      const next = createControl(snapshot.self);
+      next.recover();
+      const policy = next.status().binding, intents = next.pendingResumeIntents();
+      // Publish initialization only after every recoverable private read succeeds.
+      self = snapshot.self; control = next; binding = policy;
+      for (const intent of intents) resumeOutbox.set(intent.sourceMessageId, intent);
     }
     return snapshot;
   }

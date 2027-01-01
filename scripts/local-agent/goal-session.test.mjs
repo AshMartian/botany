@@ -14,7 +14,7 @@ function fixture(t) {
   const social = { ready: true, self: 'crew_agent', players: [{ id: 'crew_human', name: 'Human' }], messages: [] };
   const snapshot = { ready: true, room: 'ROOM', connection: 'connected', self: social.self, social };
   const receipts = new Map(), sent = [], resumes = [];
-  const make = () => createGoalSession({ room: 'ROOM', now: () => at,
+  const make = (overrides = {}) => createGoalSession({ room: 'ROOM', now: () => at,
     readSnapshot: async () => snapshot,
     createControl: self => createGoalControl({ data, room: 'ROOM', self, now: () => at }),
     consumeResume: async intent => {
@@ -23,6 +23,7 @@ function fixture(t) {
     },
     readAck: id => receipts.get(id), writeAck: (id, value) => receipts.set(id, value),
     sendChat: async message => { assert.equal([...receipts.values()].at(-1).status, 'attempted'); sent.push(message); return { status: sendStatus, messageId: 'ack' }; },
+    ...overrides,
   });
   const goal = () => JSON.parse(fs.readFileSync(path.join(data, 'goal.json')));
   const message = (id, action = 'set-goal', sender = 'crew_human') => ({ id, at: ++at, channel: 'dm', kind: 'agent-control', sender, target: social.self, control: { action, ...(action === 'set-goal' ? { objective: 'Gather three Regolith' } : {}) } });
@@ -108,4 +109,15 @@ test('replayed applied goal after CLI override gets a historical acknowledgment,
   const restarted = f.make(); await restarted.poll(); await restarted.drain();
   assert.equal(f.goal().objective, 'Different operator objective');
   assert.match(f.sent[0].text, /Previously applied set-goal request; the goal was subsequently changed/);
+});
+
+test('a transient recovery lock failure does not publish half-initialized control state', async t => {
+  const f = fixture(t); let attempts = 0;
+  const session = f.make({ createControl: self => {
+    if (++attempts === 1) return { recover() { throw Error('Another goal writer is active.'); } };
+    return createGoalControl({ data: f.data, room: 'ROOM', self, now: () => 100 });
+  } });
+  await assert.rejects(session.status(), /Another goal writer/);
+  const status = await session.status();
+  assert.equal(status.operatorControl.self, 'crew_agent'); assert.equal(attempts, 2);
 });
