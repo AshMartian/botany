@@ -1,3 +1,6 @@
+import { resetCharacterRig } from './RigOrigin';
+import { mountEmotePose } from '@/services/shared/EmotePose';
+import { socialState, performEmote } from '@/services/shared/SocialClient';
 import { detailModel } from '@/models/scene/SurfaceMaterials';
 import { mountTerrA } from './TerrA';
 import {
@@ -38,6 +41,7 @@ export default class Character {
   ikController?: PlayerIKController;
   private fitShell?: (roll?: number, fall?: number) => void;
   private look?: () => void;
+  private emotePose?: () => boolean;
   offsetY: number;
   statePlayer: Player;
   particleSystem: ParticleSystem;
@@ -151,6 +155,12 @@ export default class Character {
         container.skeletons[0]
       )
         this.look = mountHeadLook(container.skeletons[0], this.meshHead, this.meshBody);
+      if (this.playerId === store.selfPlayerId && this.meshRoot && container.skeletons[0])
+        this.emotePose = mountEmotePose(
+          this.meshRoot,
+          container.skeletons[0],
+          () => socialState.emote
+        );
       this.setAnimations();
       this.setIK(container.skeletons[0]);
       this.setSounds();
@@ -195,16 +205,13 @@ export default class Character {
 
     this.meshBody = meshBody;
     this.meshBody.checkCollisions = false;
-    this.meshBody.rotationQuaternion = null;
-    this.meshBody.resetLocalMatrix();
     this.meshBody.isVisible = false;
 
     this.meshRoot = meshRoot;
     this.meshRoot.checkCollisions = false;
     this.meshRoot.id = this.meshRootId;
     this.meshRoot.name = this.meshRootId;
-    this.meshRoot.rotationQuaternion = null;
-    this.meshRoot.resetLocalMatrix();
+    resetCharacterRig(this.meshRoot, this.meshBody);
 
     this.meshRoot.getChildMeshes().forEach((mesh) => {
       mesh.id = mesh.name;
@@ -353,10 +360,20 @@ export default class Character {
         this.meshRoot.position.y += this.ikController?.getPelvisOffsetY() ?? 0;
       }
       this.fitShell?.(roll, this.animation?.falling);
+      if (
+        this.statePlayer.move.forward.isMoving ||
+        this.statePlayer.move.jumpRunning ||
+        this.statePlayer.move.isFlying
+      ) {
+        if (socialState.emote) {
+          socialState.emote = null;
+          void performEmote(null);
+        }
+      } else this.emotePose?.();
       if (this.playerId === usePlayerStore().selfPlayerId) {
         if (usePlayerCameraStore().mode === 'first-person' && this.meshBody)
           this.meshBody.rotation.y = this.meshFoot.rotation.y;
-        this.look?.();
+        if (!socialState.emote) this.look?.();
       }
 
       if (this.particleSystem.isAlive()) {

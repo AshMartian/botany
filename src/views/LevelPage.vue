@@ -31,6 +31,7 @@
         <PerformancePanel />
         <OrbitalMap v-if="mapOpen && !selectingLanding && !piloting" />
         <Settings />
+        <ColonySocial v-if="!isLoading" />
 
         <SaveLoading v-if="isLoading" :failed="failed" :status="loadingStatus" />
 
@@ -123,7 +124,6 @@
     --survey-quest-width: clamp(128px, var(--survey-room) - 290px, 310px);
   }
 }
-
 </style>
 
 <script lang="ts">
@@ -154,6 +154,7 @@ import PerformancePanel from '@/views/gui/PerformancePanel.vue';
 import MenuLevel from '@/views/gui/MenuLevel.vue';
 import OrbitalMap from '@/views/gui/OrbitalMap.vue';
 import Settings from '@/views/gui/Settings.vue';
+import ColonySocial from '@/views/gui/ColonySocial.vue';
 import MobileJoystick from '@/views/gui/MobileJoystick.vue';
 import Hotbar from '@/views/gui/Hotbar.vue';
 import Inventory from '@/views/gui/Inventory.vue';
@@ -254,7 +255,9 @@ export default defineComponent({
     placementActive() {
       return useBuildingStore().isPlacing;
     },
-    terrCDriving() { return !!useTerrCControlStore().activeId; },
+    terrCDriving() {
+      return !!useTerrCControlStore().activeId;
+    },
     boring() {
       return !!useBorerStore().activeId;
     },
@@ -304,6 +307,7 @@ export default defineComponent({
     PerformancePanel,
     OrbitalMap,
     Settings,
+    ColonySocial,
     Hotbar,
     Inventory,
     Crosshair,

@@ -87,6 +87,8 @@ async function enter() {
     await hydrate?.(change, owner);
   });
   usePlayerStore().setPlayerId(player);
+  // This headless fixture owns the606m colony; it has no rendering pose pulse.
+  shared.sharedStatus.activity=[{id:player,x:606,y:3,z:606,yaw:0,chart:'raster'}];
   await useInventoryStore().initializeInventory(player);
   expect(await useProductionStore().load()).toBe(true);
   await useBuildingStore().initializeBuildingStore();

@@ -1,3 +1,6 @@
+import { socialState, performEmote, emoteSlot } from './shared/SocialClient';
+import { EMOTES } from './shared/SocialTypes';
+import { sharedActive } from './shared/WorldScope';
 import { nextTick } from 'vue';
 import { gamepadUI } from './GamepadState';
 export { gamepadUI } from './GamepadState';
@@ -216,6 +219,7 @@ export class GamepadInput {
   private repeat = '';
   private repeatAt = 0;
   private moving = false;
+  private socialRelease = false;
   private heldActions = new Set<string>();
   private drag: Element | null = null;
   private heldMenu: HTMLElement | null = null;
@@ -312,6 +316,7 @@ export class GamepadInput {
     this.index = null;
     this.repeat = '';
     this.opener = null;
+    this.socialRelease = false;
     clearTimeout(this.openerTimer);
     this.openerTimer = undefined;
     gamepadUI.active = false;
@@ -418,6 +423,47 @@ export class GamepadInput {
     const machineTarget = !!useMachineGlanceStore().card;
     const mapped = (i: number) =>
       machineTarget ? useMachineControlsStore().lookup('pad', names[i]) : undefined;
+    if (this.socialRelease) {
+      this.release(false);
+      this.previous = down;
+      if (Math.hypot(x, y, rx, ry) < 0.25 && !down[0] && !down[1] && !down[11])
+        this.socialRelease = false;
+      return;
+    }
+    if (socialState.wheelOpen) {
+      this.release(false);
+      if (pressed(11) || pressed(1)) {
+        socialState.wheelOpen = false;
+        this.socialRelease = true;
+      } else {
+        socialState.selected = emoteSlot(x, y);
+        if (pressed(0)) {
+          this.socialRelease = true;
+          if (socialState.selected >= 0) void performEmote(EMOTES[socialState.selected].id);
+          else if (socialState.emote && !socialState.emotePending) void performEmote(null);
+          else socialState.wheelOpen = false;
+        }
+      }
+      this.previous = down;
+      return;
+    }
+    if (
+      pressed(11) &&
+      sharedActive() &&
+      app.currentPage === 'LevelPage' &&
+      !app.cinematicActive &&
+      !app.touchNavigationOpen &&
+      !machine.isOpen &&
+      !flight &&
+      !isMovementBlocked() &&
+      !gamepadUI.editing
+    ) {
+      this.release(false);
+      socialState.wheelOpen = true;
+      window.dispatchEvent(new Event('blur'));
+      this.previous = down;
+      return;
+    }
     if (pressed(11) && !gamepadUI.editing) {
       this.release();
       gamepadUI.pointer = !gamepadUI.pointer;

@@ -1,3 +1,4 @@
+import { socialState } from '@/services/shared/SocialClient';
 import { mountToolMotion, settlingCollection } from './ToolMotion';
 import { usePlayerStore } from '@/stores/playerStore';
 import { useInventoryStore } from '@/stores/inventoryStore';
@@ -53,7 +54,12 @@ function equal(a: number[], b: number[]) {
 
 // Drive the shell directly from the player's skinned animation and terrain IK.
 // Only the rigid sole needs a correction after the human gait is evaluated.
-export function mountTerrA(root: AbstractMesh, skeleton: Skeleton, groups: AnimationGroup[]) {
+export function mountTerrA(
+  root: AbstractMesh,
+  skeleton: Skeleton,
+  groups: AnimationGroup[],
+  remote?: () => Frame
+) {
   const scene = root.getScene(),
     engine = scene.getEngine(),
     colony = useColonyStore();
@@ -91,9 +97,9 @@ export function mountTerrA(root: AbstractMesh, skeleton: Skeleton, groups: Anima
       head.material = mesh.material;
       head.sideOrientation = mesh.sideOrientation;
       head.isPickable = false;
-      head.metadata = { playerCameraHead: true };
+      head.metadata = { playerCameraHead: !remote };
       glow?.addExcludedMesh(head);
-      globalThis.shadowGenerator?.addShadowCaster(head, false);
+      if (!remote) globalThis.shadowGenerator?.addShadowCaster(head, false);
       heads.set(channel, head);
     }
     const helmet: number[] = [],
@@ -136,18 +142,26 @@ export function mountTerrA(root: AbstractMesh, skeleton: Skeleton, groups: Anima
   let pending: Texture | null = null;
   const inventory = useInventoryStore();
   const pose = landingPose(root, skeleton);
-  const toolMotion = mountToolMotion(root, skeleton);
+  const toolMotion = remote ? () => undefined : mountToolMotion(root, skeleton);
   let surfaces: Pick<Surface, 'positions' | 'joints'>[] = [];
   let shell: ReturnType<typeof fabricate> = new Map();
   const finishes = new Map<string, FoundryFinish>();
   const stop = watch(
     () => ({
-      ...fittedFrame(colony.preview ?? colony.data, colony.equipment),
+      ...(remote
+        ? remote()
+        : fittedFrame(
+            colony.preview ?? {
+              ...(socialState.appearance ?? colony.data),
+              core: colony.data.core,
+            },
+            colony.equipment
+          )),
       gear: {
-        hand: gearId(inventory.loadout.hand?.id),
-        armor: gearId(inventory.loadout.armor?.id),
-        back: gearId(inventory.loadout.back?.id),
-        gliding: inventory.gliding,
+        hand: remote ? undefined : gearId(inventory.loadout.hand?.id),
+        armor: remote ? undefined : gearId(inventory.loadout.armor?.id),
+        back: remote ? undefined : gearId(inventory.loadout.back?.id),
+        gliding: remote ? false : inventory.gliding,
       },
     }),
     (d, previous) => {
@@ -198,7 +212,7 @@ export function mountTerrA(root: AbstractMesh, skeleton: Skeleton, groups: Anima
           // Small display features need crisp emission. Blurring them in
           // the world glow pass bleeds the hidden face through the helmet.
           glow?.addExcludedMesh(mesh);
-          globalThis.shadowGenerator?.addShadowCaster(mesh, false);
+          if (!remote) globalThis.shadowGenerator?.addShadowCaster(mesh, false);
           meshes.set(channel, mesh);
         }
         const mat = mesh.material as PBRMaterial;
@@ -302,6 +316,7 @@ export function mountTerrA(root: AbstractMesh, skeleton: Skeleton, groups: Anima
     .filter((b) => b.name.endsWith(':LeftFoot') || b.name.endsWith(':RightFoot'))
     .map(bootContact);
   return (roll = 0, fall = 0) => {
+    if (remote) return;
     const item = inventory.loadout.hand?.id;
     const held = !!item;
     const landing = finish?.isPlaying ? Math.max(0, finish.weight) : 0;

@@ -1,3 +1,10 @@
+import { sharedPlayerPose } from './SharedPlayerPose';
+import { useStarshipStore } from '@/stores/starshipStore';
+import { frameHeadingDelta } from '@/models/terrain/PlanetTopology';
+import { remoteAvatar } from './RemoteAvatar';
+import { savePersonalAppearance, socialState } from './SocialClient';
+import { fittedFrame } from '@/models/common/character/Workshop';
+import { watch } from 'vue';
 import {
   Color3,
   MeshBuilder,
@@ -35,7 +42,13 @@ export async function startSharedView(scene: Scene) {
     players = usePlayerStore();
   const visuals = new Map<
     string,
-    { root: TransformNode; target: Vector3; label: HTMLElement; leader: HTMLElement }
+    {
+      root: TransformNode;
+      target: Vector3;
+      label: HTMLElement;
+      leader: HTMLElement;
+      avatar?: Awaited<ReturnType<typeof remoteAvatar>>;
+    }
   >();
   const client = gameSaves(),
     player = players.selfPlayerId;
@@ -118,7 +131,10 @@ export async function startSharedView(scene: Scene) {
       const foot = scene.getMeshByName('playerFoot_' + players.selfPlayerId);
       if (!foot) return null;
       const p = WorldManager.toGlobal(foot.position);
-      return { x: p.x, y: p.y, z: p.z, yaw: foot.rotation.y };
+      return sharedPlayerPose(
+        { x: p.x, y: p.y, z: p.z, yaw: foot.rotation.y, chart: WorldManager.terrainChart },
+        useStarshipStore()
+      );
     },
   });
   // Like FieldSurvey markers, project in CSS pixels after the camera has rendered.
@@ -134,6 +150,32 @@ export async function startSharedView(scene: Scene) {
       : null;
   if (canvas) resize?.observe(canvas);
   const selfBody = scene.getMeshByName('playerFoot_' + player);
+  // Appearance is small room-wide metadata; the rig is shared with the local
+  // player, so approaching a distant crew member never starts a model download.
+  let appearanceTimer: ReturnType<typeof setTimeout> | undefined;
+  const stopAppearance = canvas
+    ? watch(
+        () => ({
+          ready: socialState.profileReady,
+          frame: fittedFrame(
+            { ...(socialState.appearance ?? colony.data), core: colony.data.core },
+            colony.equipment
+          ),
+        }),
+        ({ frame, ready }) => {
+          clearTimeout(appearanceTimer);
+          // Only bootstrap a missing profile. Confirmed cosmetic edits have
+          // one serialized writer in the workshop; a stale whole-frame upload
+          // here could overwrite a newer edit during a slow connection.
+          if (!ready || socialState.appearance) return;
+          appearanceTimer = setTimeout(() => {
+            void savePersonalAppearance({}, frame).catch(() => undefined);
+          }, 500);
+        },
+        { immediate: true, deep: true }
+      )
+    : () => undefined;
+
   const clip = Vector4.Zero();
   const names = scene.onAfterRenderObservable.add(() => {
     if (!canvas || !resize || !visuals.size) return;
@@ -165,7 +207,7 @@ export async function startSharedView(scene: Scene) {
         bottom: height / 2 + 24,
       },
     ];
-    if (selfBody && camera.name === 'player') {
+    if (selfBody && ['playerCamera', 'player'].includes(camera.name)) {
       selfBody.computeWorldMatrix();
       const points = selfBody
         .getBoundingInfo()
@@ -274,6 +316,25 @@ export async function startSharedView(scene: Scene) {
           });
           visual = { root, target: Vector3.Zero(), label, leader };
           visuals.set(peer.id, visual);
+          if (canvas)
+            void remoteAvatar(scene, root, () => {
+              const current = sharedStatus.peers.find((p) => p.id === peer.id);
+              return current
+                ? {
+                    ...current,
+                    appearance: socialState.players.find((p) => p.id === peer.id)?.appearance,
+                  }
+                : undefined;
+            })
+              .then((avatar) => {
+                if (!avatar || root.isDisposed()) return;
+                const active = visuals.get(peer.id);
+                if (active) active.avatar = avatar;
+                // The render loop selects a detailed rig or a distant silhouette.
+              })
+              .catch(() => {
+                /* Keep the lightweight proxy if the rig cannot load. */
+              });
           root.position.copyFrom(
             WorldManager.toEngine(new Vector3(peer.pose.x, peer.pose.y, peer.pose.z))
           );
@@ -283,17 +344,35 @@ export async function startSharedView(scene: Scene) {
           visual.label.textContent = peer.name;
         }
         visual.target.copyFrom(
-          WorldManager.toEngine(new Vector3(peer.pose.x, peer.pose.y - 0.2, peer.pose.z))
+          WorldManager.toEngine(new Vector3(peer.pose.x, peer.pose.y, peer.pose.z))
         );
-        visual.root.rotation.y = peer.pose.yaw;
+        visual.root.rotation.y =
+          peer.pose.yaw +
+          frameHeadingDelta(peer.pose.chart ?? 'raster', WorldManager.terrainChart, peer.pose);
+        const profile = socialState.players.find((p) => p.id === peer.id)?.appearance;
+        const proxy = scene.getMaterialByName('shared-suit-' + peer.id) as StandardMaterial | null;
+        if (proxy && typeof profile?.paint === 'string' && /^#[0-9a-f]{6}$/i.test(profile.paint))
+          proxy.diffuseColor = Color3.FromHexString(profile.paint);
       }
     }
     const t = Math.min(1, scene.getEngine().getDeltaTime() / 120);
-    for (const { root, target } of visuals.values())
+    for (const { root, target, avatar } of visuals.values()) {
+      const moving = Vector3.DistanceSquared(root.position, target) > 0.008;
       Vector3.LerpToRef(root.position, target, t, root.position);
+      const detailed =
+        !!avatar &&
+        !!scene.activeCamera &&
+        Vector3.DistanceSquared(scene.activeCamera.globalPosition, root.position) <= 64 ** 2;
+      avatar?.update(moving, detailed);
+      for (const mesh of root.getChildMeshes(true))
+        if (mesh.name.startsWith('shared-body-') || mesh.name.startsWith('shared-head-'))
+          mesh.isVisible = !detailed;
+    }
   });
   scene.onDisposeObservable.addOnce(() => {
     unbind();
+    clearTimeout(appearanceTimer);
+    stopAppearance();
     scene.onBeforeRenderObservable.remove(observer);
     scene.onAfterRenderObservable.remove(names);
     resize?.disconnect();

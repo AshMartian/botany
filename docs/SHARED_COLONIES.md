@@ -162,3 +162,32 @@ persisted independently from world simulation. The health endpoint advertises
 verified local-main release that changes the bundled backend, run the canonical
 `scripts/release/local/install.sh` and verify this capability; publishing the web
 bundle alone does not replace the already-running backend bundle.
+
+## Local activity and social collaboration
+
+The social milestone adds player-local activity, per-player cosmetic profiles,
+cached Terr-A rigs, six replicated gestures and durable bounded chat. Read the
+[implementation audit and acceptance](MULTIPLAYER_SOCIAL_AUDIT_2027-01-01.md) for
+the verification state and limits. `npm run test:shared:social` runs the social
+and existing two-player browser scenarios through the shared host admission lane.
+
+Enter opens chat; H opens the numbered emote wheel. On a standard controller,
+R3 toggles the wheel in the field, the left stick selects, A performs and B
+cancels. R3 retains its pointer behavior in other menus. Touch uses mission menu
+→ Crew chat & emotes. Global is the default; Local reaches nearby players.
+`/w "Callsign" message` or `/w player-id message` sends a DM to an online player.
+Ordinary messages never replace an agent's goal. The local agent harness owns
+operator-authorized goal changes and can expose the bounded chat observation.
+
+A compatible host advertises `social:1` and `localActivity:1`. Install that
+committed backend before publishing the dependent frontend. A room's first
+scoped join durably fences older whole-world simulation owners, including after
+restart; their paid actions and presence remain available. Reload retained agent
+clients after the new frontend is served so they can advance local activity.
+Never replace their private browser profile or the production SQLite database.
+
+One fenced simulation owner advances the union of player neighbourhoods and
+resource/trade dependencies. The existing shared pantry, clock, research and
+climate remain aggregates. The production wire record is still monolithic:
+activity scoping does not claim independently streamed regional ledgers or a
+measured32-renderer capacity.

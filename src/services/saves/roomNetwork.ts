@@ -47,15 +47,18 @@ export class RoomNetwork {
       (token !== undefined && (!code || !token))
     )
       throw Error('Invalid room credentials.');
-    if ((await request('/health'))?.workerSaves !== 2)
+    const health = await request('/health');
+    if (health?.workerSaves !== 2 || health.social !== 1 || health.localActivity !== 1)
       throw Error('Update the colony host before joining.');
     const connection = crypto.randomUUID();
     const data = await request(
       code ? '/' + code + '/join' : '',
-      JSON.stringify({ workerSaves: 2, name, connection, token })
+      JSON.stringify({ workerSaves: 2, localActivity: 1, name, connection, token })
     );
     if (
       data?.workerSaves !== 2 ||
+      data.localActivity !== 1 ||
+      data.social !== 1 ||
       data.connection !== connection ||
       (code && data.code !== code) ||
       !/^[A-Z2-9]{8}$/.test(data.code) ||

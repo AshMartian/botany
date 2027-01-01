@@ -1,3 +1,4 @@
+import { socialSnapshot } from '@/services/shared/SocialClient';
 import { savedRecord, updateRecord } from '@/services/GameRecords';
 import { seedSites } from '@/services/PreparedSites';
 import { gameSaves, checkpointActive, flushSaves } from '@/services/GameSaves';
@@ -285,10 +286,16 @@ export default class Game {
         const machineStore = useMachineStore();
         return {
           multiplayer: {
+            social: socialSnapshot(),
             code: sharedStatus.code,
             name: sharedStatus.name,
             connection: sharedStatus.connection,
-            peers: sharedStatus.peers.map((p) => ({ id: p.id, name: p.name, pose: p.pose })),
+            peers: sharedStatus.peers.map((p) => ({
+              id: p.id,
+              name: p.name,
+              pose: { ...p.pose },
+              emote: p.emote ? { ...p.emote } : null,
+            })),
           },
           terrainChart: WorldManager.terrainChart,
           terrainOrigin: WorldManager.getTerrainOrigin(),
