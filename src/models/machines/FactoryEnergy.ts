@@ -1,3 +1,4 @@
+import { FLOODLIGHT, floodlightSettings, type FloodlightSettings } from '../building/FloodlightSpec';
 import { lampKw, type GrowLight } from './GrowLights';
 import { conveyorSites } from '@/models/machines/ConveyorNetwork';
 import { CraftingRegistry } from '@/models/building/CraftingRecipe';
@@ -70,7 +71,7 @@ export interface GridDispatch extends FactoryAllocation {
   dischargingKw: number;
   unmetKw: number;
 }
-export function validMeter(value: unknown): boolean {
+export function validMeter(value: unknown, bayCount = 8): boolean {
   if (!value || typeof value !== 'object') return false;
   const m = value as FactoryMeter;
   return (
@@ -81,7 +82,7 @@ export function validMeter(value: unknown): boolean {
     m.drawKw <= m.demandKw + 1e-7 &&
     typeof m.connected === 'boolean' &&
     Array.isArray(m.powered) &&
-    m.powered.every((i) => Number.isInteger(i) && i >= 0 && i < 8) &&
+    m.powered.every((i) => Number.isInteger(i) && i >= 0 && i < bayCount) &&
     [m.runningBelts, m.runningLines].every(
       (a) => Array.isArray(a) && a.every((id) => typeof id === 'string')
     )
@@ -91,7 +92,9 @@ export function isModular(site?: Pick<ProductionSite, 'factoryLayout' | 'bluepri
   return site?.blueprintId === 'industrial_factory_01' && site.factoryLayout === 1;
 }
 
-type Site = Pick<ProductionSite, 'id' | 'blueprintId' | 'factoryLayout'>;
+type Site = Pick<ProductionSite, 'id' | 'blueprintId' | 'factoryLayout'> & {
+  floodlight?: FloodlightSettings;
+};
 function bayDemand(b: NonNullable<ProductionUnit['bays']>[number]) {
   if (!b) return 0;
   return b.batches && !CraftingRegistry.getById(b.recipeId ?? '')?.retired
@@ -218,12 +221,13 @@ export function dispatchFactoryEnergy(
     if (!def) continue;
     const multiplier = wired.has(site.id) ? 0.9 : 1;
     const lamp = lampKw(site.blueprintId);
-    const level = lightTargets?.get(site.id) ?? 1;
-    const daylightKw = lamp * (1 - level) * multiplier;
-    const demandKw = getMachineDemandKw(def) * multiplier - daylightKw;
+    const settings = site.blueprintId === FLOODLIGHT.id ? floodlightSettings(site.floodlight) : null;
+    const peak = settings?.mode === 'off' ? 0 : settings?.strength ?? 1;
+    const level = settings?.mode === 'on' ? peak : Math.min(peak, lightTargets?.get(site.id) ?? 1);
+    const demandKw = (getMachineDemandKw(def) - lamp + lamp * level) * multiplier;
     if (lamp) {
-      growLights.set(site.id, { level, demandKw });
-      result.nightLightingKw += daylightKw;
+      growLights.set(site.id, peak ? { level, demandKw } : { level, demandKw, idle: 'Lights off' });
+      result.nightLightingKw += lamp * (peak - level) * multiplier;
     }
     if (usesAuxiliarySupply(def, wired.has(site.id))) optional.set(site.id, demandKw);
     else if (demandKw > 0) ordinary.set(site.id, { id: site.id, demandKw, inputKw: 0 });

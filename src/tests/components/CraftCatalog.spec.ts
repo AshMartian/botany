@@ -249,3 +249,55 @@ it('retains the inspected recipe after the last affordable batch and returns foc
   expect(view.queryByTestId('recipe-card-craft_wire')).toBeNull();
   expect(view.getByRole('searchbox')).toHaveFocus();
 });
+
+it.each(['hub', 'craft-b'])(
+  'quotes and executes affordable whole batches, then resets to one in %s',
+  async (owner) => {
+    const inv = useInventoryStore();
+    inv.items = planInventoryAddition([], productionItem('iron', 13), inv.maxInventorySize).items;
+    const craft = vi
+      .spyOn(useBuildingStore(), 'craftRecipe')
+      .mockResolvedValue({ success: true, message: 'Crafted 18x Wire.' });
+    const view = render(CraftCatalog, { props: { owner } });
+    const input = view.getByRole('spinbutton', { name: 'Batches' });
+    await fireEvent.update(input, '10');
+    const button = view.getByTestId('craft-button-craft_wire');
+    expect(button).toHaveTextContent('Craft ×6');
+    expect(button).toHaveAttribute('title', '6 of 10 batches → 18 Wire');
+    await fireEvent.click(view.getByRole('button', { name: 'Craft Wire details' }));
+    expect(await view.findByRole('dialog', { name: 'Craft Wire' })).toHaveTextContent(
+      '6 of 10 batches → 18 Wire'
+    );
+    expect(view.getByRole('dialog', { name: 'Craft Wire' })).toHaveTextContent(
+      '12 now · 20 requested'
+    );
+    expect(craft).not.toHaveBeenCalled();
+    await fireEvent.click(button);
+    expect(craft).toHaveBeenCalledWith('craft_wire', 6);
+    const reset = view.getByRole('button', { name: 'Reset Batches to 1' });
+    expect(input.parentElement?.firstElementChild).toBe(reset);
+    await fireEvent.click(reset);
+    expect(input).toHaveValue(1);
+    expect(button).toHaveAttribute('title', '1 batch → 3 Wire');
+    await fireEvent.click(button);
+    expect(craft).toHaveBeenLastCalledWith('craft_wire', 1);
+  }
+);
+
+it('checks freed output slots and updates the exact payable quantity as stock changes', async () => {
+  const inv = useInventoryStore();
+  inv.maxInventorySize = 1;
+  const view = render(CraftCatalog, { props: { batches: 10 } });
+  const button = view.getByTestId('craft-button-craft_wire');
+  // One batch cannot fit. Exactly five consume the entire input stack, freeing its slot.
+  expect(button).toHaveTextContent('Craft ×5');
+  expect(button).toBeEnabled();
+  inv.items = planInventoryAddition([], productionItem('iron', 11), 1).items;
+  await nextTick();
+  expect(button).toBeDisabled();
+  expect(button).toHaveAttribute('title', 'Inventory is full.');
+  inv.items = [];
+  await nextTick();
+  expect(button).toBeDisabled();
+  expect(button).toHaveAttribute('title', 'Insufficient resources.');
+});

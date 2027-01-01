@@ -1,3 +1,5 @@
+// Durable command loops run alongside terrain cases during local release.
+// Allow storage latency while retaining every bounded simulation and assertion.
 import { freshStorage, seedSites } from '@/tests/persistence/gameStorage';
 import 'fake-indexeddb/auto';
 import '@/stores/terrainStore';
@@ -157,7 +159,7 @@ it('proves the first delivery, then scouts, pays for and serves the next site un
   expect(order().candidate).toBeDefined();
   expect(quarryReplacement(third.id)).toBeUndefined();
   expect(stock().iron).toBe(3);
-}, 30000);
+}, 30_000);
 
 it('keeps pre-existing saves manual, blocks changed orders and refuses tampered automation', async () => {
   await advance(60);
@@ -176,7 +178,7 @@ it('keeps pre-existing saves manual, blocks changed orders and refuses tampered 
   await plan().configure('mine', [], 0);
   await load();
   expect(order()).toBeUndefined();
-});
+}, 30_000);
 
 it('revokes a queued pickup change during a loaded trip, including after restart', async () => {
   expect(await plan().configure('mine', ['truck'], 0)).toBe(true);
@@ -207,7 +209,7 @@ it('revokes a queued pickup change during a loaded trip, including after restart
   expect(data().quarries?.proven).toBeUndefined();
   expect(data().quarryFreight?.length ?? 0).toBe(0);
   expect(quarryReplacement('mine')?.id).toBe(replacement);
-});
+}, 30_000);
 
 it('preserves the survey timer across permission changes and allows immediate revocation with a changed route', async () => {
   await useProductionStore().transact(({ production: p }) => {
@@ -226,7 +228,7 @@ it('preserves the survey timer across permission changes and allows immediate re
   await advance(70);
   expect(quarryReplacement('mine')).toBeUndefined();
   expect(stock().iron).toBe(9);
-});
+}, 30_000);
 
 // Up to 11,000 acknowledged production ticks through the real worker protocol.
 it('mines the entire 360-unit successor and automatically spends iron refined by its own delivery line', async () => {
@@ -256,7 +258,15 @@ it('mines the entire 360-unit successor and automatically spends iron refined by
       };
       p.lines = [
         { ...belt, id: 'feed', from: 'depot', to: 'smelter', item: 'regolith', reserve: 4 },
-        { ...belt, id: 'return', from: 'smelter', to: 'depot', item: 'iron', auto:true, reserve: 0 },
+        {
+          ...belt,
+          id: 'return',
+          from: 'smelter',
+          to: 'depot',
+          item: 'iron',
+          auto: true,
+          reserve: 0,
+        },
       ];
       return '';
     })
@@ -299,15 +309,15 @@ it('mines the entire 360-unit successor and automatically spends iron refined by
   expect(refined).toBeGreaterThanOrEqual(22);
   const batches = data().completed.refine_iron;
   expect(batches).toBeGreaterThanOrEqual(22);
-  expect(refined).toBe(Math.floor(batches * 108 / 100));
+  expect(refined).toBe(Math.floor((batches * 108) / 100));
   expect(mill.stock.water).toBe(30 - batches);
-  for (const id of ['silicon','aluminium','lithium'])
+  for (const id of ['silicon', 'aluminium', 'lithium'])
     expect((stock()[id] ?? 0) + (mill.stock[id] ?? 0)).toBe(mill.produced?.[id]);
   expect(stock().iron + (mill.stock.iron ?? 0)).toBe(refined - 3);
   expect(stock().regolith + mill.stock.regolith + 15 * batches).toBe(data().hauled);
   expect(stock().wire ?? 0).toBe(0);
   console.log('Full quarry', { seconds, scoutedAt, refined, delivered: data().hauled });
-}, 180000);
+}, 600_000);
 
 it('keeps the purchase limit through a shortage, rechecks changed ground, then buys once after restocking', async () => {
   await useProductionStore().transact(({ production: p }) => {
@@ -339,4 +349,4 @@ it('keeps the purchase limit through a shortage, rechecks changed ground, then b
   expect(order().budget).toBe(1);
   expect(stock().iron).toBe(6);
   expect(stock().wire ?? 0).toBe(0);
-});
+}, 30_000);

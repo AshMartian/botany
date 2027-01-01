@@ -1,0 +1,43 @@
+# Factory flow and adjoining floor sections
+
+The player needs to see which product is blocked and which step to change, while keeping the physical machines visible. The former routing view showed every machine and belt callout at once, then repeated them as a machine strip and one card per belt. A six-assembler line could cover the worksite in labels.
+
+The default factory layout view leads with produced items. Each item lists its upstream recipe steps and current state. Connection lists are disclosures. Hovering a machine, belt or corresponding list row reveals only that target and its immediate connections; moving away hides the callouts after a short crossing grace period. Keyboard focus and touch selection provide the same information. `IconSelect` provides the existing immediate-choice interaction for switching between production streams and machine/floor work.
+
+The immediate decision is the blocked product, the useful outcome is restoring that stream, and separate detail inputs earn their place by keeping infrequent belt editing out of the default view. The nearest reused controls are the drone's hover callouts, `IconSelect`, `FactoryShares`, `FactoryFloor` and `FactoryBays`.
+
+From an already selected factory, the old spatial path was Connections → Route belts in 3D (two pointer actions, inferred from the previous component). The toolbar factory-layout icon now opens it directly (one). A double-click on the world factory opens the same view. Escape returns to production; Done returns to play. Selecting a recipe step returns to the same bay. The factory-task picker applies immediately with open → choose; it has no Save step. Machine position remains a command with a saved-pose draft, Reset and Save position, with live-order and overlap checks.
+
+Existing six-bay and eight-bay saves remain valid. `expanded: true` means the first widening. Numeric values 2–8 record successive floor sections, with 16–64 bays. Each additional section widens both sides by 2.5 metres and adds eight mounts; each costs 6 Iron, 3 Wire and 1 Power Core. The buffer stays at 192 items. This is continuous ground-floor growth; it does not add stories or a second factory identity. The paid cost, retained section count and empty mounts survive packing and redeployment. The shell, ports, routes, occupancy boundaries and collision checks use the same width. Outer-lane belts use the rear service passage.
+
+Expansion refuses occupied space, intersecting foreign utilities or roads, insufficient supporting foundations, uneven/unloaded ground and an operator in the moving wall strip. Failed commands leave stock and the floor unchanged. Moving a stopped machine retains its identity and reroutes its belts. Existing position editing has no undo/redo; Reset abandons an uncommitted pose, and another move corrects a committed one.
+
+## Verification
+
+Use `scripts/qa/scenarios/factory-flow-layout.mjs` with `--variant=compact`, `rotated` or `spread`. Each run declares fixture funding and location, uses normal controls for power, line installation, two paid sections, a new machine, invalid-move recovery, real-time production and collection, and checks the floor after reload. Evidence is retained under `playtest-results/colony/` and is intentionally excluded from commits. These prepared layouts are feature evidence, not funded fresh-save strategy or device-performance claims.
+
+The final QA handoff records actual runs, input counts, reviewed views, independent UI verdict and release revisions.
+
+Verified on 2026-12-31 with one QA owner at 16.875° N, 106.875° W. The compact and rotated factory/power pair was 20 m apart. The spread layout used two 17.205 m wire spans through a pylon, with 0.400 m and 0.365 m height differences. These are prepared fixtures with declared pack funding, not fresh-save affordability or strategy comparisons.
+
+| Claim | Passing evidence under `/mnt/sammy/qa/factory-flow-layout/colony/` |
+| --- | --- |
+| Compact paid expansion, production, collection and reload | `factory-flow-compact-05` |
+| Spread layout, real touch input, production and reload | `factory-flow-touch-spread-02` |
+| Six assembly cells, eighteen belts, power/input recovery and reload | `factory-busy-recovery-01` |
+| Whole status words, six physical bodies and one-hop callouts | `factory-busy-visual-01` |
+| Selected-route task label, toolbar and actual taps at 390/320 px | `factory-touch-review-01` |
+| Rotated expanded factory: invalid → valid preview → cancel, unchanged anchor/resources and reload | `factory-move-02` |
+| Third paid section while editing, automatic reframing, visible Bay 17 and reload to 24 bays | `factory-expansion-view-01` |
+
+The UI audit returned **Pass** after independently inspecting desktop, landscape, portrait and selected-route states. It confirmed a one-action layout entry from a selected factory, a two-action immediate task choice, visible exact expansion costs, preserved picker/cancel state, working Feed/Send and six production rows replacing eighteen permanently displayed belt cards. Fixed review findings included the hidden phone glyph, oversized header, squeezed selected-task label, split status words, buried expansion control and empty-bay navigation.
+
+Earlier failed artifacts remain alongside the passing continuations. They include setup/inspection-script failures, an asynchronous assertion race, the old eight-bay power-meter validation limit, and the underpowered busy fixture. The busy recovery used its exact exported save, paused unused cells/belts and loaded missing inputs through ordinary controls, with no new grants or save edits. The corrected cutaway uses shell membership rather than a building-name substring, preserving actual machine geometry.
+
+The largest supported floor has unit coverage for nonoverlapping mounts, valid saved power readings, equipment visibility from its outer wing and a usable placement reach beyond the operator-clearance boundary. Browser acceptance exercised up to 24 bays, not a funded 64-bay campaign. Machine-position undo/redo, committed whole-factory Move undo/redo, upper stories and physical-device performance are not claimed.
+
+Validation included TypeScript, 121 tests on the combined main revision, the focused 11-test rendering/stream/reach suite, the colony-runner option checks and the independent UI review. The release publisher performs its full candidate validation before local-main integration and serving.
+
+After merging the newer colony-lighting and active-hours release, TypeScript and 106 tests across eight focused suites passed. `factory-post-lighting-02` resumed the exact saved six-assembler colony, verified desktop/landscape/portrait statuses, six visible bodies, immediate connections and reload. `factory-post-lighting-01` records a loopback-host setup failure before gameplay; it did not change the colony.
+
+The subsequent autonomous-mine integration retained both versions of the shared inspection helper: bottom-panel targeting and uncovered-world pan gestures. TypeScript, the same 106 focused tests and all nine runner checks passed. `factory-post-mine-touch-01` resumed the exact 16-bay touch save, passed its 12 checks at 390/320 px and preserved it after reload.

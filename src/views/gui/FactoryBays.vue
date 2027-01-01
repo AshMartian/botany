@@ -14,9 +14,10 @@ import IconSelect, { type IconSelectOption } from './IconSelect.vue';
 import QuantityControl from './QuantityControl.vue';
 import {
   machinePose,
-  defaultPose,
   placementError,
-  EXPANDED_COUNT,
+  factoryBayCount,
+  moduleCount,
+  MAX_FLOOR_MODULES,
   type MachinePose,
 } from '@/models/building/FactoryLayout';
 import { BATTERY_KWH, BAY_KW, IDLE_KW } from '@/models/machines/FactoryEnergy';
@@ -31,7 +32,6 @@ import {
   recipeFitsBay,
   bayTypes,
   type BayKind,
-  BAY_COUNT,
   EXPANSION_COST,
   recipeFitsBelts,
 } from '@/models/machines/FactoryBays';
@@ -42,7 +42,12 @@ import { useInventoryStore } from '@/stores/inventoryStore';
 import { useMaterialStore } from '@/stores/materialStore';
 import { useProductionStore } from '@/stores/productionStore';
 
-const props = defineProps<{ siteId: string; initialBay?: number; inspectorDraft?: boolean }>();
+const props = defineProps<{
+  siteId: string;
+  initialBay?: number;
+  inspectorDraft?: boolean;
+  layout?: boolean;
+}>();
 const inspector = useBuildingInspectorStore();
 const retained = props.inspectorDraft ? inspector.session(props.siteId).factory : undefined;
 const emit = defineEmits<{ route: [item: string, inbound: boolean] }>();
@@ -54,13 +59,13 @@ const capacity = bufferCapacity('industrial_factory_01');
 const unit = computed(() => production.data.units[props.siteId]);
 const stock = computed(() => unit.value?.stock ?? {});
 const used = computed(() => usedCapacity(unit.value));
-const expanded = computed(() => !!unit.value?.expanded);
-const count = computed(() => (expanded.value ? EXPANDED_COUNT : BAY_COUNT));
+const expanded = computed(() => unit.value?.expanded ?? false);
+const count = computed(() => factoryBayCount(expanded.value));
 const belts = computed(() => unit.value?.belts ?? []);
 const meter = computed(() => unit.value?.meter);
 const entry = useBuildingStore().worldBuild;
 const focusBelt = entry?.focusId === props.siteId ? entry.floorBelt : undefined;
-const editing = ref(retained?.editing ?? !!focusBelt);
+const editing = ref(props.layout || (retained?.editing ?? !!focusBelt));
 const starter = ref<FactoryStarter>(retained?.starter ?? 'ore');
 const line = computed(() => starterLine(starter.value, expanded.value, unit.value?.residue));
 const quantities = (record: Record<string, number>, byId = false) =>
@@ -97,17 +102,16 @@ const focused = belts.value.find((b) => beltKey(b) === focusBelt);
 
 const bays = computed(() => unit.value?.bays ?? []);
 const plan = computed(() =>
-  (expanded.value ? [2, 5, 1, 4, 0, 3, 6, 7] : [2, 5, 1, 4, 0, 3]).map((i) => ({
+  Array.from({ length: count.value }, (_, i) => i).map((i) => ({
     i,
     bay: bays.value[i],
   }))
 );
-const custom = computed(() =>
-  bays.value.some((bay, i) => {
-    if (!bay?.pose) return false;
-    const p = defaultPose(i);
-    return bay.pose.x !== p.x || bay.pose.z !== p.z;
-  })
+const planGroups = computed(() =>
+  [
+    { vacant: false, entries: plan.value.filter((p) => !!p.bay) },
+    { vacant: true, entries: plan.value.filter((p) => !p.bay) },
+  ].filter((group) => group.entries.length)
 );
 const index = ref(
     retained?.index ??
@@ -420,21 +424,21 @@ function move(item: string, quantity: number, direction: 'deposit' | 'withdraw')
     </details>
     <div class="layout" :class="{ wide: editing }">
       <div class="bar">
-        <strong>Machine bays</strong
+        <strong>Production</strong
         ><span>{{ bays.filter(Boolean).length }} / {{ count }} fitted</span>
+        <button
+          type="button"
+          class="switch"
+          :aria-label="editing ? 'Production controls' : 'Edit factory floor'"
+          :title="editing ? 'Production controls' : 'Edit factory floor'"
+          :disabled="pending"
+          data-testid="factory-floor-toggle"
+          :aria-pressed="editing"
+          @click="toggle"
+        >
+          <WorldBuildIcon :name="editing ? 'grid' : 'factoryFloor'" />
+        </button>
       </div>
-      <button
-        type="button"
-        class="switch"
-        :disabled="pending"
-        data-testid="factory-floor-toggle"
-        :aria-pressed="editing"
-        @click="toggle"
-      >
-        <WorldBuildIcon :name="editing ? 'grid' : 'plan'" />{{
-          editing ? 'Quick controls' : 'Edit floor & belts'
-        }}
-      </button>
       <FactoryFloor
         v-if="editing"
         :bays="bays"
@@ -451,37 +455,65 @@ function move(item: string, quantity: number, direction: 'deposit' | 'withdraw')
         @move="savePosition"
       />
       <div v-else class="plan" role="group" aria-label="Factory floor">
-        <div v-if="custom" class="axis">Bay shortcuts</div>
-        <div v-else class="axis"><span>West</span><span>Console</span><span>East</span></div>
-        <button
-          v-for="{ i, bay } in plan"
-          :key="i"
-          type="button"
-          class="slot"
-          :data-testid="'factory-bay-' + i"
-          :aria-pressed="index === i"
-          :disabled="pending"
-          :title="location(i)"
-          :class="{ empty: !bay }"
-          @click="select(i)"
+        <component
+          v-for="group in planGroups"
+          :key="String(group.vacant)"
+          :is="group.vacant ? 'details' : 'div'"
+          :data-testid="group.vacant ? 'factory-vacant' : 'factory-fitted'"
+          class="bay-group"
         >
-          <b>{{ i + 1 }}</b>
-          <WorldBuildIcon :name="bay?.kind ?? 'add'" />
-          <span v-if="bay"
-            >{{ bayCatalog[bay.kind].name }}
-            <small>{{ bay.off ? 'Off' : bay.batches ? bay.batches + ' left' : 'Idle' }}</small>
-          </span>
-          <span v-else>Empty</span>
-          <progress
-            v-if="bay?.batches"
-            :value="bay.progress"
-            :max="cycleSeconds(bay.recipeId)"
-            aria-label="Current batch"
-          />
-        </button>
-        <div v-if="!custom" class="axis entry">↑ Airlock</div>
+          <summary v-if="group.vacant">Add machine · {{ group.entries.length }} vacant</summary>
+          <button
+            v-for="{ i, bay } in group.entries"
+            :key="i"
+            type="button"
+            class="slot"
+            :data-testid="'factory-bay-' + i"
+            :aria-pressed="index === i"
+            :disabled="pending"
+            :title="location(i)"
+            :class="{ empty: !bay }"
+            @click="select(i)"
+          >
+            <b>{{ i + 1 }}</b>
+            <WorldBuildIcon :name="bay?.kind ?? 'add'" />
+            <span v-if="bay"
+              >{{ CraftingRegistry.getById(bay.recipeId ?? '')?.name ?? bayCatalog[bay.kind].name }}
+              <small>{{ bay.off ? 'Off' : bay.batches ? bay.batches + ' left' : 'Idle' }}</small>
+            </span>
+            <span v-else>Empty</span>
+            <progress
+              v-if="bay?.batches"
+              :value="bay.progress"
+              :max="cycleSeconds(bay.recipeId)"
+              aria-label="Current batch"
+            />
+          </button>
+        </component>
       </div>
     </div>
+    <details v-if="editing && moduleCount(expanded) < MAX_FLOOR_MODULES" class="expansion" open>
+      <summary>
+        {{ expanded ? 'Add adjoining floor section · 8 bays' : 'Widen floor · 2 bays' }}
+      </summary>
+      <div class="actions">
+        <span
+          class="cost"
+          v-for="(q, k) in EXPANSION_COST"
+          :key="k"
+          :class="{ short: materials.count(k) < q }"
+          ><ResourceItemIcon :item="k" decorative />{{ k }} {{ materials.count(k) }} / {{ q }}</span
+        >
+      </div>
+      <button
+        type="button"
+        data-testid="factory-expand"
+        :disabled="pending || !materials.canFund(EXPANSION_COST)"
+        @click="submit(() => production.expandFactory(props.siteId))"
+      >
+        {{ expanded ? 'Add floor module · ' + (count + 8) + ' bays' : 'Expand to 8 bays' }}
+      </button>
+    </details>
     <div class="editor">
       <div class="bar">
         <strong>Bay {{ index + 1 }} · {{ location(index) }}</strong>
@@ -764,33 +796,6 @@ function move(item: string, quantity: number, direction: 'deposit' | 'withdraw')
           </div>
         </template>
       </template>
-      <template v-if="editing">
-        <div v-if="!expanded" class="expansion">
-          <b>Extend both walls · 8 bays</b>
-          <div class="actions">
-            <span
-              class="cost"
-              v-for="(q, k) in EXPANSION_COST"
-              :key="k"
-              :class="{ short: materials.count(k) < q }"
-              ><ResourceItemIcon :item="k" decorative />{{ k }} {{ materials.count(k) }} /
-              {{ q }}</span
-            >
-          </div>
-          <button
-            type="button"
-            data-testid="factory-expand"
-            :disabled="pending || !materials.canFund(EXPANSION_COST)"
-            @click="submit(() => production.expandFactory(props.siteId))"
-          >
-            Expand to 8 bays
-          </button>
-        </div>
-        <small
-          >Compact aligns one bay to a four-machine row. Move middle bays first, then entry bays to
-          make room for 7 and 8.</small
-        >
-      </template>
       <p v-if="pending || message" role="status" class="feedback">
         {{ pending ? 'Saving…' : message }}
       </p>
@@ -997,17 +1002,45 @@ function move(item: string, quantity: number, direction: 'deposit' | 'withdraw')
 .bays .short {
   color: #ffb299;
 }
+.bay-group {
+  width: 100%;
+}
+.bay-group summary,
+.expansion summary {
+  min-height: 44px;
+  display: flex;
+  align-items: center;
+  cursor: pointer;
+}
+.bay-group summary::before,
+.expansion summary::before {
+  content: '▸';
+  margin-right: 6px;
+}
+.bay-group[open] summary::before,
+.expansion[open] summary::before {
+  content: '▾';
+}
+.bay-group button.slot {
+  width: 100%;
+}
+.expansion {
+  flex-basis: 100%;
+}
+.expansion > button {
+  width: fit-content;
+  min-height: 44px;
+}
 .plan {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 5px 18px;
-  background: linear-gradient(
-    to right,
-    transparent calc(50% - 1px),
-    #325469 50%,
-    transparent calc(50% + 1px)
-  );
+  display: flex;
+  flex-direction: column;
+  gap: 0;
   margin-top: 6px;
+}
+.layout .switch {
+  width: 44px;
+  min-height: 44px;
+  flex: 0 0 44px;
 }
 .axis {
   grid-column: 1/-1;
@@ -1022,6 +1055,10 @@ function move(item: string, quantity: number, direction: 'deposit' | 'withdraw')
   justify-content: center;
 }
 .plan button.slot {
+  border: 0;
+  border-bottom: 1px solid #345166;
+  border-radius: 0;
+  background: transparent;
   display: flex;
   align-items: center;
   gap: 6px;
@@ -1122,17 +1159,6 @@ progress {
   }
 }
 @container (max-width: 380px) {
-  .plan button.slot {
-    display: grid;
-    grid-template-columns: auto 1fr;
-    gap: 3px 6px;
-  }
-  .slot span {
-    grid-column: 1 / -1;
-  }
-  .plan {
-    gap: 4px 12px;
-  }
   .choices {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }

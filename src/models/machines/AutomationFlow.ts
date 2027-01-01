@@ -1,3 +1,4 @@
+import { FLOODLIGHT } from '@/models/building/FloodlightSpec';
 import { METHANE_GENERATOR, methaneStatus, methanePowerKw } from './MethaneGenerator';
 import { conveyorCargo, conveyorSites, networkSpan } from './ConveyorNetwork';
 import { conveyorSeconds } from './ConveyorRouting';
@@ -7,6 +8,7 @@ import { automationCapability } from './MachineAutomation';
 import { autoBeltWait, beltItem } from './TransferFlow';
 import { beltSourceAvailable } from './BeltSource';
 import { waterHubStatus } from './WaterPresentation';
+import { foodStage } from './Freshness';
 import { DIGESTER, DIGEST_SECONDS, digesterFeed, digesterStatus } from './Digester';
 import { atmosphericProcess } from './AtmosphericProcessing';
 import { outputPaths } from './FactoryFlow';
@@ -91,9 +93,10 @@ export interface FlowContext {
   circuits: ReadonlyMap<string, Circuit>;
   stored: Record<string, number>;
   disabled: Record<string, boolean>;
+  scheduledOff?: ReadonlySet<string>;
   efficiency: number;
   wireKw?: ReadonlyMap<string, number>;
-  growLights?: ReadonlyMap<string, { demandKw: number }>;
+  growLights?: ReadonlyMap<string, { demandKw: number; idle?: 'Lights off' }>;
   generationKw?: ReadonlyMap<string, number>;
   batteryKw?: ReadonlyMap<string, number>;
   siteEfficiency?: ReadonlyMap<string, number>;
@@ -283,7 +286,7 @@ export function readRoute(
       'Shared route · queue work at a connected receiver.'
     );
   }
-  const selectedItem = beltItem(data, l, dest, all.get(l.from));
+  const selectedItem = beltItem(data, l, dest, all.get(l.from), undefined, all);
   const stock = l.auto
     ? Object.entries(data.units[l.from]?.stock ?? {})
         .filter(([id]) => automationCapability(dest.blueprintId).accepts(id))
@@ -374,6 +377,7 @@ export function automationFlow({
   circuits,
   stored,
   disabled,
+  scheduledOff,
   efficiency,
   wireKw,
   generationKw,
@@ -455,15 +459,26 @@ export function automationFlow({
         ? methanePowerKw(unit, 1, false) : rated);
     if (reserved(id))
       return reading('paused', 'Dismantling', 'Finish or cancel dismantling in the console.');
+    if (scheduledOff?.has(id)) return reading('paused', 'Outside active hours', 'Change active hours in Manage.');
     if (disabled[id]) return reading('paused', 'Standby', 'Enable this station to resume work.');
+    if (type === FLOODLIGHT.id) {
+      const lamp = growLights?.get(id);
+      if (lamp?.idle === 'Lights off')
+        return reading('paused', lamp.idle, 'Set brightness and choose an operating mode.');
+      if (lamp?.demandKw === 0)
+        return reading('ready', 'Daylight', 'Switches on automatically at dusk.');
+      const supply = siteEfficiency?.get(id) ?? efficiency;
+      if (!supply) return blocked('No power', 'Charge a Powerpack or restore grid supply.');
+      const kw = lamp?.demandKw ?? demand;
+      return reading('running', 'Floodlight', +(kw * supply).toFixed(2) + ' kW supplied');
+    }
     if (type === FARM && data.soy) {
       if (!data.soy[id]?.planted)
         return reading('ready', 'Sow soy', 'Open the garden to plant.');
-      if (c?.status === 'Pantry full') {
-        if (usedCapacity(unit) >= bufferCapacity(type))
-          return blocked('Outlet full', 'Collect food or clear the belt.');
-        return reading('ready', 'Pantry full', 'Pack food or connect a belt.');
-      }
+      if (c?.status === 'Buffer full' || c?.status === 'Pantry full')
+        return blocked('Buffer full', unit?.stock.spoiled_food
+          ? 'Route waste to a Bio Digester.'
+          : 'Take food or connect a belt.');
     }
     if (generation)
       return reading('running', '+' + Number(generation.toFixed(2)) + ' kW', 'Supplying the shared power grid.');
@@ -599,25 +614,32 @@ export function automationFlow({
       );
     }
     if (['freezer_01', 'restaurant_01', 'grocery_01'].includes(type)) {
-      if (!unit?.stock.food) return {
-        ...blocked('Need food', 'Load from pack or connect a belt.'),
+      const food = unit?.stock.food ?? 0;
+      const spoiled = unit?.stock.spoiled_food ?? 0;
+      if (spoiled && (!food || used >= capacity))
+        return blocked(spoiled + ' spoiled', 'Route waste to a Bio Digester.');
+      if (!food) return {
+        ...blocked('Need food', 'Connect a belt or load from pack.'),
         need: { itemId: 'food', quantity: 1 },
       };
       const cold = type === 'freezer_01';
-      return reading('ready', space + ' food', cold ? 'Stored' : 'Food available', undefined, used / capacity);
+      const stage = cold
+        ? (siteEfficiency?.get(id) ?? efficiency) >= 1 ? 'Frozen' : 'Thawing'
+        : foodStage(unit) || 'Fresh';
+      return reading('ready', food + ' / ' + capacity + ' food', stage, undefined, used / capacity);
     }
     if (type === DIGESTER) {
       const stock = unit?.stock ?? {};
       const progress = (unit?.progress ?? 0) / DIGEST_SECONDS;
       const feed = digesterFeed(stock);
       if (feed && stock.water)
-        return reading('running', 'Digesting ' + feed, 'Methane + nutrients', undefined, progress);
+        return reading('running', digesterStatus(stock), 'Methane + nutrients', undefined, progress);
       const missing: MissingInput[] = [];
       if (!stock.water) missing.push({ itemId: 'water', quantity: 1 });
       if (!feed)
         missing.push(
-          { itemId: 'biomass', quantity: 1 },
-          { itemId: 'food', quantity: 1, alternative: true }
+          { itemId: 'spoiled_food', quantity: 1 },
+          { itemId: 'biomass', quantity: 1, alternative: true }
         );
       const load = digesterStatus(stock);
       if (stock.nutrients || stock.methane) {
@@ -630,12 +652,12 @@ export function automationFlow({
       return {
         ...blocked(load, 'Supply by belt or pack.'),
         progress,
-        need: { itemId: stock.water ? 'biomass' : 'water', quantity: 1 },
+        need: { itemId: stock.water ? 'spoiled_food' : 'water', quantity: 1 },
         missing,
       };
     }
     if (type === COMPOSTER) {
-      const soil = unit?.stock.soil ?? 0;
+      const soil = (unit?.stock.soil ?? 0) + (unit?.stock.enriched_soil ?? 0);
       const r = reading(
         soil ? 'ready' : status === 'Reclaiming soil' ? 'running' : 'blocked',
         soil + ' soil ready',
@@ -658,7 +680,7 @@ export function automationFlow({
         (data.biology?.waste ?? 0) < 1
       ) {
         r.label = 'Load nutrients or biomass';
-        r.detail = 'Nutrients yield 2 soil. Biomass or waste yields 1.';
+        r.detail = 'Nutrients yield 2 enriched soil. Biomass or waste yields 1.';
         r.need = { itemId: 'nutrients', quantity: 1 };
         r.missing = [r.need, { itemId: 'biomass', quantity: 1, alternative: true }];
       }

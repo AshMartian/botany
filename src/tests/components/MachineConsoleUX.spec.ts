@@ -13,6 +13,7 @@ import ProductionPanel from '@/views/gui/ProductionPanel.vue';
 import RecipeRoutes from '@/views/gui/RecipeRoutes.vue';
 import { planInventoryAddition, useInventoryStore } from '@/stores/inventoryStore';
 import WorldStation from '@/views/gui/WorldStation.vue';
+import { BuildRegistry } from '@/models/building/BuildRegistry';
 import MachineMenu from '@/views/gui/MachineMenu.vue';
 import ServicePanel from '@/views/gui/ServicePanel.vue';
 import { useProductionStore } from '@/stores/productionStore';
@@ -291,40 +292,46 @@ it('uses configured machine keys and accessible arrow navigation on the canonica
   expect(view.getAllByTestId('building-inspector')).toHaveLength(1);
 });
 
-it('gives every catalog structure a primary task and a single safe management surface', async () => {
-  const { BuildRegistry } = await import('@/models/building/BuildRegistry');
-  const catalog = BuildRegistry.getAllBlueprints();
+// Exercise every inspector from the same initial machine. A growing catalog
+// should not accumulate every earlier building and its reactive grid in one test.
+const catalog = BuildRegistry.getAllBlueprints();
+it('includes the full structure catalog in inspector coverage', () => {
   expect(catalog.length).toBeGreaterThanOrEqual(25);
-  const view = render(MachineMenu);
-  const machines = useMachineStore();
-  for (const blueprint of catalog) {
-    const id = 'audit-' + blueprint.id;
-    useBuildingStore().placedBuildings.push({ ...site, id, blueprintId: blueprint.id });
-    machines.openMachine(id, blueprint.id);
+  expect(catalog.some((bp) => bp.id === 'floodlight_01')).toBe(true);
+});
+
+it.each(catalog.map(({ id }) => id))(
+  'gives %s a primary task and a single safe management surface',
+  async (blueprintId) => {
+    const view = render(MachineMenu);
+    const machines = useMachineStore();
+    const id = 'audit-' + blueprintId;
+    useBuildingStore().placedBuildings.push({ ...site, id, blueprintId });
+    machines.openMachine(id, blueprintId);
     await nextTick();
     expect(
       view.getByRole('tab', { name: 'Operate' }).getAttribute('aria-selected'),
-      blueprint.id
+      blueprintId
     ).toBe('true');
     expect(view.getAllByTestId('building-inspector')).toHaveLength(1);
-    expect(view.queryByRole('button', { name: 'Confirm dismantling' }), blueprint.id).toBeNull();
+    expect(view.queryByRole('button', { name: 'Confirm dismantling' }), blueprintId).toBeNull();
     await fireEvent.keyDown(window, { key: 'm', code: 'KeyM' });
-    expect(view.getByLabelText('Building name'), blueprint.id).toBeTruthy();
+    expect(view.getByLabelText('Building name'), blueprintId).toBeTruthy();
     expect(
       view.getAllByRole('button', { name: /^(Pause|Resume) building$/ }),
-      blueprint.id
+      blueprintId
     ).toHaveLength(1);
-    expect(view.queryByTestId('machine-action-toggle-power'), blueprint.id).toBeNull();
+    expect(view.queryByTestId('machine-action-toggle-power'), blueprintId).toBeNull();
     await fireEvent.click(view.getByText('Recover and dismantle'));
-    expect(view.getByTestId('salvage-preview').textContent, blueprint.id).toContain(
+    expect(view.getByTestId('salvage-preview').textContent, blueprintId).toContain(
       'No parts to recover'
     );
-    expect(view.getByRole('button', { name: 'Dismantle' }), blueprint.id).toBeTruthy();
-    expect(within(view.getByLabelText('Building management')).getByRole('button', { name: 'Pack to move' }), blueprint.id).toBeTruthy();
+    expect(view.getByRole('button', { name: 'Dismantle' }), blueprintId).toBeTruthy();
+    expect(within(view.getByLabelText('Building management')).getByRole('button', { name: 'Pack to move' }), blueprintId).toBeTruthy();
     await fireEvent.keyDown(window, { key: 'e', code: 'KeyE' });
-    expect(view.queryByRole('button', { name: 'Confirm dismantling' }), blueprint.id).toBeNull();
+    expect(view.queryByRole('button', { name: 'Confirm dismantling' }), blueprintId).toBeNull();
   }
-}, 20000);
+);
 
 it('blocks a retired order without forecasting water that it can no longer make', async () => {
   const { describeQueue } = await import('@/views/gui/replicatorQueue');

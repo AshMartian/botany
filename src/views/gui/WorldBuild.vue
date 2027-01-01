@@ -1,5 +1,15 @@
 <script setup lang="ts">
+import { floorExtension } from '@/models/building/FactoryLayout';
+import FloodlightAim from './FloodlightAim.vue';
+import { useFloodlightStore } from '@/stores/floodlightStore';
+import { beamEndpoints, gripPosition } from '@/services/FloodlightGizmo';
+import { FLOODLIGHT } from '@/models/building/FloodlightSpec';
 import { climateAt } from '@/models/MarsClimate';
+import { useMineStore } from '@/stores/mineStore';
+import { mineLiftSurvey } from '@/services/MineNavigation';
+import { mineFeederPath } from '@/models/terrain/MinePath';
+import { quarryAtWorkface } from '@/services/QuarryView';
+import { engineToOre, orePointToEngine } from '@/models/terrain/OreCoordinates';
 import { localPosition, worldPosition } from '@/models/machines/Spatial';
 import ConveyorHeight from './ConveyorHeight.vue';
 import { snapshot, useConveyorEditor } from './useConveyorEditor';
@@ -34,6 +44,7 @@ import RecoveryPanel from './RecoveryPanel.vue';
 import FactoryPowerSummary from './FactoryPowerSummary.vue';
 import InfoTooltip from './InfoTooltip.vue';
 import WorldBuildIcon from './WorldBuildIcon.vue';
+import BuildAction from './BuildAction.vue';
 import PlacementHeading from './PlacementHeading.vue';
 import { projectBoundary, siteBoundary } from '@/models/building/StructureBoundaries';
 import PlacementTurn from './PlacementTurn.vue';
@@ -139,6 +150,7 @@ const buildings = useBuildingStore(),
   plan = useSitePlanStore(),
   colony = useColonyStore();
 const inspector = useBuildingInspectorStore();
+const beamEditor = useFloodlightStore();
 const dockExpanded = ref(false);
 const flowOpen = ref(false);
 const flowLayer = ref<InstanceType<typeof WorldFlow>>();
@@ -171,6 +183,10 @@ function openSpatial(kind: 'factory' | 'resident' | 'features') {
 function leaveSpatial(index?: number) {
   spatialMode.value = undefined;
   initialBay.value = index;
+  if (index !== undefined && station.value) {
+    const draft = inspector.session(station.value.id).factory;
+    if (draft) { draft.index = index; draft.pose = undefined; }
+  }
   frame(station.value ? pinPosition(station.value) : undefined, 27);
   void nextTick(() => commandPanel.value?.scrollTo(0, 0));
 }
@@ -217,9 +233,11 @@ const message = ref(''),
 const fromBuild = Boolean(entry.blueprintId || entry.marketplace);
 let widePreview = false;
 const market = ref<InstanceType<typeof StructureMarket>>();
-const marketOpen = ref(!!entry.marketplace);
+const marketOpen = ref(!!entry.marketplace && !entry.quarryReturn);
+const returnedFromQuarry = !!entry.quarryReturn;
+delete entry.quarryReturn;
 const mode = ref<Mode>(
-  entry.blueprintId || entry.marketplace ? 'structure' : (entry.draft?.kind ?? 'inspect')
+  returnedFromQuarry ? 'inspect' : entry.blueprintId || entry.marketplace ? 'structure' : (entry.draft?.kind ?? 'inspect')
 );
 // Keep frequent mode changes direct; reveal occasional tools without spending or editing.
 const toolsOpen = ref(false);
@@ -1288,9 +1306,30 @@ watch(
   },
   { flush: 'post' }
 );
+const aimControl = computed(() => {
+  revision.value;
+  const site = station.value;
+  const camera = window.scene?.activeCamera;
+  if (!aimingLamp.value || !site || !view || !camera) return;
+  const beam = beamEndpoints(site, beamEditor.settings(site));
+  const head = view.screenPoint(beam.head, 0, beam.head.y);
+  const target = view.screenPoint(beam.target, 0, beam.target.y);
+  if (!head || !target) return;
+  const root = surfaceElement.value?.parentElement;
+  const obstacles = [toolbar.value, commandPanel.value, root?.querySelector('.flow-toggle'), root?.querySelector('.navigation')]
+    .map(el => el?.getBoundingClientRect());
+  for (const [dx,dy] of [[0,-44],[-44,0],[44,0],[0,44]]) {
+    const x = head.x + dx, y = head.y + dy;
+    if (x < 23 || x > view.viewportWidth - 23 || y < 23 || y > innerHeight - 23 ||
+        Math.hypot(x-target.x,y-target.y) < 34 ||
+        obstacles.some(r => r?.width && x > r.left-23 && x < r.right+23 && y > r.top-23 && y < r.bottom+23)) continue;
+    return { ...beam, grip: gripPosition(camera, beam.head, innerHeight, dx, dy), x, y };
+  }
+});
 const callouts = computed(() => {
   revision.value;
   const markers: Marker[] = [];
+  let aiming: {x: number; y: number; rx: number; ry: number} | undefined;
   const width = view?.viewportWidth ?? window.innerWidth;
   const h = window.innerHeight,
     small = window.innerWidth <= 580;
@@ -1310,6 +1349,23 @@ const callouts = computed(() => {
       [0, radius],
       [0, -radius],
     ].map(([dx, dz]) => view?.screenPoint({ x: p.x + dx, z: p.z + dz }, 0, p.y));
+    // A post's footing is much smaller than its silhouette. Reserve the
+    // projected head and beam centre too, especially in an oblique view.
+    if (site.blueprintId === FLOODLIGHT.id) {
+      const beam = beamEndpoints(site, beamEditor.settings(site));
+      const head = view?.screenPoint(beam.head, 0, beam.head.y);
+      const target = view?.screenPoint(beam.target, 0, beam.target.y);
+      const grip = aimControl.value;
+      if (head && target && grip && station.value?.id === site.id) {
+        const left = Math.min(head.x, target.x, grip.x), right = Math.max(head.x, target.x, grip.x);
+        const top = Math.min(head.y, target.y, grip.y), bottom = Math.max(head.y, target.y, grip.y);
+        aiming = {
+          x: (left + right) / 2, y: (top + bottom) / 2,
+          rx: (right - left) / 2 + 24, ry: (bottom - top) / 2 + 24,
+        };
+      }
+      extent.push(head, target);
+    }
     const rx = Math.max(10, ...extent.map((k) => Math.abs((k?.x ?? x) - x)));
     const ry = Math.max(12, ...extent.map((k) => Math.abs((k?.y ?? y) - y)));
     // Reserve the name before hover so expanding an icon never moves its hit target.
@@ -1358,7 +1414,7 @@ const callouts = computed(() => {
     ? { x: (Math.min(...xs)+Math.max(...xs))/2, y: (Math.min(...ys)+Math.max(...ys))/2,
         rx: (Math.max(...xs)-Math.min(...xs))/2, ry: (Math.max(...ys)-Math.min(...ys))/2 }
     : undefined;
-  return layoutLabels(
+  const labels = layoutLabels(
     markers,
     width,
     upper,
@@ -1371,7 +1427,7 @@ const callouts = computed(() => {
           rx: card.width / 2,
           ry: card.height / 2,
         }
-      : lane,
+      : aiming ?? lane,
     flow?.width
       ? {
           x: flow.x + flow.width / 2,
@@ -1379,8 +1435,21 @@ const callouts = computed(() => {
           rx: flow.width / 2,
           ry: flow.height / 2,
         }
-      : undefined
+      : undefined,
+    aimControl.value
   );
+  // On a crowded screen even the best available slot can cover the handle.
+  // Suppress just the colliding label until the camera or beam moves.
+  if (aiming) {
+    for (const marker of markers) {
+      const label = labels.get(marker.id);
+      if (label && Math.abs(label.end.x - aiming.x) < marker.width / 2 + aiming.rx &&
+          Math.abs(label.end.y - aiming.y) < 22 + aiming.ry) {
+        labels.delete(marker.id);
+      }
+    }
+  }
+  return labels;
 });
 // Count only projected labels. Keep task-specific targets available while
 // tracing supplies, choosing ports or assigning a rover.
@@ -1412,6 +1481,7 @@ const linked = computed(() => {
   return related;
 });
 function muted(id: string) {
+  if (aimingLamp.value && !callouts.value.has(id)) return true;
   return crowded.value && focusId.value !== id && !linked.value.has(id);
 }
 
@@ -2738,6 +2808,7 @@ interface Gesture {
   moved: boolean;
 }
 let gesture: Gesture | undefined;
+let lastFactoryTap: { id: string; at: number } | undefined;
 function target(e: PointerEvent) {
   return document
     .elementFromPoint(e.clientX, e.clientY)
@@ -3223,7 +3294,13 @@ function up(e: PointerEvent, cancel = false) {
         : undefined);
     const line = id && layoutLines.value.find((l) => l.id === id);
     if (line) edit(line);
-    else inspect(id);
+    else {
+      const double = id && lastFactoryTap?.id === id && performance.now() - lastFactoryTap.at < 450;
+      const factory = id && find(id)?.factoryLayout === 1;
+      inspect(id);
+      if (double && factory) { lastFactoryTap = undefined; openSpatial('factory'); }
+      else lastFactoryTap = factory && id ? { id, at: performance.now() } : undefined;
+    }
     return;
   }
   const picked = pickTarget(e, hit);
@@ -3318,6 +3395,10 @@ const featureInspector = computed(
 const inspectorSession = computed(() =>
   station.value ? inspector.session(station.value.id) : undefined
 );
+const aimingLamp = computed(() =>
+  sharedInspector.value && station.value?.blueprintId === FLOODLIGHT.id &&
+  inspectorSession.value?.tab === 'manage' && !inspectorSession.value.collapsed && !inspectorSession.value.expanded
+);
 function expandInspector(expanded: boolean) {
   dockExpanded.value = expanded;
   minimized.value = false;
@@ -3356,7 +3437,9 @@ function workingWidth() {
   // The hidden command panel shares the catalog's inset, even during fly-in and drag.
   return (panel.getBoundingClientRect().left - 12) / innerWidth;
 }
-watch([mode, floorOpen, marketOpen, flowOpen, colonyOverview], resize, { flush: 'post' });
+watch([mode, floorOpen, marketOpen, flowOpen, colonyOverview,
+  () => station.value?.factoryLayout === 1 ? production.data.units[station.value.id]?.expanded : undefined,
+], resize, { flush: 'post' });
 let resetMenuLens: (() => void) | undefined;
 function frameMenu() {
   resetMenuLens?.();
@@ -3403,7 +3486,7 @@ function resize() {
     const site = station.value;
     const size =
       spatialMode.value === 'factory'
-        ? 16
+        ? 16 + 2 * floorExtension(production.data.units[site.id]?.expanded)
         : residentSite.value
           ? site.floorPlan
             ? planRadius(site.floorPlan) * 3
@@ -3415,6 +3498,7 @@ function resize() {
   refresh();
 }
 function key(e: KeyboardEvent) {
+  if (e.key === 'Escape' && document.querySelector('[data-aiming]')) return;
   if (document.querySelector('[data-testid="excavator-cab"]')) return;
   if (buildings.isBuildModeActive || e.defaultPrevented) return;
   if (toolsOpen.value) {
@@ -3565,6 +3649,26 @@ function key(e: KeyboardEvent) {
   else if (e.code === 'KeyF' && readyToBuild.value) activePlacement()?.confirmPlacementAttempt();
 }
 let roverTimer: number;
+watch(() => useMineStore().previewId, async (id) => {
+  const plan = production.data.units[id]?.quarryPlan;
+  if (!id || !plan?.mine || !view) return;
+  const survey = mineLiftSurvey(plan);
+  if (survey.issue) return;
+  await nextTick();
+  if (!view || useMineStore().previewId !== id) return;
+  const active = quarryAtWorkface(plan, engineToOre({ x: 0, y: 0, z: 0 }));
+  const points = mineFeederPath(active, { ...survey, built: 0, assembly: 0, parcels: [] }).map(orePointToEngine);
+  const a = points[0], b = points[points.length - 1];
+  const middle = { x: (a.x+b.x)/2, y: (a.y+b.y)/2, z: (a.z+b.z)/2 };
+  const stacked = !inspectorLayout?.matches;
+  view.finishFlight();
+  view.frameHaul([a,b,...points.slice(1,-1)], stacked);
+  const top = (toolbar.value?.getBoundingClientRect().bottom ?? 70)+12;
+  const bottom = stacked ? (commandPanel.value?.getBoundingClientRect().top ?? innerHeight*.25)-12 : innerHeight-24;
+  const projected = view.screenPoint(middle,0,middle.y);
+  if (projected) view.pan(view.viewportWidth/2-projected.x,(top+bottom)/2-projected.y);
+  refresh();
+});
 onMounted(() => {
   roverTimer = window.setInterval(() => {
     const position = localPosition(materials.center(), origin);
@@ -3633,9 +3737,11 @@ onBeforeUnmount(() => {
   controls?.reset();
   droneMenuOrbit.value = undefined;
   resetMenuLens?.();
-  view?.dispose(true, () => window.miniMap?.show());
+  view?.dispose(!buildings.worldBuild?.quarryId, () => {
+    if (!buildings.worldBuild?.quarryId) window.miniMap?.show();
+  });
   view = undefined;
-  if (buildings.worldBuild) buildings.exitWorldBuild();
+  if (buildings.worldBuild && !buildings.worldBuild.quarryId) buildings.exitWorldBuild();
 });
 </script>
 <template>
@@ -3686,10 +3792,11 @@ onBeforeUnmount(() => {
         <polygon
           :data-site-boundary="highlightedBoundary.id"
           :points="highlightedBoundary.path"
-          fill="#66f7ff"
-          fill-opacity="0.1"
+          fill="none"
           stroke="#89f7ff"
-          stroke-width="2.5"
+          stroke-opacity="0.68"
+          stroke-dasharray="4 5"
+          stroke-width="1.5"
         />
       </svg>
       <svg
@@ -3994,6 +4101,13 @@ onBeforeUnmount(() => {
         </button>
       </template>
     </div>
+    <FloodlightAim
+      v-if="aimingLamp && view && station"
+      :key="station.id"
+      :site="station"
+      :camera="view"
+      :control="aimControl"
+    />
     <ConstructionIce
       v-if="surveyingIce"
       :home="home"
@@ -4009,6 +4123,12 @@ onBeforeUnmount(() => {
       >
         <button :aria-pressed="mode === 'inspect'" :disabled="locked" @click="inspect()">
           <WorldBuildIcon name="manage" />Manage
+        </button>
+        <button v-if="station?.factoryLayout === 1" class="factory-layout-action"
+          data-testid="open-factory-routing" aria-label="Factory layout" title="Factory layout"
+          :aria-pressed="spatialMode === 'factory'" :disabled="locked"
+          @click="spatialMode === 'factory' ? leaveSpatial() : openSpatial('factory')">
+          <WorldBuildIcon name="factoryFloor" />
         </button>
         <button
           :aria-pressed="marketOpen || (mode === 'structure' && blueprint !== padId)"
@@ -4134,6 +4254,7 @@ onBeforeUnmount(() => {
         @track="trackSupply"
         @open-station="consoleFor"
         :current="blueprint"
+        :supply-position="home"
         :open="marketOpen"
         :locked="locked"
         @choose="chooseBlueprint($event)"
@@ -4402,6 +4523,7 @@ onBeforeUnmount(() => {
           :surface="surfaceElement"
           :focus="entry.focusId === station.id ? entry.floorBelt : undefined"
           @back="leaveSpatial"
+          @route="(item, inbound) => connect('belt', !inbound, item)"
         />
         <section v-else-if="receipt && station" class="site-receipt" data-testid="site-receipt">
           <div class="receipt-heading">
@@ -4465,17 +4587,7 @@ onBeforeUnmount(() => {
               @repeat="repeatSite"
             />
           </template>
-          <template #spatial>
-            <button
-              v-if="station.factoryLayout === 1"
-              class="primary"
-              data-testid="open-factory-routing"
-              :disabled="!production.data.units[station.id]?.bays?.some(Boolean)"
-              @click="openSpatial('factory')"
-            >
-              <WorldBuildIcon name="belt" />Route belts in 3D
-            </button>
-          </template>
+
           <template #connections>
             <BranchControls
               v-for="group in forks"
@@ -5083,9 +5195,8 @@ onBeforeUnmount(() => {
         <button v-if="stackFull && stackTarget" class="stacking" :disabled="locked" @click="inspect(stackTarget.id)">
           <WorldBuildIcon name="console" />Inspect
         </button>
-        <button
+        <BuildAction
           v-else-if="!drawing"
-          class="primary"
           data-testid="world-place"
           :class="{ stacking: stackTarget }"
           :aria-describedby="placementHint ? 'placement-reason' : undefined"
@@ -5094,7 +5205,7 @@ onBeforeUnmount(() => {
         >
           <WorldBuildIcon name="build" />
           {{ moving ? 'Place here' : fitting ? 'Install fitting' : stackTarget ? 'Stack +' + POWERPACK.capacityKwh + ' kWh' : 'Build' }}
-        </button>
+        </BuildAction>
       </div>
       <button
         v-if="mode === 'inspect' && !receipt && !floorOpen && station?.floorPlan"
@@ -6812,7 +6923,7 @@ footer :deep(.row + .row),
     font-size: 13px;
     padding: 5px 8px;
   }
-  .primary-toolbar > button :deep(.build-icon) {
+  .primary-toolbar > button:not(.factory-layout-action) :deep(.build-icon) {
     display: none;
   }
   .tools-menu {
@@ -6883,4 +6994,8 @@ footer :deep(.row + .row),
     display: none;
   }
 }
+</style>
+
+<style scoped>
+.world-toolbar .primary-toolbar .factory-layout-action { min-width: 44px; width: 44px; padding-inline: 10px; }
 </style>

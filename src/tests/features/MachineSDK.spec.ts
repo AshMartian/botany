@@ -333,7 +333,10 @@ describe('MachineMenu.vue', () => {
     expect(view.queryByTestId('recipe-card-refine_iron')).toBeNull();
     await chooseManual('mix_concrete');
     expect(view.getByTestId('craft-button-mix_concrete')).not.toBeDisabled();
+    const craft = vi.spyOn(buildings, 'craftRecipe');
     await fireEvent.click(view.getByTestId('craft-button-mix_concrete'));
+    expect(craft).toHaveBeenCalledTimes(1);
+    await craft.mock.results[0].value;
     await waitFor(() => expect(buildings.getResourceCount('Concrete')).toBe(4));
     expect(buildings.getResourceCount('Regolith')).toBe(15);
     expect(buildings.getResourceCount('Water')).toBe(0);
@@ -383,7 +386,12 @@ describe('MachineMenu.vue', () => {
     await fireEvent.update(search, '');
     expect(view.queryByTestId('recipe-card-refine_iron')).toBeNull();
     await chooseManual('mix_concrete');
+    const craft = vi.spyOn(buildings, 'craftRecipe');
     await fireEvent.click(view.getByTestId('craft-button-mix_concrete'));
+    expect(craft).toHaveBeenCalledTimes(1);
+    // Inventory is observable before shared save ownership is released.
+    // Await the actual action, then check the same payment and UI state.
+    expect(await craft.mock.results[0].value).toMatchObject({ success: true });
     await waitFor(() => expect(buildings.getResourceCount('Concrete')).toBe(4));
     expect(buildings.getResourceCount('Regolith')).toBe(15);
     expect(buildings.getResourceCount('Water')).toBe(0);

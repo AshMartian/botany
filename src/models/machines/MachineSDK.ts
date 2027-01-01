@@ -1,3 +1,4 @@
+import { FLOODLIGHT } from '../building/FloodlightSpec';
 import { METHANE_GENERATOR } from '@/models/machines/MethaneGenerator';
 import { AutomationRegistry, type AutomationCapability } from './AutomationSDK';
 import { PLANET_INDUSTRY, industryPurpose, planetIndustry } from './PlanetIndustry';
@@ -244,8 +245,8 @@ const machinePurpose: Record<string, string> = {
   polar_harvester_01: 'Collects exposed CO₂ and water ice into buffers for Terr-B processing.',
   restaurant_01: 'Four seats. Deliver food for shared meals near homes.',
   grocery_01: 'Neighborhood pickup for take-home meals. Supply food by belt or pack.',
-  freezer_01: 'Stores 48 food. Power the chest for automatic transfers.',
-  digester_01: 'Water + biomass or food → methane and nutrients. Send nutrients to a Soil Reclaimer.',
+  freezer_01: 'Freezes 48 food while powered.',
+  digester_01: 'Water + spoiled food or biomass → methane and nutrients.',
   storage_depot_01:
     'Select an item in storage or in your pack to prepare a transfer. Nearby stock can fund building and crafting.',
   rover_pad_01:
@@ -261,7 +262,7 @@ const machinePurpose: Record<string, string> = {
   residential_tower_01:
     'Four berths and a transit station. Place other district buildings within 48 m.',
   biology_lab_01: 'Resident researchers produce starter cultures and dome spores.',
-  soil_reclaimer_01: 'Mix regolith with nutrients for 2 soil, or biomass or waste for 1.',
+  soil_reclaimer_01: 'Regolith + nutrients → 2 enriched soil. Biomass or waste → 1 soil.',
   mycelium_bed_01: 'Feed soil or water to turn nearby regolith into fertile ground.',
   living_dome_01:
     'Deliver soil or water by hand or belt. Mature domes provide garden jobs and forest recreation.',
@@ -325,18 +326,16 @@ function createStarterMachineDefinitions(): MachineDefinition[] {
       'rover_pad_01',
     ].includes(String(id))
       ? [
-          ...(id === 'hydroponics_01' ? [] : [
-            { id: 'itemIn', label: 'Local Item Buffer In', type: 'item' as const, direction: 'in' as const },
-          ]),
+          { id: 'itemIn', label: 'Local Item Buffer In', type: 'item' as const, direction: 'in' as const },
           ...(id === 'digester_01' ? [
             { id: 'methaneOut', label: 'Methane Output', type: 'fluid' as const, direction: 'out' as const },
           ] : []),
-          ...(planetIndustry(String(id)) || id === 'restaurant_01' || id === 'grocery_01'
+          ...(planetIndustry(String(id))
             ? []
             : [
                 {
                   id: 'itemOut',
-                  label: 'Local Item Buffer Out',
+                  label: id === 'restaurant_01' || id === 'grocery_01' ? 'Food Waste' : 'Local Item Buffer Out',
                   type: 'item' as const,
                   direction: 'out' as const,
                 },
@@ -569,6 +568,18 @@ function createStarterMachineDefinitions(): MachineDefinition[] {
         { type: 'power-grid-panel' },
         { type: 'automation-ports' },
         { type: 'action-buttons', actions: [...STANDARD_POWER_AND_DISMANTLE_ACTIONS] },
+      ],
+    },
+    {
+      ...createFallbackMachineDefinition(FLOODLIGHT.id, {
+        title: 'Floodlight',
+        subtitle: 'Auto dims in daylight.',
+        category: 'colony',
+      }),
+      powerDemandKw: FLOODLIGHT.kw,
+      powerProfile: { demandKw: FLOODLIGHT.kw },
+      ports: [
+        { id: 'powerIn', label: 'Grid input', type: 'power', direction: 'in', maxRate: '0.3 kW' },
       ],
     },
     {

@@ -1,3 +1,4 @@
+import { consumeFood } from '@/models/machines/Freshness';
 import { BuildRegistry } from '@/models/building/BuildRegistry';
 import { rotationYaw } from '@/models/building/FoundationFootprint';
 import { RATION_SECONDS } from '@/models/machines/Irrigation';
@@ -153,6 +154,7 @@ export function advanceMeals(
       if (!trip.served) {
         remaining.set(site.id, available - 1);
         if (elapsed >= PICKUP) {
+          consumeFood(production.units[site.id], 1);
           production.units[site.id].stock.food--;
           r.mealSeconds = (r.mealSeconds ?? 0) + RATION_SECONDS;
           trip.served = true;

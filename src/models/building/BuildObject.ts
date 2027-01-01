@@ -10,6 +10,7 @@ export type ProceduralBuildingPreset =
   | 'refinery'
   | 'solar_array'
   | 'wind_turbine'
+  | 'floodlight'
   | 'power_pylon'
   | 'powerpack'
   | 'habitat_dome'
@@ -90,6 +91,7 @@ export interface BuildObjectOptions {
 export interface IBuildObject {
   /** Transient scale for a recovered upgraded structure's placement preview. */
   previewPowerpackModules?: number;
+  previewFactoryExpansion?: boolean | number;
   previewScale?: { width: number; height: number };
   floorPlan?: FloorPlan;
   id: string;

@@ -134,6 +134,7 @@ export interface InventoryItemWithPosition extends IInventoryItem {
 }
 
 export interface ProductionDraft {
+  playerId?: string;
   colony: ColonyDraft;
   production: ProductionState;
   items: InventoryItemWithPosition[];
@@ -718,6 +719,7 @@ export const useInventoryStore = defineStore('inventory', {
           const { spent: polarSpent, revision } = await readPolar(tx);
           const tracked = trackPolar(polarSpent);
           const draft: ProductionDraft = {
+            playerId: player,
             colony: await readColony(tx),
             production:
               (await inventories.get<ProductionState>(PRODUCTION, 'production')) ?? newProduction(),

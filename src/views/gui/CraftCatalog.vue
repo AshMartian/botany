@@ -12,9 +12,11 @@ import IconSelect from './IconSelect.vue';
 import { categoryIcons } from './StructureIcons';
 import { useCatalogDetails } from './useCatalogDetails';
 import CatalogPopover from './CatalogPopover.vue';
+import { useCraftOffers } from './manualCraft';
 import QuantityControl from './QuantityControl.vue';
 import ResourceItemIcon from './ResourceItemIcon.vue';
 import WorldBuildIcon from './WorldBuildIcon.vue';
+import BuildAction from './BuildAction.vue';
 const props = withDefaults(
   defineProps<{
     selected?: string;
@@ -77,7 +79,7 @@ const recipes = computed(() =>
     )
   )
 );
-const check = (id: string) => buildings.canCraftRecipe(id, count.value);
+const check = useCraftOffers(() => count.value);
 const caption = (r: ICraftingRecipe) =>
   r.name.replace(/^(?:Craft|Assemble|Build|Make|Create)\s+/i, '');
 const categories = computed(() => [
@@ -93,7 +95,7 @@ const visible = computed(() =>
     (r) =>
       (r.id === revealedKit.value || !!query.value.trim() || !portableRecipe(r)) &&
       (category.value === 'all' || category.value === r.category) &&
-      (!budgetOnly.value || check(r.id).ok || (infoOpen.value && infoId.value === r.id)) &&
+      (!budgetOnly.value || check(r).ok || (infoOpen.value && infoId.value === r.id)) &&
       (!query.value.trim() ||
         (r.name + ' ' + r.description + ' ' + Object.keys(r.inputs).join(' '))
           .toLowerCase()
@@ -130,10 +132,10 @@ const blocked = computed(
   () => saving.value !== '' || ingredientPending.value || materials.pending || !props.enabled
 );
 async function craft(r: ICraftingRecipe) {
-  if (blocked.value || !check(r.id).ok) return;
+  if (blocked.value || !check(r).ok) return;
   const owner = props.owner,
     id = r.id,
-    amount = count.value;
+    amount = check(r).amount;
   if (infoOpen.value) {
     infoId.value = id;
     ingredient.value = undefined;
@@ -192,6 +194,7 @@ defineExpose({ reveal, blocked });
         v-if="owner === 'hub'"
         type="button"
         class="recipe-book"
+        :disabled="blocked"
         data-testid="catalog-recipes"
         aria-label="Recipe book"
         title="Recipe book"
@@ -213,6 +216,7 @@ defineExpose({ reveal, blocked });
     <QuantityControl
       v-model="count"
       label="Batches"
+      resettable
       :min="1"
       :max="100"
       :disabled="blocked"
@@ -238,7 +242,7 @@ defineExpose({ reveal, blocked });
         @focusin="enter"
         @focusout="leave"
         :data-testid="'recipe-card-' + r.id"
-        :class="{ selected: selection === r.id, unavailable: !check(r.id).ok }"
+        :class="{ selected: selection === r.id, unavailable: !check(r).ok }"
       >
         <button
           class="recipe-select"
@@ -269,18 +273,19 @@ defineExpose({ reveal, blocked });
         >
           <WorldBuildIcon name="supply" />
         </button>
-        <button
+        <BuildAction
           class="craft-action"
           type="button"
           :data-testid="'craft-button-' + r.id"
-          :aria-label="saving === r.id ? 'Saving craft…' : r.name + ' · Craft ×' + count"
-          :disabled="blocked || !check(r.id).ok"
+          :title="check(r).title"
+          :aria-label="saving === r.id ? 'Saving craft…' : r.name + ' · Craft ×' + check(r).amount"
+          :disabled="blocked || !check(r).ok"
           @click="craft(r)"
         >
-          <WorldBuildIcon name="build" /><span :class="{ 'sr-only': owner === 'hub' }">{{
-            saving === r.id ? 'Saving craft…' : 'Craft'
+          <WorldBuildIcon name="build" /><span>{{
+            saving === r.id ? 'Saving…' : count > 1 && check(r).ok ? 'Craft ×' + check(r).amount : 'Craft'
           }}</span>
-        </button>
+        </BuildAction>
       </CatalogTile></CatalogGrid
     >
     <p v-if="!visible.length">No recipes match. Clear search or filters to see more.</p>
@@ -330,12 +335,14 @@ defineExpose({ reveal, blocked });
             >
             <span
               >{{ q }} / batch · {{ materials.count(String(name)) }} available ·
-              {{ q * count }} total</span
+              <template v-if="check(info).ok && check(info).amount < count">{{ q * check(info).amount }} now · {{ q * count }} requested</template>
+              <template v-else>{{ q * count }} total</template></span
             >
           </button>
         </div>
-        <p>Output: {{ info.outputQuantity * count }} to pack ({{ info.outputQuantity }} / batch)</p>
-        <p v-if="!check(info.id).ok" role="note">{{ check(info.id).reason }}</p>
+        <p v-if="check(info).ok && count > 1">{{ check(info).title }}</p>
+        <p v-else>Output: {{ info.outputQuantity * count }} to pack ({{ info.outputQuantity }} / batch)</p>
+        <p v-if="!check(info).ok" role="note">{{ check(info).reason }}</p>
         <p v-if="!enabled">Crafting is unavailable in this context.</p></template
       ></CatalogPopover
     >
@@ -497,10 +504,19 @@ button {
   padding: 1px 3px;
   border-radius: 4px;
 }
-.craft-catalog .craft-action {
+/* Reserve room for a full batch count beside the recipe book. */
+.craft-catalog[data-craft-owner='hub'] .catalog-grid {
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 124px), 1fr));
+}
+.craft-catalog[data-craft-owner='hub'] .catalog-tile {
+  grid-template-columns: 44px minmax(44px, 1fr);
+}
+.craft-catalog .catalog-tile .craft-action {
   --build-icon-color: currentColor;
-  background: #75deee;
-  color: #08212e;
+  gap: 3px;
+  padding: 0 2px;
+  font: 600 12px/1.2 system-ui;
+  overflow-wrap: normal;
 }
 .craft-action:disabled {
   cursor: default;

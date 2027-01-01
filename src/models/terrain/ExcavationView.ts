@@ -1,8 +1,9 @@
+import { excavationSurfaceQuery } from './ExcavationSurfaceQuery';
 import { VertexData } from '@babylonjs/core/Meshes/mesh.vertexData';
 import {
   buildRimGeometry,
-  excavationRimSupport,
   surfaceOcclusion,
+  EXCAVATION_DETAIL_REACH,
   type DetailSurface,
 } from './ExcavationDetail';
 import {
@@ -28,6 +29,8 @@ export interface ViewSector {
   grid: number;
   sealed: boolean;
   voids: VolumeVoid[];
+  /** False only for unchanged sectors outside the changed lighting/support neighborhood. */
+  refresh?: boolean;
   existing?: {
     positions: Float32Array;
     indices: Uint32Array;
@@ -47,6 +50,28 @@ export interface ViewJob {
   grids: NativeGrid[];
   sectors: ViewSector[];
   masks: MaskInput[];
+}
+
+/** Include the lighting representative/ray reach and the bounded spoil. Include
+ * touching sectors for smooth join normals, without invalidating a whole mine. */
+export function viewSectorAffected(
+  sector: { origin: VolumePoint; width: number; depth: number },
+  changes: readonly { origin: VolumePoint; width: number; depth: number }[]
+) {
+  return changes.some(
+    (c) =>
+      sector.origin.x <= c.origin.x + c.width + EXCAVATION_DETAIL_REACH &&
+      sector.origin.x + sector.width >= c.origin.x - EXCAVATION_DETAIL_REACH &&
+      sector.origin.z <= c.origin.z + c.depth + EXCAVATION_DETAIL_REACH &&
+      sector.origin.z + sector.depth >= c.origin.z - EXCAVATION_DETAIL_REACH
+  );
+}
+
+/** Retain one additional detail halo as read-only context. A distant cavity
+ * cannot shadow/support the changed workface and need not cross the worker boundary. */
+export function viewWorkset(sectors: ViewSector[]) {
+  const targets = sectors.filter((s) => s.refresh !== false || !s.existing).map((s) => s.patch);
+  return sectors.filter((s) => viewSectorAffected(s.patch, targets));
 }
 
 export function prepareMask({ original, patches }: MaskInput) {
@@ -169,12 +194,15 @@ function attributes(positions: Float32Array, offset: VolumePoint) {
 export function prepareDetails(
   surfaces: DetailSurface[],
   sample: (x: number, z: number) => number | undefined,
-  offsets: VolumePoint[]
+  offsets: VolumePoint[],
+  targets?: ReadonlySet<number>
 ) {
-  const ao = terrainWork('ao', () => surfaceOcclusion(surfaces, sample));
+  const query = terrainWork('detailIndex', () => excavationSurfaceQuery(surfaces, sample));
+  const ao = terrainWork('ao', () => surfaceOcclusion(surfaces, sample, query, targets));
   return terrainWork('rim', () => {
-    const support = excavationRimSupport(surfaces, sample);
+    const support = query.rimHeight;
     return surfaces.map((surface, i) => {
+      if (targets && !targets.has(i)) return undefined;
       const data = buildRimGeometry(surface, support);
       if (!data.segments) return { ao: ao[i] };
       const positions = Float32Array.from(data.positions),
@@ -201,6 +229,7 @@ export function prepareView(
   { sectors, grids, masks }: ViewJob,
   build: (p: SavedVolumePatch, v: VolumeVoid[]) => VolumeMeshData
 ) {
+  sectors = viewWorkset(sectors);
   const offsets = sectors.map(({ origin, grid }) => {
     const g = grids[grid].origin;
     return { x: origin.x - g.x, y: origin.y - g.y, z: origin.z - g.z };
@@ -226,19 +255,25 @@ export function prepareView(
     return surface;
   });
   terrainWork('stitch', () => stitchExcavationNormals(surfaces));
-  const details = prepareDetails(surfaces, (x, z) => gridHeight(grids, x, z), offsets);
+  const targets = new Set(
+    sectors.flatMap((s, i) => (s.refresh !== false || !s.existing ? [i] : []))
+  );
+  const details = prepareDetails(surfaces, (x, z) => gridHeight(grids, x, z), offsets, targets);
   const parts = Object.fromEntries(
-    sectors.map(({ patch, existing }, i) => {
+    sectors.flatMap(({ patch, existing }, i) => {
+      if (!targets.has(i)) return [];
       const { positions, indices, depths, normals } = surfaces[i];
       return [
-        patch.key,
-        {
-          normals,
-          detail: details[i],
-          geometry: existing
-            ? undefined
-            : { positions, indices, depths, ...attributes(positions, offsets[i]) },
-        },
+        [
+          patch.key,
+          {
+            normals,
+            detail: details[i]!,
+            geometry: existing
+              ? undefined
+              : { positions, indices, depths, ...attributes(positions, offsets[i]) },
+          },
+        ],
       ];
     })
   );

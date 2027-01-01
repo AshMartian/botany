@@ -1,14 +1,15 @@
+import { effectiveDisabled, inActiveHours, overlapsNight, supportsActiveHours } from '@/models/machines/ActiveHours';
+import { FLOODLIGHT } from '@/models/building/FloodlightSpec';
 import { crewPower } from '@/services/Residents';
-import { lampKw, requestedLight } from '@/models/machines/GrowLights';
+import { floodlightTarget, lampKw, requestedLight } from '@/models/machines/GrowLights';
 import { ColonyDraft } from '@/services/ColonySession';
 import { pendingWater } from '@/models/machines/UtilityTransfers';
 import { gridReserve } from '@/models/machines/GridReserve';
-import { climateActive, climateAt } from '@/models/MarsClimate';
+import { climateActive, climateAt, SOL_SECONDS } from '@/models/MarsClimate';
 import { worldPosition } from '@/models/machines/Spatial';
 import { METHANE_GENERATOR, methanePowerKw } from '@/models/machines/MethaneGenerator';
 import WorldManager from '@/models/terrain/WorldManager';
-import { gardenOutlet } from '@/models/machines/GardenOutlet';
-import { soyDemand } from '@/models/biology/Soy';
+import { SOY_SECONDS, soyDemand } from '@/models/biology/Soy';
 import { wiredSites, type SiteLine } from '@/models/building/SitePlan';
 import { planResourceConsumption } from '@/models/inventory/ResourceCost';
 import { SEEDER, MATURE_LITRES } from '@/models/machines/Irrigation';
@@ -162,7 +163,33 @@ export const useMachineStore = defineStore('machine', {
   }),
 
   getters: {
-    disabledBuildingIds: () => useColonyStore().data.disabled,
+    manuallyDisabled: () => useColonyStore().data.disabled,
+    operatingWindows() {
+      const off = new Set<string>();
+      const offAtNight = new Set<string>();
+      let changesAtNight = false;
+      if (climateActive()) {
+        for (const site of useBuildingStore().placedBuildings) {
+          if (!site.activeHours || !supportsActiveHours(site)) continue;
+          const point = site.globalPosition ?? worldPosition(site, WorldManager.getSpatialOrigin());
+          const { localHour, nightSeconds } = climateAt(point, false);
+          const active = inActiveHours(site.activeHours, localHour);
+          const overnight = nightSeconds
+            ? overlapsNight(site.activeHours, (24 * nightSeconds) / SOL_SECONDS)
+            : active;
+          if (!active) off.add(site.id);
+          if (!overnight) offAtNight.add(site.id);
+          if (active !== overnight) changesAtNight = true;
+        }
+      }
+      return { off, offAtNight, changesAtNight };
+    },
+    scheduledOff(): ReadonlySet<string> {
+      return this.operatingWindows.off;
+    },
+    disabledBuildingIds(): Record<string, boolean> {
+      return effectiveDisabled(this.manuallyDisabled, this.scheduledOff);
+    },
     activeDefinition(state): MachineDefinition | null {
       if (!state.activeBlueprintId) {
         return null;
@@ -214,11 +241,16 @@ export const useMachineStore = defineStore('machine', {
     },
     growLightTargets(): ReadonlyMap<string, number> {
       const levels = new Map<string, number>();
-      if (!climateActive()) return levels;
+      const live = climateActive();
       for (const site of useBuildingStore().placedBuildings) {
         if (!lampKw(site.blueprintId)) continue;
         const point = site.globalPosition ?? worldPosition(site, WorldManager.getSpatialOrigin());
-        levels.set(site.id, requestedLight(climateAt(point, false).solarFactor));
+        const weather = live ? climateAt(point, false) : undefined;
+        if (site.blueprintId === FLOODLIGHT.id) {
+          levels.set(site.id, floodlightTarget(site.floodlight, weather));
+        } else if (weather) {
+          levels.set(site.id, requestedLight(weather.solarFactor, site.blueprintId));
+        }
       }
       return levels;
     },
@@ -232,13 +264,25 @@ export const useMachineStore = defineStore('machine', {
       );
     },
     gridReserve(): ReturnType<typeof gridReserve> {
+      const state = useProductionStore().data;
+      const sites = useBuildingStore().placedBuildings;
+      const windows = this.operatingWindows;
+      // A sleeping night shift still needs a reserve. Quote its peak without
+      // charging or draining the real bank or changing any manual overrides.
+      const forecast = windows.changesAtNight
+        ? previewEnergy(
+            state,
+            sites,
+            effectiveDisabled(this.manuallyDisabled, windows.offAtNight),
+            this.renewableFactors,
+            this.growLightTargets
+          )
+        : this.powerDispatch;
       return gridReserve(
-        useProductionStore().data,
-        useBuildingStore().placedBuildings,
+        state,
+        sites,
         this.powerDispatch.batteryKw,
-        this.powerDispatch.demandKw -
-          this.powerDispatch.boostKw +
-          this.powerDispatch.nightLightingKw
+        forecast.demandKw - forecast.boostKw + forecast.nightLightingKw
       );
     },
     powerGridStats(): PowerGridStats {
@@ -295,7 +339,7 @@ export const useMachineStore = defineStore('machine', {
         const demandKw = def ? getMachineDemandKw(def) : 0;
         const internalPowerKw = def ? getMachineInternalPowerKw(def) : 0;
 
-        if (demandKw === 0) {
+        if (demandKw === 0 || (resolvedBlueprintId === FLOODLIGHT.id && this.powerDispatch.growLights.get(buildingId)?.demandKw === 0)) {
           return 'grid';
         }
 
@@ -471,7 +515,9 @@ export const useMachineStore = defineStore('machine', {
           return message;
         }
         const isNowEnabled = this.isMachineEnabled(buildingId);
-        const message = `${def.title} ${isNowEnabled ? 'powered online' : 'switched to standby'}.`;
+        const message = !this.manuallyDisabled[buildingId] && this.scheduledOff.has(buildingId)
+          ? `${def.title} will resume during active hours.`
+          : `${def.title} ${isNowEnabled ? 'powered online' : 'switched to standby'}.`;
         if (this.activeBuildingId === buildingId) this.lastActionMessage = message;
         return message;
       }
@@ -537,14 +583,11 @@ export function routeIrrigation(
   lines: readonly SiteLine[],
   grid: number,
   siteEfficiency?: ReadonlyMap<string, number>,
-  colony = new ColonyDraft(useColonyStore().data),
+  colony = new ColonyDraft({ ...useColonyStore().data, disabled: useMachineStore().disabledBuildingIds }),
   production = useProductionStore().data
 ) {
   const d = colony.data;
   const sites = useBuildingStore().placedBuildings;
-  const outlets = new Set<string>();
-  for (const id of Object.keys(production.soy ?? {}))
-    if (gardenOutlet(production, sites, id)?.food) outlets.add(id);
   return routeWater(
     sites,
     d.disabled,
@@ -569,6 +612,8 @@ export function routeIrrigation(
     lines,
     siteEfficiency,
     production.soy ? (id) => soyDemand(production, id) : undefined,
-    (id) => outlets.has(id)
+    // A local bin allows growth independently of pantry space, even without belts.
+    (id) => !!production.soy?.[id]?.planted,
+    (id) => production.soy?.[id]?.progress === SOY_SECONDS
   );
 }

@@ -95,9 +95,9 @@ export function requiredBufferItem(blueprintId?: string) {
 export function bufferMismatch(blueprintId: string, item: string) {
   if (blueprintId === METHANE_GENERATOR.host && !generatorFuel(item))
     return 'Load Methane and Oxygen only.';
-  if (blueprintId === 'hydroponics_01') return 'Garden outlet only.';
-  if (blueprintId === 'digester_01' && !['water', 'food', 'biomass'].includes(item))
-    return 'Load water, biomass or food.';
+  if (blueprintId === 'hydroponics_01' && item !== 'enriched_soil') return 'Load enriched soil only.';
+  if (blueprintId === 'digester_01' && !['water', 'food', 'spoiled_food', 'biomass'].includes(item))
+    return 'Load water, waste, biomass or food.';
   const expected = requiredBufferItem(blueprintId);
   if (!expected || item === expected) return;
   if (expected === 'food') return 'Load food only.';
