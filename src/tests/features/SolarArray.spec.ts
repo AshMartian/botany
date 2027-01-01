@@ -47,6 +47,9 @@ it('preserves clear-day rating, shelters continuously in storms and never genera
   }
 });
 it('runs bounded night cleaning after closure and handles polar day/night without infinite phases', () => {
+  expect(solarOperation({ ...day, up: -0.01, dust: 0.9, secondsToSunset: 1430 }).label).toBe(
+    'Night · cleaning'
+  );
   expect(solarOperation({ ...day, up: -0.01, secondsToSunset: 1430 })).toMatchObject({
     cleaning: true,
     powerFactor: 0,
@@ -92,7 +95,7 @@ it('aligns independently rotated, instanced arrays with the same real sun and su
 it('stows within swept bounds, limits motion, freezes after consuming elapsed simulation time and reconstructs on reload', () => {
   setup();
   const root = createProceduralBuilding('solar_array', 'placed_test', scene);
-  const blade = root.getChildMeshes().find(m=>m.name.endsWith('_petal_inner_0'))!;
+  const blade = root.getChildMeshes().find((m) => m.name.endsWith('_petal_inner_0'))!;
   expect(blade.getVerticesData('normal')![1]).toBeCloseTo(1);
   expect(blade.material!.backFaceCulling).toBe(true);
   const animator = solarAnimator();
@@ -120,7 +123,7 @@ it('stows within swept bounds, limits motion, freezes after consuming elapsed si
       }
     }
   expect(head.metadata.solarOpening).toBe(0);
-  expect(signalMount(root, 'solar_array_01')?.seat.asArray()).toEqual([.43, .155, 0]);
+  expect(signalMount(root, 'solar_array_01')?.seat.asArray()).toEqual([0.43, 0.155, 0]);
   const q = head.rotationQuaternion!.clone();
   for (let f = 0; f < 100; f++) animator.update(root, point, 'raster', storm, true, 12, 0.1);
   expect(head.rotationQuaternion!.equalsWithEpsilon(q)).toBe(true);

@@ -35,7 +35,11 @@ export default (options = {}) => {
         }, qa.aliases.array);
       const initial = await read();
       qa.log('initial-cycle-state', initial);
-      qa.check('trial-starts-before-boundary', dawn ? initial.pose.solarOpening < .05 : initial.pose.solarOpening > .2, initial);
+      qa.check(
+        'trial-starts-before-boundary',
+        dawn ? initial.pose.solarOpening < 0.05 : initial.pose.solarOpening > 0.2,
+        initial
+      );
       await captureUi(qa.page, info, 'cycle-initial.png');
       if (dawn) {
         await qa.page.waitForFunction(
@@ -66,6 +70,12 @@ export default (options = {}) => {
           closed.pose.solarOpening < 0.01 && closed.kw === 0 && closed.pose.solarCleaning,
           closed
         );
+        const label = qa.page
+          .getByTestId('building-inspector')
+          .getByRole('tabpanel', { name: 'Operate', exact: true })
+          .getByText('Night · cleaning', { exact: true });
+        await label.waitFor();
+        qa.check('night-cleaning-status-visible', await label.isVisible());
       }
       await captureUi(qa.page, info, 'cycle-result.png');
       await qa.checkpoint('cycle-result');
@@ -75,6 +85,10 @@ export default (options = {}) => {
     },
     async afterReload(qa) {
       await qa.inspect('array');
+      await qa.page.waitForFunction(
+        (id) => !!window.scene.getTransformNodeByName('placed_' + id + '_solar_head')?.metadata,
+        qa.aliases.array
+      );
       const pose = await qa.page.evaluate(
         (id) => window.scene.getTransformNodeByName('placed_' + id + '_solar_head')?.metadata,
         qa.aliases.array

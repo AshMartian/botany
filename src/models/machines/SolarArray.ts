@@ -23,18 +23,18 @@ export function solarOperation(weather: SolarWeather, enabled = true) {
   // one local 18:00 maintenance window instead of an infinite timer.
   const sinceSunset = Number.isFinite(weather.secondsToSunset)
     ? (SOL_SECONDS - weather.secondsToSunset) % SOL_SECONDS
-    : ((((weather.localHour - 18) * 60) % 1440) + 1440) % 1440;
+    : (((((weather.localHour - 18) * SOL_SECONDS) / 24) % SOL_SECONDS) + SOL_SECONDS) % SOL_SECONDS;
   const cleaning = enabled && weather.up <= 0 && sinceSunset >= 8 && sinceSunset < 32;
   const label = !enabled
     ? 'Parked'
-    : weather.dust >= 0.65
-      ? 'Storm shelter'
-      : storm > 0
-        ? 'Dust shelter'
-        : weather.up <= 0
-          ? cleaning
-            ? 'Night · cleaning'
-            : 'Night · sheltered'
+    : weather.up <= 0
+      ? cleaning
+        ? 'Night · cleaning'
+        : 'Night · sheltered'
+      : weather.dust >= 0.65
+        ? 'Storm shelter'
+        : storm > 0
+          ? 'Dust shelter'
           : opening < 0.98
             ? weather.localHour > 12
               ? 'Closing for night'

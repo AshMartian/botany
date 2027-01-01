@@ -89,7 +89,7 @@ it('keeps wire previews, Flow labels and reserve metering in sync as the sun set
     generationKw: night.generationKw,
     wireKw: night.wireKw,
   });
-  expect(flow.machines.get('sun')?.label).toBe('No sunlight');
+  expect(flow.machines.get('sun')?.label).toBe('No solar output');
   expect(flow.lines.get('wire')?.label).toBe('No supply');
   expect(JSON.stringify(data)).toBe(before);
 });

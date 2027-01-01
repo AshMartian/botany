@@ -5,31 +5,35 @@ import { chromium } from 'playwright';
 import { temporaryViteCache } from './temporary-cache.mjs';
 async function main() {
   const out = path.resolve(process.argv[2] || '/mnt/sammy/qa/solar-petals/visual-r1');
-  await mkdir(out, { recursive: true });
-  const server = await createServer({
-    configFile: 'vite.app.config.ts',
-    cacheDir: temporaryViteCache(),
-    server: { host: '127.0.0.1', port: 4396, strictPort: true, watch: null, hmr: false },
-    optimizeDeps: { entries: [path.resolve('scripts/qa/solar-scene.ts')] },
-    plugins: [
-      {
-        name: 'solar-visual-fixture',
-        configureServer(s) {
-          s.middlewares.use('/solar-lab', (_req, res) => {
-            res.setHeader('Content-Type', 'text/html');
-            res.end(
-              '<html><body style="margin:0"><canvas style="width:100vw;height:100vh;display:block"></canvas><script type="module" src="/scripts/qa/solar-scene.ts"></script></body></html>'
-            );
-          });
-        },
-      },
-    ],
-  });
+  await mkdir(path.dirname(out), { recursive: true });
+  await mkdir(out); // Never replace an earlier visual attempt.
+  const externalUrl = process.argv[3];
+  const server = externalUrl
+    ? undefined
+    : await createServer({
+        configFile: 'vite.app.config.ts',
+        cacheDir: temporaryViteCache(),
+        server: { host: '127.0.0.1', port: 4396, strictPort: true, watch: null, hmr: false },
+        optimizeDeps: { entries: [path.resolve('scripts/qa/solar-scene.ts')] },
+        plugins: [
+          {
+            name: 'solar-visual-fixture',
+            configureServer(s) {
+              s.middlewares.use('/solar-lab', (_req, res) => {
+                res.setHeader('Content-Type', 'text/html');
+                res.end(
+                  '<html><body style="margin:0"><canvas style="width:100vw;height:100vh;display:block"></canvas><script type="module" src="/scripts/qa/solar-scene.ts"></script></body></html>'
+                );
+              });
+            },
+          },
+        ],
+      });
   let browser;
   const observations = [];
   const errors = [];
   try {
-    await server.listen();
+    await server?.listen();
     browser = await chromium.launch({
       executablePath: '/usr/bin/chromium-browser',
       headless: true,
@@ -37,21 +41,26 @@ async function main() {
     });
     const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
     page.on('pageerror', (e) => errors.push(e.message));
-    await page.goto('http://127.0.0.1:4396/solar-lab', {
+    await page.goto(externalUrl ?? 'http://127.0.0.1:4396/solar-lab', {
       timeout: 120000,
       waitUntil: 'domcontentloaded',
     });
+    if (errors.length) throw Error(errors.join('\n'));
     await page.waitForFunction(() => window.solarLab, null, { timeout: 120000 });
     const shot = async (name, options = {}) => {
-      const reading = await page.evaluate(({ weather, seconds = 0, enabled = true, view }) => {
-        const q = window.solarLab;
-        if (view) {
-          q.camera.alpha = view[0];
-          q.camera.beta = view[1];
-          q.camera.radius = view[2];
-        }
-        return q.pose({ ...q.day, ...weather }, enabled, seconds);
-      }, options);
+      const reading = await page.evaluate(
+        ({ weather, seconds = 0, enabled = true, view, targetY }) => {
+          const q = window.solarLab;
+          if (targetY !== undefined) q.camera.target.y = targetY;
+          if (view) {
+            q.camera.alpha = view[0];
+            q.camera.beta = view[1];
+            q.camera.radius = view[2];
+          }
+          return q.pose({ ...q.day, ...weather }, enabled, seconds);
+        },
+        options
+      );
       await page.evaluate(async () => {
         await window.solarLab.scene.whenReadyAsync();
       });
@@ -81,7 +90,8 @@ async function main() {
     await page.evaluate(() => window.solarLab.cutaway(true));
     await shot('10-cleaning-cutaway-start', {
       weather: { up: -0.1, secondsToSunset: 1431.9 },
-      view: [-1.1, 1.1, 5],
+      view: [-1.1, 1.4, 3],
+      targetY: 2.55,
     });
     await shot('11-cleaning-cutaway-end', { weather: { up: -0.1, secondsToSunset: 1426 } });
     await page.evaluate(() => window.solarLab.cutaway(false));
@@ -103,11 +113,14 @@ async function main() {
     if (errors.length) throw Error(errors.join('\n'));
     console.log(out);
   } catch (error) {
-    await writeFile(path.join(out, 'report.json'), JSON.stringify({result:'fail',failure:String(error),errors,observations},null,2));
+    await writeFile(
+      path.join(out, 'report.json'),
+      JSON.stringify({ result: 'fail', failure: String(error), errors, observations }, null, 2)
+    );
     throw error;
   } finally {
     await browser?.close();
-    await server.close();
+    await server?.close();
   }
 }
 main().catch((error) => {

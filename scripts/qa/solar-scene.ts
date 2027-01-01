@@ -55,11 +55,16 @@ function pose(weather = day, enabled = true, seconds = 0) {
       1 / 60
     );
   }
+  (engine as any)._drawCalls.fetchNewFrame();
   scene.render();
   const head = scene.getTransformNodeByName('probe_solar_head')!;
   return {
     metadata: head.metadata,
     normal: Vector3.TransformNormal(Vector3.Up(), head.getWorldMatrix()).normalize().asArray(),
+    wipers: ['inner', 'outer'].map((part) => {
+      const node = scene.getTransformNodeByName('probe_solar_' + part + '_wiper_0')!;
+      return { part, local: node.position.asArray(), world: node.getAbsolutePosition().asArray() };
+    }),
     meshes: root.getChildMeshes().length,
     vertices: root.getChildMeshes().reduce((s, m) => s + m.getTotalVertices(), 0),
     uniqueGeometries: new Set(
@@ -91,12 +96,14 @@ function pose(weather = day, enabled = true, seconds = 0) {
       animator.update(placed, { x: 1000, z: 1000 }, 'raster', day, true, clock, 0.016);
       flowers.push(placed);
     }
+    camera.target.y = 1.5;
     camera.radius = 30;
     camera.beta = 0.65;
     await scene.whenReadyAsync();
     scene.render();
     const frames = [];
     for (let i = 0; i < 30; i++) {
+      (engine as any)._drawCalls.fetchNewFrame();
       const start = performance.now();
       scene.render();
       frames.push(performance.now() - start);

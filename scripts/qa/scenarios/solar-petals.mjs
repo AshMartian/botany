@@ -26,27 +26,53 @@ export default (options = {}) => {
         ? qa.aliases.built
         : await qa.place('solar_array_01', { name: 'built', x: -5, z: 8, turns: 1 });
       if (placementCounter) {
-        qa.log('placement-inputs-from-overview', {activations:await placementCounter.count(), rotationSteps:1, cameraAndOpeningOverviewExcluded:true});
+        qa.log('placement-inputs-from-overview', {
+          activations: await placementCounter.count(),
+          rotationSteps: 1,
+          cameraAndOpeningOverviewExcluded: true,
+        });
         await placementCounter.stop();
       }
       if (!seeded && options.correction === 'true') {
         const world = await qa.world();
         await qa.activate(world.getByTestId('construction-undo'));
-        const undone = await qa.waitFor(s=>!s.sites.some(site=>site.id===id));
-        const quantity = (s,key)=>s.inventory.filter(i=>i.id===key).reduce((sum,i)=>sum+i.quantity,0);
-        qa.check('undo-refunds-one-array',quantity(undone,'solar_cell')===2&&quantity(undone,'wire')===2&&quantity(undone,'iron')===1,undone.inventory);
-        await qa.activate(world.getByRole('button',{name:'Structures',exact:true}));
-        const market=world.getByTestId('structure-market');
+        const undone = await qa.waitFor((s) => !s.sites.some((site) => site.id === id));
+        const quantity = (s, key) =>
+          s.inventory.filter((i) => i.id === key).reduce((sum, i) => sum + i.quantity, 0);
+        qa.check(
+          'undo-refunds-one-array',
+          quantity(undone, 'solar_cell') === 2 &&
+            quantity(undone, 'wire') === 2 &&
+            quantity(undone, 'iron') === 1,
+          undone.inventory
+        );
+        await qa.activate(world.getByRole('button', { name: 'Structures', exact: true }));
+        const market = world.getByTestId('structure-market');
         await market.getByTestId('blueprint-solar_array_01').hover();
         await qa.activate(market.getByTestId('build-blueprint-solar_array_01'));
         await qa.page.keyboard.press('Escape');
-        const cancelled=await qa.state();
-        qa.check('cancel-preview-keeps-refund-and-no-site',!cancelled.sites.some(site=>site.id===id)&&JSON.stringify(cancelled.inventory)===JSON.stringify(undone.inventory));
+        const cancelled = await qa.state();
+        qa.check(
+          'cancel-preview-keeps-refund-and-no-site',
+          !cancelled.sites.some((site) => site.id === id) &&
+            JSON.stringify(cancelled.inventory) === JSON.stringify(undone.inventory)
+        );
         await qa.world(); // Escape returns to walking; reopen through normal input.
         await qa.activate(world.getByTestId('construction-redo'));
-        const redone=await qa.waitFor(s=>s.sites.some(site=>site.id===id));
-        qa.check('redo-pays-once-and-restores-identity',quantity(redone,'solar_cell')===0&&quantity(redone,'wire')===0&&quantity(redone,'iron')===0,redone.inventory);
-        qa.log('correction-inputs',{pointerActivations:4,keyboard:['Escape','N (reopen construction drone)'],scope:'Undo, open catalog, choose preview, Escape cancel, Redo; waits separate. Count inferred from explicit actions.'});
+        const redone = await qa.waitFor((s) => s.sites.some((site) => site.id === id));
+        qa.check(
+          'redo-pays-once-and-restores-identity',
+          quantity(redone, 'solar_cell') === 0 &&
+            quantity(redone, 'wire') === 0 &&
+            quantity(redone, 'iron') === 0,
+          redone.inventory
+        );
+        qa.log('correction-inputs', {
+          pointerActivations: 4,
+          keyboard: ['Escape', 'N (reopen construction drone)'],
+          scope:
+            'Undo, open catalog, choose preview, Escape cancel, Redo; waits separate. Count inferred from explicit actions.',
+        });
       }
       const state = await qa.state(),
         site = state.sites.find((s) => s.id === id);
