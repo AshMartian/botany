@@ -46,7 +46,7 @@ const envelopes: Record<ProceduralBuildingPreset, Envelope | null> = {
   landing_pad: [4, 4, 1.1],
   hydroponics: [2, 2, 2.4],
   commons: [3.2, 3.4, 5, 0.22],
-  solar_array: [1.6, 0.95, 2.45],
+  solar_array: [1.75, 1.75, 3.5],
   wind_turbine: [2.55, 1.05, 8.75],
   floodlight: [0.42, 0.42, 4.22],
   power_pylon: [1.2, 0.75, 5],
