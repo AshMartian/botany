@@ -23,6 +23,7 @@ import { getItemIconById, getItemIconByName } from '@/models/inventory/ItemIconR
 import { useInventoryStore } from '@/stores/inventoryStore';
 import { usePlayerStore } from '@/stores/playerStore';
 import { useProductionStore } from '@/stores/productionStore';
+import { useDroneLayersStore } from '@/stores/droneLayersStore';
 import { useBuildingStore } from '@/stores/buildingStore';
 import { oreWeightsAtPoint } from '@/models/terrain/OrePresentation';
 import { newOreState, type OreDeposit } from '@/models/terrain/UndergroundOre';
@@ -150,6 +151,16 @@ it('removes pickable flags as soon as the scanner and drone are both inactive', 
     stackId: 'scanner',
     position: { type: 'hotbar', index: 0 },
   });
+  inventory.activeHotbarSlot = 0;
+  const layers = useDroneLayersStore();
+  layers.deposits = false;
+  await nextTick();
+  expect(stake()).toBeNull();
+  expect(scene.meshes.some((m) => m.metadata?.oreBeacon)).toBe(false);
+  layers.deposits = true;
+  await nextTick();
+  scene.onBeforeRenderObservable.notifyObservers(scene);
+  expect(stake()).not.toBeNull();
   inventory.activeHotbarSlot = -1;
   useBuildingStore().worldBuild = null;
   await nextTick();

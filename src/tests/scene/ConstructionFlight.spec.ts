@@ -224,3 +224,24 @@ it('glides between designs, retargets from the displayed pose, and gives control
   view.frameDesign(home, 44, refresh);
   expect(view.flying).toBe(false);
 });
+
+it('keeps the same screen and picking anchor when panels change the usable area', () => {
+  view.pan(48, -21);
+  view.orbit(60, -30);
+  view.zoom(0.82);
+  const x = innerWidth * 0.35, y = innerHeight * 0.45;
+  const ground = known(view.surface(x, y));
+  const before = eye().position.clone(), fov = eye().fov;
+  for (const width of [0.95, 0.5, 0.7]) {
+    view.setWorkArea(width);
+    step();
+    const projected = known(view.screenPoint(ground)), picked = known(view.surface(x, y));
+    expect(projected.x).toBeCloseTo(x, 1);
+    expect(projected.y).toBeCloseTo(y, 1);
+    expect(picked.x).toBeCloseTo(ground.x, 2);
+    expect(picked.z).toBeCloseTo(ground.z, 2);
+    expect(view.viewportWidth).toBeCloseTo(innerWidth * width);
+    expect(eye().position.equalsWithEpsilon(before)).toBe(true);
+    expect(eye().fov).toBe(fov);
+  }
+});
