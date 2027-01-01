@@ -10,8 +10,7 @@ import { climateActive, climateAt, SOL_SECONDS } from '@/models/MarsClimate';
 import { worldPosition } from '@/models/machines/Spatial';
 import { METHANE_GENERATOR, methanePowerKw } from '@/models/machines/MethaneGenerator';
 import WorldManager from '@/models/terrain/WorldManager';
-import { gardenOutlet } from '@/models/machines/GardenOutlet';
-import { soyDemand } from '@/models/biology/Soy';
+import { SOY_SECONDS, soyDemand } from '@/models/biology/Soy';
 import { wiredSites, type SiteLine } from '@/models/building/SitePlan';
 import { planResourceConsumption } from '@/models/inventory/ResourceCost';
 import { SEEDER, MATURE_LITRES } from '@/models/machines/Irrigation';
@@ -590,9 +589,6 @@ export function routeIrrigation(
 ) {
   const d = colony.data;
   const sites = useBuildingStore().placedBuildings;
-  const outlets = new Set<string>();
-  for (const id of Object.keys(production.soy ?? {}))
-    if (gardenOutlet(production, sites, id)?.food) outlets.add(id);
   return routeWater(
     sites,
     d.disabled,
@@ -617,6 +613,8 @@ export function routeIrrigation(
     lines,
     siteEfficiency,
     production.soy ? (id) => soyDemand(production, id) : undefined,
-    (id) => outlets.has(id)
+    // A local bin allows growth independently of pantry space, even without belts.
+    (id) => !!production.soy?.[id]?.planted,
+    (id) => production.soy?.[id]?.progress === SOY_SECONDS
   );
 }

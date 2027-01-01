@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { foodStage } from '@/models/machines/Freshness';
 import { organicRoom } from '@/models/machines/OrganicInlet';
 import { bufferMismatch, servesMeals } from '@/models/machines/PlanetIndustry';
 import { mealReservations } from '@/services/Dining';
@@ -39,9 +40,9 @@ const stock = computed(() => ({
 }));
 const generator = computed(() => props.site.blueprintId === METHANE_GENERATOR.host);
 const items = computed(() =>
-  ['freezer_01','restaurant_01','grocery_01'].includes(props.site.blueprintId) ? ['food'] :
-  props.site.blueprintId === 'hydroponics_01' ? ['food','biomass'] :
-  props.site.blueprintId === 'digester_01' ? ['water','biomass','food','nutrients','methane'] :
+  ['freezer_01','restaurant_01','grocery_01'].includes(props.site.blueprintId) ? ['food', 'spoiled_food'] :
+  props.site.blueprintId === 'hydroponics_01' ? ['food', 'spoiled_food', 'biomass', 'enriched_soil'] :
+  props.site.blueprintId === 'digester_01' ? ['water', 'spoiled_food', 'biomass', 'food', 'nutrients', 'methane'] :
   generator.value ? Object.keys(METHANE_GENERATOR.fuel) :
   props.site.blueprintId === 'rover_pad_01'
     ? ['maintenance_kit']
@@ -280,6 +281,12 @@ async function transfer(direction: Direction, stackId?: string, slot?: number, p
 function transferLimit(id: string, shelf: 'pack' | 'here', count: number) {
   return Math.min(count, shelf === 'pack' ? (hauler.value ? 0 : loadLimit(id)) : collectLimit(id));
 }
+// Replace the generic transfer hint when inspecting food, never a blocker.
+const foodGuide = computed(() => {
+  if (!hasSelection.value || item.value !== 'food' || source.value !== 'withdraw') return '';
+  const stage = foodStage(production.data.units[props.site.id]);
+  return stage ? 'Oldest · ' + stage : '';
+});
 const selectedMoveLabel = computed(() => {
   const shelf = source.value === 'deposit' ? 'pack' : 'here';
   const count = shelf === 'pack' ? selectedPack.value?.quantity ?? 0 : stock.value[item.value] ?? 0;
@@ -314,7 +321,7 @@ function moveSelected() {
       <p v-if="storage.overflow" role="alert">
         {{ storage.overflow }} items over capacity. Collect items to make room.
       </p>
-      <p v-else-if="!hauler && !storage.free">Storage full. Collect items to make room.</p>
+      <p v-else-if="!hauler && !storage.free">{{ stock.spoiled_food ? 'Route waste to a Bio Digester.' : 'Storage full. Collect items to make room.' }}</p>
     </div>
     <button type="button" class="group-trigger" :aria-expanded="filtersOpen" :aria-label="'Storage filters: ' + (tabs.find(tab => tab.id === filter)?.label ?? 'All')" @click="filtersOpen = !filtersOpen"><WorldBuildIcon name="grid" /> Filters <span class="filter-current">· {{ tabs.find(tab => tab.id === filter)?.label ?? 'All' }}</span></button>
     <div class="groups" :class="{ 'filters-open': filtersOpen }" role="group" aria-label="Stored material groups">
@@ -390,6 +397,7 @@ function moveSelected() {
         }}</span>
         <template v-if="!saving && !message">
           <span v-if="hint" class="hint">{{ hint }}</span>
+          <span v-else-if="foodGuide" class="guide">{{ foodGuide }}</span>
           <span v-else class="guide">{{
             compact ? 'Tap or drag · Shift half · Ctrl one' : storage.used ? 'Drag to transfer a stack' : 'Drop pack items into storage'
           }}</span>

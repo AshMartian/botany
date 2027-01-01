@@ -427,11 +427,12 @@ function harvester(p: Parts) {
   p.drum([0, 1.986, 0], 0.144, 0.083, orange, 'enamel', 10, 0.1);
 }
 
-const cups = Array.from({ length: SOY_POTS }, (_, i) => {
+export const soySockets = Array.from({ length: SOY_POTS }, (_, i) => {
   const outer = i < 9;
   const yaw = (i * tau) / (outer ? 9 : 5);
-  const [x, y, z] = radial(outer ? 1.19 : 0.55, outer ? 0.68 : 0.92, yaw);
-  return { x, y, z, yaw, outer };
+  const radius = outer ? 1.19 : 0.55;
+  const [x, y, z] = radial(radius, outer ? 0.68 : 0.92, yaw);
+  return { x, y, z, yaw, outer, radius };
 });
 
 function greenhouse(p: Parts) {
@@ -466,8 +467,12 @@ function greenhouse(p: Parts) {
   p.drum([0, 1.24, 0], 0.085, 1.65, cool);
   p.drum([0, 1.91, 0], 0.47, 0.073, steel);
   p.drum([0, 1.862, 0], 0.42, 0.025, yellow, 'light');
+  // The feed hopper stays fixed while the overhead picker swivels on the mast.
+  p.drum([0, 0.79, 0.27], 0.063, 0.72, steel);
+  p.drum([0, 1.162, 0.27], 0.067, 0.113, teal, 'enamel', 12, 0.122);
+  p.drum([0, 1.221, 0.27], 0.105, 0.008, ink);
   p.ring([0, 0.57, 0], 2.4, 0.125, teal, 24);
-  for (const { x, y: h, z } of cups) {
+  for (const { x, y: h, z } of soySockets) {
     p.drum([x, (h + 0.43) / 2, z], 0.245, h - 0.43, porcelain, 'enamel', 10, 0.283);
     p.drum([x, h, z], 0.29, 0.072, teal, 'enamel', 10);
     p.drum([x, h + 0.04, z], 0.245, 0.03, ink, 'steel', 10);
@@ -485,7 +490,7 @@ function cropShape(second: number, cup: number) {
     shape = soySpecimen(second / (SOY_SECONDS - 1), variant);
     soyShapes.set(key, shape);
   }
-  const { x, y, z, outer } = cups[cup];
+  const { x, y, z, outer } = soySockets[cup];
   // Allow for the thickness of the curved supports inside the glass.
   const scale = (outer ? 0.46 : 0.45) + 0.018 * Math.sin(3.7 * cup);
   const frame = Matrix.Compose(
@@ -527,7 +532,7 @@ export function soyCanopy(root: TransformNode) {
     }
     mesh.isVisible = true;
     const p = new Parts(false);
-    for (const { x, y, z } of cups) p.drum([x, y + 0.057, z], 0.232, 0.014, '#70442d', 'leaf', 10);
+    for (const { x, y, z } of soySockets) p.drum([x, y + 0.057, z], 0.232, 0.014, '#70442d', 'leaf', 10);
     const [base, ...others] = p.batches.get('leaf')!;
     for (const i of planted) others.push(cropShape(second, i));
     base.merge(others).applyToMesh(mesh);
@@ -996,7 +1001,7 @@ export function buildIndustrial(
     mesh.parent = root;
     if (type === 'hydroponics' && surface === 'steel') {
       const planters = ringSlots.map(({ id }, i): PlanterSpan => {
-        const { x, y, z, yaw } = cups[i * 3];
+        const { x, y, z, yaw } = soySockets[i * 3];
         return { id, x, y: y + 0.065, z, yaw, first: 0, end: 0, height: 0.67, radius: 0.307 };
       });
       mesh.metadata = { planters };

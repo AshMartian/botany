@@ -167,3 +167,14 @@ it('explains a reserved meal in an empty pack on selection and direct transfer',
   expect(view.getByTestId('storage-transfer-status').textContent).toBe('Reserved for residents');
   expect(command).not.toHaveBeenCalled();
 });
+
+it('shows the oldest food stage in place and keeps waste available for a separate transfer', async () => {
+  const { FOOD_LIFE } = await import('@/models/machines/Freshness');
+  const view = open({ food: 3, spoiled_food: 2 }, true);
+  view.zone.foodAges = { 0: 2, [FOOD_LIFE - 1]: 1 };
+  await fireEvent.click(view.getByTestId('stock-here-food'));
+  expect(view.getByTestId('storage-transfer-hint').textContent).toContain('Oldest · Use soon');
+  expect(view.command).not.toHaveBeenCalled();
+  await fireEvent.click(view.getByTestId('stock-here-spoiled_food'), { ctrlKey: true });
+  expect(view.command).toHaveBeenCalledWith('zone', 'spoiled_food', 1, 'withdraw');
+});

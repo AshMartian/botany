@@ -2,7 +2,7 @@ import { AutomationRegistry } from '../machines/AutomationSDK';
 import { structureUpgrade } from '@/models/building/StructureUpgrades';
 import type { ProceduralBuildingPreset } from '@/models/building/BuildObject';
 import { BuildRegistry } from '@/models/building/BuildRegistry';
-import { extension } from '@/models/building/FactoryLayout';
+import { floorExtension, type FactoryExpansion } from '@/models/building/FactoryLayout';
 import { BAY, CORE, cell, floorY, portDistance } from '@/models/building/FloorPlan';
 import { rotationYaw } from '@/models/building/FoundationFootprint';
 import type { ProductionSite } from '../machines/Production';
@@ -71,7 +71,11 @@ const envelopes: Record<ProceduralBuildingPreset, Envelope | null> = {
   hauler: null,
 };
 
-export function addStructure(result: Obstacle[], site: ProductionSite) {
+export function addStructure(
+  result: Obstacle[],
+  site: ProductionSite,
+  expanded: FactoryExpansion = true
+) {
   if (AutomationRegistry.get(site.blueprintId)?.conveyorTransit) return;
   const yaw = rotationYaw(site.rotation);
   const sin = Math.sin(yaw),
@@ -116,7 +120,7 @@ export function addStructure(result: Obstacle[], site: ProductionSite) {
   box(
     0,
     z * width,
-    (halfX + (site.factoryLayout === 1 ? extension : 0)) * width,
+    (halfX + (site.factoryLayout === 1 ? floorExtension(expanded) : 0)) * width,
     halfZ * width,
     height * heightScale
   );

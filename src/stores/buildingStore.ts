@@ -1,3 +1,4 @@
+import { factoryFootprint } from '@/models/building/FactoryLayout';
 import { activeHours, supportsActiveHours, type ActiveHours } from '@/models/machines/ActiveHours';
 import { FLOODLIGHT, floodlightSettings, type FloodlightSettings } from '@/models/building/FloodlightSpec';
 import { afterCommit, withSharedMutation, type RoomOwner } from '@/services/shared/SharedActions';
@@ -736,6 +737,12 @@ export const useBuildingStore = defineStore('building', {
     },
     configuredBlueprint(blueprint: IBuildObject): IBuildObject {
       const source = this.moveSource();
+      if (source?.factoryLayout === 1 && blueprint.id === source.blueprintId) {
+        const expanded = useProductionStore().data.units[source.id]?.expanded ?? false;
+        const shape = factoryFootprint(expanded);
+        return { ...blueprint, previewFactoryExpansion: expanded, foundationFootprint: shape,
+          footprintRadius: Math.hypot(shape.width, shape.depth) / 2 };
+      }
       if (source && blueprint.id === source.blueprintId)
         return {
           ...blueprint,
@@ -765,6 +772,19 @@ export const useBuildingStore = defineStore('building', {
       const claim = claimId ? useProductionStore().data.recovery?.[claimId] : undefined;
       if (blueprint.id === POWERPACK.host && claim?.blueprintId === POWERPACK.host)
         return { ...blueprint, previewPowerpackModules: powerpackModules(claim.kit) };
+      if (
+        blueprint.id === 'industrial_factory_01' &&
+        claim?.blueprintId === blueprint.id &&
+        claim.kit?.expanded
+      ) {
+        const shape = factoryFootprint(claim.kit.expanded);
+        return {
+          ...blueprint,
+          previewFactoryExpansion: claim.kit.expanded,
+          foundationFootprint: shape,
+          footprintRadius: Math.hypot(shape.width, shape.depth) / 2,
+        };
+      }
       const stage =
         claim?.blueprintId === blueprint.id && claim.kit?.upgradeLevel !== undefined
           ? structureUpgrade({ blueprintId: blueprint.id, upgradeLevel: claim.kit.upgradeLevel })

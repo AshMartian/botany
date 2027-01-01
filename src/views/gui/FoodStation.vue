@@ -2,6 +2,7 @@
 import { computed, ref } from 'vue';
 import { diningStatus, diningVenue } from '@/services/Dining';
 import { organicRoom } from '@/models/machines/OrganicInlet';
+import { foodStage } from '@/models/machines/Freshness';
 import { DIGESTER, DIGEST_SECONDS } from '@/models/machines/Digester';
 import { bufferCapacity, usedCapacity } from '@/models/machines/FactoryFlow';
 import { useBuildingStore, type PlacedBuildingData } from '@/stores/buildingStore';
@@ -32,9 +33,20 @@ const stored = (item: string) => unit.value?.stock[item] ?? 0;
 const held = (item: string) => pack.items.reduce((n, i) => n + (i.id === item ? i.quantity : 0), 0);
 const pending = ref(false),
   error = ref('');
+const frozen = computed(
+  () => !colony.data.disabled[props.site.id] && unit.value?.status === 'Frozen'
+);
+const stage = computed(() => foodStage(unit.value) || 'Fresh');
 const groups = computed(() => [
-  { load: true, items: digest.value ? ['water', 'biomass', 'food'] : ['food'] },
-  { load: false, items: digest.value ? ['nutrients', 'methane'] : ['food'] },
+  { load: true, items: digest.value ? ['water', 'biomass', 'spoiled_food'] : ['food'] },
+  {
+    load: false,
+    items: digest.value
+      ? ['nutrients', 'methane']
+      : stored('spoiled_food')
+        ? ['food', 'spoiled_food']
+        : ['food'],
+  },
 ]);
 function available(item: string, load: boolean) {
   return load
@@ -57,19 +69,31 @@ async function move(item: string, load: boolean) {
 <template>
   <section class="food-station" data-testid="food-station">
     <template v-if="digest">
-      <div class="row"><strong>Water + biomass or food</strong><span>4 kW · 30 s</span></div>
+      <div class="row"><strong>Nutrients + methane</strong><span>4 kW · 30 s</span></div>
       <progress :max="DIGEST_SECONDS" :value="unit?.progress ?? 0" aria-label="Digestion" />
     </template>
     <template v-else>
       <div class="row">
-        <strong>Food {{ stored('food') }} / {{ cap }}</strong>
+        <strong
+          >Food {{ stored('food') }} / {{ cap
+          }}<template v-if="stored('spoiled_food')">
+            · {{ stored('spoiled_food') }} spoiled</template
+          ><template v-else-if="stats && stored('food')"> · {{ stage }}</template></strong
+        >
         <span v-if="stats"
           >{{ stats.guests }}/{{ stats.seats }}
           {{ site.blueprintId === 'grocery_01' ? 'pickups' : 'guests' }}</span
         >
-        <span v-else>1 kW · belts</span>
+        <span v-else-if="!stored('food')">1 kW · {{ frozen ? 'Cooling' : 'Offline' }}</span>
+        <span v-else :class="{ warning: !frozen }">{{
+          frozen ? 'Frozen' : 'Thawing · ' + stage
+        }}</span>
       </div>
-      <progress :max="cap" :value="stored('food')" aria-label="Food stock" />
+      <progress
+        :max="cap"
+        :value="stored('food') + stored('spoiled_food')"
+        aria-label="Food stock"
+      />
       <div v-if="stats" class="row">
         <span v-if="!stats.homes" class="warning">Face nearby homes · clear the path</span>
         <span v-else>{{ stats.homes }} {{ stats.homes === 1 ? 'home' : 'homes' }} in reach</span>
@@ -84,14 +108,14 @@ async function move(item: string, load: boolean) {
           :key="item"
           type="button"
           :disabled="pending || !production.ready || !available(item, group.load)"
-          :aria-label="(group.load ? 'Load' : 'Take') + ' 1 ' + item"
+          :aria-label="(group.load ? 'Load' : 'Take') + ' 1 ' + item.replace('_', ' ')"
           @click="move(item, group.load)"
         >
           <b v-if="digest"><ResourceItemIcon :item="item" decorative />{{ stored(item) }}</b>
-          <template v-if="digest">{{ item }}</template>
+          <template v-if="digest">{{ item === 'spoiled_food' ? 'waste' : item }}</template>
           <template v-else
             ><ResourceItemIcon :item="item" decorative />{{
-              group.load ? 'Load 1' : 'Take 1'
+              group.load ? 'Load 1' : item === 'spoiled_food' ? 'Take waste' : 'Take 1'
             }}</template
           >
         </button>

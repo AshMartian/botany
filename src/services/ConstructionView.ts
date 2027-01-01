@@ -12,6 +12,7 @@ import {
 } from '@babylonjs/core';
 import { distance } from '@/models/building/SitePlan';
 import type { Point2 } from '@/models/machines/Spatial';
+import { performanceService } from './PerformanceService';
 
 // Interpolate the viewing distance and the point we're looking at together.
 // Turning a drone back toward the pilot then follows an arc, even at +/-π.
@@ -196,6 +197,14 @@ export class ConstructionView {
     }
   }
   private update(tick = false) {
+    const started = performanceService.begin();
+    try {
+      this.updateCamera(tick);
+    } finally {
+      performanceService.end('build.camera', started);
+    }
+  }
+  private updateCamera(tick: boolean) {
     const flight = this.flight;
     const dest = flight?.returning && this.original ? shoulder(this.original) : this.drone();
     if (flight) {

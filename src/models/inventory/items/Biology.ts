@@ -29,7 +29,7 @@ export class Nutrients extends Resource {
     });
   }
   override getDescription() {
-    return 'Mix with regolith in a Soil Reclaimer for double soil.';
+    return 'Mix with regolith for two enriched soil.';
   }
 }
 
@@ -45,7 +45,39 @@ export class Food extends Resource {
     });
   }
   override getDescription() {
-    return 'Stock a restaurant or grocery. Send surplus meals to a Bio Digester.';
+    return 'Serve within three sols. Powered freezers pause spoilage.';
+  }
+}
+
+export class SpoiledFood extends Resource {
+  constructor(quantity = 1) {
+    super({
+      id: 'spoiled_food',
+      name: 'Spoiled Food',
+      quantity,
+      stackable: true,
+      maxStackSize: 30,
+      iconPath: '/resources/graphics/textures/items/spoiled_food.svg',
+    });
+  }
+  override getDescription() {
+    return 'Send to a Bio Digester for methane and nutrients.';
+  }
+}
+
+export class EnrichedSoil extends Resource {
+  constructor(quantity = 1) {
+    super({
+      id: 'enriched_soil',
+      name: 'Enriched Soil',
+      quantity,
+      stackable: true,
+      maxStackSize: 20,
+      iconPath: '/resources/graphics/textures/items/enriched_soil.svg',
+    });
+  }
+  override getDescription() {
+    return 'Boost soy harvests by 25% for four full trays.';
   }
 }
 
@@ -77,7 +109,7 @@ export class Soil extends Resource {
     });
   }
   override getDescription() {
-    return 'Nutrient-rich soil for gardens, mycelium, glasshouses and living domes.';
+    return 'Plant gardens, mycelium, glasshouses and living domes.';
   }
 }
 export class MyceliumCulture extends Resource {

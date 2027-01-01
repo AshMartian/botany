@@ -50,7 +50,11 @@ export const starterNames: Record<FactoryStarter, string> = {
   both: 'Wire + wafers · wet regolith',
   borer: 'TBM-1 · Tunnel Borer Kit',
 };
-export function starterLine(id: FactoryStarter, expanded = false, residue?: Residue) {
+export function starterLine(
+  id: FactoryStarter,
+  expanded: boolean | number = false,
+  residue?: Residue
+) {
   if (!Object.prototype.hasOwnProperty.call(plans, id)) throw Error('Choose a production line.');
   const stages: readonly Stage[] = plans[id];
   const bays = emptyBays(expanded),

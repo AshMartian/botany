@@ -71,7 +71,7 @@ export interface GridDispatch extends FactoryAllocation {
   dischargingKw: number;
   unmetKw: number;
 }
-export function validMeter(value: unknown): boolean {
+export function validMeter(value: unknown, bayCount = 8): boolean {
   if (!value || typeof value !== 'object') return false;
   const m = value as FactoryMeter;
   return (
@@ -82,7 +82,7 @@ export function validMeter(value: unknown): boolean {
     m.drawKw <= m.demandKw + 1e-7 &&
     typeof m.connected === 'boolean' &&
     Array.isArray(m.powered) &&
-    m.powered.every((i) => Number.isInteger(i) && i >= 0 && i < 8) &&
+    m.powered.every((i) => Number.isInteger(i) && i >= 0 && i < bayCount) &&
     [m.runningBelts, m.runningLines].every(
       (a) => Array.isArray(a) && a.every((id) => typeof id === 'string')
     )

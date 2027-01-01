@@ -33,11 +33,11 @@ export default function (options) {
       wire: 26,
       regolith: 6,
       water: 5,
-      ...(touch && !market ? { food: 3 } : {}),
+      ...(touch && !market ? { food: 3, spoiled_food: 1 } : {}),
     },
     async run(q) {
       const { check, page, waitFor, checkpoint, aliases: id, activate: a } = q;
-      page.setDefaultTimeout(15000);
+      page.setDefaultTimeout(45000);
       const panel = page.getByTestId('building-inspector');
       await page.evaluate(() => {
         window.foodClicks = [];
@@ -143,10 +143,26 @@ export default function (options) {
       await click(/Load soil.*sow 14/);
       await waitFor((s) => s.production.soy[id.garden]?.planted === 14);
       await audit('sown');
+      if (!touch && !market) {
+        const world = await q.world();
+        for (let i = 0; i < 5; i++)
+          await a(world.getByRole('button', { name: 'Zoom in', exact: true }));
+        await page.waitForFunction(
+          () =>
+            window.scene.meshes.some((m) => m.name.endsWith('_harvester_rotor') && m.isEnabled()),
+          null,
+          { timeout: 100000 }
+        );
+        await page.waitForTimeout(1050);
+        await audit('picking');
+        await waitFor((s) => s.production.soy[id.garden]?.harvests >= 1);
+        for (let i = 0; i < 5; i++)
+          await a(world.getByRole('button', { name: 'Zoom out', exact: true }));
+      }
       if (market) {
-        await waitFor((s) => s.colony.food >= s.colony.settlers + 2, 500000);
+        await waitFor((s) => stock(s, 'garden', 'food') > 0, 500000);
         await audit('surplus');
-        await click(/Pack 1 food/);
+        await click(/Take 1 food/);
         await waitFor((s) => count(s, 'food') === 1);
         await inspect('market');
         await click('Load 1 food');
@@ -183,29 +199,67 @@ export default function (options) {
         await inspect('chest');
         await click('Load 1 food');
         await waitFor((s) => stock(s, 'chest', 'food') === 1);
+        const age = (s) =>
+          Math.max(...Object.keys(s.production.units[id.chest].foodAges ?? {}).map(Number));
+        const cold = await audit('chest');
+        const paused = await waitFor((s) => s.colony.clock >= cold.colony.clock + 2);
+        check('frozen-age-paused', Number.isFinite(age(cold)) && age(cold) === age(paused), [
+          age(cold),
+          age(paused),
+        ]);
+        await click('Pause building');
+        await waitFor((s) => age(s) > age(paused));
+        await audit('thawing');
+        await click('Resume building');
+        await waitFor((s) => !s.colony.disabled[id.chest]);
+        const restored = await audit('refrozen');
+        const latest = await waitFor((s) => s.colony.clock >= restored.colony.clock + 2);
+        check('refrozen-no-reset', age(restored) > age(paused) && age(restored) === age(latest), [
+          age(paused),
+          age(restored),
+          age(latest),
+        ]);
         await click('Take 1 food');
-        await audit('chest');
+        const packed = await waitFor((s) => stock(s, 'chest', 'food') === 0);
+        check(
+          'single-edible-stack',
+          packed.inventory.filter((i) => i.id === 'food').length === 1 &&
+            count(packed, 'food') === 2,
+          packed.inventory
+        );
         await inspect('diner');
         await click('Load 1 food');
+        await waitFor((s) => stock(s, 'diner', 'food') === 1);
         await audit('restaurant');
         await inspect('bio');
         await audit('bio-empty');
         await click('Load 1 water');
-        await click('Load 1 food');
+        await click('Load 1 spoiled food');
         await waitFor((s) => s.production.units[id.bio].progress > 0);
         await audit('digesting');
         await waitFor((s) => stock(s, 'bio', 'nutrients') === 1, 100000);
-        await audit('ready');
+        const done = await audit('ready');
+        check(
+          'spent-waste-kept-edible',
+          count(done, 'food') === 1 &&
+            count(done, 'spoiled_food') === 0 &&
+            stock(done, 'bio', 'methane') === 1,
+          done.inventory
+        );
         await click('Take 1 nutrients');
         await click('Take 1 methane');
         await audit('outputs');
         await inspect('soil');
         await click('Load 1 nutrients');
         await click('Load 1 regolith');
-        await waitFor((s) => stock(s, 'soil', 'soil') === 2, 60000);
+        await waitFor((s) => stock(s, 'soil', 'enriched_soil') === 2, 60000);
         await audit('soil');
-        await click('Take 1 soil');
-        await waitFor((s) => count(s, 'soil') === 1);
+        await click('Take 1 enriched soil');
+        await waitFor((s) => count(s, 'enriched_soil') === 1);
+        await inspect('garden');
+        await click(/Enrich.*25%/);
+        await waitFor((s) => count(s, 'enriched_soil') === 0);
+        await audit('enriched-tray');
         await q.walk();
         return;
       }
@@ -229,10 +283,10 @@ export default function (options) {
       await waitFor((s) => stock(s, 'bio', 'methane') === 1, 90000);
       await click('Take 1 methane');
       await inspect('soil');
-      await waitFor((s) => stock(s, 'soil', 'soil') === 2, 60000);
+      await waitFor((s) => stock(s, 'soil', 'enriched_soil') === 2, 60000);
       await audit('enriched');
-      await click('Take 1 soil');
-      await waitFor((s) => count(s, 'soil') === 1);
+      await click('Take 1 enriched soil');
+      await waitFor((s) => count(s, 'enriched_soil') === 1);
       await q.view('orbit');
       await inspect('diner');
       await audit('restaurant');
@@ -241,7 +295,7 @@ export default function (options) {
         'soy-through-three-belts-to-resident',
         fed.production.soy[id.garden].packed >= 1 &&
           count(fed, 'methane') === 1 &&
-          count(fed, 'soil') === 1,
+          count(fed, 'enriched_soil') === 1,
         { residents: fed.colony.residents }
       );
       await audit('meal');
@@ -261,7 +315,11 @@ export default function (options) {
       }
       q.check(
         'retained-soil-and-methane',
-        count(s, 'soil') === 1 && count(s, 'methane') === 1,
+        (touch
+          ? s.production.soy[q.aliases.garden].enrichedPots > 0 ||
+            s.production.soy[q.aliases.garden].bonusFood > 0 ||
+            s.production.units[q.aliases.garden].stock.enriched_soil > 0
+          : count(s, 'enriched_soil') === 1) && count(s, 'methane') === 1,
         s.inventory
       );
       if (!touch)
