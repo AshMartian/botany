@@ -1,9 +1,15 @@
 #!/usr/bin/env bash
 # Exercise real Git hooks and failure/rollback behavior without touching live releases.
-set -euo pipefail
+set -Eeuo pipefail
 tools=$(cd "$(dirname "$0")" && pwd)
 tmp=$(mktemp -d)
-trap 'rm -rf "$tmp"' EXIT
+# Keep unexpected failures inspectable; remove only a successful owned fixture.
+trap 'fixture_status=$?; if (( fixture_status == 0 )); then rm -rf -- "$tmp"; else printf "Release fixture failed (status %s); preserved %s\n" "$fixture_status" "$tmp" >&2; fi' EXIT
+trap 'fixture_status=$?; printf "Release fixture error: %s:%s status=%s command=%q\n" "${BASH_SOURCE[0]}" "$LINENO" "$fixture_status" "$BASH_COMMAND" >&2' ERR
+# mktemp inherits setgid from disk-backed QA roots. Clear it only on this
+# freshly created private fixture; publisher's exact-0700 check stays intact.
+chmod 00700 "$tmp"
+[[ $(stat -c %a "$tmp") == 700 ]]
 export TMPDIR="$tmp" TERRAFORM_RELEASE_ROOT="$tmp/release-state" GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
 unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE
 releaseRoot="$TERRAFORM_RELEASE_ROOT"
@@ -24,6 +30,7 @@ cp "$tmp/cache/package.json" "$tmp/repo/package.json"
 rm "$tmp/cache/node_modules/.bin/vitest"
 if cache_matches; then exit 1; fi
 echo 'Dependency cache checks passed.'
+echo 'Checking hooks and excluded branches.'
 cd "$tmp/repo"
 git init -q -b main
 git config user.name Fixture
@@ -45,6 +52,7 @@ mkdir -p "$tmp"/{older,live,broken}
 touch "$tmp/older/index.html" "$tmp/live/index.html" "$tmp/broken/index.html"
 ln -s "$tmp/live" "$releaseRoot/current"
 ln -s "$tmp/older" "$releaseRoot/current.previous"
+echo 'Checking refused candidate, failed artifact and rollback.'
 printf '%s\n' refs/heads/feature > "$releaseRoot/request"
 if "$tools/publish.sh" --queued; then exit 1; fi
 test ! -e "$releaseRoot/request"

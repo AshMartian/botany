@@ -1,9 +1,15 @@
 #!/usr/bin/env bash
 # Isolated orchestration fixture: fake tools only, no host queue or live service.
-set -euo pipefail
+set -Eeuo pipefail
 tools=$(cd "$(dirname "$0")" && pwd)
 fixture=$(mktemp -d)
-trap 'rm -rf -- "$fixture"' EXIT
+# Keep unexpected failures inspectable; remove only a successful owned fixture.
+trap 'fixture_status=$?; if (( fixture_status == 0 )); then rm -rf -- "$fixture"; else printf "Release fixture failed (status %s); preserved %s\n" "$fixture_status" "$fixture" >&2; fi' EXIT
+trap 'fixture_status=$?; printf "Release fixture error: %s:%s status=%s command=%q\n" "${BASH_SOURCE[0]}" "$LINENO" "$fixture_status" "$BASH_COMMAND" >&2' ERR
+# mktemp inherits setgid from disk-backed QA roots. Clear it only on this
+# freshly created private fixture; publisher's exact-0700 check stays intact.
+chmod 00700 "$fixture"
+[[ $(stat -c %a "$fixture") == 700 ]]
 export TMPDIR="$fixture" TERRAFORM_RELEASE_ROOT="$fixture/release-state" GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
 unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE TERRAFORM_QA_LEASE
 releaseRoot="$TERRAFORM_RELEASE_ROOT"
