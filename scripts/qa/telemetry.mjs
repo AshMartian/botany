@@ -1,7 +1,7 @@
 /** Browser-side observation only: no store, pose, clock or balance writes. */
-export async function installTelemetry(page, { allowAtlasTravel = false } = {}) {
+export async function installTelemetry(page, { allowAtlasTravel = false, allowSourceImports = true } = {}) {
   return page.evaluate(
-    async ({ allowAtlasTravel }) => {
+    async ({ allowAtlasTravel, allowSourceImports }) => {
       if (window.__lateAudit?.scene === window.scene) return window.__lateAudit?.capabilities;
       window.__lateAudit?.disposeAtlasGuard?.();
       const Vector3 = window.scene.activeCamera.position.constructor;
@@ -20,17 +20,19 @@ export async function installTelemetry(page, { allowAtlasTravel = false } = {}) 
       let personalShip = null,
         worldManager = null,
         playerStore = null;
-      try {
-        const [shipModule, worldModule, playerModule] = await Promise.all([
-          import('/src/services/PersonalStarship.ts'),
-          import('/src/models/terrain/WorldManager.ts'),
-          import('/src/stores/playerStore.ts'),
-        ]);
-        personalShip = shipModule.getPersonalStarship(window.scene);
-        worldManager = worldModule.default;
-        playerStore = playerModule.usePlayerStore();
-      } catch {
-        // Older revisions do not expose a personal shuttle service.
+      if (allowSourceImports) {
+        try {
+          const [shipModule, worldModule, playerModule] = await Promise.all([
+            import('/src/services/PersonalStarship.ts'),
+            import('/src/models/terrain/WorldManager.ts'),
+            import('/src/stores/playerStore.ts'),
+          ]);
+          personalShip = shipModule.getPersonalStarship(window.scene);
+          worldManager = worldModule.default;
+          playerStore = playerModule.usePlayerStore();
+        } catch {
+          // Older revisions do not expose a personal shuttle service.
+        }
       }
       let atlasTicket = null;
       let flightLease = null;
@@ -237,6 +239,8 @@ export async function installTelemetry(page, { allowAtlasTravel = false } = {}) 
           width: engine.getRenderWidth(),
           height: engine.getRenderHeight(),
           videoHasAudio: false,
+          sourceImportsAllowed: allowSourceImports,
+          personalShuttleGuard: !!personalShip,
           calibratedPerformance: false,
         },
         forbiddenCalls: forbidden,
@@ -341,7 +345,7 @@ export async function installTelemetry(page, { allowAtlasTravel = false } = {}) 
       });
       return a.capabilities;
     },
-    { allowAtlasTravel: allowAtlasTravel === true }
+    { allowAtlasTravel: allowAtlasTravel === true, allowSourceImports: allowSourceImports === true }
   );
 }
 export async function readTelemetry(page) {

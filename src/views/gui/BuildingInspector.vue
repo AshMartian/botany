@@ -603,6 +603,12 @@ footer span {
   }
   .building-inspector nav[role='tablist'] button[role='tab'] {
     font-size: 11px;
+    flex-direction: column;
+    gap: 1px;
+  }
+  .building-inspector nav[role='tablist'] button[role='tab'] span {
+    white-space: nowrap;
+    overflow-wrap: normal;
   }
 }
 @media (max-height: 450px) {
@@ -616,7 +622,7 @@ footer span {
     flex-direction: row;
     font-size: 11px;
   }
-  nav svg {
+  .building-inspector nav[role='tablist'] :deep(.build-icon) {
     display: none;
   }
   nav {

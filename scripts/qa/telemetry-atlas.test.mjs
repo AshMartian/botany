@@ -17,6 +17,10 @@ after(async () => {
 
 async function fixture(options, withShip = false) {
   const page = await browser.newPage();
+  page.qaSourceRequests = [];
+  page.on('request', (request) => {
+    if (new URL(request.url()).pathname.startsWith('/src/')) page.qaSourceRequests.push(request.url());
+  });
   await page.route('http://telemetry.test/**', (route) => {
     const path = new URL(route.request().url()).pathname;
     if (path === '/src/services/PersonalStarship.ts')
@@ -347,4 +351,24 @@ test('a shuttle may recover once to the captured original pose after outbound co
   } finally {
     await page.close();
   }
+});
+
+
+test('compiled mode skips source requests without weakening direct mutation guards', async () => {
+  const page = await fixture({ allowAtlasTravel: true, allowSourceImports: false }, true);
+  try {
+    assert.deepEqual(page.qaSourceRequests, []);
+    await page.evaluate(() => {
+      window.invoke();
+      try { window.__GAME_DEBUG__.mutate(); } catch (error) { window.caught.push(error.message); }
+    });
+    const data = await readTelemetry(page);
+    assert.equal(data.capabilities.sourceImportsAllowed, false);
+    assert.equal(data.capabilities.personalShuttleGuard, false);
+    assert.deepEqual(data.forbiddenCalls, ['teleport', 'mutate']);
+    assert.deepEqual(data.trustedAtlasTransfers, []);
+    assert.deepEqual(await page.evaluate(() => window.calls), []);
+    assert.equal(await page.evaluate(() => window.debugMutations), 0);
+    assert.deepEqual(page.qaSourceRequests, []);
+  } finally { await page.close(); }
 });
