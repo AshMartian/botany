@@ -255,9 +255,15 @@ async function faceAvatar(page: Page, id: string, touch = false) {
   return drags;
 }
 
+async function readyQuests(page: Page) {
+  const snapshot = await page.evaluate(readQuestSnapshot);
+  if (!snapshot.ready) throw Error(snapshot.reason);
+  return snapshot;
+}
+
 async function countQuestInputs(page: Page, touch: boolean, info: Parameters<typeof captureUi>[1]) {
   const device = touch ? 'touch' : 'desktop';
-  const before = await page.evaluate(readQuestSnapshot);
+  const before = await readyQuests(page);
   expect(before.ready).toBe(true);
   const candidate = before.next?.trackable
     ? before.next
@@ -274,7 +280,7 @@ async function countQuestInputs(page: Page, touch: boolean, info: Parameters<typ
     if (!(await open.isVisible()) && (await navigation.isVisible())) await activate(navigation);
     await activate(open);
     const journal = page.getByTestId('quest-journal');
-    if ((await page.evaluate(readQuestSnapshot)).journal.page !== 'quests')
+    if ((await readyQuests(page)).journal.page !== 'quests')
       await activate(journal.getByRole('button', { name: 'Quests', exact: true }));
     await captureUi(page, info, device + '-quest-entry.png');
     if (candidate) {
@@ -286,12 +292,12 @@ async function countQuestInputs(page: Page, touch: boolean, info: Parameters<typ
       const track = journal.getByTestId('quest-track');
       alreadyTracked = (await track.getAttribute('aria-pressed')) === 'true';
       if (!alreadyTracked) await activate(track);
-      const tracked = await page.evaluate(readQuestSnapshot);
+      const tracked = await readyQuests(page);
       expect(tracked.trackedId).toBe(candidate.id);
       await captureUi(page, info, device + '-quest-tracked.png');
     }
     await activate(page.getByRole('button', { name: 'Close quest journal', exact: true }));
-    expect((await page.evaluate(readQuestSnapshot)).journal.open).toBe(false);
+    expect((await readyQuests(page)).journal.open).toBe(false);
     await writeFile(
       info.outputPath(device + '-quest-actions.json'),
       JSON.stringify(
@@ -337,6 +343,7 @@ test('live callsigns reach the peer list and world, then survive rejoining the s
     'src/services/shared/SharedView.ts',
     'src/services/shared/SharedNameLayout.ts',
     'scripts/local-agent/quests.mjs',
+    'scripts/local-agent/quests.d.mts',
     'scripts/qa/colony-browser.ts',
     'package-lock.json',
   ];

@@ -36,7 +36,7 @@ funded fresh-colony strategy.
 * Desktop and 390×844 emulated touch recovered from a declared one-time waypoint
   save rejection. Prior point and fuel survived; normal retry and reopen/reload
   retained the new point. Keyboard entry is emulated, not physical-device evidence.
-* Identity run **05** and independent UI review are pending. Run 04 verified
+* Identity run **06** and independent UI review are pending. Run 04 verified
   primary name/reconnect paths but failed a late quest helper and exposed a
   detached projected nameplate. It remains a failed run.
 
@@ -53,6 +53,8 @@ provenance is now explicit and startup failure closes trace/video cleanly.
 Run 03 identity stopped before opening a page because tracing was enabled twice;
 the QA configuration was fixed. Run 04's late helper toggled an already tracked
 quest; its correction is separate from the real nameplate attachment repair.
+Run 05 stopped at TypeScript before a browser opened because the quest test's
+JavaScript import lacked a declaration; a typed snapshot declaration repairs it.
 Original failures remain retained alongside later runs.
 
 ## Model and campaign limits
