@@ -180,15 +180,28 @@ export class GamepadDriver {
   async movePointer(x, y) {
     await this.pointer(true);
     try {
-      for (let n = 0; n < 90; n++) {
+      for (let n = 0; n < 180; n++) {
         const box = await this.page.locator('.gamepad-pointer').boundingBox();
         const dx = x - box.x - box.width / 2,
           dy = y - box.y - box.height / 2;
         if (Math.hypot(dx, dy) < 3) return;
         const a = (d) =>
-          Math.abs(d) < 1 ? 0 : Math.sign(d) * (0.22 + 0.78 * Math.min(1, Math.abs(d) / 55));
-        await this.axes(a(dx), a(dy));
-        await this.page.waitForTimeout(55);
+          Math.abs(d) < 1 ? 0 : Math.sign(d) * (0.22 + 0.78 * Math.min(1, Math.abs(d) / 100));
+        await this.page.evaluate(
+          (axes) =>
+            new Promise((resolve) => {
+              // A short hardware pulse, bounded by rendered frames. Long wall-clock
+              // pulses can overshoot repeatedly when a busy colony drops frames.
+              window.__simPad.axes = axes;
+              requestAnimationFrame(() =>
+                requestAnimationFrame(() => {
+                  window.__simPad.axes = [0, 0, 0, 0];
+                  resolve();
+                })
+              );
+            }),
+          [a(dx), a(dy), 0, 0]
+        );
       }
       throw Error('Controller pointer did not reach target');
     } finally {

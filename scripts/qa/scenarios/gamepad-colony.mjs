@@ -82,6 +82,15 @@ export default function (options = {}) {
         ['solar1', 'reserve'],
         ['reserve', 'replicator'],
       ]) {
+        if (
+          (await qa.state()).production.lines.some(
+            (l) =>
+              l.kind === 'wire' &&
+              ((l.from === qa.aliases[from] && l.to === qa.aliases[to]) ||
+                (l.from === qa.aliases[to] && l.to === qa.aliases[from]))
+          )
+        )
+          continue;
         await qa.tool('Wire');
         await pad.activate(ui.locator('[data-pin=' + JSON.stringify(qa.aliases[from]) + ']'));
         await pad.activate(ui.locator('[data-pin=' + JSON.stringify(qa.aliases[to]) + ']'));
@@ -265,6 +274,12 @@ export default function (options = {}) {
         ['tank', 'garden1'],
         ['tank', 'garden2'],
       ]) {
+        if (
+          (await qa.state()).production.lines.some(
+            (l) => l.kind === 'pipe' && l.from === qa.aliases[from] && l.to === qa.aliases[to]
+          )
+        )
+          continue;
         await qa.tool('Pipe');
         await pad.activate(ui.locator('[data-pin=' + JSON.stringify(qa.aliases[from]) + ']'));
         await pad.activate(ui.locator('[data-pin=' + JSON.stringify(qa.aliases[to]) + ']'));
@@ -401,7 +416,16 @@ export default function (options = {}) {
             after.production.soy[qa.aliases[name]].planted === 14
         );
       await qa.inspect('tank');
+      await qa.waitFor((s) => s.colony.stored[qa.aliases.tank] >= 1);
+      const carriedWater = (s) =>
+        s.inventory.filter((i) => i.id === 'water').reduce((n, i) => n + i.quantity, 0);
+      const beforeBottle = carriedWater(await qa.state());
       await qa.pad.activate(qa.page.getByTestId('building-inspector').getByTestId('water-bottle'));
+      const bottled = await qa.waitFor((s) => carriedWater(s) > beforeBottle);
+      qa.check('tank-water-collected-after-reload', carriedWater(bottled) > beforeBottle, {
+        before: beforeBottle,
+        after: carriedWater(bottled),
+      });
       await qa.walk();
     },
   };
