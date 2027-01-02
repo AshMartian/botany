@@ -84,7 +84,7 @@ export function qaStorageRoot(override = process.env.TERRAFORM_QA_ROOT, { scratc
   const candidate =
     override ||
     (ashbox
-      ? '/mnt/TeeBee/agent-sandboxes/terraform-qa'
+      ? path.join('/mnt/TeeBee/agent-sandboxes', `tqa-${uid}`)
       : path.join(
           process.env.XDG_STATE_HOME || path.join(homedir(), '.local/state'),
           'terraform-qa'

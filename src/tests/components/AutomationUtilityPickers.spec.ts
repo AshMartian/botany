@@ -2,6 +2,7 @@ import { savedRecord } from '@/services/GameRecords';
 import '@/stores/terrainStore';
 import { AutomationRegistry, type AutomationConveyorPort } from '@/models/machines/AutomationSDK';
 import { StorageAutomation } from '@/models/machines/MachineAutomation';
+import type { RouteReading } from '@/models/machines/AutomationFlow';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { createPinia, setActivePinia } from 'pinia';
 import { fireEvent, render } from '@testing-library/vue';
@@ -312,5 +313,132 @@ it('keeps same A and B sockets, height and quote on selection and Escape', async
     );
   } finally {
     AutomationRegistry.unregister(tower);
+  }
+});
+
+
+it('keeps all three junction route legs selectable while excluding transit machine readings generically', async () => {
+  const custom = 'flow-test-transit';
+  class CustomTransit extends StorageAutomation {
+    readonly conveyorTransit = true;
+  }
+  AutomationRegistry.register(custom, new CustomTransit());
+  try {
+    const source = site('producer', 'replicator_01', 0),
+      west = site('junction-west', 'conveyor_junction', 4),
+      anonymous = site('junction-east', custom, 8),
+      sink = site('products', 'storage_depot_01', 12);
+    const sites = [source, west, anonymous, sink].map((s) => ({
+      ...s,
+      globalPosition: { x: 1000 + s.position.x, y: 0, z: 2000 },
+    }));
+    vi.mocked(WorldManager.getSpatialOrigin).mockReturnValue({ x: 1000, z: 2000, chart: 'raster' });
+    const production = useProductionStore(),
+      colony = useColonyStore(),
+      plan = useSitePlanStore();
+    production.ready = true;
+    colony.data.names = {
+      producer: 'Workshop',
+      'junction-west': 'West Split',
+      products: 'Products',
+    };
+    const lines = [
+      { id: 'feed', from: source.id, to: west.id, paused: false },
+      { id: 'trunk', from: west.id, to: anonymous.id, paused: true },
+      { id: 'final', from: anonymous.id, to: sink.id, paused: false },
+    ].map((line) => ({
+      ...line,
+      kind: 'belt' as const,
+      auto: true,
+      item: 'wire',
+      sections: 1,
+      progress: 0,
+      reserve: 0,
+      fast: false,
+      bends: [],
+    }));
+    production.data.lines = lines;
+    const signals = new Map<string, RouteReading>([
+      [
+        'feed',
+        {
+          state: 'running',
+          label: 'Moving',
+          detail: 'Following the shared trunk',
+          follow: 'trunk',
+          speed: 1,
+          reverse: false,
+        },
+      ],
+      [
+        'trunk',
+        { state: 'paused', label: 'Paused', detail: 'Paused by player', speed: 0, reverse: false },
+      ],
+      [
+        'final',
+        {
+          state: 'blocked',
+          label: 'Destination full',
+          detail: 'Products buffer has no free room',
+          speed: 0,
+          reverse: false,
+        },
+      ],
+    ]);
+    vi.spyOn(useMachineGlanceStore(), 'network', 'get').mockReturnValue({
+      machines: new Map([
+        [source.id, { state: 'ready', label: 'Ready', detail: 'Producer' }],
+        [sink.id, { state: 'ready', label: 'Stored', detail: 'Store' }],
+        [
+          west.id,
+          { state: 'blocked', label: 'Bogus transit machine', detail: 'Must not be an entry' },
+        ],
+        [
+          anonymous.id,
+          { state: 'blocked', label: 'Bogus custom machine', detail: 'Must not be an entry' },
+        ],
+      ]),
+      lines: signals,
+      water: () => 0,
+    });
+    const change = vi.spyOn(plan, 'changeLine');
+    const before = JSON.stringify({ production: production.data, colony: colony.data });
+    const view = render(WorldFlow, {
+      props: { sites, selected: '', revision: 0, project: () => ({}) },
+    });
+    await fireEvent.click(view.getByTestId('world-flow'));
+    await fireEvent.click(view.getByRole('combobox', { name: 'Find machine or route' }));
+    const values = view.getAllByRole('option').map((option) => option.getAttribute('data-value'));
+    expect(values).toEqual(['', source.id, sink.id, 'feed', 'trunk', 'final']);
+    expect(view.container.textContent).not.toContain('Bogus transit machine');
+    expect(view.container.textContent).not.toContain('Bogus custom machine');
+    await fireEvent.keyDown(view.getByRole('combobox', { name: 'Find machine or route' }), {
+      key: 'Escape',
+    });
+    await choose(view, 'Find machine or route', 'feed');
+    expect(view.getByRole('combobox', { name: 'Find machine or route' }).textContent).toContain(
+      'Auto belt'
+    );
+    expect(view.container.querySelector('.report')?.textContent).toContain('Workshop → West Split');
+    expect(view.emitted().frame).toEqual([[{ x: 2, z: 0 }, 27]]);
+    await fireEvent.click(view.getByRole('button', { name: 'Trace → Auto belt' }));
+    expect(view.container.querySelector('.report')?.textContent).toContain('West Split → Junction');
+    expect(view.container.querySelector('.report')?.textContent).toContain('Paused by player');
+    expect(view.getByRole('button', { name: 'Resume line' })).toBeTruthy();
+    expect(view.emitted().frame?.at(-1)).toEqual([{ x: 6, z: 0 }, 27]);
+    await choose(view, 'Find machine or route', 'final');
+    const report = view.container.querySelector('.report');
+    expect(report?.getAttribute('data-state')).toBe('blocked');
+    expect(report?.textContent).toContain('Destination full');
+    expect(report?.textContent).toContain('Products buffer has no free room');
+    expect(report?.textContent).toContain('Junction → Products');
+    expect(view.emitted().frame?.at(-1)).toEqual([{ x: 10, z: 0 }, 27]);
+    expect(change).not.toHaveBeenCalled();
+    expect(JSON.stringify({ production: production.data, colony: colony.data })).toBe(before);
+    await fireEvent.click(view.getByRole('button', { name: 'Edit line' }));
+    expect(view.emitted().edit).toEqual([[lines[2]]]);
+    expect(JSON.stringify({ production: production.data, colony: colony.data })).toBe(before);
+  } finally {
+    AutomationRegistry.unregister(custom);
   }
 });

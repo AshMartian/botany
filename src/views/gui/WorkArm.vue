@@ -1,11 +1,13 @@
 <script setup lang="ts">
 import { computed, ref, onBeforeUnmount, toRaw, watch, onMounted } from 'vue';
+import { useColonyStore } from '@/stores/colonyStore';
+import { conditionFactor } from '@/models/machines/ServiceJobs';
 import { terrCWorkSite } from '@/models/machines/TerrCLocal';
 import WorldManager from '@/models/terrain/WorldManager';
 import { useBuildingStore } from '@/stores/buildingStore';
 import { useMachineStore } from '@/stores/machineStore';
 import { useProductionStore } from '@/stores/productionStore';
-import { mountWorkArm } from '@/services/WorkArm';
+import { mountWorkArm, workArmReady } from '@/services/WorkArm';
 import { excavationSitePoint } from '@/services/ExcavationRoots';
 import { operator, toolTarget, type Aim } from '@/models/machines/ToolControl';
 import { stockSize, bufferCapacity } from '@/models/machines/Production';
@@ -16,6 +18,7 @@ import { useDialogFocus } from './useDialogFocus';
 import WorldBuildIcon from './WorldBuildIcon.vue';
 const props = defineProps<{ id: string; embedded?: boolean }>();
 const emit = defineEmits<{ exit: []; feedback: [message: string] }>();
+const colony = useColonyStore();
 const buildings = useBuildingStore(),
   machines = useMachineStore(),
   production = useProductionStore();
@@ -31,6 +34,7 @@ const stored = computed(() => (unit.value ? stockSize(unit.value.stock) : 0));
 const max = bufferCapacity('excavator_01');
 const aim = ref<Aim>({ tool: 'bucket', heading: 180, reach: 5, pitch: 30 });
 const high = ref(false),
+  parking = ref(false),
   open = ref(false),
   error = ref(''),
   cab = ref<HTMLElement | null>(null);
@@ -55,15 +59,19 @@ const lock = computed(() => {
   if (unit.value?.condition === 0) return 'Repair Terr-C';
   if (unit.value?.terrC && unit.value.terrC.phase !== 'working')
     return unit.value.status || 'Returning home';
+  if (parking.value) return 'Securing attachment…';
+  if (workArmReady[props.id] === false) return 'Changing attachment…';
   if (unit.value?.drill && unit.value.drill.travel > 0)
-    return unit.value.drill.phase === 'return' ? unit.value.status || 'Returning ore drill home' : 'Returning ore drill home before changing tools';
+    return unit.value.drill.phase === 'return'
+      ? unit.value.status || 'Returning ore drill home'
+      : 'Returning ore drill home before changing tools';
   if (stored.value >= max) return 'Empty the output buffer';
   if (reserve.value?.left === 0) return 'Reserve exhausted';
   if (!target.value) return 'End of feed · change the heading';
   return '';
 });
-let dispose: (() => void) | undefined;
-function enter() {
+let dispose: ReturnType<typeof mountWorkArm> | undefined;
+function enter(initializeAim = true) {
   if (!site.value || !anchor.value || !production.ready) {
     emit('feedback', 'Waiting for Terr-C to load · close Drive and move closer if needed');
     return;
@@ -73,32 +81,46 @@ function enter() {
     return;
   }
   error.value = '';
-  aim.value = {
-    ...aim.value,
-    heading: compassHeading(rotationYaw(workingSite.value!.rotation)),
-    tool: vein.value ? 'vein' : unit.value?.excavationPlan?.mode === 'tunnel' ? 'bore' : 'bucket',
-  };
+  if (initializeAim)
+    aim.value = {
+      ...aim.value,
+      heading: compassHeading(rotationYaw(workingSite.value!.rotation)),
+      tool: vein.value ? 'vein' : unit.value?.excavationPlan?.mode === 'tunnel' ? 'bore' : 'bucket',
+    };
   try {
+    let lastTarget = target.value;
     dispose = mountWorkArm(
       window.scene,
       props.id,
       anchor.value,
       () => {
-        const t =
-          (!unit.value?.terrC || unit.value.terrC.phase === 'working') && !unit.value?.drill?.travel
-            ? target.value
-            : undefined;
+        const t = target.value ?? lastTarget;
+        if (t) lastTarget = t;
         return t
           ? {
               target: t.center,
               radius: t.radius,
               bucket: aim.value.tool === 'bucket',
               cutting: pending.value,
+              receipt: operator.value?.result?.receipt,
+              travelling: !!unit.value?.terrC && unit.value.terrC.phase !== 'working',
+              clock: colony.data.clock,
+              rate:
+                unit.value?.mine?.workRate ??
+                (machines.powerDispatch.siteEfficiency?.get(props.id) ??
+                  machines.powerGridStats.efficiency) * conditionFactor(unit.value?.condition),
+              active:
+                machines.isMachineEnabled(props.id) &&
+                machines.isMachinePowered(props.id, 'excavator_01') &&
+                unit.value?.condition !== 0,
               overhead: high.value,
             }
           : undefined;
       },
-      leave
+      () => {
+        leave();
+        emit('feedback', 'Terr-C unavailable · close Drive and retry');
+      }
     );
     operator.value = { id: props.id, tool: aim.value.tool };
     open.value = true;
@@ -113,10 +135,10 @@ function leave() {
   if (!open.value) return;
   if (open.value && !buildings.worldBuild && !props.embedded) window.miniMap?.show();
   window.removeEventListener('keydown', key, true);
-  open.value = false;
-  operator.value = undefined;
   dispose?.();
   dispose = undefined;
+  open.value = false;
+  operator.value = undefined;
 }
 onBeforeUnmount(leave);
 watch(
@@ -124,7 +146,16 @@ watch(
   () => {
     if (!pending.value && props.embedded) {
       leave();
-      enter();
+      enter(false);
+    }
+  }
+);
+watch(
+  () => unit.value?.terrC?.phase,
+  (phase) => {
+    if (phase === 'working' && props.embedded && open.value && dispose?.isParked()) {
+      leave();
+      enter(false);
     }
   }
 );
@@ -138,31 +169,73 @@ onMounted(() => {
   if (props.embedded) enter();
 });
 watch([lock, pending, () => operator.value?.result?.status], () => {
-  if (props.embedded)
+  if (props.embedded && open.value)
     emit(
       'feedback',
-      lock.value ||
-        (pending.value
-          ? 'Finishing cut before changing mode…'
-          : operator.value?.result?.status || '')
+      lock.value || (pending.value ? 'Working…' : operator.value?.result?.status || '')
     );
 });
-defineExpose({
-  park: () => {
-    if (pending.value) {
-      emit('feedback', 'Finishing cut before changing mode…');
-      return false;
+async function park() {
+  if (parking.value) return false;
+  const powered = () =>
+    machines.isMachineEnabled(props.id) &&
+    machines.isMachinePowered(props.id, 'excavator_01') &&
+    unit.value?.condition !== 0;
+  parking.value = true;
+  const handle = dispose;
+  const current = () => open.value && dispose === handle;
+  try {
+    // Retain the player's exit/mode intent while the already-issued stroke saves.
+    // This does not start another stroke or require another confirmation.
+    while (pending.value && powered() && open.value && dispose === handle) {
+      emit('feedback', 'Finishing cut before securing attachment…');
+      await new Promise((resolve) => setTimeout(resolve, 50));
     }
-    leave();
-    return true;
-  },
-});
+    if (!current()) return !open.value;
+    if (pending.value && open.value) {
+      const saved = await production.transact(({ production: state }) => {
+        const u = state.units[props.id];
+        if (u) u.progress = 0;
+        return 'Unfinished stroke cancelled; carried material retained';
+      }, true);
+      if (!saved) {
+        emit('feedback', production.message);
+        return false;
+      }
+    }
+    if (!current()) return !open.value;
+    handle?.requestPark();
+    while (open.value && dispose === handle && handle && !handle.isParked()) {
+      if (!powered()) {
+        // The camera can return while the world actor retains its lease and
+        // resumes the physical stow when power returns.
+        handle.detach();
+        break;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    if (current()) {
+      leave();
+      return true;
+    }
+    return !open.value;
+  } finally {
+    parking.value = false;
+  }
+}
+defineExpose({ park });
+
 watch(
   () => aim.value.tool,
   (tool) => {
-    if (open.value && operator.value?.id === props.id && !pending.value)
+    if (open.value && operator.value?.id === props.id && !pending.value) {
+      // The previous attachment's ready acknowledgement cannot authorize a
+      // shot between this selection and the next evaluated rig frame.
+      workArmReady[props.id] = false;
       operator.value = { ...operator.value, tool };
-  }
+    }
+  },
+  { flush: 'sync' }
 );
 function fire() {
   if (!open.value || pending.value || lock.value) return;
@@ -184,12 +257,12 @@ function key(e: KeyboardEvent) {
   e.stopImmediatePropagation();
   if (e.key === 'Escape') {
     if (props.embedded) emit('exit');
-    else leave();
+    else void park();
     return;
   }
   if (e.code === 'KeyV' && !e.repeat) high.value = !high.value;
   if (e.code === 'Space' && !e.repeat) fire();
-  if (vein.value || pending.value) return;
+  if (vein.value || pending.value || parking.value) return;
   const turn = Number(e.code === 'KeyD') - Number(e.code === 'KeyA');
   aim.value.heading = (aim.value.heading + turn * 3 + 360) % 360;
   const delta = Number(e.code === 'KeyW') - Number(e.code === 'KeyS');
@@ -199,7 +272,13 @@ function key(e: KeyboardEvent) {
 }
 </script>
 <template>
-  <button v-if="!embedded" class="arm-launch" data-testid="arm-enter" type="button" @click="enter">
+  <button
+    v-if="!embedded"
+    class="arm-launch"
+    data-testid="arm-enter"
+    type="button"
+    @click="enter()"
+  >
     <WorldBuildIcon name="build" />Operate {{ vein ? 'ore drill' : 'bucket & drill' }}
   </button>
   <span v-if="error && !embedded" role="status">{{ error }}</span>
@@ -228,7 +307,7 @@ function key(e: KeyboardEvent) {
         <div class="arm-view">
           <button type="button" @click="high = !high">
             {{ high ? 'Side view' : 'High view' }} <kbd>V</kbd></button
-          ><button v-if="!embedded" type="button" data-testid="arm-exit" @click="leave">
+          ><button v-if="!embedded" type="button" data-testid="arm-exit" @click="park">
             Resume auto <kbd>Esc</kbd>
           </button>
         </div>
@@ -240,7 +319,7 @@ function key(e: KeyboardEvent) {
             :key="m"
             :data-testid="'arm-' + m"
             :aria-pressed="aim.tool === m"
-            :disabled="pending"
+            :disabled="pending || parking"
             @click="aim.tool = m"
           >
             {{ m === 'bucket' ? 'Bucket' : 'Rock drill' }}
@@ -256,11 +335,16 @@ function key(e: KeyboardEvent) {
               v-model.number="aim.heading"
               min="0"
               max="359"
-              :disabled="pending"
+              :disabled="pending || parking"
           /></label>
           <label v-if="aim.tool === 'bore'"
             >Down angle <kbd>W / S</kbd><strong>{{ aim.pitch }}°</strong>
-            <input type="range" v-model.number="aim.pitch" min="0" max="60" :disabled="pending"
+            <input
+              type="range"
+              v-model.number="aim.pitch"
+              min="0"
+              max="60"
+              :disabled="pending || parking"
           /></label>
           <label v-else
             >Reach <kbd>W / S</kbd><strong>{{ aim.reach.toFixed(2) }} m</strong>
@@ -270,7 +354,7 @@ function key(e: KeyboardEvent) {
               min="3.5"
               max="7"
               step=".25"
-              :disabled="pending"
+              :disabled="pending || parking"
           /></label>
         </div>
         <div v-if="aim.tool !== 'bucket'" class="arm-feed">

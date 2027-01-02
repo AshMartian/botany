@@ -14,7 +14,7 @@ import {
   symlinkSync,
   writeFileSync,
 } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { hostname, tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import {
@@ -75,6 +75,22 @@ test('a failed runner restores the Node temporary environment', async (t) => {
   );
   assert.equal(tmpdir(), previous);
   run.finish('failed');
+});
+
+test('Ashbox default uses a short per-user SSD root', () => {
+  if (process.platform !== 'linux' || hostname().split('.')[0].toLowerCase() !== 'ashbox')
+    return;
+
+  const previous = process.env.TERRAFORM_QA_ROOT;
+  delete process.env.TERRAFORM_QA_ROOT;
+  try {
+    const root = qaStorageRoot();
+    assert.equal(root, path.join('/mnt/TeeBee/agent-sandboxes', `tqa-${process.getuid()}`));
+    assert.ok(Buffer.byteLength(path.join(root, 's', '0'.repeat(12))) <= 60);
+  } finally {
+    if (previous == null) delete process.env.TERRAFORM_QA_ROOT;
+    else process.env.TERRAFORM_QA_ROOT = previous;
+  }
 });
 function update(run, mutate) {
   const m = JSON.parse(readFileSync(run.manifestPath, 'utf8'));

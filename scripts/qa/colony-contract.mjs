@@ -29,6 +29,7 @@ export function validateScenario(scenario) {
     (scenario.clock !== undefined ||
       scenario.terrain ||
       scenario.location ||
+      scenario.prepared !== undefined ||
       scenario.layout?.length ||
       Object.keys(scenario.inventory ?? {}).length)
   )
@@ -69,7 +70,89 @@ export function validateScenario(scenario) {
   for (const quantity of Object.values(scenario.inventory ?? {}))
     if (!Number.isInteger(quantity) || quantity < 1)
       throw Error('Inventory grants must be positive integers');
+  validatePrepared(scenario.prepared, scenario.layout ?? []);
   return scenario;
+}
+
+// Fixture declarations are deliberately smaller than a save: no orders,
+// progress, balances, generated outputs or edits after player input starts.
+export function validatePrepared(prepared, layout = []) {
+  if (prepared === undefined) return;
+  const object = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
+  const keys = (value, allowed) => Object.keys(value).every((key) => allowed.includes(key));
+  if (!object(prepared) || !keys(prepared, ['nodes', 'lines', 'stock']))
+    throw Error('Prepared fixtures allow only nodes, lines and stock');
+  const { nodes = [], lines = [], stock = {} } = prepared;
+  if (!Array.isArray(nodes) || nodes.length > 100 || !Array.isArray(lines) || lines.length > 200)
+    throw Error('Prepared fixtures allow at most 100 nodes and 200 lines');
+  if (!object(stock)) throw Error('Prepared stock must map structure aliases to item quantities');
+  const references = new Map(layout.map((site) => [site.name, { ...site, node: false }]));
+  for (const node of nodes) {
+    if (
+      !object(node) ||
+      !keys(node, ['name', 'x', 'z', 'lift']) ||
+      !/^[a-zA-Z][\w-]*$/.test(node.name) ||
+      references.has(node.name)
+    )
+      throw Error('Prepared node names must be unique simple identifiers distinct from structures');
+    if (
+      ![node.x, node.z, node.lift ?? 0].every(Number.isFinite) ||
+      Math.hypot(node.x, node.z) > 512 ||
+      (node.lift ?? 0) < 0 ||
+      (node.lift ?? 0) > 32
+    )
+      throw Error('Prepared nodes need finite offsets within 512 m and lift within 0–32 m');
+    references.set(node.name, { ...node, node: true });
+  }
+  const connections = new Set();
+  for (const line of lines) {
+    if (
+      !object(line) ||
+      !keys(line, ['kind', 'from', 'to', 'auto', 'item']) ||
+      !['wire', 'belt'].includes(line.kind) ||
+      !references.has(line.from) ||
+      !references.has(line.to) ||
+      line.from === line.to
+    )
+      throw Error('Prepared lines need wire/belt kind and two distinct known references');
+    const from = references.get(line.from),
+      to = references.get(line.to);
+    if (
+      line.kind === 'wire' &&
+      (from.node || to.node || line.auto !== undefined || line.item !== undefined)
+    )
+      throw Error('Prepared wires connect structures and cannot declare cargo');
+    if (
+      line.kind === 'belt' &&
+      ((line.auto !== undefined && typeof line.auto !== 'boolean') ||
+        (line.item !== undefined &&
+          (typeof line.item !== 'string' || !/^[a-z][a-z0-9_]*$/.test(line.item))) ||
+        (line.auto === false && line.item === undefined))
+    )
+      throw Error(
+        'Prepared belts need a boolean auto flag and canonical cargo ID; filtered belts need an item'
+      );
+    const pair = line.kind === 'wire' ? [line.from, line.to].sort() : [line.from, line.to];
+    const signature = JSON.stringify([line.kind, ...pair]);
+    if (connections.has(signature)) throw Error('Prepared lines cannot duplicate a connection');
+    connections.add(signature);
+    const distance = Math.hypot(from.x - to.x, from.z - to.z);
+    if (distance < 0.5 || distance > (line.kind === 'wire' ? 24 : 48))
+      throw Error('Prepared straight spans must be 0.5–24 m for wires or 0.5–48 m for belts');
+  }
+  for (const [name, items] of Object.entries(stock)) {
+    if (!references.has(name) || references.get(name).node)
+      throw Error('Prepared stock requires a structure alias; junction nodes have no stock');
+    if (!object(items) || Object.keys(items).length > 100)
+      throw Error('Prepared stock must declare at most 100 resource IDs per structure');
+    let total = 0;
+    for (const [id, quantity] of Object.entries(items)) {
+      if (!/^[a-z][a-z0-9_]*$/.test(id) || !Number.isSafeInteger(quantity) || quantity < 1)
+        throw Error('Prepared stock needs canonical item IDs and positive safe integer quantities');
+      total += quantity;
+    }
+    if (total > 240) throw Error('Prepared stock exceeds the largest physical buffer (240 items)');
+  }
 }
 
 export function measureLayout(sites) {

@@ -15,6 +15,7 @@ const draft = computed(() => inspector.session(props.site.id).craft);
     v-model:selected="draft.recipe"
     v-model:batches="draft.batches"
     :owner="site.id"
+    :station-id="site.id"
     :enabled="active"
   />
   <p v-else class="building-craft-unavailable">

@@ -46,9 +46,10 @@ test('custody permits walking pose change but detects resources, drill, route an
 });
 test('alternate evidence disk preserves default and refuses existing labels before browser startup', async () => {
   const fs = await import('node:fs/promises'),
+    os = await import('node:os'),
     path = await import('node:path'),
     { runColonyScenario } = await import('../colony-session.mjs'),
-    root = await fs.mkdtemp('/dev/shm/tt-evidence-root-test-'),
+    root = await fs.mkdtemp(path.join(os.tmpdir(), 'tt-evidence-root-test-')),
     label = 'audit-evidence-refusal-' + process.pid,
     defaultOut = path.resolve('playtest-results/colony', label),
     scenario = { mode: 'fixture', hypothesis: 'Preflight only', async run() {} };
@@ -71,9 +72,10 @@ test('alternate evidence disk preserves default and refuses existing labels befo
 });
 test('private Vite identity uses complete source provenance and never requests a compiled asset', async () => {
   const fs = await import('node:fs/promises'),
+    os = await import('node:os'),
     path = await import('node:path'),
     { recordWorldCardIdentity } = await import('./visual-performance-world-card.mjs'),
-    out = await fs.mkdtemp('/dev/shm/tt-world-card-identity-'),
+    out = await fs.mkdtemp(path.join(os.tmpdir(), 'tt-world-card-identity-')),
     records = [];
   try {
     await fs.writeFile(

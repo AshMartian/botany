@@ -532,7 +532,8 @@ export function soyCanopy(root: TransformNode) {
     }
     mesh.isVisible = true;
     const p = new Parts(false);
-    for (const { x, y, z } of soySockets) p.drum([x, y + 0.057, z], 0.232, 0.014, '#70442d', 'leaf', 10);
+    for (const { x, y, z } of soySockets)
+      p.drum([x, y + 0.057, z], 0.232, 0.014, '#70442d', 'leaf', 10);
     const [base, ...others] = p.batches.get('leaf')!;
     for (const i of planted) others.push(cropShape(second, i));
     base.merge(others).applyToMesh(mesh);
@@ -647,9 +648,7 @@ function excavator(p: Parts) {
   // Twin track units, suspended rollers, and a powered head above the live bit.
   for (const s of [-1, 1]) {
     p.box([s * 0.9, 0.28, 0], [0.52, 0.5, 2.28], ink, 0, 'steel');
-    for (let j = -5; j <= 5; j++)
-      for (const y of [0.04, 0.52])
-        p.box([s * 0.9, y, j * 0.227], [0.555, 0.08, 0.178], steel, 0, 'steel');
+    // Closed-loop tread shoes are a shared, distance-driven thin-instance batch.
     for (let j = -2; j <= 2; j++) {
       const z = j * 0.476;
       p.strut([s * 1.13, 0.285, z], [s * 1.206, 0.285, z], 0.195, steel, 12, 'steel', Mesh.CAP_END);
@@ -696,7 +695,8 @@ function excavator(p: Parts) {
   // Rear processing hopper gives the bucket a visible unload destination.
   p.box([0.15, 1.04, -1.3], [1.25, 0.12, 0.8], ink, 0, 'steel');
   for (const x of [-0.5, 0.8]) p.box([x, 1.3, -1.3], [0.1, 0.5, 0.9], orange);
-  for (const z of [-1.75, -0.85]) p.box([0.15, 1.3, z], [1.4, 0.5, 0.1], orange);
+  // The rear wall is the animated discharge gate (TerrCHopperView).
+  p.box([0.15, 1.3, -0.85], [1.4, 0.5, 0.1], orange);
   p.hose(
     [
       [0.3, 1.11, 0.07],

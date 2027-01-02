@@ -2,7 +2,7 @@
 # Check both the current worktree's tip and the game actually served to the iPad.
 set -euo pipefail
 cd "$(git rev-parse --show-toplevel)"
-home=$HOME/.local/share/terraform-ipad
+home=${TERRAFORM_RELEASE_HOME:-/mnt/sammy/Terraform-Together}
 url=${TERRAFORM_PLAY_URL:-https://ashbox.tailb01c12.ts.net:4175}
 tip=$(git rev-parse HEAD)
 # Allow the publisher's full one-hour validation budget plus queue handoff.
