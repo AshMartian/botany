@@ -1,5 +1,5 @@
 import { defineConfig } from '@playwright/test';
-import base from './playwright.terrain-boundary.config';
+import base from './terrain-boundary.config';
 
 export default defineConfig({
   ...base,
