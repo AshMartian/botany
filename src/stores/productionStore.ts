@@ -1,6 +1,7 @@
 import { withSharedActivity } from '@/services/shared/SharedActivity';
 import { sharedActive } from '@/services/shared/WorldScope';
 import { sharedStatus } from '@/services/shared/SharedActions';
+import { isPioneerPadReserved } from '@/models/starship/LandingPads';
 import { flatteningBlockMessage } from '@/models/terrain/TerrainEarthworks';
 import TerrainModificationManager from '@/models/terrain/TerrainModificationManager';
 import WorldDropService from '@/services/WorldDropService';
@@ -656,6 +657,8 @@ export const useProductionStore = defineStore('production', {
       shipment?: Shipment
     ): Promise<boolean> {
       return this.transact(({ production, colony }) => {
+        if (isPioneerPadReserved(padId) || (shipment && isPioneerPadReserved(shipment.padId)))
+          throw Error('Pioneer is using this landing pad. Choose a free pad.');
         const sites = useBuildingStore().placedBuildings,
           pad = sites.find((s) => s.id === padId && s.blueprintId === 'landing_pad_01'),
           origin = WorldManager.getSpatialOrigin();
@@ -697,6 +700,8 @@ export const useProductionStore = defineStore('production', {
       return this.transact(({ production, colony }) => {
         const o = production.trades?.[id];
         if (!o) throw new Error('Trade unavailable.');
+        if (!o.enabled && (isPioneerPadReserved(id) || (o.shipment && isPioneerPadReserved(o.shipment.padId))))
+          throw Error('Pioneer is using this landing pad.');
         if (!o.enabled && (colony.data.flights[id]?.enabled || colony.data.flights[id]?.waiting))
           throw Error('Finish or pause starter aid before resuming paid trade.');
         o.enabled = !o.enabled;

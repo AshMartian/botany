@@ -105,6 +105,49 @@ test('normalized backdrop picks follow the curved sphere and respect far-side oc
   });
   expect(renderer.projectedPick(-0.1, 0.5)).toBeNull();
 });
+test.each([[390, 300], [620, 274]])(
+  'separates projected landing overlaps at %i × %i and clears the leader without moving its anchor',
+  (width, height) => {
+    vi.spyOn(engine, 'getRenderWidth').mockReturnValue(width);
+    vi.spyOn(engine, 'getRenderHeight').mockReturnValue(height);
+    const notify = vi.fn();
+    Object.assign(renderer, { onLandingCallout: notify });
+    const state = renderer as unknown as { scaleMarkers(): void };
+    const refresh = () => {
+      scene.updateTransformMatrix(true);
+      state.scaleMarkers();
+    };
+    const landing = { x: 4608, z: 4608 };
+    renderer.setSites([], null, [], { x: 4708, z: 4608 }, landing);
+    const target = scene.getMeshByName('atlasLandingTarget')!;
+    const anchor = target.position.clone();
+    camera.radius = 8;
+    refresh();
+    expect(notify).toHaveBeenCalledWith({ x: width / 2, y: height / 2, dx: 26, dy: 26 });
+    const pixels = target.scaling.x * 0.075 * height /
+      (2 * (camera.radius - ATLAS_MARKER_RADIUS) * Math.tan(camera.fov / 2));
+    expect(pixels).toBeCloseTo(16);
+    refresh();
+    expect(notify).toHaveBeenCalledOnce();
+    camera.radius = 3;
+    refresh();
+    expect(notify).toHaveBeenLastCalledWith(null);
+    expect(target.position.equals(anchor)).toBe(true);
+    renderer.setFlightTrajectory({ points: [], ship: anchor });
+    refresh();
+    expect(notify).toHaveBeenLastCalledWith(expect.objectContaining({ x: width / 2 }));
+    camera.alpha += Math.PI;
+    refresh();
+    expect(notify).toHaveBeenLastCalledWith(null);
+    camera.alpha -= Math.PI;
+    refresh();
+    expect(notify).toHaveBeenLastCalledWith(expect.objectContaining({ y: height / 2 }));
+    renderer.setSites([], null, [], null, null);
+    expect(notify).toHaveBeenLastCalledWith(null);
+    expect(target.isDisposed()).toBe(true);
+  }
+);
+
 test('close-view markers remain on the surface and keep a small projected screen diameter', () => {
   camera.radius = 2.5002;
   camera.getViewMatrix(true);

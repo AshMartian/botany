@@ -5,6 +5,7 @@ import { localCover } from '@/models/biology/ForestGrid';
 import { DOME, MAT } from '@/models/biology/Biosphere';
 import { marsSky } from './MarsSky';
 import {
+  type Camera,
   Color3,
   Color4,
   DirectionalLight,
@@ -13,6 +14,7 @@ import {
   MaterialPluginBase,
   MeshBuilder,
   PBRBaseMaterial,
+  Quaternion,
   type MaterialDefines,
   Scene,
   ShaderMaterial,
@@ -25,12 +27,28 @@ import { watch, toRaw } from 'vue';
 import { fieldCover } from '@/models/biology/Outdoor';
 import { SEEDER } from '@/models/machines/Irrigation';
 import WorldManager from '@/models/terrain/WorldManager';
+import type { PlanetPoint, TerrainChart } from '@/models/terrain/PlanetTopology';
 import { localSun, daylightLevels } from './SunShadows';
 import { bankIntegral, updateFogBanks } from './FogBanks';
 import { usePerformanceStore } from '@/stores/performanceStore';
 import { useBuildingStore } from '@/stores/buildingStore';
 
 const saturate = (v: number) => Math.min(1, Math.max(0, v));
+
+interface SkyObserver {
+  address: PlanetPoint;
+  origin: PlanetPoint;
+  chart: TerrainChart;
+  sceneToSky: Quaternion;
+}
+type SetObserver = (camera: Camera, observer?: SkyObserver) => void;
+const observers = new WeakMap<Scene, SetObserver>();
+
+/** A flight camera sees the sky from the ship's subpoint. No observer is
+ * installed on the walking camera or on previews in another scene. */
+export const setSkyObserver: SetObserver = (camera, observer) => {
+  observers.get(toRaw(camera.getScene()))?.(toRaw(camera), observer);
+};
 
 // Shared weather already includes terraforming. Basin depth and vegetation
 // modify visibility locally without changing energy production.
@@ -145,6 +163,8 @@ function skyDome(scene: Scene) {
   sky.infiniteDistance = true;
   sky.isPickable = false;
   sky.applyFog = false;
+  // In the transparent pass, draw behind the globe (-2), detail (-1) and local effects.
+  sky.alphaIndex = -3;
   const material = new ShaderMaterial(
     'Dust sky',
     scene,
@@ -161,22 +181,35 @@ function skyDome(scene: Scene) {
       fragmentSource: `
       varying vec3 ray;
       uniform vec3 horizon, zenith, toSun;
-      uniform float dust, simpleSky;
+      uniform vec4 sceneToSky;
+      uniform float dust, simpleSky, skyOpacity;
       ${marsSky}
       void main() {
-        vec3 dir = normalize(ray);
+        vec3 dir = marsSkyRay(normalize(ray), sceneToSky);
         vec3 color = simpleSky > .5 ? marsLight(dir, horizon, zenith, toSun, dust) :
           marsSky(dir, horizon, zenith, toSun, dust);
-        gl_FragColor = vec4(color,1.);
+        gl_FragColor = vec4(color,skyOpacity);
       }`,
     },
     {
       attributes: ['position'],
-      uniforms: ['worldViewProjection', 'horizon', 'zenith', 'dust', 'toSun', 'simpleSky'],
+      uniforms: [
+        'worldViewProjection',
+        'horizon',
+        'zenith',
+        'dust',
+        'toSun',
+        'sceneToSky',
+        'simpleSky',
+        'skyOpacity',
+      ],
     }
   );
   material.backFaceCulling = false;
   material.disableDepthWrite = true;
+  // Babylon selects blending for fractional visibility. A custom shader must
+  // supply its own alpha each draw, including between weather samples.
+  sky.onBeforeBindObservable.add(() => material.setFloat('skyOpacity', sky.visibility));
   sky.material = material;
   return material;
 }
@@ -206,6 +239,15 @@ export function installAtmosphere(
   const zenith = new Color3();
   (scene.metadata ??= {}).zenith = zenith;
   const toSun = Vector3.Zero();
+  const skySun = Vector3.Zero();
+  const sceneToSky = Quaternion.Identity();
+  const skyToScene = Quaternion.Identity();
+  // Flight may fade the scene's clear colour to space independently of haze.
+  const horizon = new Color3();
+  const projection = { sun: skySun, sceneToSky, horizon };
+  const views = new WeakMap<Camera, SkyObserver>();
+  let lastCamera: Camera | null = null;
+  let lastView: SkyObserver | undefined;
   const target = Vector3.Zero();
   let lastFrame = 0;
   let light: DirectionalLight | undefined;
@@ -251,47 +293,71 @@ export function installAtmosphere(
   );
   scene.onDisposeObservable.addOnce(() => {
     stop();
+    observers.delete(scene);
     Material.OnEventObservable.remove(observer);
   });
-  scene.onBeforeRenderObservable.add(() => {
+  function projectSun() {
+    sceneToSky.conjugateToRef(skyToScene);
+    skySun.applyRotationQuaternionToRef(skyToScene, toSun);
+    if (light) toSun.scaleToRef(-1, light.direction);
+  }
+  function update() {
     const now = performance.now();
     const camera = scene.activeCamera;
-    if (!camera) return;
+    if (scene.isDisposed) return;
+    if (!camera) {
+      lastCamera = null;
+      lastView = undefined;
+      scene.metadata.skyProjection = undefined;
+      return;
+    }
+    const view = views.get(camera);
+    const switched =
+      camera !== lastCamera ||
+      view?.chart !== lastView?.chart ||
+      view?.origin.x !== lastView?.origin.x ||
+      view?.origin.z !== lastView?.origin.z;
+    lastCamera = camera;
+    lastView = view;
+    if (view) sceneToSky.copyFrom(view.sceneToSky);
+    else sceneToSky.set(0, 0, 0, 1);
+    scene.metadata.skyProjection = view ? projection : undefined;
     // Production advances in one-second steps. Smooth the apparent motion of
-    // the disc and shadows in between without repeating any terrain samples.
-    if (!toSun.equals(target)) {
+    // the disc in observer coordinates, never between two tangent frames.
+    if (!skySun.equals(target)) {
       const weight = 1 - Math.exp(-(now - lastFrame) / 400);
-      Vector3.LerpToRef(toSun, target, weight, toSun);
-      if (Vector3.DistanceSquared(toSun, target) < 1e-12) toSun.copyFrom(target);
-      else toSun.normalize();
-      if (light) toSun.scaleToRef(-1, light.direction);
+      Vector3.LerpToRef(skySun, target, weight, skySun);
+      if (Vector3.DistanceSquared(skySun, target) < 1e-12) skySun.copyFrom(target);
+      else skySun.normalize();
     }
     lastFrame = now;
-    // A handoff must restore the player's local weather even between samples.
+    // A handoff refreshes local weather. Between samples the flight basis
+    // can still change every frame, independently of the climate clock.
     const building = camera.name === 'construction-view';
-    if (now < next && building === aerial) return;
+    if (!switched && building === aerial && now < next) return projectSun();
     aerial = building;
     next = now + (weather.high ? 160 : 350);
 
     const eye = camera.parent ? camera.globalPosition : camera.position;
     const { x, y, z } = eye;
     const global = WorldManager.toGlobal(eye);
-    const reading = sample(global);
-    localSun(reading, global, WorldManager.terrainChart, target);
+    const point = view?.address ?? global;
+    const reading = sample(point);
+    localSun(reading, point, view?.chart ?? WorldManager.terrainChart, target);
     // First frame, atlas travel and crossing the horizon should take effect immediately.
-    if (Vector3.DistanceSquared(toSun, target) > 0.0003 || toSun.y * target.y <= 0)
-      toSun.copyFrom(target);
+    if (switched || Vector3.DistanceSquared(skySun, target) > 0.0003 || skySun.y * target.y <= 0)
+      skySun.copyFrom(target);
     const daylight = saturate((reading.up + 0.15) / 0.34);
     const twilight = 4 * daylight * (1 - daylight);
     const main = scene.getLightById('MainDirectionLight');
     if (main instanceof DirectionalLight) {
       light = main;
-      toSun.scaleToRef(-1, light.direction);
       light.intensity =
         daylightLevels.direct * Math.sqrt(saturate(reading.up / 0.56)) * (1 - 0.75 * reading.dust);
       light.diffuse.set(1, 0.782 - twilight * 0.13, 0.604 - twilight * 0.11);
       light.specular.copyFrom(light.diffuse);
     }
+    projectSun();
     // Leave enough diffuse sky bounce to see an unpowered outpost at night.
     scene.environmentIntensity = 0.37 + daylight * (daylightLevels.bounce - 0.37);
     drift += Math.min(1, (now - previous) / 1000) * (0.12 + 1.6 * reading.windFactor);
@@ -335,7 +401,7 @@ export function installAtmosphere(
       }
       return saturate(green);
     };
-    const air = airAt(toRaw(colony.data.atmosphere), global);
+    const air = airAt(toRaw(colony.data.atmosphere), point);
     scene.metadata.atmosphere = air;
     const {
       dust,
@@ -360,7 +426,7 @@ export function installAtmosphere(
       0.697 + 0.03 * dust + 0.01 * moss,
       0.555 - 0.04 * dust + 0.085 * moss
     );
-    const horizon = new Color3(
+    horizon.set(
       0.935 - 0.067 * moss,
       0.775 + 0.022 * moss,
       0.625 - 0.041 * dust + 0.12 * moss
@@ -393,14 +459,27 @@ export function installAtmosphere(
     shade(scene.fogColor, 0.095, 0.112, 0.17);
     shade(horizon, 0.15 + 0.045 * dust, 0.16, 0.23);
     shade(zenith, 0.02, 0.035, 0.085);
+    // Keep the latest surface horizon available when the flight camera yields.
+    scene.metadata.horizon = horizon;
     scene.clearColor.set(horizon.r, horizon.g, horizon.b, 1);
     sky
-      .setVector3('toSun', toSun)
+      .setVector3('toSun', skySun)
+      .setQuaternion('sceneToSky', sceneToSky)
       .setFloat('simpleSky', performanceStore.quality === 'low' ? 1 : 0)
       .setColor3('horizon', horizon)
       .setColor3('zenith', zenith)
       .setFloat('dust', dust);
+  }
+  observers.set(scene, (camera, view) => {
+    if (view) views.set(camera, view);
+    else views.delete(camera);
+    // Flight can commit a prepared terrain frame between render callbacks.
+    if (scene.activeCamera === camera) update();
   });
+  scene.onActiveCameraChanged.add(() => {
+    if (lastView || (scene.activeCamera && views.has(scene.activeCamera))) update();
+  });
+  scene.onBeforeRenderObservable.add(update);
 
   // Follow zoom and orbit every frame without repeating terrain or climate work.
   // At wide zoom the eye can be over unloaded terrain, so use the player's

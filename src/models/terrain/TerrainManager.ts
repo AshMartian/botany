@@ -1,6 +1,7 @@
 import { structureUpgrade } from '@/models/building/StructureUpgrades';
 import BuildingSpawnService from '@/services/BuildingSpawnService';
-import { chartAt, frameHeadingDelta } from './PlanetTopology';
+import { chartAt, frameHeadingDelta, normalizeGeographic, projectTerrain } from './PlanetTopology';
+import type { PreparedFlightTerrain } from '@/services/PioneerFlightTerrain';
 import { computed } from 'vue';
 import { useBuildingStore } from '@/stores/buildingStore';
 import { BuildRegistry } from '@/models/building/BuildRegistry';
@@ -134,6 +135,123 @@ export default class TerrainManager {
 
   private readonly procGen: TerrainProcGen;
   private resetVersion = 0;
+  // Includes canceled in-flight work, preventing repeated aborts from exceeding two generators.
+  private flightRegionWork: Promise<void> = Promise.resolve();
+  private regularNativeChunks = new Set<TerrainChunk>();
+  private stagedNativeChunks = new Set<TerrainChunk>();
+  private flightReservedSlots = 0;
+  private committedResources: {
+    key: string;
+    x: number;
+    z: number;
+    chunk: TerrainChunk;
+    reset: number;
+  }[] = [];
+  private resourceWorkers = 0;
+  private resourceTimer?: ReturnType<typeof setTimeout>;
+
+  private clearCommittedResources(): void {
+    this.committedResources = [];
+    clearTimeout(this.resourceTimer);
+    this.resourceTimer = undefined;
+  }
+
+  /** Commit remains synchronous. Only published native chunks may enter this queue;
+   * ProcGen also checks owner disposal before each spawn and after asynchronous spawning. */
+  private scheduleCommittedResources(): void {
+    if (
+      this.resourceTimer !== undefined ||
+      !this.committedResources.length ||
+      this.scene.isDisposed
+    )
+      return;
+    this.resourceTimer = setTimeout(() => {
+      this.resourceTimer = undefined;
+      if (this.scene.isDisposed) {
+        this.clearCommittedResources();
+        return;
+      }
+      while (this.resourceWorkers < 2 && this.committedResources.length) {
+        const job = this.committedResources.shift()!;
+        const mesh = job.chunk.getMesh();
+        if (
+          job.reset !== this.resetVersion ||
+          this.loadedChunks.get(job.key) !== job.chunk ||
+          !mesh ||
+          mesh.isDisposed() ||
+          !mesh.isEnabled() ||
+          !job.chunk.isFullyReady()
+        )
+          continue;
+        this.resourceWorkers++;
+        void this.procGen
+          .processChunk(job.x, job.z, mesh)
+          .catch((error) => {
+            console.error('Failed to process committed flight terrain', error);
+          })
+          .finally(() => {
+            this.resourceWorkers--;
+            this.scheduleCommittedResources();
+          });
+      }
+    }, 0);
+  }
+
+  private regularResidentCount(): number {
+    // Includes retired-generation IO after clear/rebase; loaded/loading collections alone
+    // lose these jobs, and a loaded chunk may still be processing procedural scenery.
+    const resident = new Set(this.loadedChunks.values());
+    for (const chunk of this.regularNativeChunks) resident.add(chunk);
+    return resident.size;
+  }
+
+  public get nativeChunkBudget() {
+    return {
+      resident: this.regularResidentCount() + this.stagedNativeChunks.size,
+      reserved: this.flightReservedSlots,
+      capacity: this.maxConcurrentChunks,
+    };
+  }
+
+  private trackRegularChunk(chunk: TerrainChunk): void {
+    this.regularNativeChunks.add(chunk);
+    chunk.getMesh()?.onDisposeObservable.addOnce(() => this.regularNativeChunks.delete(chunk));
+  }
+
+  private reserveFlightCapacity(count: number): void {
+    const origin = WorldManager.getGlobalPlayerPosition();
+    const center = WorldManager.getChunkCoordinates(origin);
+    const cx = this.lastPlayerChunkX === -999 ? center.x : this.lastPlayerChunkX;
+    const cz = this.lastPlayerChunkY === -999 ? center.y : this.lastPlayerChunkY;
+    // Keep the full useful active neighbourhood, not just the central collision patch.
+    const keep = this.renderDistance + 1;
+    const irrelevant = [...this.loadedChunks]
+      .map(([key, chunk]) => {
+        const [x, z] = key.split('_').map(Number);
+        return { key, chunk, distance: Math.max(Math.abs(x - cx), Math.abs(z - cz)) };
+      })
+      .filter(
+        ({ key, chunk, distance }) =>
+          distance > keep && chunk.isFullyReady() && !this.loadingChunks.has(key)
+      )
+      .sort((a, b) => b.distance - a.distance);
+    for (const { key, chunk } of irrelevant) {
+      if (
+        this.regularResidentCount() + this.flightReservedSlots + count <=
+        this.maxConcurrentChunks
+      )
+        break;
+      chunk.dispose();
+      this.loadedChunks.delete(key);
+      this.fullyLoadedChunks.delete(key);
+    }
+    if (this.regularResidentCount() + this.flightReservedSlots + count > this.maxConcurrentChunks)
+      throw Object.assign(
+        new Error('Native terrain budget is occupied by active coverage or pending loads'),
+        { name: 'TerrainCapacityError' }
+      );
+    this.flightReservedSlots += count;
+  }
 
   constructor(scene: BabylonScene, chunkSize = 128, renderDistance = 3) {
     this.scene = scene;
@@ -143,6 +261,7 @@ export default class TerrainManager {
     this.renderDistance = renderDistance;
 
     this.procGen = TerrainProcGen.getInstance(scene);
+    scene.onDisposeObservable.addOnce(() => this.clearCommittedResources());
 
     console.log(
       `TerrainManager initialized with chunk size ${chunkSize} and render distance ${renderDistance}`
@@ -167,6 +286,176 @@ export default class TerrainManager {
     this.lastPlayerChunkY = chunkY;
     this.initialized = true;
     console.log(`Terrain initialized with center chunk (${chunkX}, ${chunkY}) ready.`);
+  }
+
+  /** Prepare native collision without touching WorldManager, an actor or a save.
+   * Explicit charts and disabled meshes isolate generation from the active surface. */
+  public prepareFlightRegion(
+    point: { x: number; y?: number; z: number },
+    signal?: AbortSignal
+  ): Promise<PreparedFlightTerrain> {
+    const canceled = () => {
+      if (signal?.aborted || this.scene.isDisposed)
+        throw Object.assign(new Error('Flight terrain preparation canceled'), {
+          name: 'AbortError',
+        });
+    };
+    const prepare = async (): Promise<PreparedFlightTerrain> => {
+      canceled();
+      if (![point.x, point.y ?? 0, point.z].every(Number.isFinite))
+        throw new RangeError('Invalid flight terrain address');
+      const geographic = normalizeGeographic(point);
+      const address = Object.freeze({ ...geographic, y: point.y ?? 0 });
+      const chart = chartAt(address),
+        center = projectTerrain(address, chart);
+      const cx = Math.floor(center.x / this.chunkSize),
+        cz = Math.floor(center.z / this.chunkSize);
+      const pending = terrainNeighborhood(cx, cz, 1, chart);
+      const chunks = new Map<string, TerrainChunk>();
+      let committed = false,
+        disposed = false;
+      let reservation = 0;
+      const releaseReservation = () => {
+        this.flightReservedSlots -= reservation;
+        reservation = 0;
+      };
+      const dispose = () => {
+        if (committed || disposed) return;
+        disposed = true;
+        for (const chunk of chunks.values()) {
+          chunk.dispose();
+          this.stagedNativeChunks.delete(chunk);
+        }
+        chunks.clear();
+        releaseReservation();
+      };
+      try {
+        this.reserveFlightCapacity(pending.length);
+        reservation = pending.length;
+        for (let i = 0; i < pending.length; i += 2) {
+          canceled();
+          // Wait for both generators even after failure, so a retry cannot overlap them.
+          const batch = await Promise.allSettled(
+            pending.slice(i, i + 2).map(async ({ x, y }) => {
+              const chunk = new TerrainChunk(x, y, this.chunkSize, this.scene, {
+                chart,
+                staged: true,
+              });
+              this.stagedNativeChunks.add(chunk);
+              try {
+                await chunk.generate();
+                canceled();
+                if (disposed || !chunk.isFullyReady())
+                  throw new Error('Flight terrain native surface unavailable');
+                chunks.set(`${x}_${y}`, chunk);
+              } catch (error) {
+                chunk.dispose();
+                this.stagedNativeChunks.delete(chunk);
+                throw error;
+              }
+            })
+          );
+          const failed = batch.find((result) => result.status === 'rejected');
+          if (failed?.status === 'rejected') throw failed.reason;
+        }
+        canceled();
+        return {
+          address,
+          chart,
+          heightAtOffset: (dx, dz) => {
+            if (disposed || ![dx, dz].every(Number.isFinite)) return null;
+            const x = center.x + dx,
+              z = center.z + dz;
+            const ix = Math.floor(x / this.chunkSize),
+              iz = Math.floor(z / this.chunkSize);
+            const chunk = chunks.get(`${ix}_${iz}`),
+              positions = chunk?.getMutablePositions();
+            return positions && chunk
+              ? sampleGridHeightTriangle(
+                  positions,
+                  chunk.getResolution(),
+                  this.chunkSize,
+                  x - ix * this.chunkSize,
+                  z - iz * this.chunkSize
+                )
+              : null;
+          },
+          commit: () => {
+            canceled();
+            if (committed || disposed) throw new Error('Flight terrain region already retired');
+            if (!chunks.size || [...chunks.values()].some((chunk) => !chunk.isFullyReady()))
+              throw new Error('Flight terrain region is not ready');
+            const previousOrigin = WorldManager.getGlobalPlayerPosition();
+            const previousChart = WorldManager.terrainChart;
+            // Keep the previous surface intact until the synchronous positioning succeeds.
+            try {
+              WorldManager.setGlobalPlayerPosition(
+                new Vector3(address.x, address.y, address.z),
+                chart
+              );
+              for (const [key, chunk] of chunks) {
+                const [x, z] = key.split('_').map(Number);
+                chunk.setPosition(
+                  WorldManager.terrainToEngine(
+                    new Vector3(x * this.chunkSize, 0, z * this.chunkSize)
+                  )
+                );
+              }
+            } catch (error) {
+              WorldManager.setGlobalPlayerPosition(previousOrigin, previousChart);
+              dispose();
+              throw error;
+            }
+            this.resetVersion++;
+            this.loadGeneration++;
+            for (const chunk of this.loadedChunks.values()) chunk.dispose();
+            this.loadedChunks.clear();
+            this.loadingChunks.clear();
+            this.fullyLoadedChunks.clear();
+            this.targetChunksToLoad.clear();
+            for (const [key, chunk] of chunks) {
+              const mesh = chunk.getMesh()!;
+              mesh.name = `terrain_chunk_${key}`;
+              mesh.setEnabled(true);
+              this.loadedChunks.set(key, chunk);
+              this.stagedNativeChunks.delete(chunk);
+              this.trackRegularChunk(chunk);
+              this.fullyLoadedChunks.add(key);
+              const [x, z] = key.split('_').map(Number);
+              this.stitchChunkSeams(chunk, x, z);
+            }
+            this.lastPlayerChunkX = cx;
+            this.lastPlayerChunkY = cz;
+            this.initialized = true;
+            this.qualityRefresh = true;
+            this.lastUpdateTime = 0;
+            releaseReservation();
+            committed = true;
+            this.clearCommittedResources();
+            this.committedResources = [...chunks].map(([key, chunk]) => {
+              const [x, z] = key.split('_').map(Number);
+              return { key, x, z, chunk, reset: this.resetVersion };
+            });
+            this.scheduleCommittedResources();
+            return {
+              previousOrigin,
+              previousChart,
+              origin: WorldManager.getGlobalPlayerPosition(),
+            };
+          },
+          dispose,
+        };
+      } catch (error) {
+        dispose();
+        throw error;
+      }
+    };
+    const work = this.flightRegionWork.then(prepare);
+    this.flightRegionWork = work.then(
+      () => {},
+      () => {}
+    );
+    return work;
   }
 
   /**
@@ -334,10 +623,13 @@ export default class TerrainManager {
     }
 
     // If not loaded/ready, proceed to load/generate
+    if (this.regularResidentCount() + this.flightReservedSlots >= this.maxConcurrentChunks)
+      return null;
     if (this.debugVerbose) console.log(`Loading terrain chunk (${x}, ${y})...`);
     const reset = this.resetVersion;
     this.loadingChunks.add(key);
 
+    let chunk: TerrainChunk | null = null;
     try {
       // Dispose any existing mesh remnants (safety check)
       const existingMesh = this.scene.getMeshByName(`terrain_chunk_${x}_${y}`);
@@ -348,17 +640,17 @@ export default class TerrainManager {
       }
 
       // Create and generate the chunk - await ensures it's fully ready internally
-      const chunk = new TerrainChunk(x, y, this.chunkSize, this.scene);
-      await chunk.generate(); // This now waits for mesh/material readiness internally
+      chunk = new TerrainChunk(x, y, this.chunkSize, this.scene);
+      this.regularNativeChunks.add(chunk);
+      const generated = chunk.generate();
+      this.trackRegularChunk(chunk);
+      await generated; // This now waits for mesh/material readiness internally
 
       if (this.scene.isDisposed || reset !== this.resetVersion) {
         chunk.dispose();
         return null;
       }
-      // Bind cleanup to the exact mesh that owns the resources. This also
-      // covers direct disposal during a rebase or scene teardown.
       const mesh = chunk.getMesh()!;
-      mesh.onDisposeObservable.addOnce(() => this.procGen.cleanupChunk(x, y));
 
       // --- Position the chunk AFTER it's fully generated and ready ---
       const globalChunkPos = new Vector3(x * this.chunkSize, 0, y * this.chunkSize);
@@ -382,6 +674,14 @@ export default class TerrainManager {
       console.log(`Successfully loaded chunk ${key}`);
       return chunk; // Return the ready and positioned chunk
     } catch (error) {
+      if (chunk) {
+        chunk.dispose();
+        this.regularNativeChunks.delete(chunk);
+        if (this.loadedChunks.get(key) === chunk) {
+          this.loadedChunks.delete(key);
+          this.fullyLoadedChunks.delete(key);
+        }
+      }
       console.error(`Failed to load chunk (${x}, ${y}):`, error);
       // Chunk dispose is handled within generate's catch block now
       return null; // Indicate failure
@@ -411,11 +711,12 @@ export default class TerrainManager {
         return;
       const batch = pending.slice(index, index + 2);
       if (
-        this.loadedChunks.size + this.loadingChunks.size + batch.length >
+        this.regularResidentCount() + this.flightReservedSlots + batch.length >
         this.maxConcurrentChunks
       )
         this.unloadDistantChunks(centerX, centerY, this.renderDistance);
-      const capacity = this.maxConcurrentChunks - this.loadedChunks.size - this.loadingChunks.size;
+      const capacity =
+        this.maxConcurrentChunks - this.regularResidentCount() - this.flightReservedSlots;
       const count = Math.max(0, Math.min(capacity, batch.length));
       await Promise.all(batch.slice(0, count).map(({ x, y }) => this.loadChunk(x, y)));
       if (index + count < pending.length && generation === this.loadGeneration)
@@ -532,6 +833,7 @@ export default class TerrainManager {
     console.log('Clearing all terrain chunks...');
 
     this.resetVersion++;
+    this.clearCommittedResources();
     this.loadGeneration++;
     // Dispose all chunks
     for (const chunk of this.loadedChunks.values()) {
@@ -597,9 +899,19 @@ export default class TerrainManager {
     console.warn('Using loadRemoteChunk - bypassing standard loading pipeline.');
     const key = `${data.x}_${data.y}`;
     if (!this.loadedChunks.has(key) && !this.loadingChunks.has(key)) {
+      if (this.regularResidentCount() + this.flightReservedSlots >= this.maxConcurrentChunks)
+        return;
       const chunk = new TerrainChunk(data.x, data.y, this.chunkSize, this.scene);
       // applyNetworkData doesn't have the full readiness pipeline of generate()
-      chunk.applyNetworkData(data);
+      this.regularNativeChunks.add(chunk);
+      try {
+        chunk.applyNetworkData(data);
+        this.trackRegularChunk(chunk);
+      } catch (error) {
+        chunk.dispose();
+        this.regularNativeChunks.delete(chunk);
+        throw error;
+      }
       // Manually position? Assume network data implies position?
       const globalChunkPos = new Vector3(data.x * this.chunkSize, 0, data.y * this.chunkSize);
       const enginePos = WorldManager.terrainToEngine(globalChunkPos);

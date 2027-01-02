@@ -392,7 +392,7 @@ test('accepts fully unavailable native tops and paints them opaquely without an 
   await waitFor(() => expect(surface?.getAttribute('data-map-unavailable')).toBe('true'));
   expect(surface?.getAttribute('data-map-native')).toBe('0');
   expect(Number(surface?.getAttribute('data-map-missing'))).toBeGreaterThan(0);
-  expect(view.getByRole('status').textContent).toContain('cave floor not mapped');
+  expect(view.getByRole('status').textContent).toContain('Dark areas unmapped');
   const canvas = view.getByLabelText(/Surface survey/) as HTMLCanvasElement & { liveMapDiagnostics: () => any; liveMapSnapshot: () => any };
   const diagnostics = canvas.liveMapDiagnostics(), snapshot = canvas.liveMapSnapshot();
   expect(snapshot.tiles.length).toBeGreaterThan(0);

@@ -178,21 +178,24 @@ export default class Move {
     }
   }
 
-  private setIsFlying() {
+  private setIsFlying(nearStair: boolean) {
     const oldIsFlying = this.isFlying;
-    this.pointGrounded = null;
-
-    this.rayCastFoot.some((rayCast) => {
+    let support: PickingInfo | null = null;
+    for (const rayCast of this.rayCastFoot) {
       const point = rayCast.cast((mesh: AbstractMesh) => {
         return mesh.checkCollisions && mesh.isEnabled();
       });
 
-      if (point !== null) {
-        this.pointGrounded = point;
-
-        return true;
-      }
-    });
+      if (!point) continue;
+      // At a sloped ramp lip, the first (-X) ray can hit well below the
+      // uphill side of the ellipsoid. A ledge more than one foot radius
+      // above the standing target isn't a reachable step.
+      if (nearStair && rayCast.rayCastLength - 0.03 - point.distance > this.meshFoot.ellipsoid.x)
+        continue;
+      if (!support || point.distance < support.distance) support = point;
+      if (!nearStair) break;
+    }
+    this.pointGrounded = support;
 
     const newIsFlying = this.pointGrounded === null;
 
@@ -310,11 +313,14 @@ export default class Move {
     if (mesh?.isEnabled() && mesh.checkCollisions) {
       mesh.computeWorldMatrix();
       const b = mesh.getBoundingInfo().boundingBox;
+      // Include the z=9 disembarkation point and foot radius beyond the
+      // z=6.8 lip in every landing orientation.
+      const margin = 9 - 6.8 + this.meshFoot.ellipsoid.z;
       nearStair =
-        point.x > b.minimumWorld.x - 1 &&
-        point.x < b.maximumWorld.x + 1 &&
-        point.z > b.minimumWorld.z - 1 &&
-        point.z < b.maximumWorld.z + 1 &&
+        point.x > b.minimumWorld.x - margin &&
+        point.x < b.maximumWorld.x + margin &&
+        point.z > b.minimumWorld.z - margin &&
+        point.z < b.maximumWorld.z + margin &&
         point.y > b.minimumWorld.y - 1 &&
         point.y < b.maximumWorld.y + 2;
     }
@@ -324,7 +330,7 @@ export default class Move {
       for (let i = 0; i < steps; i++) {
         if (nearStair) this.meshFoot.computeWorldMatrix(true);
         this.nextStep = Vector3.Zero();
-        this.setIsFlying();
+        this.setIsFlying(nearStair);
         this.mobilePlatform();
         this.gravity();
         this.move();

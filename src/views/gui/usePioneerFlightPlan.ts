@@ -1,4 +1,4 @@
-import { computed, onBeforeUnmount, ref, shallowRef } from 'vue';
+import { computed, onBeforeUnmount, ref, shallowRef, type Ref } from 'vue';
 import { useStarshipStore } from '@/stores/starshipStore';
 import {
   flightTelemetry,
@@ -15,10 +15,14 @@ import {
 import type { RocketFlightState, FlightVector } from '@/models/starship/FlightDynamics';
 import { FLIGHT_PREDICTION } from '@/models/starship/PlanetFlightConfig';
 import type { FlightMapTrajectory } from '@/models/navigation/FlightTrajectoryLayer';
+import type { LandingPreview } from '@/services/PersonalStarship';
+import { flightRouteBlocker } from '@/models/starship/FlightRouteFeedback';
 import { GLOBE_RADIUS } from '@/models/navigation/AtlasViewScale';
 
+type RoutePreview = Pick<LandingPreview, 'routePlan' | 'routeEnvironment' | 'routeGeographicAnchor'>;
+
 /** Planning updates on a bounded clock, independent of render/input frame frequency. */
-export function usePioneerFlightPlan() {
+export function usePioneerFlightPlan(draft?: Readonly<Ref<RoutePreview | null>>) {
   const ship = useStarshipStore();
   const preview = ref<'launch' | 'circularize' | 'deorbit'>('launch');
   // A selection made while a checkpoint is pending must not relabel the
@@ -29,6 +33,35 @@ export function usePioneerFlightPlan() {
       preview.value = kind;
     },
   });
+  // Browsing the atlas starts a survey, not a change of instrument. Only
+  // deliberate player input can switch previews. Guidance always wins.
+  const waypointSelected = ref(false);
+  const rejectedWaypoint = computed(() => {
+    const plan = ship.routePlan;
+    return ship.mode === 'manual' && plan && !plan.feasible &&
+      ship.error === flightRouteBlocker(plan.abortReason)
+      ? plan.requestedWaypoint
+      : null;
+  });
+  const engaging = ref(false);
+  const activeRoute = computed(() =>
+    ship.mode === 'autopilot' && !ship.maneuver && !ship.landingPhase
+      ? ship.activeRoutePlan
+      : null
+  );
+  const forecast = computed(() => {
+    if (ship.landingPhase) return 'landing';
+    if (activeRoute.value) return 'active-route';
+    if (ship.maneuver) return 'maneuver';
+    // A new command owns the instrument while planning. Redirects keep
+    // showing the actual guidance above until the replacement is accepted.
+    if (ship.routeCommandPending) return 'pending-route';
+    if (ship.mode === 'autopilot') return 'maneuver';
+    return waypointSelected.value ? 'waypoint' : 'maneuver';
+  });
+  function selectDestination() {
+    waypointSelected.value = ship.mode === 'manual' && !engaging.value;
+  }
   const snapshot = shallowRef<{
     state: RocketFlightState;
     environment: FlightEnvironment;
@@ -109,7 +142,7 @@ export function usePioneerFlightPlan() {
         : null;
     const orbit = telemetry.value?.vacuum;
     if (!orbit) return null;
-    const selectedPlan = ship.landingPhase ? null : plan.value;
+    const selectedPlan = forecast.value === 'maneuver' ? plan.value : null;
     const plannedSeconds = Math.max(FLIGHT_PREDICTION.defaultSeconds, predicted.elapsed);
     const planned = selectedPlan?.feasible
       ? predictFlight(value.state, e, {
@@ -119,9 +152,33 @@ export function usePioneerFlightPlan() {
           maneuver: selectedPlan,
         })
       : null;
+    const active = forecast.value === 'active-route';
+    const preview = forecast.value === 'waypoint' ? draft?.value : null;
+    const route = active ? activeRoute.value : preview?.routePlan;
+    const routeEnvironment = active ? ship.activeRouteEnvironment : preview?.routeEnvironment;
+    const routeAnchor = active ? ship.activeRouteGeographicAnchor : preview?.routeGeographicAnchor;
+    const routePoints =
+      route?.feasible && routeEnvironment && routeAnchor
+        ? route.prediction
+            .filter(
+              (_, index) =>
+                index % Math.max(1, Math.ceil(route.prediction.length / 500)) === 0 ||
+                index === route.prediction.length - 1
+            )
+            .map((p) =>
+              scale(
+                planetVectorToGlobe(
+                  localPositionToPlanet(p.position, routeEnvironment),
+                  routeAnchor,
+                  routeEnvironment.planet
+                ),
+                GLOBE_RADIUS / routeEnvironment.planet.radius
+              )
+            )
+        : null;
     return {
       points: predicted.points.map((p) => world(p.position)),
-      planned: planned?.points.map((p) => world(p.position)),
+      planned: routePoints ?? planned?.points.map((p) => world(p.position)),
       ship: world(value.state.position),
       apoapsis: apsis(orbit.apoapsisPosition),
       periapsis: orbit.periapsisAltitude >= 0 ? apsis(orbit.periapsisPosition) : null,
@@ -129,7 +186,22 @@ export function usePioneerFlightPlan() {
     };
   });
   const selectManeuver = (kind: 'launch' | 'circularize' | 'deorbit') => {
+    waypointSelected.value = false;
     selected.value = kind;
   };
-  return { selected, snapshot, telemetry, plan, prediction, trajectory, refresh, selectManeuver };
+  return {
+    selected,
+    snapshot,
+    telemetry,
+    plan,
+    prediction,
+    trajectory,
+    refresh,
+    engaging,
+    activeRoute,
+    rejectedWaypoint,
+    forecast,
+    selectDestination,
+    selectManeuver,
+  };
 }

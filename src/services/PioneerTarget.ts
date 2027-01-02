@@ -12,7 +12,7 @@ export function pioneerTargetGlance(): WorldTargetGlance {
     id: PIONEER_TARGET_ID,
     name: 'Pioneer shuttle',
     reading: {
-      state: ship.error ? 'blocked' : ship.busy ? 'running' : 'ready',
+      state: ship.error ? 'blocked' : ship.busy || ship.autonomousFlight ? 'running' : 'ready',
       label: `Propellant ${full ? 100 : Math.min(99.9, Math.round(ship.fuel * 1000) / 10)}%`,
       detail: ship.status === 'Parked' ? 'Walk through the hatch to board.' : ship.status,
       progress: full ? 1 : ship.fuel,

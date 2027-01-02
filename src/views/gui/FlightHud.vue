@@ -12,7 +12,7 @@
   >
     <div class="flight-readout" aria-label="Surface flight telemetry">
       <div class="telemetry">
-        <span>ALTITUDE</span
+        <span>ALTITUDE ASL</span
         ><strong>{{ number(telemetry?.altitude ?? ship.altitude, 0) }} <small>m</small></strong>
       </div>
       <div class="telemetry">
@@ -33,21 +33,33 @@
       </div>
     </div>
     <p class="flight-target">
-      <template v-if="ship.landingPhase">{{ ship.maneuverPhase || ship.status }}</template>
+      <template v-if="ship.routeCommandPending">
+        {{ ship.activeRoutePlan ? 'Redirecting…' : 'Planning flight…' }}
+        X {{ number(ship.routeCommandPending.x, 1) }} / Z {{ number(ship.routeCommandPending.z, 1) }}
+        <template v-if="activeTargetDistance !== null">
+          · Current site {{ number(activeTargetDistance, 0) }} m
+        </template>
+      </template>
+      <template v-else-if="ship.landingPhase">{{ ship.maneuverPhase || ship.status }}</template>
       <template v-else-if="ship.landed && ship.contactSpeed !== null"
         >{{ ship.landingOutcome === 'impact' ? 'Hard contact' : 'Touchdown' }} ·
         {{ number(ship.contactSpeed, 1) }} m/s</template
       >
       <template v-else-if="ship.maneuver">{{ ship.maneuverPhase }}</template>
       <template v-else-if="activeTargetDistance !== null">
-        Landing site · {{ number(activeTargetDistance, 0) }} m
+        {{ ship.maneuverPhase.split(' · ')[0] || 'Landing site' }} ·
+        {{ number(activeTargetDistance, 0) }} m
       </template>
       <template v-else-if="navigation.waypoint"
         >{{ navigation.waypointLabel }} ·
         {{
-          autopilotQuote === null
-            ? 'Fuel quote unavailable'
-            : 'Need ≥' + Number((autopilotQuote * 100).toFixed(1)) + '%'
+          autopilotQuote === null || !Number.isFinite(autopilotQuote)
+            ? 'Plan in Atlas'
+            : autopilotQuote > 1
+              ? 'Route unavailable · Open Atlas'
+              : quoteIsCurrent
+                ? 'Last plan ' + flightPercent(autopilotQuote)
+                : 'Replan in Atlas'
         }}</template
       >
       <template v-else>Autopilot destination: choose a waypoint in Atlas</template>
@@ -165,11 +177,17 @@
         <div class="flight-actions">
           <button
             type="button"
-            :aria-pressed="ship.mode === 'autopilot'"
-            title="Toggle autopilot (T)"
-            @click="service()?.setAutopilot(ship.mode !== 'autopilot')"
+            :aria-pressed="ship.routeCommandPending ? undefined : ship.mode === 'autopilot'"
+            :title="ship.routeCommandPending ? 'Cancel flight (T)' : 'Toggle autopilot (T)'"
+            @click="service()?.setAutopilot(!ship.autopilotRequested)"
           >
-            Autopilot {{ ship.mode === 'autopilot' ? 'on' : 'off' }}
+            {{
+              ship.routeCommandPending
+                ? 'Cancel flight'
+                : ship.mode === 'autopilot'
+                  ? 'Autopilot on'
+                  : 'Autopilot off'
+            }}
           </button>
           <button
             type="button"
@@ -230,24 +248,31 @@
       </div>
     </div>
     <p v-if="telemetry" class="flight-budget" :class="{ low: !telemetry.landingReserve.adequate }">
-      Δv {{ number(telemetry.availableDeltaV, 0) }} m/s · Landing reserve
+      Δv {{ number(telemetry.availableDeltaV, 0) }} m/s · Direct descent
       {{ number(telemetry.landingReserve.fuelFraction * 100, 1) }}%
-      <span v-if="!telemetry.landingReserve.adequate"> · Below reserve</span>
+      <span v-if="!telemetry.landingReserve.adequate"> · Below descent budget</span>
     </p>
     <p v-if="ship.error" class="flight-error" role="alert">{{ ship.error }}</p>
   </section>
 </template>
 <script setup lang="ts">
+import { captureControlPointer } from '@/services/ControlPointer';
 import { computed, onBeforeUnmount, onMounted, watch } from 'vue';
 import FlightAttitudeStick from './FlightAttitudeStick.vue';
+import { flightPercent } from './flightFormat';
+import { flightQuoteIsCurrent } from '@/models/starship/FlightRouteFeedback';
 import { Vector3 } from '@babylonjs/core';
 import { inverseFlightAttitudeMatrix } from '@/models/starship/FlightAttitude';
-import { captureControlPointer } from '@/services/ControlPointer';
+
 import { rocketThrustDirection } from '@/models/starship/FlightDynamics';
 import { flightTelemetry } from '@/models/starship/FlightPlanning';
-import { flightHeading } from '@/models/starship/FlightHeading';
-import { dot, localPositionToPlanet, unit } from '@/models/starship/PlanetFlight';
-import WorldManager from '@/models/terrain/WorldManager';
+import { flightHeading, FLIGHT_HEADING_HORIZONTAL_EPSILON } from '@/models/starship/FlightHeading';
+import {
+  dot,
+  localPositionToPlanet,
+  planetVectorToGlobe,
+  unit,
+} from '@/models/starship/PlanetFlight';
 import { useNavigationStore } from '@/stores/navigationStore';
 import { useAppStore } from '@/stores/appStore';
 import { useStarshipStore } from '@/stores/starshipStore';
@@ -258,6 +283,9 @@ const autopilotQuote = computed(() =>
   navigation.waypoint ? (getPersonalStarship()?.quote(navigation.waypoint) ?? null) : null
 );
 const ship = useStarshipStore();
+const quoteIsCurrent = computed(() =>
+  flightQuoteIsCurrent(ship.routePlan, ship.routeGeographicAnchor, ship.flight, ship.flightGeographicAnchor)
+);
 const telemetry = computed(() =>
   ship.flight && ship.flightEnvironment
     ? flightTelemetry(ship.flight, ship.flightEnvironment)
@@ -270,11 +298,16 @@ const radialUp = computed(() =>
 );
 const service = () => getPersonalStarship();
 const activeTargetDistance = computed(() => {
-  if (ship.mode !== 'autopilot' || !ship.landingTarget || !ship.flight) return null;
-  const target = WorldManager.toEngine(
-    new Vector3(ship.landingTarget.x, ship.landingTarget.y, ship.landingTarget.z)
+  const target = ship.commandedLandingTarget ?? ship.landingTarget;
+  const environment = ship.flightEnvironment,
+    anchor = ship.flightGeographicAnchor;
+  if (ship.mode !== 'autopilot' || !target || !ship.flight || !environment || !anchor) return null;
+  const radial = unit(localPositionToPlanet(ship.flight.position, environment));
+  const current = planetVectorToGlobe(radial, anchor, environment.planet);
+  const destination = planetVectorToGlobe({ x: 0, y: 1, z: 0 }, target, environment.planet);
+  return (
+    Math.acos(Math.max(-1, Math.min(1, dot(current, destination)))) * environment.planet.radius
   );
-  return Math.hypot(target.x - ship.flight.position.x, target.z - ship.flight.position.z);
 });
 const number = (value: number, decimals: number) => {
   if (!Number.isFinite(value)) return '—';
@@ -298,7 +331,7 @@ const heading = computed(() => {
       Math.round(flightHeading(f, ship.flightEnvironment, ship.flightGeographicAnchor)) % 360
     ).padStart(3, '0');
   const angle =
-    Math.hypot(nose.value.x, nose.value.z) > 0.001
+    Math.hypot(nose.value.x, nose.value.z) > FLIGHT_HEADING_HORIZONTAL_EPSILON
       ? Math.atan2(nose.value.x, nose.value.z)
       : (f?.yaw ?? 0);
   return String(Math.round(((angle * 180) / Math.PI + 360) % 360) % 360).padStart(3, '0');
@@ -337,6 +370,7 @@ function throttle(event: Event) {
 }
 function press(event: PointerEvent, axis: 'pitch' | 'yaw' | 'roll', direction: number) {
   captureControlPointer(event);
+
   service()?.setInput({ [axis]: direction });
 }
 function release(axis: 'pitch' | 'yaw' | 'roll') {

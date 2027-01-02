@@ -34,6 +34,9 @@ interface WreckVisual {
 }
 export interface PioneerWreckView {
   current(): boolean;
+  /** All saved wrecks, including salvaged hulls outside the render budget.
+   * Null means this session has no confirmed index yet. */
+  landingAnchors(): PioneerWreck['anchor'][] | null;
   refresh(notify?: boolean): Promise<void>;
   dispose(): void;
 }
@@ -339,6 +342,10 @@ export function startPioneerWreckView(scene: Scene): PioneerWreckView {
   });
   const view: PioneerWreckView = {
     current,
+    landingAnchors() {
+      if (!current() || !confirmedView) return null;
+      return records.wrecks.map(({ anchor }) => ({ ...anchor }));
+    },
     async refresh(notify = true) {
       if (!playerId || !current()) return;
       const version = ++refreshVersion;

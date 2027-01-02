@@ -1,20 +1,40 @@
 import { sampleMars, SOL_SECONDS } from '@/models/MarsClimate';
 import { localSun, sunDirection } from '@/models/scene/SunShadows';
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 import { createPinia, setActivePinia } from 'pinia';
 import {
+  DirectionalLight,
   FreeCamera,
   ImageProcessingConfiguration,
   MeshBuilder,
   NullEngine,
   PBRMaterial,
   PBRMetallicRoughnessMaterial,
+  Quaternion,
   type UniformBuffer,
   Vector4,
   Scene,
   Vector3,
 } from '@babylonjs/core';
-import { installAtmosphere, localClimate } from '@/models/scene/Atmosphere';
+import { installAtmosphere, localClimate, setSkyObserver } from '@/models/scene/Atmosphere';
+import { airAt, neighbours } from '@/models/scene/AirSample';
+import { useColonyStore } from '@/stores/colonyStore';
+import { flightAttitudeQuaternion } from '@/models/starship/FlightAttitude';
+import type { RocketFlightState } from '@/models/starship/FlightDynamics';
+import {
+  flightNativeWeight,
+  flightScenePose,
+  geographicPlanetPoint,
+  nativeFlightFrame,
+  reframeFlight,
+} from '@/models/starship/FlightNativeFrame';
+import {
+  planetPositionToLocal,
+  planetVectorToGlobe,
+  type FlightEnvironment,
+} from '@/models/starship/PlanetFlight';
+import { DEFAULT_FLIGHT_PROFILE } from '@/models/starship/PlanetFlightConfig';
+import { journey05Departure } from '../starship/journey05';
 import { updateFogBanks } from '@/models/scene/FogBanks';
 import { usePerformanceStore } from '@/stores/performanceStore';
 import { useBuildingStore } from '@/stores/buildingStore';
@@ -99,6 +119,172 @@ it('tracks the same solar vector for sky, night visibility, haze and dynamic sha
     globalThis.scene = old;
     globalThis.environment = oldEnvironment;
     globalThis.shadowGenerator = oldShadows;
+  }
+});
+
+it.each([
+  [0, 5893.41, 4304, 'raster'],
+  [98.5, 5893.41, 4304, 'raster'],
+  // The visible chart can persist on either side of a cap boundary.
+  [0, 4608, 1278, 'raster'],
+  [0, 4608, 1290, 'north'],
+  [0, 4608, 7926, 'south'],
+  // Oblique longitudes exercise both terms of each cap's heading rotation.
+  [0, 3049.25, 208, 'north'],
+  [0, 5981.75, 9008, 'south'],
+  [0, 3049.25, 1262, 'raster'],
+  [0, 3049.25, 1290, 'north'],
+  [0, 5981.75, 7926, 'south'],
+] as const)('keeps the same physical sun and horizon through a rebase at %ss, %d/%d, %s', (
+  seconds, x, z, chart
+) => {
+  setActivePinia(createPinia());
+  const engine = new NullEngine();
+  const old = WorldManager.getGlobalPlayerPosition(), oldChart = WorldManager.terrainChart;
+  const terrain = window.terrainManager;
+  const clock = vi.spyOn(performance, 'now').mockReturnValue(1000);
+  try {
+    // Journey 06's camera address jumped roughly 52 degrees. Hold the ship,
+    // weather and clock fixed while changing just its coordinate frame.
+    WorldManager.setGlobalPlayerPosition(new Vector3(800, 0, 6304));
+    const scene = new Scene(engine);
+    const walk = new FreeCamera('walk', new Vector3(0, 2, 0), scene);
+    const pilot = new FreeCamera('flight', new Vector3(3298.93, 400, 18), scene);
+    const light = new DirectionalLight('MainDirectionLight', Vector3.Up(), scene);
+    const probe = vi.fn((_x: number, _z: number) => ({ y: 260 }));
+    window.terrainManager = { sampleHeightAtEngine: probe } as unknown as typeof terrain;
+    const sample = vi.fn((p: { x: number; z: number }) => sampleMars(p, seconds, 816));
+    const air = useColonyStore().data.atmosphere;
+    neighbours({ x, z }, (key) => {
+      air.cells[key] = { oxygen: 0, co2: 0, heat: 20 };
+    });
+    installAtmosphere(scene, sample);
+    scene.activeCamera = walk;
+    scene.onBeforeRenderObservable.notifyObservers(scene);
+    expect(scene.metadata.skyProjection).toBeUndefined();
+    scene.activeCamera = pilot;
+    const { anchor, frameRadius, flight, geo } = journey05Departure();
+    const k = 10.226538585904274;
+    const e = { ...DEFAULT_FLIGHT_PROFILE, metresPerSceneUnit: k, anchor, frameRadius };
+    const point = { x, y: 4132.46 / k, z };
+    const state = {
+      ...flight,
+      position: planetPositionToLocal(geographicPlanetPoint(point, e, geo), e),
+    };
+    const reading = sampleMars(point, seconds, 816);
+    const expected = planetVectorToGlobe(
+      { x: reading.east, y: reading.up, z: -reading.north }, point, e.planet
+    );
+    function observe(ship: RocketFlightState, env: FlightEnvironment, origin: typeof geo, globeOnly = false) {
+      const frame = nativeFlightFrame(ship.position, env, origin);
+      const weight = globeOnly ? 0 : flightNativeWeight(frame, 2645.9255 / k);
+      const pose = flightScenePose(ship, env, frame, weight);
+      setSkyObserver(pilot, {
+        address: frame.address, origin, chart: frame.chart, sceneToSky: pose.sceneToSky,
+      });
+      const sun: Vector3 = scene.metadata.toSun;
+      expect(Vector3.Distance(sun, light.direction.negate())).toBeLessThan(1e-6);
+      const rotation = pose.rotation.multiply(flightAttitudeQuaternion(ship).conjugate());
+      const radial = new Vector3(frame.radial.x, frame.radial.y, frame.radial.z).normalize();
+      const observerUp = radial.applyRotationQuaternion(rotation);
+      expect(Vector3.Dot(sun, observerUp)).toBeCloseTo(reading.up, 6);
+      // The existing camera interpolates up independently of the light's basis.
+      const cameraUp = Vector3.Lerp(radial, Vector3.UpReadOnly, weight).normalize();
+      expect(Vector3.Distance(pose.up, cameraUp)).toBeLessThan(1e-10);
+      const inertial = sun.applyRotationQuaternion(rotation.conjugate());
+      const actual = planetVectorToGlobe(inertial, origin, env.planet);
+      expect(
+        Math.hypot(actual.x - expected.x, actual.y - expected.y, actual.z - expected.z)
+      ).toBeLessThan(1e-6);
+      // Keep the same physical east ray even when the chart's +X turns.
+      const longitude = 2 * Math.PI * x / env.planet.addressWidth;
+      const angle = frame.chart === 'north' ? longitude : frame.chart === 'south' ? -longitude : 0;
+      const east = new Vector3(Math.cos(angle), 0, -Math.sin(angle));
+      const axis = frame.toFlight(east);
+      const world = planetVectorToGlobe(axis, origin, env.planet);
+      expect(
+        Math.hypot(world.x + Math.sin(longitude), world.y, world.z + Math.cos(longitude))
+      ).toBeLessThan(1e-6);
+      const ray = new Vector3(axis.x, axis.y, axis.z).applyRotationQuaternion(rotation);
+      const horizon = ray.applyRotationQuaternion(scene.metadata.skyProjection.sceneToSky);
+      expect(Vector3.Distance(horizon, east)).toBeLessThan(1e-6);
+      expect(scene.metadata.atmosphere.temperature).toBeCloseTo(airAt(air, point).temperature);
+      return weight;
+    }
+    expect(observe(state, e, geo)).toBe(0);
+    expect(probe).toHaveBeenCalledWith(pilot.position.x, pilot.position.z);
+    const before = [light.intensity, scene.environmentIntensity, ...scene.clearColor.asArray()];
+    if (seconds === 0) expect(light.intensity).toBeGreaterThan(0);
+    else expect(light.intensity).toBe(0);
+    const next = { x: x - 10.572787, z: z + 6.842469 };
+    const moved = reframeFlight(state, e, geo, next, { x: 0, y: 2685.5673 / k, z: 0 });
+    WorldManager.setGlobalPlayerPosition(new Vector3(next.x, 0, next.z), chart);
+    pilot.position.copyFrom(WorldManager.toEngine(new Vector3(x + 51.39, 400, z - 12)));
+    sample.mockClear();
+    const weight = observe(moved.state, moved.environment, next);
+    expect(weight).toBeGreaterThan(0);
+    expect(weight).toBeLessThan(1);
+    const after = [light.intensity, scene.environmentIntensity, ...scene.clearColor.asArray()];
+    before.forEach((v, i) => expect(after[i]).toBeCloseTo(v, 6));
+    // A forced globe-only frame changes rays even between weather samples.
+    observe(moved.state, moved.environment, next, true);
+    expect(sample).toHaveBeenCalledOnce();
+    scene.activeCamera = walk;
+    expect(scene.metadata.skyProjection).toBeUndefined();
+    expect(sample).toHaveBeenLastCalledWith(WorldManager.toGlobal(walk.position));
+    setSkyObserver(pilot);
+    scene.activeCamera = pilot;
+    scene.onBeforeRenderObservable.notifyObservers(scene);
+    expect(scene.metadata.skyProjection).toBeUndefined();
+  } finally {
+    clock.mockRestore();
+    window.terrainManager = terrain;
+    WorldManager.setGlobalPlayerPosition(old, oldChart);
+    engine.dispose();
+  }
+});
+
+it('binds the current sky opacity on each draw through an orbital fade and return', async () => {
+  setActivePinia(createPinia());
+  const engine = new NullEngine();
+  try {
+    const scene = new Scene(engine);
+    const camera = new FreeCamera('view', Vector3.Zero(), scene);
+    camera.minZ = 0.1;
+    installAtmosphere(scene, (p) => sampleMars(p, 0, 0));
+    const sky = scene.getMeshByName('Mars sky')!;
+    const material = sky.material!;
+    expect(material.disableDepthWrite).toBe(true);
+    expect(sky.alphaIndex).toBeLessThan(-2);
+    await scene.whenReadyAsync();
+    scene.render();
+    const upload = vi.spyOn(sky.subMeshes[0].effect!, 'setFloat');
+    for (const opacity of [0.75, 0.25, 0, 0.01, 0.5, 1]) {
+      upload.mockClear();
+      sky.visibility = opacity;
+      scene.render();
+      expect(scene.getActiveMeshes().contains(sky)).toBe(opacity > 0);
+      if (opacity === 0) {
+        expect(upload).not.toHaveBeenCalled();
+        continue;
+      }
+      expect(material.needAlphaBlendingForMesh(sky)).toBe(opacity < 1);
+      expect(upload).toHaveBeenCalledWith('skyOpacity', opacity);
+    }
+    const frame = vi.spyOn(sky.subMeshes[0].effect!, 'setQuaternion');
+    const origin = WorldManager.getSpatialOrigin();
+    for (const angle of [0.55, 0.15, 0]) {
+      frame.mockClear();
+      setSkyObserver(camera, angle === 0 ? undefined : {
+        address: origin, origin, chart: origin.chart,
+        sceneToSky: Quaternion.RotationAxis(Vector3.Right(), angle),
+      });
+      scene.render();
+      const upload = frame.mock.calls.find(([name]) => name === 'sceneToSky')?.[1];
+      expect(upload?.x).toBeCloseTo(Math.sin(angle / 2), 6);
+    }
+  } finally {
+    engine.dispose();
   }
 });
 

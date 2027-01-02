@@ -17,6 +17,8 @@ export interface RocketFlightState {
   throttle: number;
   /** Pitch, yaw and roll rates in radians/sec. Omitted means initially stationary. */
   angularVelocity?: FlightVector;
+  /** Additional inertial spin acquired from finite terrain contact. */
+  contactAngularVelocity?: FlightVector;
 }
 export interface RocketFlightInput {
   pitch?: number;

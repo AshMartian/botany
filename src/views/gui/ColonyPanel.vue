@@ -187,14 +187,17 @@
           Pause paid trade and deliver or recover any reserved manifest before requesting starter
           aid.
         </p>
-        <p v-else-if="!colony.canRequestAid(id) && !flight?.waiting">
+        <p v-else-if="pioneerUsingPad && !flight?.waiting" role="status">
+          Pioneer is using this landing pad. Choose a free pad.
+        </p>
+        <p v-else-if="!canRequestAid && !flight?.waiting">
           Starter aid is reserved at another landing pad.
         </p>
         <div class="row">
           <button
             v-for="item in cargo"
             :key="item"
-            :disabled="!colony.canRequestAid(id) || !!flight?.waiting || flight?.item === item"
+            :disabled="!canRequestAid || !!flight?.waiting || flight?.item === item"
             @click="colony.setRoute(id, item)"
           >
             {{ item }}
@@ -228,7 +231,7 @@
             Unload {{ flight.waiting }} × {{ flight.item }}
           </button>
           <button
-            v-else-if="colony.canRequestAid(id)"
+            v-else-if="canRequestAid"
             @click="colony.toggleRoute(id)"
           >
             {{ flight.enabled ? 'Pause' : 'Resume' }} route
@@ -264,6 +267,7 @@
   </section>
 </template>
 <script setup lang="ts">
+import { isPioneerPadReserved } from '@/models/starship/LandingPads';
 import { PLANET_INDUSTRY } from '@/models/machines/PlanetIndustry';
 import AtmospherePanel from './AtmospherePanel.vue';
 import { EXCHANGE } from '@/models/scene/Climate';
@@ -305,6 +309,22 @@ function openQuestJournal() {
   useGuidanceStore().openJournal();
   document.exitPointerLock?.();
 }
+// Landing leases also expire by wall clock. Observe only the inspected pad
+// while its console is open, including release without a colony ledger edit.
+const pioneerUsingPad = ref(false);
+watch(
+  () => machine.isOpen && type.value === LANDER ? id.value : '',
+  (pad, _, onCleanup) => {
+    pioneerUsingPad.value = !!pad && isPioneerPadReserved(pad);
+    if (!pad) return;
+    const timer = setInterval(() => {
+      pioneerUsingPad.value = isPioneerPadReserved(pad);
+    }, 500);
+    onCleanup(() => clearInterval(timer));
+  },
+  { immediate: true }
+);
+const canRequestAid = computed(() => !pioneerUsingPad.value && colony.canRequestAid(id.value));
 const paidFlight = computed(() => useProductionStore().data.trades?.[id.value]);
 const preview = ref<string>(),
   choiceError = ref('');

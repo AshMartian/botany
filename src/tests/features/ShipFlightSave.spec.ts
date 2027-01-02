@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { newShip, validateShip, type DurableShip } from '@/models/starship/ShipState';
+import { legacyShip, newShip, validateShip, type DurableShip } from '@/models/starship/ShipState';
 import { COMPRESSED_MARS, PIONEER_VEHICLE } from '@/models/starship/PlanetFlightConfig';
 function savedFlight(): DurableShip {
   return {
@@ -52,4 +52,43 @@ it('refuses an airborne snapshot attached to a parked/refuelling save', () => {
   const record = savedFlight();
   record.airborne = false;
   expect(() => validateShip(record)).toThrow('Invalid saved flight');
+});
+
+it('preserves v2 crew, pose, crash receipts and exact balances through legacy import', () => {
+  const old = savedFlight();
+  delete old.crewAboard;
+  expect(legacyShip(old).crewAboard).toBeUndefined();
+  expect(legacyShip({ ...old, crewAboard: false }).crewAboard).toBe(false);
+  const parked = {
+    ...newShip(),
+    anchor: old.anchor,
+    landingPose: { pitch: 0, yaw: 1.4, roll: 0, outcome: 'controlled', padId: 'pad-1' },
+    craterAchievement: true,
+    fuel: 0,
+  };
+  expect(legacyShip(parked)).toMatchObject({ ...parked, revision: 'legacy' });
+  const crash = {
+    ...parked,
+    pendingCrash: 'pioneer-crash-1',
+    replacementPending: true,
+    landingPose: null,
+  };
+  expect(legacyShip(crash)).toMatchObject({ ...crash, revision: 'legacy' });
+  expect(() => validateShip({ ...crash, airborne: true })).toThrow('Invalid pending crash');
+  expect(() => validateShip({ ...crash, replacementPending: false })).toThrow('Invalid pending crash');
+});
+
+it('round-trips the landing chart and rejects unknown charts without changing old poses', () => {
+  const pose = { pitch: 0, yaw: 0.4, roll: 0.02, outcome: 'controlled' };
+  const saved = { ...newShip(), anchor: { x: 4608, y: 20, z: 1278 }, landingPose: pose };
+  expect(validateShip(saved).landingPose).toEqual(pose);
+  for (const chart of ['raster', 'north', 'south']) {
+    const record = { ...saved, landingPose: { ...pose, chart } };
+    expect(legacyShip(record).landingPose).toEqual(record.landingPose);
+  }
+  for (const chart of ['north-east', null, 1]) {
+    expect(() => validateShip({ ...saved, landingPose: { ...pose, chart } })).toThrow(
+      'Invalid landed attitude'
+    );
+  }
 });

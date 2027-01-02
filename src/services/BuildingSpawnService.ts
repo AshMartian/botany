@@ -96,17 +96,20 @@ export default class BuildingSpawnService {
   }
 
   /** Rebase cached engine coordinates and meshes when prototype travel moves the world origin. */
-  static rebaseBuildings(previousOrigin: Vector3): void {
+  static rebaseBuildings(
+    previousOrigin: Vector3,
+    previousChart = requireTopology.chartAt(previousOrigin)
+  ): void {
     for (const building of useBuildingStore().placedBuildings) {
       if (this.migrateCapAnchor(building))
         void useBuildingStore()
           .saveAnchor([building.id], 'chart')
           .catch((error) => console.warn('Cap anchor save failed', error));
       const { chartAt, projectTerrain, unprojectTerrain } = requireTopology;
-      const old = projectTerrain(previousOrigin, chartAt(previousOrigin));
+      const old = projectTerrain(previousOrigin, previousChart);
       const legacy = unprojectTerrain(
         { x: old.x + building.position.x, z: old.z + building.position.z },
-        chartAt(previousOrigin)
+        previousChart
       );
       const anchor = building.globalPosition ?? { ...legacy, y: building.position.y };
       const position = WorldManager.toEngine(new Vector3(anchor.x, anchor.y, anchor.z));

@@ -58,6 +58,25 @@ describe('Pioneer wreck inventory transaction', () => {
     expect((await inventory.loadWrecks(player)).wrecks[0].items).toEqual([]);
   });
 
+  it('keeps a walking player’s entire pack after a remote crash, retry and reload', async () => {
+    let inventory = await setup();
+    await inventory.addItem(player, createCraftedItem('methane', 2));
+    const original = JSON.parse(JSON.stringify(inventory.items));
+    const result = await inventory.crashToWreck(player, impact, newShip().revision, () => {}, false);
+    expect(result.success).toBe(true);
+    expect(result.wrecks?.wrecks[0].items).toEqual([]);
+    expect(inventory.items).toEqual(original);
+    const duplicate = await inventory.crashToWreck(player, impact, 'stale', () => {
+      throw Error('must not rerun');
+    });
+    expect(duplicate.success).toBe(true);
+    inventory = await setup();
+    expect(inventory.items).toEqual(original);
+    expect((await inventory.loadWrecks(player)).wrecks).toHaveLength(1);
+    expect((await inventory.recoverWreck(player, impact.id)).recovered).toBe(0);
+    expect(inventory.items).toEqual(original);
+  });
+
   it('leaves the original pack and ship untouched when a wreck write fails', async () => {
     let inventory = await setup();
     await inventory.addItem(player, createCraftedItem('methane', 2));

@@ -27,3 +27,26 @@ test('uses the current local horizon after a quarter equatorial orbit', () => {
     })
   ).toBeCloseTo(90);
 });
+
+test.each([-0.0005, -4.9e-7, 0, 4.9e-7, 0.0005])(
+  'retains compass bearing through near-vertical pitch %s instead of flipping by 180 degrees',
+  (pitch) => {
+    for (const [yaw, heading] of [
+      [0, 180],
+      [Math.PI / 2, 90],
+      [Math.PI, 0],
+      [-Math.PI / 2, 270],
+    ]) {
+      expect(flightHeading({ ...base, pitch, yaw }, e, { x: 3000, z: 4000 })).toBeCloseTo(
+        heading,
+        8
+      );
+    }
+  }
+);
+
+test('shows the actual nose bearing once a tilt has a meaningful horizontal direction', () => {
+  const anchor = { x: 3000, z: 4000 };
+  expect(flightHeading({ ...base, yaw: Math.PI / 2, pitch: 0.01 }, e, anchor)).toBeCloseTo(90);
+  expect(flightHeading({ ...base, yaw: Math.PI / 2, pitch: -0.01 }, e, anchor)).toBeCloseTo(270);
+});

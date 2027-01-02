@@ -1,8 +1,12 @@
+import type { TerrainChart } from '../terrain/PlanetTopology';
 import type { RocketFlightState } from './FlightDynamics';
 import type { FlightEnvironment } from './PlanetFlight';
 
 // Shared with the save worker. Keep the scene, Pinia and Babylon out of this graph.
 export const STARSHIP_STORAGE_KEY = 'terraform-personal-starship-v1';
+/** Rounded gameplay reserve; the separate real-scale mission study predicts about
+ * 29% (docs/PIONEER_ARRIVAL_SCIENCE.md). Saved balances remain authoritative. */
+export const INITIAL_SHIP_PROPELLANT_FRACTION = 0.3;
 /** Match the transaction's full-tank tolerance in every player action. */
 export const isPropellantFull = (fuel: number) => fuel >= 1 - 1e-8;
 export interface StarshipAnchor {
@@ -32,7 +36,17 @@ export interface DurableShip {
   craterAchievement?: boolean;
   fuel: number;
   airborne: boolean;
+  crewAboard?: boolean;
   flightSnapshot?: FlightSnapshot | null;
+  landingPose?: {
+    pitch: number;
+    yaw: number;
+    roll: number;
+    outcome: 'controlled' | 'impact';
+    /** Actual support chart, which can differ from chartAt(anchor) near the caps. */
+    chart?: TerrainChart;
+    padId?: string;
+  } | null;
   refuelPending: RefuelPending | null;
 }
 export function newShip(): DurableShip {
@@ -44,9 +58,11 @@ export function newShip(): DurableShip {
     replacementPending: false,
     pendingCrash: null,
     craterAchievement: false,
-    fuel: 0.3,
+    fuel: INITIAL_SHIP_PROPELLANT_FRACTION,
     airborne: false,
+    crewAboard: false,
     flightSnapshot: null,
+    landingPose: null,
     refuelPending: null,
   };
 }
@@ -65,6 +81,7 @@ export function validateShip(value: unknown): DurableShip {
       (typeof ship.pendingCrash !== 'string' ||
         !/^pioneer-crash-[\w-]+$/.test(ship.pendingCrash))) ||
     typeof ship.airborne !== 'boolean' ||
+    (ship.crewAboard !== undefined && typeof ship.crewAboard !== 'boolean') ||
     !validFuel(ship.fuel)
   )
     throw Error('Invalid saved ship.');
@@ -81,6 +98,21 @@ export function validateShip(value: unknown): DurableShip {
   )
     throw Error('Invalid ship anchor.');
   if (ship.airborne && !p) throw Error('Missing recovery anchor.');
+  if (
+    ship.landingPose != null &&
+    (Object.keys(ship.landingPose).some(
+      (key) => !['pitch', 'yaw', 'roll', 'outcome', 'chart', 'padId'].includes(key)
+    ) ||
+      ![ship.landingPose.pitch, ship.landingPose.yaw, ship.landingPose.roll].every(
+        Number.isFinite
+      ) ||
+      !['controlled', 'impact'].includes(ship.landingPose.outcome) ||
+      (ship.landingPose.chart !== undefined &&
+        !['raster', 'north', 'south'].includes(ship.landingPose.chart)) ||
+      (ship.landingPose.padId !== undefined &&
+        (typeof ship.landingPose.padId !== 'string' || ship.landingPose.padId.length > 240)))
+  )
+    throw Error('Invalid landed attitude.');
   if (ship.pendingCrash && (!ship.replacementPending || ship.arrivalSeen || ship.airborne || !p))
     throw Error('Invalid pending crash state.');
   const pending = ship.refuelPending;
@@ -113,7 +145,12 @@ export function validateShip(value: unknown): DurableShip {
       typeof e.planet.id !== 'string' ||
       !e.planet.id ||
       Object.keys(snapshot).length !== 3 ||
-      Object.keys(e).some((key) => !['planet', 'vehicle', 'anchor'].includes(key)) ||
+      Object.keys(e).some(
+        (key) => !['planet', 'vehicle', 'anchor', 'frameRadius', 'metresPerSceneUnit'].includes(key)
+      ) ||
+      (e.frameRadius !== undefined && !positive(e.frameRadius)) ||
+      (e.metresPerSceneUnit !== undefined && !positive(e.metresPerSceneUnit)) ||
+      (e.planet.sceneMetresPerUnit !== undefined && !positive(e.planet.sceneMetresPerUnit)) ||
       !finiteVector(f.position) ||
       !finiteVector(f.velocity) ||
       ![f.pitch, f.yaw, f.roll, f.throttle].every(Number.isFinite) ||
@@ -121,6 +158,7 @@ export function validateShip(value: unknown): DurableShip {
       Math.abs(f.fuel - ship.fuel) > 1e-10 ||
       !validFuel(f.throttle) ||
       (f.angularVelocity && !finiteVector(f.angularVelocity)) ||
+      (f.contactAngularVelocity && !finiteVector(f.contactAngularVelocity)) ||
       !e.anchor ||
       !finiteVector(e.anchor) ||
       ![
@@ -167,7 +205,9 @@ export function legacyShip(value: unknown) {
     replacementPending: v.replacementPending ?? false,
     pendingCrash: v.pendingCrash ?? null,
     craterAchievement: v.craterAchievement ?? false,
-    fuel: v.version === 1 ? 0.3 : v.fuel,
+    fuel: v.version === 1 ? INITIAL_SHIP_PROPELLANT_FRACTION : v.fuel,
+    ...(v.version === 2 && v.crewAboard !== undefined ? { crewAboard: v.crewAboard } : {}),
+    landingPose: v.version === 1 ? null : (v.landingPose ?? null),
     airborne: v.version === 1 ? false : v.airborne,
     refuelPending: v.version === 1 ? null : v.refuelPending,
     flightSnapshot: v.version === 1 ? null : (v.flightSnapshot ?? null),

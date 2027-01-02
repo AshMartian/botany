@@ -468,7 +468,7 @@ test('replacement arrival permits one exact trusted landing through the native a
 });
 
 test('compiled mode skips source requests without weakening direct mutation guards', async () => {
-  const page = await fixture({ allowAtlasTravel: true, allowSourceImports: false }, true);
+  const page = await fixture({ allowAtlasTravel: true, allowSurfaceHandover: true, allowSourceImports: false }, true);
   try {
     assert.deepEqual(page.qaSourceRequests, []);
     await page.evaluate(() => {

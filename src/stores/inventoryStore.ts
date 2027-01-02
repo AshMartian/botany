@@ -477,7 +477,8 @@ export const useInventoryStore = defineStore('inventory', {
       playerId: string,
       impact: Pick<PioneerWreck, 'id' | 'anchor' | 'speed'>,
       expectedShipRevision: string,
-      editShip: (ship: DurableShip) => void
+      editShip: (ship: DurableShip) => void,
+      crewAboard = true
     ): Promise<{ success: boolean; message: string; wrecks?: PioneerWrecks; ship?: DurableShip }> {
       try {
         return await withInventoryCommand(async (owner) => {
@@ -519,7 +520,8 @@ export const useInventoryStore = defineStore('inventory', {
                 success: false as const,
                 message: 'Ship state changed. Reload before retrying.',
               };
-            const pack = await readItems(tx.objectStore(STORE_NAME), player, this);
+            // A remotely summoned ship carries none of the walking player's pack.
+            const pack = crewAboard ? await readItems(tx.objectStore(STORE_NAME), player, this) : [];
             records.wrecks.push({
               id: impact.id,
               owner: player,
@@ -529,7 +531,7 @@ export const useInventoryStore = defineStore('inventory', {
             });
             if (editShip(ship) !== undefined) throw Error('Crash ship edit must be synchronous.');
             ship.revision = generateUUID();
-            const empty = await stageItems(tx, player, []);
+            const empty = crewAboard ? await stageItems(tx, player, []) : undefined;
             await tx.saveJSON(WRECKS_STORAGE_KEY, records, 'pioneerWrecks');
             await tx.saveJSON(STARSHIP_STORAGE_KEY, ship, 'starship');
             return {
@@ -1053,7 +1055,8 @@ export const useInventoryStore = defineStore('inventory', {
       kind: PolarResource,
       quantity = 1
     ): Promise<{ added: number; reason: string }> {
-      point = { ...point };
+      // Native world coordinates may be Babylon Vector3 prototype accessors.
+      point = { x: point.x, z: point.z };
       try {
         return await withInventoryCommand(async (owned) => {
           const resolved = this.resolvePlayerId(playerId);

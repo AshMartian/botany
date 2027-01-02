@@ -206,7 +206,11 @@ it('retains busy watch controls, state and errors without allowing boarding or r
   );
   ship.landingTarget = null;
   await nextTick();
+  expect(view.getByRole('button', { name: 'Return to robot' })).toBeVisible();
+  ship.watching = false;
+  await nextTick();
   expect(view.queryByRole('button', { name: 'Return to robot' })).toBeNull();
+  expect(view.queryByRole('button', { name: 'Watch ship' })).toBeNull();
 });
 it('keeps map, cinematic and piloting visibility guards after moving into the dock', async () => {
   const ship = useStarshipStore(),

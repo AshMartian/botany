@@ -114,14 +114,18 @@ async function opening(qa, skip) {
   await overlay.waitFor();
   if (skip) await overlay.getByRole('button').click();
   else {
-    for (const [name, phase] of [
+    for (const [name, phase, settle = 0] of [
       ['launch', '1986'],
       ['staging', 'S-IC separation'],
       ['second-stage', 'S-II separation'],
-      ['free-flight', 'flying free'],
-      ['transfer', 'Earth → Mars'],
+      ['parking', 'Earth parking orbit'],
+      ['trans-mars', 'Trans-Mars injection'],
+      ['free-flight', 'Earth escape', 800],
+      ['transfer', 'Hohmann transfer'],
+      ['mars-capture', 'Mars orbit insertion'],
     ]) {
       await overlay.locator('h1').filter({ hasText: phase }).waitFor({ timeout: 30000 });
+      if (settle) await page.waitForTimeout(settle);
       await qa.checkpoint(name);
       if (name === 'transfer') {
         await page.setViewportSize({ width: 700, height: 960 });
