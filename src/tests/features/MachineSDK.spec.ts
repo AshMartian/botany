@@ -20,6 +20,9 @@ import { usePlayerStore } from '@/stores/playerStore';
 import { createCraftedItem } from '@/models/building/CraftingRecipe';
 import { MachineInteractionHandler } from '@/services/interactionHandlers/MachineInteractionHandler';
 import MachineMenu from '@/views/gui/MachineMenu.vue';
+import BuildingSdkPanel from '@/views/gui/BuildingSdkPanel.vue';
+import { useProductionStore } from '@/stores/productionStore';
+import { useColonyStore } from '@/stores/colonyStore';
 import { nextTick } from 'vue';
 import { productionItem } from '@/models/machines/Production';
 
@@ -371,7 +374,7 @@ describe('MachineMenu.vue', () => {
     const power = within(view.getByRole('tabpanel', { name: 'Manage' })).getByLabelText(
       'Station power'
     );
-    expect(power).toHaveTextContent('Internal supply5 kW');
+    expect(power).toHaveTextContent('Auxiliary capacity5 kW · Active');
     // Manage shows capacity here. The active supply stays visible across tabs.
     expect(power).not.toHaveTextContent('Power source');
     expect(view.getByText('Power: auxiliary')).toBeVisible();
@@ -423,7 +426,7 @@ describe('MachineMenu.vue', () => {
     await waitFor(() => expect(buildings.getResourceCount('Wire')).toBe(9));
     expect(buildings.getResourceCount('Iron')).toBe(0);
     expect(craft).toHaveBeenCalledOnce();
-    expect(craft).toHaveBeenCalledWith('craft_wire', 3);
+    expect(craft).toHaveBeenCalledWith('craft_wire', 3, undefined, 'rep_1');
   });
 });
 
@@ -485,4 +488,62 @@ test('a rejected canister grant keeps the finite ice supply and XP unchanged', a
     add.mockRestore();
     localStorage.removeItem('terraform-colony-v1');
   }
+});
+
+test('reports inactive auxiliary capacity on a wired grid and while paused', async () => {
+  const station = makePlacedBuilding('power-readout', 'replicator_01');
+  const source = makePlacedBuilding('power-source', 'wind_turbine_01');
+  station.position.x = 2;
+  useBuildingStore().placedBuildings = [station, source];
+  useProductionStore().data.lines = [
+    {
+      id: 'power-readout-wire',
+      from: source.id,
+      to: station.id,
+      kind: 'wire',
+      item: 'iron',
+      sections: 1,
+      paused: false,
+      progress: 0,
+      reserve: 0,
+      bends: [],
+      fast: false,
+    },
+  ];
+  const machines = useMachineStore();
+  expect(machines.getMachinePowerMode(station.id)).toBe('grid');
+  const view = render(BuildingSdkPanel, { props: { site: station } });
+  expect(view.getByLabelText('Station power')).toHaveTextContent(
+    'Auxiliary capacity5 kW · Inactive · grid'
+  );
+  expect(view.getByLabelText('Station power')).toHaveTextContent(
+    'Power sourceGrid · 100% supplied'
+  );
+  useColonyStore().data.disabled[station.id] = true;
+  await nextTick();
+  expect(view.getByLabelText('Station power')).toHaveTextContent(
+    'Auxiliary capacity5 kW · Inactive · standby'
+  );
+  expect(view.getByLabelText('Station power')).toHaveTextContent('Power sourcestandby');
+  expect(view.getByLabelText('Station power')).not.toHaveTextContent('100% supplied');
+});
+
+test('keeps generator and passive source labels free of consumer supply percentages', async () => {
+  const source = makePlacedBuilding('readout-wind', 'wind_turbine_01');
+  const tank = makePlacedBuilding('readout-tank', 'water_tank_01');
+  useBuildingStore().placedBuildings = [
+    source,
+    tank,
+    makePlacedBuilding('load-one', 'habitat_dome_01'),
+    makePlacedBuilding('load-two', 'habitat_dome_01'),
+  ];
+  expect(useMachineStore().powerDispatch.gridEfficiency).toBeLessThan(1);
+  const view = render(BuildingSdkPanel, { props: { site: source } });
+  expect(view.getByLabelText('Station power')).toHaveTextContent('Power sourcegrid');
+  expect(view.getByLabelText('Station power')).not.toHaveTextContent('% supplied');
+  await view.rerender({ site: tank });
+  expect(view.getByLabelText('Station power')).toHaveTextContent(
+    'Power sourcePassive · no power required'
+  );
+  expect(view.getByLabelText('Station power')).not.toHaveTextContent('% supplied');
 });
