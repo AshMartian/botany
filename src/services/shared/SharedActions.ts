@@ -3,10 +3,13 @@ import type { RoomOwner } from '../saves';
 import { sharedActive, worldScope } from './WorldScope';
 import { reactive } from 'vue';
 
+import type { Appearance, Emote, ActivityPose } from './SocialTypes';
 export interface PeerPose {
+  appearance?: Appearance;
+  emote?: Emote | null;
   id: string;
   name: string;
-  pose: { x: number; y: number; z: number; yaw: number };
+  pose: { x: number; y: number; z: number; yaw: number; chart?: 'raster' | 'north' | 'south' };
 }
 export const sharedStatus = reactive({
   code: worldScope.code,
@@ -15,6 +18,7 @@ export const sharedStatus = reactive({
   error: '',
   peers: [] as PeerPose[],
   savedRevision: 0,
+  activity: [] as ActivityPose[],
 });
 export function offline() {
   sharedStatus.connection = 'offline';

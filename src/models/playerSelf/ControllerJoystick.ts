@@ -1,3 +1,4 @@
+import { socialState } from '@/services/shared/SocialClient';
 import { gamepadUI } from '@/services/GamepadState';
 import { sharedStatus } from '@/services/shared/SharedClient';
 import { sharedActive } from '@/services/shared/WorldScope';
@@ -19,6 +20,8 @@ function fieldInputBlocked(): boolean {
   const app = useAppStore();
   return (
     (sharedActive() && !['connected', 'saving'].includes(sharedStatus.connection)) ||
+    socialState.chatOpen ||
+    socialState.wheelOpen ||
     app.cinematicActive ||
     app.mapOpen ||
     app.menuOpen ||

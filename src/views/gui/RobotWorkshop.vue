@@ -362,9 +362,17 @@ import {
 } from '@/models/common/character/Workshop';
 import { useColonyStore } from '@/stores/colonyStore';
 import { workshopFavorites, normalizedName, type Favorite } from '@/services/WorkshopFavorites';
+import { socialState, savePersonalAppearance } from '@/services/shared/SocialClient';
+import { sharedActive } from '@/services/shared/WorldScope';
 const store = useColonyStore();
 const draft =
-  pendingDrafts.get(store.$state) ?? createDraft(fittedFrame(store.data, store.equipment));
+  pendingDrafts.get(store.$state) ??
+  createDraft(
+    fittedFrame(
+      { ...(socialState.appearance ?? store.data), core: store.data.core },
+      store.equipment
+    )
+  );
 const { pending, history } = toRefs(draft);
 const { state: saved, persist } = workshopFavorites();
 const status = computed({
@@ -693,11 +701,45 @@ async function saveFrame(before: Frame, next: Frame, undo = false) {
   let confirmed: Frame | undefined;
   pendingDrafts.set(store.$state, draft);
   pending.value++;
-  const ok = await store.edit((data) => {
-    // Queue order matters. A preceding preview might never have been committed.
-    confirmed = fittedFrame(data, store.equipment);
-    for (const key of changed) Reflect.set(data, key, next[key]);
-  });
+  const ok = sharedActive()
+    ? await (async () => {
+        try {
+          const prior = fittedFrame(
+            { ...(socialState.appearance ?? store.data), core: store.data.core },
+            store.equipment
+          );
+          // Functional chassis modules retain the existing colony-wide effect.
+          // Cosmetic fabrication is personal; do not silently turn a perk into paint.
+          if (
+            changed.includes('core') &&
+            !(await store.edit((data) => {
+              prior.core = data.core;
+              data.core = next.core;
+            }))
+          )
+            return false;
+          const changes = Object.fromEntries(
+            changed.filter((key) => key !== 'core').map((key) => [key, next[key]])
+          );
+          if (!Object.keys(changes).length) {
+            confirmed = prior;
+            return true;
+          }
+          const before = await savePersonalAppearance(
+            changes,
+            fittedFrame(store.data, store.equipment)
+          );
+          confirmed = fittedFrame({ ...before, core: prior.core }, store.equipment);
+          return true;
+        } catch {
+          return false;
+        }
+      })()
+    : await store.edit((data) => {
+        // Queue order matters. A preceding preview might never have been committed.
+        confirmed = fittedFrame(data, store.equipment);
+        for (const key of changed) Reflect.set(data, key, next[key]);
+      });
   pending.value--;
   if (!pending.value) pendingDrafts.delete(store.$state);
   if (ok && confirmed) {
@@ -711,10 +753,21 @@ async function saveFrame(before: Frame, next: Frame, undo = false) {
   }
   for (const key of changed)
     if (draft.latest.get(key) === request && d[key] === next[key]) {
-      Reflect.set(d, key, store.data[key]);
-      Reflect.set(draft.current, key, store.data[key]);
+      Reflect.set(
+        d,
+        key,
+        (key === 'core' ? store.data : (socialState.appearance ?? store.data))[key]
+      );
+      Reflect.set(
+        draft.current,
+        key,
+        (key === 'core' ? store.data : (socialState.appearance ?? store.data))[key]
+      );
     }
-  if (draft.revision === request) status.value = 'Design not saved. Try again.';
+  if (draft.revision === request)
+    status.value = sharedActive()
+      ? 'Could not confirm design. Try again.'
+      : 'Design not saved. Try again.';
 }
 function apply(frame: Frame) {
   Object.assign(d, frame);

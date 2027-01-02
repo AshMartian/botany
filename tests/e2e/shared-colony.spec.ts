@@ -172,9 +172,17 @@ test('two independent players share paid structures, finite stock, terrain and r
     await first.keyboard.press('KeyN');
     await chooseStructure(first, 'storage_depot_01');
     await surfaceClick(first, 420, 420);
+    // Replace the previous hover quote before reading the clicked site's fill.
+    await first.evaluate(
+      () =>
+        new Promise<void>((resolve) =>
+          requestAnimationFrame(() => requestAnimationFrame(() => resolve()))
+        )
+    );
     await first.waitForFunction(async () => {
       const path = '/src/stores/buildingStore.ts';
-      return (await import(/* @vite-ignore */ path)).useBuildingStore().canPlan;
+      const b = (await import(/* @vite-ignore */ path)).useBuildingStore();
+      return !!b.worldAim && b.canPlan;
     });
     const fill = await first.evaluate(async () => {
       const path = '/src/stores/buildingStore.ts';
@@ -533,6 +541,10 @@ async function pilot(page: Page) {
       fuel: ship.fuel,
       landed: ship.landed,
       altitude: ship.altitude,
+      piloting: ship.piloting,
+      disembarking: ship.disembarking,
+      replacementPending: ship.replacementPending,
+      error: ship.error,
       stored: savedRecord('terraform-personal-starship-v1')?.fuel,
       anchor: ship.anchor && { ...ship.anchor },
       position: savedRecord('playerGlobalPosition')?.position,
@@ -712,7 +724,8 @@ test('private Pioneer flight waits for SQL, fences lost replies and recovers one
     await captureUi(first, info, 'held-fuel');
     mode = 'pass';
     release();
-    await expect.poll(async () => (await pilot(first)).altitude).toBeGreaterThan(1);
+    // The native Autoland safety envelope needs more than20m clearance.
+    await expect.poll(async () => (await pilot(first)).altitude).toBeGreaterThan(35);
     observations.flying = await pilot(first);
     await first.evaluate(async () => {
       const path = '/src/services/MissionCheckpoint.ts';
@@ -727,7 +740,18 @@ test('private Pioneer flight waits for SQL, fences lost replies and recovers one
     await ready(first);
     await expect
       .poll(() => pilot(first))
-      .toMatchObject({ id: settled.id, fuel: settled.fuel, landed: true });
+      .toMatchObject({ id: settled.id, fuel: settled.fuel, landed: false });
+    // Current Pioneer restores the saved airborne snapshot with engines off.
+    // Land through the HUD before testing a second ground refuel.
+    await first.getByRole('button', { name: 'Autoland', exact: true }).click();
+    await expect
+      .poll(() => pilot(first), { timeout: 120000 })
+      .toMatchObject({ landed: true, piloting: true, replacementPending: false });
+    await first.getByRole('button', { name: 'Exit ship', exact: true }).click();
+    await expect
+      .poll(() => pilot(first))
+      .toMatchObject({ piloting: false, disembarking: false, replacementPending: false });
+    settled.fuel = (await pilot(first)).fuel;
     await expect
       .poll(() => pilot(second))
       .toMatchObject({ id: other.id, fuel: other.fuel, anchor: other.anchor });

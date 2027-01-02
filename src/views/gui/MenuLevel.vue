@@ -20,7 +20,13 @@
       <h1 id="mission-menu-title" :class="{ 'shared-title': shared }">
         {{ shared ? 'Shared colony' : 'A new world, together.' }}
       </h1>
-      <SharedColonyInfo v-if="shared" />
+      <SharedColonyInfo
+        v-if="shared"
+        @chat="
+          app.setMenuOpen(false);
+          socialState.chatOpen = true;
+        "
+      />
       <button class="atlas-link" @click="openAtlas">
         <WorldBuildIcon name="orbit" />
         <span>Orbital atlas</span
@@ -60,6 +66,7 @@
 <script setup lang="ts">
 import WorldBuildIcon from './WorldBuildIcon.vue';
 import SharedColonyInfo from './SharedColonyInfo.vue';
+import { socialState } from '@/services/shared/SocialClient';
 import { sharedActive } from '@/services/shared/WorldScope';
 import { sharedStatus } from '@/services/shared/SharedClient';
 const shared = sharedActive();

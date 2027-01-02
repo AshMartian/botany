@@ -64,6 +64,7 @@
     "native:ios:init": "tauri ios init",
     "native:ios": "node scripts/qa/host-resources.mjs run --kind=build -- tauri ios build",
     "test:shared": "node --test scripts/shared/*.test.mjs",
+    "test:shared:social": "node scripts/qa/host-resources.mjs run --kind=browser -- playwright test --config config/playwright/suites/shared-social.config.ts",
     "test:shared:e2e": "node scripts/qa/host-resources.mjs run --kind=browser -- playwright test --config config/playwright/shared-colony.config.ts",
     "qa:shared": "node scripts/shared/qa-companion.mjs",
     "wiki:generate": "node scripts/wiki/generate-wiki.mjs",

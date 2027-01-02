@@ -8,6 +8,7 @@ import {
   renameExplorer,
   sharedStatus,
 } from '@/services/shared/SharedClient';
+defineEmits<{ (event: 'chat'): void }>();
 const copyState = ref('Copy code');
 const draft = callsignDraft,
   nameError = callsignError;
@@ -71,14 +72,17 @@ async function copy() {
       <small v-if="callsignUpdating" role="status">Updating callsign…</small>
       <small v-if="nameError" id="shared-callsign-error" role="alert">{{ nameError }}</small>
     </form>
-    <div class="state" role="status">
-      {{
-        sharedStatus.connection === 'saving'
-          ? 'Saving…'
-          : sharedStatus.connection === 'connected'
-            ? 'Connected'
-            : 'Reconnecting…'
-      }}
+    <div class="crew-tools">
+      <span class="state" role="status">
+        {{
+          sharedStatus.connection === 'saving'
+            ? 'Saving…'
+            : sharedStatus.connection === 'connected'
+              ? 'Connected'
+              : 'Reconnecting…'
+        }}
+      </span>
+      <button @click="$emit('chat')" aria-label="Crew chat &amp; emotes">Chat &amp; emotes</button>
     </div>
     <details v-if="sharedStatus.peers.length">
       <summary>
@@ -148,6 +152,12 @@ button {
 small[role='alert'] {
   color: #ffd09d;
   display: block;
+}
+.crew-tools {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
 }
 .state {
   color: #bcd3dc;

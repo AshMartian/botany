@@ -1,3 +1,6 @@
+import { withSharedActivity } from '@/services/shared/SharedActivity';
+import { sharedActive } from '@/services/shared/WorldScope';
+import { sharedStatus } from '@/services/shared/SharedActions';
 import { flatteningBlockMessage } from '@/models/terrain/TerrainEarthworks';
 import TerrainModificationManager from '@/models/terrain/TerrainModificationManager';
 import WorldDropService from '@/services/WorldDropService';
@@ -1798,7 +1801,7 @@ export const useProductionStore = defineStore('production', {
       let dispatchId: string | undefined;
       let ground: ProductionNavigation | undefined;
       const session = operator.value;
-      const simulate = (draft: ProductionDraft) =>
+      const simulate = (draft: ProductionDraft, sites = useBuildingStore().placedBuildings) =>
         runDuringActiveHours(draft.colony.data, scheduledOff, () => {
           const colony = draft.colony;
           const state = draft.production;
@@ -1922,10 +1925,18 @@ export const useProductionStore = defineStore('production', {
         });
       const advanced = await this.transact(
         (draft) => {
-          // Retirement changes the saved master switch. Do it before applying
-          // the temporary off-shift mask so the next sol cannot revive a quarry.
-          retireQuarries(draft.colony, commissionQuarries(draft.production, sites));
-          return simulate(draft);
+          const currentSites = useBuildingStore().placedBuildings;
+          const step = (active: typeof currentSites) => {
+            // Retire only active quarries, after room admission has hydrated sites.
+            retireQuarries(draft.colony, commissionQuarries(draft.production, active));
+            return simulate(draft, active);
+          };
+          return sharedActive()
+            ? withSharedActivity(
+                draft, currentSites, sharedStatus.activity, WorldManager.getSpatialOrigin(),
+                active => step(active as typeof currentSites)
+              )
+            : step(currentSites);
         },
         true,
         room
