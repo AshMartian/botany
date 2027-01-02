@@ -1,5 +1,16 @@
 import { expect, it, vi } from 'vitest';
-import { MeshBuilder, NullEngine, PBRMaterial, RawTexture, Scene } from '@babylonjs/core';
+import {
+  Color3,
+  Color4,
+  MeshBuilder,
+  NullEngine,
+  PBRMaterial,
+  Quaternion,
+  RawTexture,
+  Scene,
+  type UniformBuffer,
+  Vector3,
+} from '@babylonjs/core';
 import { TerrainBiomePlugin } from '@/models/terrain/TerrainMaterial';
 
 vi.mock('@/models/terrain/OreCoordinates', () => ({
@@ -61,3 +72,56 @@ it.each([false, true])(
     }
   }
 );
+
+it('binds observer-frame sky projection uniforms on native terrain and falls back on foot', () => {
+  const engine = new NullEngine(),
+    scene = new Scene(engine);
+  try {
+    const material = new PBRMaterial('observer terrain', scene);
+    const map = RawTexture.CreateRGBATexture(new Uint8Array(4), 1, 1, scene);
+    const textures = {
+      regolith: map,
+      mossTex: map,
+      bumpyTex: map,
+      flatTex: map,
+      steepTex: map,
+      jointMap: map,
+      rockyTex: map,
+      snowTex: map,
+      waterIceDetail: map,
+      co2IceDetail: map,
+    } as ConstructorParameters<typeof TerrainBiomePlugin>[1];
+    const plugin = new TerrainBiomePlugin(material, textures, map, map);
+    const float3 = vi.fn();
+    const float4 = vi.fn();
+    const buffer = {
+      updateFloat: vi.fn(),
+      updateFloat3: float3,
+      updateFloat4: float4,
+      setTexture: vi.fn(),
+    } as unknown as UniformBuffer;
+
+    scene.clearColor = new Color4(0.8, 0.5, 0.3, 1);
+    scene.metadata = { toSun: new Vector3(0, 1, 0) };
+    plugin.bindForSubMesh(buffer, scene, engine);
+    expect(float3).toHaveBeenCalledWith('tbHorizon', 0.8, 0.5, 0.3);
+    expect(float3).toHaveBeenCalledWith('tbSun', 0, 1, 0);
+    expect(float4).toHaveBeenCalledWith('tbSkyFrame', 0, 0, 0, 1);
+
+    float3.mockClear();
+    float4.mockClear();
+    const sceneToSky = Quaternion.RotationAxis(Vector3.Right(), Math.PI / 2);
+    scene.metadata.skyProjection = {
+      sun: new Vector3(0.2, -0.4, 0.9),
+      horizon: new Color3(0.15, 0.16, 0.23),
+      sceneToSky,
+    };
+    plugin.bindForSubMesh(buffer, scene, engine);
+    expect(float3).toHaveBeenCalledWith('tbHorizon', 0.15, 0.16, 0.23);
+    expect(float3).toHaveBeenCalledWith('tbSun', 0.2, -0.4, 0.9);
+    expect(float4).toHaveBeenCalledWith('tbSkyFrame', ...sceneToSky.asArray());
+  } finally {
+    scene.dispose();
+    engine.dispose();
+  }
+});
