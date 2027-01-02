@@ -136,7 +136,7 @@ else
     node_modules/.bin/vitest run --minWorkers=1 --maxWorkers=2 "${checks[@]}"
   fi
   check_current compilation
-  TERRAFORM_ARCHIVE_REV="$rev" GITHUB_SHA="$rev" node_modules/.bin/vite build --config "$config"
+  TERRAFORM_ARCHIVE_REV="$rev" GITHUB_SHA="$rev" NODE_OPTIONS="${NODE_OPTIONS:+$NODE_OPTIONS }--max-old-space-size=4096" node_modules/.bin/vite build --config "$config"
   node -e 'const info = require("./dist-app/build-info.json");
     if (info.revision !== process.argv[1] || info.version !== require("./package.json").version)
       throw Error("Release identity mismatch")' "$rev"
