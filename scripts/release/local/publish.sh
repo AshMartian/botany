@@ -9,7 +9,7 @@ exec 9>"$home/lock"
 flock 9
 is_posix_fs() {
   case "$(stat -f -c %T "$1" 2>/dev/null || true)" in
-    fuseblk|ntfs|ntfs3|vfat|exfat|msdos) return 1 ;;
+    fuse|fuseblk|ntfs|ntfs3|vfat|exfat|msdos) return 1 ;;
     *) return 0 ;;
   esac
 }
