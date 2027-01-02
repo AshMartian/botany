@@ -58,7 +58,7 @@ const status = computed(
 let previousFocus: HTMLElement | null = null;
 async function release() {
   if (control.mode === 'tracks' && driver.value && !(await driver.value.park())) return false;
-  if (control.mode === 'dig' && arm.value && !arm.value.park()) return false;
+  if (control.mode === 'dig' && arm.value && !(await arm.value.park())) return false;
   if (control.mode === 'tunnel' && borer.activeId === control.activeId) borer.exit();
   return true;
 }

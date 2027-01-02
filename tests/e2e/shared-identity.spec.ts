@@ -337,7 +337,7 @@ test('live callsigns reach the peer list and world, then survive rejoining the s
   test.skip(!info.project.metadata.sharedIdentity, 'Requires the isolated shared identity host.');
   const sourceFiles = [
     'tests/e2e/shared-identity.spec.ts',
-    'playwright.shared-identity.config.ts',
+    'config/playwright/suites/shared-identity.config.ts',
     'src/views/gui/SharedColonyInfo.vue',
     'src/services/shared/SharedClient.ts',
     'src/services/shared/SharedView.ts',

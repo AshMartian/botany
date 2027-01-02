@@ -5,6 +5,8 @@ import { fireEvent, render } from '@testing-library/vue';
 import ReplicatorQueue from '@/views/gui/ReplicatorQueue.vue';
 import { describeQueue } from '@/views/gui/replicatorQueue';
 import { useProductionStore } from '@/stores/productionStore';
+import { useMachineStore } from '@/stores/machineStore';
+import { useColonyStore } from '@/stores/colonyStore';
 
 it('lets players set priority behavior before ordering, routes to automation and shows save errors', async () => {
   setActivePinia(createPinia());
@@ -44,4 +46,14 @@ it('shows automatic Refinery work as read-only and keeps finite order edits avai
   expect(view.getByText('One batch at a time')).toBeTruthy();
   expect(view.getByText('Auto')).toBeTruthy();
   expect(view.getAllByRole('button', { name: /Cancel / })).toHaveLength(1);
+});
+
+it.each([false, true])('retains standalone power recovery for refinery=%s', async (refinery) => {
+  setActivePinia(createPinia());
+  useColonyStore().data.disabled.a = true;
+  const power = vi.spyOn(useMachineStore(), 'toggleMachineEnabled').mockResolvedValue(true);
+  const queue = describeQueue(undefined, false, 1, 1, refinery);
+  const view = render(ReplicatorQueue, { props: { siteId: 'a', queue, refinery } });
+  await fireEvent.click(view.getByRole('button', { name: 'Power on' }));
+  expect(power).toHaveBeenCalledExactlyOnceWith('a');
 });

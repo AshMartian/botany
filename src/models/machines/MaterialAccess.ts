@@ -6,6 +6,8 @@ import {
   resolveProductionMaterial,
   bufferCapacity,
   unitFor,
+  recipeInputs,
+  type ProductionUnit,
   type ProductionSite,
   type ProductionState,
 } from './Production';
@@ -62,6 +64,98 @@ export function canFund(
   const counts = materialCounts(items, production, sources);
   return Object.entries(normalizedMaterialCost(cost)).every(([id, q]) => (counts[id] ?? 0) >= q);
 }
+/** Only the batch already in progress owns buffer stock. Future queued work
+ * remains available to a deliberate player craft. Dedicated inlets are separate. */
+export function availableCraftBuffer(unit?: ProductionUnit): Record<string, number> {
+  const available = { ...(unit?.stock ?? {}) };
+  if (!unit) return available;
+  const orders = unit.bays
+    ? unit.bays.map((order, index) => ({ order, index }))
+    : [{ order: unit, index: -1 }];
+  for (const { order, index } of orders) {
+    if (!order?.recipeId || !order.batches || !(order.progress > 0)) continue;
+    for (const [id, quantity] of Object.entries(recipeInputs(order.recipeId))) {
+      if (index >= 0 && unit.belts?.some((belt) => belt.to === index && belt.item === id)) continue;
+      available[id] = Math.max(0, (available[id] ?? 0) - quantity);
+    }
+  }
+  return available;
+}
+
+function manualDepots(
+  production: ProductionState,
+  sources: readonly ProductionSite[],
+  station: ProductionSite
+) {
+  return [
+    ...new Map(
+      sources
+        .filter(
+          (source) =>
+            source.id !== station.id &&
+            source.blueprintId === 'storage_depot_01' &&
+            production.recovery?.['building:' + source.id]?.phase !== 'reserved'
+        )
+        .map((source) => [source.id, source])
+    ).values(),
+  ].sort((a, b) => a.id.localeCompare(b.id));
+}
+
+export function manualMaterialCounts(
+  items: readonly { id: string; quantity: number }[],
+  production: ProductionState,
+  sources: readonly ProductionSite[],
+  station: ProductionSite
+): Record<string, number> {
+  const counts = materialCounts(items, production, manualDepots(production, sources, station));
+  for (const [id, q] of Object.entries(availableCraftBuffer(production.units[station.id])))
+    counts[id] = (counts[id] ?? 0) + q;
+  return counts;
+}
+
+/** Quotes and the durable transaction share this direct source plan. */
+export function planManualMaterials(
+  draft: Pick<ProductionDraft, 'items' | 'production'>,
+  cost: Record<string, number>,
+  sources: readonly ProductionSite[],
+  station: ProductionSite
+) {
+  const free = availableCraftBuffer(draft.production.units[station.id]);
+  const withdrawals: Array<{ source: string; id: string; quantity: number }> = [];
+  const personal: Record<string, number> = {};
+  const depots = manualDepots(draft.production, sources, station);
+  for (const [id, quantity] of Object.entries(normalizedMaterialCost(cost))) {
+    const own = Math.min(quantity, free[id] ?? 0);
+    if (own) withdrawals.push({ source: station.id, id, quantity: own });
+    let needed = quantity - own;
+    const pack = draft.items
+      .filter((item) => item.id === id)
+      .reduce((n, item) => n + item.quantity, 0);
+    personal[id] = Math.min(needed, pack);
+    needed -= personal[id];
+    for (const source of depots) {
+      const take = Math.min(needed, draft.production.units[source.id]?.stock[id] ?? 0);
+      if (take > 0) withdrawals.push({ source: source.id, id, quantity: take });
+      needed -= take;
+      if (!needed) break;
+    }
+    if (needed > 0) throw Error('Insufficient resources.');
+  }
+  return { items: consumeItems(draft.items, personal), withdrawals };
+}
+
+export function payManualMaterials(
+  draft: ProductionDraft,
+  cost: Record<string, number>,
+  sources: readonly ProductionSite[],
+  station: ProductionSite
+) {
+  const plan = planManualMaterials(draft, cost, sources, station);
+  draft.items = plan.items;
+  for (const { source, id, quantity } of plan.withdrawals)
+    unitFor(draft.production, source).stock[id] -= quantity;
+}
+
 /** Stage an entire order into personal inventory or leave every store unchanged. */
 export function planStaging(
   draft: Pick<ProductionDraft, 'items' | 'production'>,
