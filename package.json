@@ -67,7 +67,8 @@
     "test:shared:e2e": "node scripts/qa/host-resources.mjs run --kind=browser -- playwright test --config config/playwright/shared-colony.config.ts",
     "qa:shared": "node scripts/shared/qa-companion.mjs",
     "wiki:generate": "node scripts/wiki/generate-wiki.mjs",
-    "wiki:check": "node scripts/wiki/generate-wiki.mjs --check"
+    "wiki:check": "node scripts/wiki/generate-wiki.mjs --check",
+    "clean:artifacts": "node scripts/qa/clean-artifacts.mjs"
   },
   "dependencies": {
     "@babylonjs/core": "^9.38.1",
