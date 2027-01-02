@@ -1,8 +1,27 @@
+<script setup lang="ts">
+import ActionBindingHint from './ActionBindingHint.vue';
+import type { InterfaceAction } from '@/models/InputHints';
+withDefaults(defineProps<{ binding?: InterfaceAction }>(), { binding: 'select' });
+</script>
 <template>
-  <button type="button" class="build-command"><slot /></button>
+  <button
+    type="button"
+    class="build-command"
+    :aria-keyshortcuts="binding === 'place' ? 'F' : undefined"
+  >
+    <slot /><ActionBindingHint class="action-binding" :action="binding" />
+  </button>
 </template>
 
 <style scoped>
+button.build-command {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.action-binding {
+  margin-inline-start: auto;
+}
 /* Match the catalog, teleported recipe guide and drone panel without
    changing the layout or disabled treatment of their buttons. */
 button.build-command[type='button']:enabled {

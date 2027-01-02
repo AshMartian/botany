@@ -300,6 +300,35 @@ export function createQaRun({ task, label, owner, root: override } = {}) {
   return run;
 }
 
+let scopedEnvironment = false;
+/** Playwright allocates profiles/traces in Node before launching Chromium. */
+export async function withQaRunEnvironment(run, callback) {
+  if (scopedEnvironment) throw Error('A QA run environment is already active in this process.');
+  const m = readQaRun(run),
+    owner = currentOwner();
+  if (m.owner.pid !== owner.pid || m.owner.start !== owner.start || m.owner.boot !== owner.boot)
+    throw Error('Only the original owner may scope a run environment.');
+  scratchIdentity(m);
+  const environment = {
+    TMPDIR: m.scratch,
+    TMP: m.scratch,
+    TEMP: m.scratch,
+    TERRAFORM_QA_RUN: manifestPath(run),
+    TERRAFORM_QA_EVIDENCE: m.evidence,
+  };
+  const previous = new Map(Object.keys(environment).map((key) => [key, process.env[key]]));
+  scopedEnvironment = true;
+  Object.assign(process.env, environment);
+  try {
+    return await callback();
+  } finally {
+    for (const [key, value] of previous)
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    scopedEnvironment = false;
+  }
+}
+
 export function inspectQaRuns({ root: override } = {}) {
   const root = qaStorageRoot(override),
     runs = [],

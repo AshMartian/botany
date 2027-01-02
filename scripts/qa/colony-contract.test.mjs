@@ -15,6 +15,12 @@ const fresh = () => ({
     // This test exercises validation only.
   },
 });
+test('controller-only input is explicit and cannot silently fall back to a misspelled mode', () => {
+  assert.equal(validateScenario({ ...fresh(), input: 'gamepad' }).input, 'gamepad');
+  assert.throws(() => validateScenario({ ...fresh(), input: 'game-pad' }), /input mode/);
+  assert.equal(validateScenario({ ...fresh(), traceScreenshots: false }).traceScreenshots, false);
+  assert.throws(() => validateScenario({ ...fresh(), traceScreenshots: 'false' }), /capture flag/);
+});
 test('fresh strategy trials reject each kind of setup assistance', () => {
   for (const setup of [
     { location: { latitude: 0, longitude: 0 } },

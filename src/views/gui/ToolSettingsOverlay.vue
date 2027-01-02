@@ -23,6 +23,12 @@
     >
       <img :src="getItemIconById(id)" alt="" />
       <strong>{{ equipment[id].name }}</strong>
+      <InputBindingHint
+        v-if="controllerEntry"
+        class="tool-entry-hint"
+        device="gamepad"
+        gamepad="Right"
+      />
       <span aria-hidden="true">{{ expanded ? '−' : '+' }}</span>
     </button>
     <div v-if="expanded && id === 'scanner' && panel.status" role="status">
@@ -118,15 +124,18 @@
       >
         Discoveries
       </button>
-      <small v-if="!glance.card">{{ panel.hint }}</small>
+      <small v-if="!glance.card && panelHint">{{ panelHint }}</small>
       <div v-if="id !== 'scanner' && panel.status" role="status">{{ panel.status }}</div>
     </div>
-    <small v-if="locked" class="unlock"
+    <small v-if="locked && !gamepadUI.active" class="unlock"
       >{{ machineKeyInUse('Q') ? 'Esc' : 'Q' }} · Show cursor</small
     >
   </aside>
 </template>
 <script setup lang="ts">
+import InputBindingHint from './InputBindingHint.vue';
+import { gamepadUI, gamepadMenuActive } from '@/services/GamepadInput';
+import { useStarshipStore } from '@/stores/starshipStore';
 import { TouchActionGesture } from './TouchActionGesture';
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 import { equipment, gearId } from '@/models/inventory/Equipment';
@@ -148,6 +157,9 @@ const id = computed(() => gearId(inventory.loadout.hand?.id));
 const panel = computed(() =>
   id.value && !isWorldUIBlocked() && !buildings.isPlacing ? toolSettings[id.value]?.() : undefined
 );
+const panelHint = computed(() =>
+  gamepadUI.active && panel.value?.keyboardHint ? panel.value.controllerHint : panel.value?.hint
+);
 // Keep the finding visible when a long completion message adds guidance.
 // The full message remains available in More.
 const scannerSummary = computed(() => {
@@ -164,6 +176,10 @@ const visibleActions = computed(() =>
 );
 const secondaryActions = computed(() => panel.value?.actions?.slice(1) || []);
 const app = useAppStore();
+const starship = useStarshipStore();
+const controllerEntry = computed(
+  () => gamepadUI.active && !gamepadMenuActive() && !starship.piloting && !app.isWorldLoading
+);
 const expanded = ref(!app.isMobile);
 const moreOpen = ref(false);
 const locked = ref(false);
@@ -255,6 +271,7 @@ button[aria-pressed='true'] {
 }
 .tool-title {
   width: 100%;
+  min-height: 44px;
   padding: 5px 10px;
   gap: 8px;
   border: 0;
@@ -262,8 +279,11 @@ button[aria-pressed='true'] {
   text-align: left;
   justify-content: start;
 }
-.tool-title span {
-  margin-left: auto;
+.tool-title strong {
+  flex: 1;
+  min-width: 0;
+}
+.tool-title > span:not(.input-binding-hint) {
   font-size: 19px;
   color: #91e4d6;
 }

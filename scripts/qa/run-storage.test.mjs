@@ -28,6 +28,7 @@ import {
   readQaRun,
   releaseQaRun,
   unpinQaRun,
+  withQaRunEnvironment,
 } from './run-storage.mjs';
 
 function fixture(t) {
@@ -40,6 +41,41 @@ function fixture(t) {
 function make(root, label = 'trial') {
   return createQaRun({ task: 'storage-test', label, root });
 }
+
+test('Node profile and trace staging use owned disk scratch across awaits', async (t) => {
+  const run = make(fixture(t), 'node-environment');
+  const previous = new Map(
+    ['TMPDIR', 'TMP', 'TEMP', 'TERRAFORM_QA_RUN', 'TERRAFORM_QA_EVIDENCE'].map((key) => [
+      key,
+      process.env[key],
+    ])
+  );
+  await withQaRunEnvironment(run, async () => {
+    assert.equal(tmpdir(), run.scratch);
+    assert.equal(process.env.TERRAFORM_QA_RUN, run.manifestPath);
+    const profile = mkdtempSync(path.join(tmpdir(), 'playwright-profile-'));
+    assert.equal(path.dirname(profile), run.scratch);
+    await Promise.resolve();
+    assert.equal(tmpdir(), run.scratch);
+    await assert.rejects(withQaRunEnvironment(run, () => {}), /already active/);
+  });
+  for (const [key, value] of previous) assert.equal(process.env[key], value);
+  run.finish('passed');
+});
+
+test('a failed runner restores the Node temporary environment', async (t) => {
+  const run = make(fixture(t), 'failed-environment');
+  const previous = tmpdir();
+  await assert.rejects(
+    withQaRunEnvironment(run, async () => {
+      assert.equal(tmpdir(), run.scratch);
+      throw Error('expected runner failure');
+    }),
+    /expected runner failure/
+  );
+  assert.equal(tmpdir(), previous);
+  run.finish('failed');
+});
 
 test('Ashbox default uses a short per-user SSD root', () => {
   if (process.platform !== 'linux' || hostname().split('.')[0].toLowerCase() !== 'ashbox')
@@ -56,7 +92,6 @@ test('Ashbox default uses a short per-user SSD root', () => {
     else process.env.TERRAFORM_QA_ROOT = previous;
   }
 });
-
 function update(run, mutate) {
   const m = JSON.parse(readFileSync(run.manifestPath, 'utf8'));
   mutate(m);

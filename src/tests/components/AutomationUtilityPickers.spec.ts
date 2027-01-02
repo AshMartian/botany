@@ -111,14 +111,9 @@ it('changes a controller binding only after selection, preserving shortcut swaps
     expect(controls.bindings.key).toMatchObject({ E: 'F', F: 'E' });
     expect(gameKey).not.toHaveBeenCalled();
     const triggers = view.getAllByRole('combobox');
-    expect(triggers.map((el) => el.querySelector('b')?.textContent)).toEqual([
-      'E',
-      'RT',
-      'F',
-      'X',
-      'Q',
-      'Y',
-    ]);
+    expect(
+      triggers.map((el) => el.querySelector('.input-binding-hint')?.getAttribute('data-button'))
+    ).toEqual(['E', 'RT', 'F', 'X', 'Q', 'Y']);
     expect(view.container.textContent?.match(/Saving…/g) ?? []).toHaveLength(1);
     expect(document.activeElement).toBe(control);
     // The shared picker stays busy until the shortcut swap commits.
@@ -126,9 +121,9 @@ it('changes a controller binding only after selection, preserving shortcut swaps
     expect(savedRecord('terraform.machine-controls.v1').key).toMatchObject({ E: 'F', F: 'E' });
     await choose(view, 'Toggle standby gamepad', 'RB');
     expect(controls.bindings.pad.Power).toBe('RB');
-    expect(
-      view.getByRole('combobox', { name: 'Toggle standby gamepad' }).querySelector('.build-icon')
-    ).toBeTruthy();
+    const mapped = view.getByRole('combobox', { name: 'Toggle standby gamepad' });
+    expect(mapped.querySelector('.input-binding-hint')?.getAttribute('data-button')).toBe('RB');
+    expect(mapped.getAttribute('aria-description')).toBe('RB');
   } finally {
     window.removeEventListener('keydown', gameKey);
   }

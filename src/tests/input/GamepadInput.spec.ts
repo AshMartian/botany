@@ -7,16 +7,20 @@ import { createPinia, setActivePinia } from 'pinia';
 import { Color3 } from '@babylonjs/core';
 import {
   GamepadInput,
+  gamepadMenuActive,
+  gamepadSelectButton,
   gamepadUI,
   activateMenu,
   finishGamepadText,
   navigateMenu,
 } from '@/services/GamepadInput';
+import { padButtons } from '@/models/ControlBindings';
 import { usePlayerStore } from '@/stores/playerStore';
 import { useAppStore } from '@/stores/appStore';
 import { useInventoryStore } from '@/stores/inventoryStore';
 import { useBuildingStore } from '@/stores/buildingStore';
 import { useMachineStore } from '@/stores/machineStore';
+import { useSurveyToolStore } from '@/stores/surveyToolStore';
 import { useMachineControlsStore } from '@/stores/machineControlsStore';
 import { crosshairService } from '@/services/CrosshairService';
 let input: GamepadInput, now: number;
@@ -84,6 +88,14 @@ it('does not activate a held button on connect and toggles the pack with View', 
   tap(8);
   expect(useInventoryStore().isOpen).toBe(false);
 });
+it('recognizes Sony controllers for PlayStation action glyphs', () => {
+  input.stop();
+  input.sample(
+    { ...pad, id: 'DualSense Wireless Controller (Vendor: 054c)' } as unknown as Gamepad,
+    (now += 16)
+  );
+  expect(gamepadUI.family).toBe('playstation');
+});
 it('holds and releases primary actions without requiring a machine target', () => {
   const begin = vi.spyOn(crosshairService, 'beginHold').mockReturnValue(true);
   const end = vi.spyOn(crosshairService, 'endHold');
@@ -109,6 +121,24 @@ it('browses only the current menu, skips disabled controls and activates once', 
   expect(action).toHaveBeenCalledTimes(1);
   tap(13);
   expect(document.activeElement?.id).toBe('one');
+});
+it('keeps nonmodal catalog previews from trapping the tile Build action', async () => {
+  document.body.innerHTML =
+    '<button id="tile" aria-controls="details">Replicator</button><button id="build">Build</button><section id="details" class="catalog-popover" role="dialog" aria-modal="false"><button>Close details</button></section>';
+  document.getElementById('tile')!.focus();
+  await navigateMenu('Next');
+  expect(document.activeElement?.id).toBe('build');
+});
+it('includes teleported companion details without escaping a modal inspector', async () => {
+  document.body.innerHTML =
+    '<button id="world">World</button><section role="dialog"><button id="tile" aria-controls="details">Recipe</button><button id="build">Craft</button></section><section id="details" class="catalog-popover" role="dialog" aria-modal="false"><input id="quantity" type="number" value="1" min="1" max="3" /></section>';
+  document.getElementById('build')!.focus();
+  await navigateMenu('Next');
+  expect(document.activeElement?.id).toBe('quantity');
+  await navigateMenu('Right');
+  expect((document.activeElement as HTMLInputElement).value).toBe('2');
+  await navigateMenu('Next');
+  expect(document.activeElement?.id).toBe('tile');
 });
 it('adjusts a range without firing gameplay and edits or cancels text', async () => {
   document.body.innerHTML =
@@ -195,6 +225,178 @@ it('returns from a construction inspector with its opening gamepad action', () =
   expect(escape).toHaveBeenCalledTimes(1);
   expect(buildings.worldBuild).toBeNull();
 });
+it('selects once with RT in an A-owned world menu and consumes the closing press', () => {
+  const buildings = useBuildingStore();
+  useMachineControlsStore().bindings.pad.F = 'A';
+  buildings.enterWorldBuild('connection');
+  gamepadUI.opener = { menu: buildings.worldBuild!, pad: 0 };
+  document.body.innerHTML =
+    '<section role="dialog" data-testid="world-build-view"><button id="zoom">Zoom</button><button id="done" data-gamepad-close>Done</button></section>';
+  const button = document.getElementById('zoom')!;
+  const activate = vi.fn();
+  button.onclick = activate;
+  button.focus();
+  expect(gamepadSelectButton()).toBe('RT');
+  pad.buttons[7].pressed = true;
+  sample();
+  sample();
+  pad.buttons[7].pressed = false;
+  sample();
+  expect(activate).toHaveBeenCalledTimes(1);
+  const close = vi.fn(() => {
+    buildings.exitWorldBuild();
+    button.parentElement!.remove();
+  });
+  const done = document.getElementById('done') as HTMLButtonElement;
+  done.onclick = close;
+  done.disabled = true;
+  tap(0);
+  expect(close).not.toHaveBeenCalled();
+  expect(buildings.worldBuild).not.toBeNull();
+  done.disabled = false;
+  pad.buttons[0].pressed = true;
+  sample();
+  sample();
+  sample();
+  expect(close).toHaveBeenCalledTimes(1);
+  expect(usePlayerStore().selfPlayer?.move.jump).toBe(false);
+  pad.buttons[0].pressed = false;
+  sample();
+  tap(0);
+  expect(gamepadUI.opener).toBeNull();
+});
+it('dismisses a covering catalog before using the world Done action', () => {
+  const buildings = useBuildingStore();
+  buildings.enterWorldBuild('connection');
+  gamepadUI.opener = { menu: buildings.worldBuild!, pad: 0 };
+  document.body.innerHTML =
+    '<section data-testid="world-build-view" inert><button data-gamepad-close>Done</button></section><div role="dialog" id="catalog"><button id="close">Close catalog</button></div>';
+  const world = document.querySelector<HTMLElement>('section')!;
+  const done = vi.fn(() => buildings.exitWorldBuild());
+  world.querySelector<HTMLButtonElement>('button')!.onclick = done;
+  const catalog = document.getElementById('catalog')!;
+  catalog.addEventListener('keydown', (event) => {
+    if ((event as KeyboardEvent).code !== 'Escape') return;
+    event.preventDefault();
+    catalog.remove();
+    world.removeAttribute('inert');
+  });
+  document.getElementById('close')!.focus();
+  tap(0);
+  expect(catalog.isConnected).toBe(false);
+  expect(done).not.toHaveBeenCalled();
+  expect(buildings.worldBuild).not.toBeNull();
+  tap(0);
+  expect(done).toHaveBeenCalledTimes(1);
+  expect(buildings.worldBuild).toBeNull();
+});
+it.each(padButtons)('consumes mapped %s close before Back, navigation or pointer drag', (name) => {
+  const index = padButtons.indexOf(name);
+  const buildings = useBuildingStore();
+  buildings.enterWorldBuild('connection');
+  gamepadUI.opener = { menu: buildings.worldBuild!, pad: index };
+  document.body.innerHTML =
+    '<canvas id="canvas" tabindex="0"></canvas><button id="outside">Unrelated</button><section data-testid="world-build-view"><button data-gamepad-close>Done</button></section>';
+  const canvas = document.getElementById('canvas')!;
+  const world = document.querySelector('section')!;
+  const done = vi.fn(() => {
+    buildings.exitWorldBuild();
+    world.remove();
+    canvas.focus();
+  });
+  world.querySelector<HTMLButtonElement>('button')!.onclick = done;
+  const pointer = vi.spyOn(input as any, 'point');
+  gamepadUI.pointer = true;
+  pad.buttons[index].pressed = true;
+  sample();
+  expect(done).toHaveBeenCalledTimes(1);
+  expect(document.activeElement).toBe(canvas);
+  expect(pointer).not.toHaveBeenCalled();
+  gamepadUI.pointer = false;
+  sample();
+  sample();
+  expect(done).toHaveBeenCalledTimes(1);
+  expect(usePlayerStore().selfPlayer?.move.jump).toBe(false);
+  pad.buttons[index].pressed = false;
+  sample();
+});
+it('keeps selection tied to its world object and restores text and placement ownership', () => {
+  const buildings = useBuildingStore();
+  useMachineControlsStore().bindings.pad.F = 'A';
+  buildings.enterWorldBuild('connection');
+  expect(gamepadSelectButton()).toBe('A');
+  const menu = buildings.worldBuild!;
+  gamepadUI.opener = { menu, pad: 0 };
+  expect(gamepadSelectButton()).toBe('RT');
+  gamepadUI.editing = document.createElement('input');
+  expect(gamepadSelectButton()).toBe('A');
+  gamepadUI.editing = null;
+  buildings.isPlacing = true;
+  expect(gamepadSelectButton()).toBe('A');
+  sample();
+  expect(gamepadUI.opener).toBeNull();
+  buildings.isPlacing = false;
+  expect(gamepadSelectButton()).toBe('A');
+  buildings.exitWorldBuild();
+  buildings.enterWorldBuild('different-connection');
+  gamepadUI.opener = { menu, pad: 0 };
+  expect(gamepadSelectButton()).toBe('A');
+  sample();
+  expect(gamepadUI.opener).toBeNull();
+});
+it('holds an alternate RT confirmation until RT releases or the pad resets', () => {
+  useMachineStore().isOpen = true;
+  useMachineControlsStore().bindings.pad.F = 'A';
+  document.body.innerHTML =
+    '<section role="dialog"><button data-gamepad-hold>Drive</button></section>';
+  const button = document.querySelector('button')!;
+  const down = vi.fn(),
+    up = vi.fn();
+  button.addEventListener('keydown', (event) => {
+    if (event.code === 'Space') {
+      event.preventDefault();
+      down();
+    }
+  });
+  button.addEventListener('keyup', (event) => {
+    if (event.code === 'Space') up();
+  });
+  button.focus();
+  pad.buttons[7].pressed = true;
+  sample();
+  sample();
+  expect(down).toHaveBeenCalledTimes(1);
+  expect(up).not.toHaveBeenCalled();
+  pad.buttons[7].pressed = false;
+  sample();
+  expect(up).toHaveBeenCalledTimes(1);
+  pad.buttons[7].pressed = true;
+  sample();
+  input.stop();
+  expect(up).toHaveBeenCalledTimes(2);
+});
+it('does not turn a held native menu confirmation into a field jump', () => {
+  const app = useAppStore();
+  app.setMenuOpen(true);
+  document.body.innerHTML = '<section role="dialog"><button>Resume</button></section>';
+  const button = document.querySelector('button')!;
+  const click = vi.fn(() => {
+    app.setMenuOpen(false);
+    button.parentElement!.remove();
+  });
+  button.onclick = click;
+  button.focus();
+  pad.buttons[0].pressed = true;
+  sample();
+  sample();
+  expect(click).toHaveBeenCalledTimes(1);
+  expect(usePlayerStore().selfPlayer?.move.jump).toBe(false);
+  pad.buttons[0].pressed = false;
+  sample();
+  pad.buttons[0].pressed = true;
+  sample();
+  expect(usePlayerStore().selfPlayer?.move.jump).toBe(true);
+});
 it('ignores a jump button already held when the pad connects', () => {
   input.stop();
   pad.buttons[0].pressed = true;
@@ -274,11 +476,16 @@ it('keeps the real tool controls rendered while controller navigation owns them'
   inventory.items = [{ ...item, stackId: 'tool-fixture', position: { type: 'hotbar', index: 0 } }];
   inventory.setActiveHotbarSlot(0);
   const view = render(ToolSettingsOverlay);
+  gamepadUI.active = true;
+  await nextTick();
+  expect(view.container.querySelector('.tool-title [data-button=Right]')).not.toBeNull();
+  expect(view.container.textContent).not.toContain('F · Bore');
   expect(view.getByRole('slider', { name: 'Dig radius' })).toBeTruthy();
   tap(15);
   await nextTick();
   expect(view.getByRole('slider', { name: 'Dig radius' })).toBeTruthy();
   expect(gamepadUI.scope?.isConnected).toBe(true);
+  expect(view.container.querySelector('.tool-title [data-button=Right]')).toBeNull();
   tap(1);
   await nextTick();
   expect(gamepadUI.scope).toBeNull();
@@ -369,4 +576,69 @@ it('records keyboard menu entry after native capture and bubble handlers complet
   expect(buildings.worldBuild).toBeNull();
   input.stop();
   vi.useRealTimers();
+});
+
+it('does not turn native Enter activation into a world-menu close shortcut', () => {
+  vi.useFakeTimers();
+  input.start();
+  const buildings = useBuildingStore();
+  const open = document.createElement('button');
+  open.onclick = () => buildings.enterWorldBuild('connection');
+  const next = document.createElement('button'),
+    choose = vi.fn();
+  next.onclick = choose;
+  document.body.append(open, next);
+  const escape = vi.fn((event: KeyboardEvent) => {
+    if (event.code === 'Escape') {
+      event.preventDefault();
+      buildings.exitWorldBuild();
+    }
+  });
+  document.body.addEventListener('keydown', escape);
+  try {
+    activateMenu(open);
+    vi.advanceTimersByTime(0);
+    expect(buildings.worldBuild?.focusId).toBe('connection');
+    expect(gamepadUI.opener).toBeNull();
+    activateMenu(next);
+    expect(choose).toHaveBeenCalledTimes(1);
+    expect(buildings.worldBuild?.focusId).toBe('connection');
+    expect(escape.mock.calls.some(([event]) => event.code === 'Escape')).toBe(false);
+  } finally {
+    document.body.removeEventListener('keydown', escape);
+    input.stop();
+    vi.useRealTimers();
+  }
+});
+
+it('shares menu context with action prompts, including pointer and software keyboard', () => {
+  expect(gamepadMenuActive()).toBe(false);
+  gamepadUI.pointer = true;
+  expect(gamepadMenuActive()).toBe(true);
+  gamepadUI.pointer = false;
+  useAppStore().setMenuOpen(true);
+  expect(gamepadMenuActive()).toBe(true);
+  useAppStore().setMenuOpen(false);
+  gamepadUI.editing = document.createElement('input');
+  expect(gamepadMenuActive()).toBe(true);
+  gamepadUI.editing = null;
+  expect(gamepadMenuActive()).toBe(false);
+});
+
+it('retains scanner range information while removing keyboard-only controller guidance', async () => {
+  const inventory = useInventoryStore(),
+    item = inventory.createItemFromId('scanner');
+  if (!item) throw Error('Missing scanner fixture');
+  inventory.items = [
+    { ...item, stackId: 'scanner-fixture', position: { type: 'hotbar', index: 0 } },
+  ];
+  inventory.setActiveHotbarSlot(0);
+  gamepadUI.active = true;
+  const view = render(ToolSettingsOverlay);
+  expect(view.container.textContent).toContain('24 m ore sweep');
+  expect(view.container.textContent).not.toContain('F ·');
+  useSurveyToolStore().mode = 'Directional';
+  await nextTick();
+  expect(view.container.textContent).toContain('48 m / 30° cone');
+  expect(view.container.textContent).not.toContain('R changes mode');
 });

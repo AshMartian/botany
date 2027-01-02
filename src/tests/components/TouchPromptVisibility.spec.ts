@@ -32,7 +32,9 @@ it('keeps one desktop action with both its keyboard shortcut and mouse activatio
   const dock = view.getByRole('group', { name: 'Tools and target actions' });
   expect(dock.contains(view.getByRole('group', { name: 'Target actions' }))).toBe(true);
   expect(view.getAllByText('Open habitat')).toHaveLength(1);
-  expect(view.getByText('F')).toBeTruthy();
+  expect(
+    view.getByRole('button', { name: 'Open habitat' }).querySelector('kbd[data-key=F]')
+  ).not.toBeNull();
   expect(view.getAllByRole('button', { name: 'Open habitat' })).toHaveLength(1);
   await fireEvent.click(view.getByText('Open habitat'));
   expect(act).toHaveBeenCalledExactlyOnceWith('F');
@@ -82,7 +84,9 @@ it('keeps one interactive mobile action in the shared dock and dispatches the of
   expect(view.getAllByRole('button', { name: 'Open habitat' })).toHaveLength(1);
   expect(view.container.querySelectorAll('.crosshair-tooltip')).toHaveLength(1);
   expect(view.container.querySelector('.crosshair-container .crosshair-tooltip')).toBeNull();
-  expect(view.queryByText('F')).toBeNull();
+  expect(
+    view.getByRole('button', { name: 'Open habitat' }).querySelector('.input-binding-hint')
+  ).toBeNull();
   await fireEvent.click(view.getByRole('button', { name: 'Open habitat' }));
   expect(act).toHaveBeenCalledExactlyOnceWith('F');
   expect(usePlayerStore().interactions).toEqual([{ key: 'F', text: 'Open habitat', priority: 1 }]);

@@ -4225,7 +4225,7 @@ onBeforeUnmount(() => {
             </template>
           </nav>
         </div>
-        <button @click="finish" :disabled="locked"><WorldBuildIcon name="check" />Done</button>
+        <button data-gamepad-close @click="finish" :disabled="locked"><WorldBuildIcon name="check" />Done</button>
         <small v-if="otherTarget" class="undo-target">{{ undoLabel }}</small>
       </header>
     </div>
@@ -5217,6 +5217,7 @@ onBeforeUnmount(() => {
         <BuildAction
           v-else-if="!drawing"
           data-testid="world-place"
+          binding="place"
           :class="{ stacking: stackTarget }"
           :aria-describedby="placementHint ? 'placement-reason' : undefined"
           :disabled="locked || !readyToBuild"

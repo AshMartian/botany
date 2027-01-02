@@ -28,6 +28,8 @@ export interface ToolPanel {
   actions?: { label: string; run: () => unknown; disabled?: boolean }[];
   progress?: number;
   hint: string;
+  keyboardHint?: boolean;
+  controllerHint?: string;
   status?: string;
 }
 
@@ -47,6 +49,11 @@ export const toolSettings: Partial<Record<EquipmentId, () => ToolPanel>> = {
           },
         },
       ],
+      keyboardHint: true,
+      controllerHint:
+        survey.mode === 'Nearby'
+          ? '24 m ore sweep · water ' + survey.waterRadius + ' m'
+          : '48 m / 30° cone',
       hint:
         survey.mode === 'Nearby'
           ? 'F · 24 m ore sweep · water ' + survey.waterRadius + ' m'
@@ -71,6 +78,8 @@ export const toolSettings: Partial<Record<EquipmentId, () => ToolPanel>> = {
     const survey = useSurveyToolStore();
     return {
       controls: [],
+      keyboardHint: true,
+      controllerHint: 'Aim at terrain to launch a scout',
       hint: 'Aim at terrain · F launches a scout',
       status:
         survey.scouts.filter((s) => s.status === 'Ready').length +
@@ -116,6 +125,8 @@ export const toolSettings: Partial<Record<EquipmentId, () => ToolPanel>> = {
           set: tool.setRadius,
         },
       ],
+      keyboardHint: true,
+      controllerHint: 'Bore into ground or walls',
       hint: useAppStore().isMobile ? 'Aim at ground or walls' : 'F · Bore into ground or walls',
       status: tool.status || (!tool.ready ? 'Preparing terrain…' : ''),
     };
@@ -136,6 +147,7 @@ export const toolSettings: Partial<Record<EquipmentId, () => ToolPanel>> = {
           },
         },
       ],
+      keyboardHint: true,
       hint: useAppStore().isMobile ? 'Hold action to work' : 'Hold F · R to cycle',
       status:
         stock +
@@ -161,6 +173,8 @@ export const toolSettings: Partial<Record<EquipmentId, () => ToolPanel>> = {
           },
         },
       ],
+      keyboardHint: true,
+      controllerHint: tool.oreOnly ? 'Mine deposits only' : 'Mine deposits or dig',
       hint: tool.oreOnly ? 'F · Mine deposits only' : 'F · Mine deposits or dig',
     };
   },

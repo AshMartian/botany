@@ -65,7 +65,7 @@
       >
         <ActionFeedback :action="action" />
         <span
-          v-if="(!action.disabled && shortcut(action.key)) || feedbackFor(action).remainingMs > 0"
+          v-if="(!action.disabled && (shortcut(action.key) || padShortcut(action.key))) || feedbackFor(action).remainingMs > 0"
           class="action-status"
         >
           <small
@@ -74,9 +74,7 @@
             aria-hidden="true"
             >{{ cooldownLabel(feedbackFor(action).remainingMs) }}</small
           >
-          <kbd class="key" v-else-if="!action.disabled && shortcut(action.key)">{{
-            shortcut(action.key)
-          }}</kbd>
+          <InputBindingHint v-else-if="!action.disabled" :keyboard="shortcut(action.key)" :gamepad="padShortcut(action.key)" />
         </span>
         <span class="copy">
           <ActionLabel class="text" :action="displayAction(action)" />
@@ -111,6 +109,8 @@ import PlacementTurn from './PlacementTurn.vue';
 import { activePlacement } from '@/services/BuildingPlacementService';
 import MachineGlance from './MachineGlance.vue';
 import ActionFeedback from './ActionFeedback.vue';
+import InputBindingHint from './InputBindingHint.vue';
+import { gamepadUI } from '@/services/GamepadState';
 import ActionLabel from './ActionLabel.vue';
 import {
   actionCooldown,
@@ -141,6 +141,7 @@ export default defineComponent({
     WorldBuildIcon,
     WorksiteMaterials,
     ActionFeedback,
+    InputBindingHint,
     ActionLabel,
   },
   props: {
@@ -261,6 +262,12 @@ export default defineComponent({
         if (app.isMobile && !app.keyboardDetected) return '';
         const command = commands.find((id) => id === key);
         return glance.card && command ? controls.bindings.key[command] : key;
+      },
+      padShortcut(key:string) {
+        if(!gamepadUI.active) return '';
+        const command=commands.find(id=>id===key);
+        return glance.card && command ? controls.bindings.pad[command] :
+          ({F:'RT',E:'X',Q:'Y',R:'LT',Z:'LB'} as Record<string,string>)[key] ?? '';
       },
       turnBuilding(delta: number, action: PlayerState['interactions'][number]) {
         if (buildings.isPlacing && !buildings.worldBuild && canUseAction(action))
