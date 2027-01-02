@@ -108,6 +108,7 @@ export const gameValidators: Validators = {
   legacyShip,
   colony: validateColony,
   legacyColony: (v) => validateColony(restoreLegacyColony(v)),
+  buildGrid: (v) => check(v === 'off' || v === 'guides' || v === 'snap', v),
   terrCMode: (v) => check(v === 'tracks' || v === 'dig' || v === 'tunnel', v),
   quality: (v) => check(isQualityMode(v), v),
   flag: (v) => check(v === '1' || v === '0', v),

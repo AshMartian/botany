@@ -5,6 +5,7 @@ import { WRECKS_STORAGE_KEY } from '@/models/starship/WreckInventory';
 export const COLONY_KEY = 'terraform-colony-v1';
 
 export const deviceKeys = new Set([
+  'terraform-build-grid-v1',
   'terraform-performance-v1',
   'terraform-supersample-v1',
   'terraform-player-camera-v1',
@@ -17,6 +18,7 @@ export const deviceKeys = new Set([
 ]);
 
 const keys: Record<string, string> = {
+  'terraform-build-grid-v1': 'buildGrid',
   [COLONY_KEY]: 'colony',
   [STARSHIP_STORAGE_KEY]: 'starship',
   [WRECKS_STORAGE_KEY]: 'pioneerWrecks',

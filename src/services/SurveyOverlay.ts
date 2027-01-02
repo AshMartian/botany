@@ -37,6 +37,8 @@ const shader = {
       if(!water) fill*=1.-.28*radius;
       vec3 border=mix(ink,mix(tint,vec3(1.),.19),rim);
       float opacity=mix(water ? .045 : .13,.5,heat)*mix(.35,1.,wet);
+      // Water reads as an inward glow; keep terrain visible at the centre.
+      if(water) opacity=(1.-smoothstep(.025,.32,1.-radius))*(.09+.35*strength)*mix(.35,1.,wet);
       gl_FragColor=vec4(mix(fill,border,keyline),mix(opacity,water ? .72 : .96,keyline));
     }`,
 };

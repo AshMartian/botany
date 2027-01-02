@@ -13,21 +13,32 @@ import {
   surveyLocal,
   type Quantities,
 } from '@/models/machines/Irrigation';
-import type { Point2, SpatialContext } from '@/models/machines/Spatial';
+import { resourceToLocal, type Point2, type SpatialContext } from '@/models/machines/Spatial';
 
 // Include partial lenses on the edge of the reach ring, even across a floating-origin shift.
 export function reachableLenses(home: Point2, reach: number, context: SpatialContext) {
   const center = surveyLocal(home, {}, context);
-  const offset = context.resourceFrame.origin;
   const extent = Math.ceil(reach / CELL);
   const cells = [];
   for (let i = -extent; i <= extent; i++) {
     for (let j = -extent; j <= extent; j++) {
       const lens = survey({ x: center.x + i * CELL, z: center.z + j * CELL });
-      const x = lens.x + offset.x - context.engineOrigin.x;
-      const z = lens.z + offset.z - context.engineOrigin.z;
-      const dx = Math.max(0, Math.abs(home.x - x) - CELL / 2);
-      const dz = Math.max(0, Math.abs(home.z - z) - CELL / 2);
+      const { x, z } = resourceToLocal(lens, context);
+      const corners = [-0.5, 0.5].flatMap((u) =>
+        [-0.5, 0.5].map((v) =>
+          resourceToLocal({ x: lens.x + u * CELL, z: lens.z + v * CELL }, context)
+        )
+      );
+      const dx = Math.max(
+        0,
+        Math.min(...corners.map((p) => p.x)) - home.x,
+        home.x - Math.max(...corners.map((p) => p.x))
+      );
+      const dz = Math.max(
+        0,
+        Math.min(...corners.map((p) => p.z)) - home.z,
+        home.z - Math.max(...corners.map((p) => p.z))
+      );
       if (Math.hypot(dx, dz) < reach) cells.push({ resource: lens, x, z });
     }
   }
@@ -57,12 +68,13 @@ const shader = {
       float selected=level.y;
       float edge=1.-max(abs(local.x),abs(local.y));
       float border=1.-smoothstep(.002,.013+selected*.014,edge);
-      float stripes=smoothstep(.925,.99,fract((ground.x+ground.y)*1.4));
+      float glow=1.-smoothstep(.025,.32,edge);
+      float broken=step(.3,fract((local.x+local.y)*6.));
       vec3 water=mix(vec3(.018,.17,.77),vec3(.04,.94,1.),level.x);
       vec3 color=mix(vec3(.18,.22,.29),water,wet);
       color=mix(color,vec3(.67,.98,1.),border*(.32+selected*.68));
-      float alpha=mix(.13+.22*stripes,.48+.19*level.x+.045*stripes,wet);
-      alpha+=.07*selected+border*.3;
+      float alpha=mix(.1*glow*broken,(.13+.43*level.x)*glow,wet);
+      alpha+=border*(.18+.28*wet+.25*selected)+.08*selected*glow;
       gl_FragColor=vec4(color,alpha*(1.-smoothstep(reach-.45,reach,radius)));
     }`,
 };
@@ -102,8 +114,10 @@ export function constructionIce(
         for (let col = 0; col <= steps; col++) {
           const u = col / steps - 0.5,
             v = row / steps - 0.5;
-          const x = cell.x + u * CELL,
-            z = cell.z + v * CELL;
+          const { x, z } = resourceToLocal(
+            { x: cell.resource.x + u * CELL, z: cell.resource.z + v * CELL },
+            context
+          );
           const near = Math.hypot(x - home.x, z - home.z) <= reach + 1;
           const ground = near ? window.terrainManager?.sampleHeightAtEngine(x, z) : undefined;
           if (near && !ground) missing = true;

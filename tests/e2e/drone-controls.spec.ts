@@ -1,3 +1,4 @@
+import { seedLegacyTerrainLocation } from './helpers/excavatorReview';
 import { chooseWorldTool } from './helpers/construction';
 import { expect, test, type Page } from '@playwright/test';
 import { fixtureAssets, installBenchmarkNetwork } from '../../scripts/bench/browser.mjs';
@@ -16,6 +17,8 @@ async function launchByTouch(page: Page) {
 }
 
 async function spawn(page: Page) {
+  // Keep this construction fixture in its saved surface scene.
+  await seedLegacyTerrainLocation(page);
   await page.goto('/?quality=low');
   await page.locator('.play .button').first().click();
   await page.waitForFunction(() => (window as any).__GAME_DEBUG__?.getState().isPlayerSpawned);
@@ -180,8 +183,8 @@ test('launch, pan and land from the keyboard without losing a placement', async 
   // Build can leave the pointer over a newly mounted inspector help button.
   await page.mouse.move(510, 340);
   await expect(page.locator('.command-tooltip')).toHaveCount(0);
-  await drone(page).getByRole('button', { name: 'Camera controls' }).hover();
-  const help = page.getByRole('tooltip').filter({ hasText: 'Pan with WASD' });
+  await drone(page).getByTestId('build-grid-mode').click();
+  const help = page.locator('.icon-select-popup .camera-reference');
   await expect(help).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(help).toBeHidden();

@@ -7,6 +7,7 @@ import { useDroneLayersStore } from '@/stores/droneLayersStore';
 import { useColonyStore } from '@/stores/colonyStore';
 import WorldBuildIcon from './WorldBuildIcon.vue';
 
+const emit = defineEmits<{ visibility: [visible: boolean] }>();
 const props = defineProps<{
   home: Point2;
   reach: number;
@@ -15,6 +16,11 @@ const props = defineProps<{
 }>();
 const colony = useColonyStore();
 const layers = useDroneLayersStore();
+watch(
+  () => layers.water,
+  (value) => emit('visibility', value),
+  { immediate: true }
+);
 const cells = shallowRef<ReturnType<typeof constructionIce>['cells']>([]);
 // The footprint identifies the selected cell. Rank alternatives only on
 // survey changes, not on each camera movement.
@@ -45,7 +51,8 @@ const labels = computed(() => {
 watch(
   [
     () => layers.water && !colony.data.waterFrameBroken,
-    () => props.home,
+    () => props.home.x,
+    () => props.home.z,
     () => props.reach,
     () => colony.data.waterFrame?.origin.x,
     () => colony.data.waterFrame?.origin.z,
@@ -133,12 +140,6 @@ watch(
   border: 1px solid #7abbef77;
   border-radius: 6px;
   background: linear-gradient(90deg, #052bc4, #0af0ff);
-}
-/* The phone toolbar wraps to two 44px rows. */
-@media (max-width: 580px) and (orientation: portrait) {
-  .ice-key.ice-key {
-    top: calc(max(6px, env(safe-area-inset-top)) + 118px);
-  }
 }
 @media (max-width: 540px) {
   .ice-key.ice-key {

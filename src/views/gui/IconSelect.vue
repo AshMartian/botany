@@ -216,26 +216,28 @@ onBeforeUnmount(() => {
       @keydown="keydown"
       @keyup.stop
     >
-      <slot name="selected" :option="selected">
-        <img v-if="selected?.image" class="select-art" :src="selected.image" alt="" />
-        <ResourceItemIcon v-else-if="selected?.item" :item="selected.item" decorative />
-        <WorldBuildIcon v-else :name="selected?.icon || 'cargo'" />
-        <span class="select-copy"
-          ><b>{{ selected?.label || placeholder }}</b
-          ><small v-if="selected?.description">{{ selected.description }}</small></span
+      <slot name="trigger" :selected="selected">
+        <slot name="selected" :option="selected">
+          <img v-if="selected?.image" class="select-art" :src="selected.image" alt="" />
+          <ResourceItemIcon v-else-if="selected?.item" :item="selected.item" decorative />
+          <WorldBuildIcon v-else :name="selected?.icon || 'cargo'" />
+          <span class="select-copy"
+            ><b>{{ selected?.label || placeholder }}</b
+            ><small v-if="selected?.description">{{ selected.description }}</small></span
+          >
+        </slot>
+        <span v-if="busy && !groupBusy" class="save-progress" role="status">Saving…</span>
+        <svg
+          class="select-chevron"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="2"
+          aria-hidden="true"
         >
+          <path d="m6 9 6 6 6-6" />
+        </svg>
       </slot>
-      <span v-if="busy && !groupBusy" class="save-progress" role="status">Saving…</span>
-      <svg
-        class="select-chevron"
-        viewBox="0 0 24 24"
-        fill="none"
-        stroke="currentColor"
-        stroke-width="2"
-        aria-hidden="true"
-      >
-        <path d="m6 9 6 6 6-6" />
-      </svg>
     </button>
     <Teleport to="body">
       <div
@@ -286,6 +288,7 @@ onBeforeUnmount(() => {
           </button>
           <p v-if="!filtered.length" role="status">No matching options</p>
         </div>
+        <slot name="footer" />
       </div>
     </Teleport>
   </div>

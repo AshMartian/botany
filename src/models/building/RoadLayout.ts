@@ -56,7 +56,12 @@ export function closestRoad(net: RoadNetwork, p: Point2 & { y?: number }, limit 
   return best;
 }
 /** Always snap to a junction before testing the street below the cursor. */
-export function snapRoad(net: RoadNetwork, p: Point2, anchor?: Point2): Point2 {
+export function snapRoad(
+  net: RoadNetwork,
+  p: Point2,
+  anchor?: Point2,
+  grid?: (p: Point2) => Point2
+): Point2 {
   // The apron belongs to the junction. Clicking its kerb should add
   // another arm, not try to split a road underneath the circle.
   const junctions = roadJunctions(net);
@@ -72,7 +77,14 @@ export function snapRoad(net: RoadNetwork, p: Point2, anchor?: Point2): Point2 {
     if (Math.abs(anchor.z - q.z) < 1.3) q.z = anchor.z;
   }
   const match = closestRoad(net, q, 4.5);
-  if (!match || match.edge.lift || match.edge.waypoints?.some((w) => w.rise > 0)) return q;
+  if (!match || match.edge.lift || match.edge.waypoints?.some((w) => w.rise > 0)) {
+    const free = grid?.(p) ?? q;
+    if (anchor) {
+      if (Math.abs(anchor.x - free.x) < 1.3) free.x = anchor.x;
+      if (Math.abs(anchor.z - free.z) < 1.3) free.z = anchor.z;
+    }
+    return free;
+  }
   const [a, b] = edgeEnds(net, match.edge);
   return planar([a, b].find((n) => within(n, match.point)) ?? match.point);
 }

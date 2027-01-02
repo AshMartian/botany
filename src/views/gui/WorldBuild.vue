@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { Vector3 } from '@babylonjs/core/Maths/math.vector';
 import { captureControlPointer } from '@/services/ControlPointer';
 import { solarOperation } from '@/models/machines/SolarArray';
 import { floorExtension } from '@/models/building/FactoryLayout';
@@ -58,7 +59,7 @@ import { placementTurnKey } from '@/services/PlacementRotation';
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, toRaw, watch } from 'vue';
 import { ConstructionRunner } from '@/services/ConstructionRunner';
 import { ConstructionView } from '@/services/ConstructionView';
-import { activePlacement, placementReach } from '@/services/BuildingPlacementService';
+import { activePlacement, placementReach, snapFoundation } from '@/services/BuildingPlacementService';
 import { DroneControls } from '@/services/DroneControls';
 import HabitatPlan from './HabitatPlan.vue';
 import SupplyTracker from './SupplyTracker.vue';
@@ -66,6 +67,10 @@ import StructureMarket from './StructureMarket.vue';
 import BlueprintTurntable from './BlueprintTurntable.vue';
 import PlacementSurvey from './PlacementSurvey.vue';
 import ConstructionIce from './ConstructionIce.vue';
+import BuildGrid from './BuildGrid.vue';
+import BuildViewControls from './BuildViewControls.vue';
+import { snapBuildPoint } from '@/models/building/BuildGrid';
+import { useBuildViewStore } from '@/stores/buildViewStore';
 import { EXTRACTOR } from '@/models/machines/Irrigation';
 import { useMaterialQuote } from './useMaterialQuote';
 import { POWERPACK, powerpackModules } from '@/models/machines/Powerpack';
@@ -327,6 +332,18 @@ const pad = computed(() =>
   normalizeFoundation(buildings.worldBuild?.outline ?? buildings.foundationDraft ?? undefined)
 );
 const drawing = ref(false);
+const buildView = useBuildViewStore();
+const waterVisible = ref(true);
+function gridPoint<T extends Point2>(p: T): T {
+  return buildView.grid === 'snap' && !colony.data.waterFrameBroken
+    ? snapBuildPoint(p, colony.waterContext()) : p;
+}
+function placementPoint(p: Point2): Point2 {
+  // Foundation attachments and fittings outrank the optional plot grid.
+  if (buildView.grid !== 'snap' || fitting.value ||
+      snapFoundation(buildings.placedBuildings, design.value, new Vector3(p.x, 0, p.z))) return p;
+  return gridPoint(p);
+}
 const polygonDraft = usePolygonDraft();
 const corners = polygonDraft.points;
 const snapPoints = polygonDraft.snap;
@@ -337,7 +354,7 @@ const outline = computed(() =>
 const moving = computed(() => buildings.worldBuild?.moving);
 const isPad = computed(() => mode.value === 'structure' && blueprint.value === padId);
 const cornerHandles = computed(() => corners.value.map((p) => project(p, 0.38)));
-const mark = polygonDraft.mark;
+const mark = (p: Point2) => buildView.grid === 'snap' ? gridPoint(p) : polygonDraft.mark(p);
 function drawPad() {
   if (locked.value) return;
   const aim = buildings.worldAim;
@@ -2425,7 +2442,7 @@ function previewStructure(aim?: Point2 | null, yaw = 0, repeat = false) {
     return;
   }
   if (!buildings.isPlacing) service?.setNextYaw(yaw);
-  void position(point);
+  void position(aim ? point : placementPoint(point));
 }
 function openMarket() {
   if (locked.value) return;
@@ -2463,7 +2480,7 @@ async function carryStructure(id: string, event: CatalogDrag) {
     await nextTick();
     if (version !== carryVersion) return;
   }
-  await position(point);
+  await position(placementPoint(point));
   if (event.phase === 'drop' && version === carryVersion) {
     carryingDesign.value = '';
     marketOpen.value = false;
@@ -2938,7 +2955,8 @@ function down(e: PointerEvent) {
           : cameraMode.value;
   if (mode.value === 'road' && camera === 'pick') roads.value?.record();
   if (mode.value === 'structure' && camera === 'pick') draftHistory.begin();
-  const start = ground(e);
+  const rawStart = ground(e);
+  const start = rawStart && mode.value === 'structure' && isPad.value ? gridPoint(rawStart) : rawStart;
   const navigationTarget =
     camera !== 'pick' && !dismissLayers && labelsOpen.value && e.button === 0 && !e.shiftKey
       ? pickTarget(e, hit)
@@ -3089,7 +3107,8 @@ function move(e: PointerEvent) {
     else hover.value = point;
     return;
   }
-  const p = mode.value === 'road' ? roadTarget(e, g) : ground(e);
+  const rawPoint = mode.value === 'road' ? roadTarget(e, g) : ground(e);
+  const p = rawPoint && mode.value === 'structure' ? placementPoint(rawPoint) : rawPoint;
   if (!p) return;
   if (mode.value === 'road') {
     roads.value?.pick(p, g.start, g.roadHandle);
@@ -3228,7 +3247,8 @@ function up(e: PointerEvent, cancel = false) {
     return;
   }
   const hit = target(e);
-  const p = mode.value === 'road' ? roadTarget(e, g) : ground(e);
+  const rawPoint = mode.value === 'road' ? roadTarget(e, g) : ground(e);
+  const p = rawPoint && mode.value === 'structure' ? placementPoint(rawPoint) : rawPoint;
   if (!g.moved && g.line && e.pointerType !== 'touch')
     lastRunTap = { id: g.line, x: e.clientX, y: e.clientY, at: performance.now() };
   else lastRunTap = undefined;
@@ -4127,12 +4147,17 @@ onBeforeUnmount(() => {
       :camera="view"
       :control="aimControl"
     />
+    <BuildGrid
+      v-if="!spatialMode && !marketOpen && !buildings.isBuildModeActive"
+      :home="home" :water="surveyingIce && waterVisible"
+    />
     <ConstructionIce
       v-if="surveyingIce"
       :home="home"
       :reach="reach"
       :focus="ice?.key"
       :project="iceLabel"
+      @visibility="waterVisible = $event"
     />
     <div class="world-toolbar">
       <header
@@ -4261,6 +4286,7 @@ onBeforeUnmount(() => {
         label="Camera controls"
         text="Pan with WASD, arrows, right drag or two fingers. Middle drag or twist to orbit. Scroll or pinch to zoom. Tap an active tool again to exit."
       />
+      <BuildViewControls :altitude="altitude" />
     </aside>
     <div
       v-if="mode === 'structure'"
@@ -4433,7 +4459,7 @@ onBeforeUnmount(() => {
         <span
           v-else-if="
             (routing && mode !== 'belt') ||
-            mode === 'structure' ||
+            (mode === 'structure' && !(buildings.worldAim && plannable && buildings.canPlan && !materials.canFund(cost))) ||
             (mode === 'inspect' && !sites.length)
           "
           class="next-step"
@@ -4461,7 +4487,7 @@ onBeforeUnmount(() => {
           Back
         </button>
       </div>
-      <RoadTools v-if="mode === 'road'" ref="roads" :locked="locked" @mix="craft('mix_concrete')" />
+      <RoadTools v-if="mode === 'road'" ref="roads" :locked="locked" :grid-snap="buildView.grid === 'snap' ? gridPoint : undefined" @mix="craft('mix_concrete')" />
       <template v-if="mode === 'inspect'">
         <ConstructionQueue
           ref="queuePanel"
@@ -4765,7 +4791,8 @@ onBeforeUnmount(() => {
             </button>
             <template v-else>
               <span>{{ corners.length }} / {{ MAX_CORNERS }} corners</span>
-              <label><input type="checkbox" v-model="snapPoints" /> Snap 0.5 m</label>
+              <label v-if="buildView.grid !== 'snap'"><input type="checkbox" v-model="snapPoints" /> Snap 0.5 m</label>
+              <span v-else>Snap 3 m</span>
               <button
                 :disabled="!corners.length || locked"
                 @click="
