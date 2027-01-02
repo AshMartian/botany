@@ -22,6 +22,27 @@ const REPO_DISPOSABLE = [
 ];
 
 const TMP_PREFIXES = ['terraform-', 'terr-c-', 'tt-pricing-'];
+const SHM_PREFIXES = [
+  'terraform-',
+  'terr-c-',
+  'tt-',
+  'conveyor-',
+  'pioneer-',
+  'room-qa.',
+  'footprint-evidence',
+  'footprint-qa-',
+  'harvest-review.',
+  'integration-review',
+  'integration-final',
+  'final-conveyor-',
+  'flow-final-',
+  'ash-harvest-',
+  'ash-colony-',
+  'ash-flood-',
+  'ash-aim-',
+  'playwright-tracing-',
+  'playwright-transform-cache-',
+];
 
 function isInUse(targetPath) {
   const probe = spawnSync('fuser', [targetPath], { stdio: 'ignore' });
@@ -47,13 +68,17 @@ function listCandidates() {
     if (fs.existsSync(tr)) candidates.push({ path: tr, reason: 'Playwright test-results (--include-test-results)' });
   }
 
-  // Stale /tmp/terraform* artifacts (skip anything held open by a live process)
-  if (fs.existsSync('/tmp')) {
-    for (const entry of fs.readdirSync('/tmp')) {
-      if (!TMP_PREFIXES.some((p) => entry.startsWith(p))) continue;
-      const full = path.join('/tmp', entry);
+  // Stale RAM-backed /tmp and /dev/shm Terraform artifacts (skip anything held open by a live process)
+  for (const [rootDir, prefixes, label] of [
+    ['/tmp', TMP_PREFIXES, 'stale RAM-backed /tmp artifact'],
+    ['/dev/shm', SHM_PREFIXES, 'stale RAM-backed /dev/shm artifact'],
+  ]) {
+    if (!fs.existsSync(rootDir)) continue;
+    for (const entry of fs.readdirSync(rootDir)) {
+      if (!prefixes.some((p) => entry.startsWith(p))) continue;
+      const full = path.join(rootDir, entry);
       if (isInUse(full)) continue;
-      candidates.push({ path: full, reason: 'stale RAM-backed /tmp artifact' });
+      candidates.push({ path: full, reason: label });
     }
   }
 

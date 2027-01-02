@@ -15,7 +15,7 @@ export default defineConfig({
         process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH ?? '/usr/bin/chromium-browser',
     },
   },
-  outputDir: '/dev/shm/tt-conveyor-publication/ship-tool-dock',
+  outputDir: '../../../test-results/ship-tool-dock',
   projects: base.projects!.filter((p) => p.name !== 'webkit'),
   webServer: compiled ? undefined : { ...base.webServer, timeout: 120000 },
 });
