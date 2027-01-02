@@ -1,7 +1,18 @@
 <script setup lang="ts">
 import { getCurrentInstance, nextTick, onBeforeUnmount, ref, watch } from 'vue';
 import WorldBuildIcon from './WorldBuildIcon.vue';
-const props = defineProps<{ label: string; text: string; action?: boolean }>();
+const props = withDefaults(
+  defineProps<{
+    label: string;
+    text: string;
+    action?: boolean;
+    hint?: boolean;
+    pressed?: boolean;
+    expanded?: boolean;
+    controls?: string;
+  }>(),
+  { pressed: undefined, expanded: undefined }
+);
 const emit = defineEmits<{ activate: [] }>();
 const id = `command-info-${getCurrentInstance()?.uid ?? 'tip'}`;
 const button = ref<HTMLButtonElement>(),
@@ -124,9 +135,15 @@ function hover() {
   if (window.matchMedia?.('(hover: hover)').matches) open();
 }
 function leave() {
+  if (props.hint) return close();
   if (!pinned) timer = setTimeout(close, 100);
 }
 function tap() {
+  if (props.hint) {
+    close();
+    emit('activate');
+    return;
+  }
   if (props.action) {
     emit('activate');
     open();
@@ -161,9 +178,11 @@ watch(
       class="info-tooltip-trigger"
       :aria-label="label"
       :aria-describedby="shown ? id : undefined"
-      :aria-expanded="shown"
+      :aria-expanded="hint ? expanded : shown"
+      :aria-controls="controls"
+      :aria-pressed="pressed"
       @click="tap"
-      @focus="open"
+      @focus="(!hint || button?.matches(':focus-visible')) && open()"
       @blur="close"
       @mouseenter="hover"
       @mouseleave="leave"
@@ -177,6 +196,7 @@ watch(
         ref="panel"
         role="tooltip"
         class="command-tooltip"
+        :class="{ hint }"
         :style="position"
         @mouseenter="stay"
         @mouseleave="leave"
@@ -234,6 +254,11 @@ watch(
   overflow-y: auto;
   overscroll-behavior: contain;
   touch-action: pan-y;
+}
+.command-tooltip.hint {
+  padding: 6px 10px;
+  max-width: min(225px, calc(100vw - 24px));
+  pointer-events: none;
 }
 @media (pointer: coarse) {
   .info-tooltip-trigger {

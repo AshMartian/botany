@@ -2,7 +2,7 @@
 # Check both the current worktree's tip and the game actually served to the iPad.
 set -euo pipefail
 cd "$(git rev-parse --show-toplevel)"
-releaseRoot="${TERRAFORM_RELEASE_ROOT:-$HOME/.local/share/terraform-ipad}"
+releaseRoot="${TERRAFORM_RELEASE_HOME:-${TERRAFORM_RELEASE_ROOT:-/mnt/sammy/Terraform-Together}}"
 url=${TERRAFORM_PLAY_URL:-https://ashbox.tailb01c12.ts.net:4175}
 tip=$(git rev-parse HEAD)
 # Allow one full 120-minute publisher envelope plus five minutes for handoff.

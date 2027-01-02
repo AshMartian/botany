@@ -47,9 +47,12 @@ export function layoutLabels(
     if (keepClear) {
       const x = keepClear.x - m.x,
         y = keepClear.y - m.y;
+      // When an inspector covers the anchor, start spillover at the nearest
+      // visible row. Otherwise every candidate can clamp onto the same row.
+      const row = clamp(m.y, top + ry, bottom - ry) - m.y;
       for (const side of [-1, 1]) {
         for (const lane of [0, -1, 1, -2, 2]) {
-          perimeter.push([x + side * (keepClear.rx + rx + 12), lane * (height + 6)]);
+          perimeter.push([x + side * (keepClear.rx + rx + 12), row + lane * (height + 6)]);
           perimeter.push([lane * (m.width + 6), y + side * (keepClear.ry + ry + 12)]);
         }
       }
@@ -97,6 +100,30 @@ export function layoutLabels(
     });
   }
   return labels;
+}
+
+// Work in IDs before projecting models or tracing paths. A route never expands
+// its whole network of compatible ports. A crowded hub leaves the rest of its
+// connections in the inspector and each run is still directly selectable.
+export function contextualLabels(
+  focus: string | undefined,
+  neighbours: ReadonlySet<string>,
+  compact: boolean,
+  route?: { from?: string; to?: string }
+) {
+  const ids = new Set<string>();
+  if (focus) ids.add(focus);
+  if (route) {
+    if (route.from) ids.add(route.from);
+    if (route.to) ids.add(route.to);
+  } else if (focus) {
+    const limit = compact ? 3 : 5;
+    for (const id of neighbours) {
+      ids.add(id);
+      if (ids.size >= limit) break;
+    }
+  }
+  return ids;
 }
 
 // Only direct neighbours belong to the current inspection. A shared power or

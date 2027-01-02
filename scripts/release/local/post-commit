@@ -3,7 +3,7 @@
 # Installed as both post-commit and post-merge. Never build in the Git process.
 [ "${TERRAFORM_PROMOTING:-}" != 1 ] || exit 0
 branch=$(git symbolic-ref -q HEAD) || exit 0
-releaseRoot="${TERRAFORM_RELEASE_ROOT:-$HOME/.local/share/terraform-ipad}"
+releaseRoot="${TERRAFORM_RELEASE_HOME:-${TERRAFORM_RELEASE_ROOT:-/mnt/sammy/Terraform-Together}}"
 queue_release() {
   case "$branch" in
     refs/heads/main)

@@ -242,3 +242,28 @@ it('retains one completed Terr-C powered cycle while worker terrain is pending, 
   expect(calls).toBe(3);
   expect(state.units.c.stock.regolith).toBe(1);
 });
+
+
+it('updates storage status through empty, partial, mixed full, reload and withdrawal without moving stock', () => {
+  const depot = sites.find((site) => site.id === 'store')!;
+  let state = newProduction();
+  const cases: Array<{ stock: Record<string, number>; status: string }> = [
+    { stock: {}, status: 'Storage ready' },
+    { stock: { iron: 239 }, status: 'Storage ready' },
+    { stock: { iron: 120, water: 120 }, status: 'Storage full' },
+    { stock: { iron: 120, water: 119 }, status: 'Storage ready' },
+    { stock: {}, status: 'Storage ready' },
+  ];
+  for (const { stock, status } of cases) {
+    state.units.store = { stock: { ...stock }, batches: 0, progress: 0 };
+    ticks(state, 1, [depot]);
+    expect(state.units.store.status).toBe(status);
+    expect(state.units.store.stock).toEqual(stock);
+    if (status === 'Storage full') {
+      state = restoreProduction(JSON.parse(JSON.stringify(state)));
+      ticks(state, 1, [depot]);
+      expect(state.units.store.status).toBe('Storage full');
+      expect(state.units.store.stock).toEqual(stock);
+    }
+  }
+});

@@ -1,12 +1,23 @@
 #!/usr/bin/env bash
 set -euo pipefail
 # Executed by the user service. Never build in the live checkout or served directory.
-releaseRoot="${TERRAFORM_RELEASE_ROOT:-$HOME/.local/share/terraform-ipad}"
+releaseRoot="${TERRAFORM_RELEASE_HOME:-${TERRAFORM_RELEASE_ROOT:-/mnt/sammy/Terraform-Together}}"
 repo=$(cat "$releaseRoot/repo")
 store="$releaseRoot/releases"
-mkdir -p "$store"
+mkdir -p "$store" "$releaseRoot/npm-cache"
 exec 9>"$releaseRoot/lock"
 flock 9
+is_posix_fs() {
+  case "$(stat -f -c %T "$1" 2>/dev/null || true)" in
+    fuse|fuseblk|ntfs|ntfs3|vfat|exfat|msdos) return 1 ;;
+    *) return 0 ;;
+  esac
+}
+is_safe_dir() {
+  local dir=$1
+  [[ -d "$dir" && ! -L "$dir" ]] || return 1
+  if is_posix_fs "$dir"; then [[ -O "$dir" ]]; else [[ -w "$dir" ]]; fi
+}
 # Only this publisher uses these names. All cleanup and promotion share the lock.
 prune_releases() {
   local current previous dir
@@ -14,7 +25,7 @@ prune_releases() {
   previous=$(readlink -f "$releaseRoot/current.previous" || true)
   [[ -f "$current/index.html" && ! -L "$store" ]] || return 0
   for dir in "$store"/*; do
-    [[ -d "$dir" && ! -L "$dir" && -O "$dir" ]] || continue
+    is_safe_dir "$dir" || continue
     [[ ${dir##*/} =~ ^[0-9]{8}T[0-9]{6}Z-(bootstrap|[a-f0-9]{12})-[a-zA-Z0-9]{6}$ ]] || continue
     [[ ! "$dir" -ef "$current" && ! "$dir" -ef "$previous" ]] || continue
     rm -r --one-file-system -- "$dir"
@@ -23,7 +34,7 @@ prune_releases() {
 remove_staging() {
   local dir
   for dir in "$1"/build.????????; do
-    [[ -d "$dir" && -O "$dir" && ! -L "$dir" && ${dir##*/} =~ ^build\.[a-zA-Z0-9]{8}$ ]] || continue
+    is_safe_dir "$dir" && [[ ${dir##*/} =~ ^build\.[a-zA-Z0-9]{8}$ ]] || continue
     rm -r --one-file-system -- "$dir"
   done
 }
@@ -34,9 +45,13 @@ if [[ -d "$releaseRoot/deps.previous" ]]; then
 fi
 remove_staging "$releaseRoot"
 prune_releases
-scratchRoot="${TMPDIR:-/tmp}/terraform-release.$UID.$(stat -c %i "$releaseRoot")"
+scratchRoot="${TERRAFORM_RELEASE_SCRATCH:-$releaseRoot/scratch}"
 if [[ ! -e "$scratchRoot" ]]; then mkdir -m 700 "$scratchRoot"; fi
-[[ -d "$scratchRoot" && -O "$scratchRoot" && ! -L "$scratchRoot" && $(stat -c %a "$scratchRoot") == 700 ]]
+if is_posix_fs "$scratchRoot"; then
+  [[ -d "$scratchRoot" && -O "$scratchRoot" && ! -L "$scratchRoot" && $(stat -c %a "$scratchRoot") == 700 ]]
+else
+  [[ -d "$scratchRoot" && ! -L "$scratchRoot" && -w "$scratchRoot" ]]
+fi
 remove_staging "$scratchRoot"
 tmp=$(mktemp -d "$releaseRoot/build.XXXXXXXX")
 scratch=''
@@ -129,6 +144,10 @@ echo "Preparing $branch at $rev"
 require_space "$scratchRoot" 768
 require_space "$releaseRoot" 512
 scratch=$(mktemp -d "$scratchRoot/build.XXXXXXXX")
+mkdir -p "$scratch/tmp"
+export TMPDIR="$scratch/tmp" TMP="$scratch/tmp" TEMP="$scratch/tmp"
+export npm_config_cache="${TERRAFORM_NPM_CACHE:-$releaseRoot/npm-cache}"
+export NODE_COMPILE_CACHE="$scratch/tmp/node-compile-cache"
 check_current validation
 # Keep one ordinary FIFO position and one runtime budget for the entire
 # candidate. FD 9 belongs only to this parent; the worker never reacquires it.

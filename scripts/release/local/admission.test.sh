@@ -11,7 +11,7 @@ trap 'fixture_status=$?; printf "Release fixture error: %s:%s status=%s command=
 chmod 00700 "$fixture"
 [[ $(stat -c %a "$fixture") == 700 ]]
 export TMPDIR="$fixture" TERRAFORM_RELEASE_ROOT="$fixture/release-state" GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
-unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE TERRAFORM_QA_LEASE
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE TERRAFORM_QA_LEASE TERRAFORM_RELEASE_HOME TERRAFORM_RELEASE_SCRATCH
 releaseRoot="$TERRAFORM_RELEASE_ROOT"
 repo="$fixture/repo"
 mkdir -p "$releaseRoot"/{tools,pending} "$repo" "$fixture/bin" "$fixture/live"
@@ -133,7 +133,7 @@ preserved() {
   [[ $(readlink "$releaseRoot/current") == "$fixture/live" ]]
   [[ $(cat "$repo/src/main.ts") == dirty ]]
   [[ ! -e "$releaseRoot/deps.previous" ]]
-  [[ -z $(find "$releaseRoot" "$fixture/terraform-release.$UID.$(stat -c %i "$releaseRoot")" -maxdepth 1 -name 'build.????????' -print -quit) ]]
+  [[ -z $(find "$releaseRoot" "$releaseRoot/scratch" -maxdepth 1 -name 'build.????????' -print -quit) ]]
 }
 run_status() {
   local expected=$1 status=0

@@ -26,7 +26,8 @@ export function tapGameplayMouse(button: number): void {
     if (building.isPlacementPending || (button === 0 && !building.canPlace)) return;
     crosshairService.interact(['F', 'R', 'X'][button]);
   } else if (button === 1) {
-    if (globalThis.camera) globalThis.camera.zoomFactor = 1;
+    if (globalThis.camera && globalThis.camera.mode !== 'first-person')
+      globalThis.camera.zoomFactor = 1;
   } else {
     const action = usePlayerStore().interactions.find((a) => a.key === (button === 0 ? 'F' : 'E'));
     const held = useInventoryStore().loadout.hand?.id;

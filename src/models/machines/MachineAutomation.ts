@@ -201,6 +201,16 @@ export class ProcessorAutomation extends AutomationCapability {
       );
     return Math.max(0, (this.intake(unit)[item] ?? 0) - (unit?.stock[item] ?? 0));
   }
+  acceptsCommittedInput(_site: ProductionSite, unit: ProductionUnit | undefined, item: string) {
+    // New work can need another ingredient than the parcel already on its
+    // final branch. Land that committed item so the new recipe can be fed.
+    // Idle processors and paused queues retain their physical wait behavior.
+    return (
+      this.accepts(item) &&
+      unit?.queueSlot !== -1 &&
+      (this.orders(unit).length > 0 || !!unit?.goal?.remaining)
+    );
+  }
   exportable(_site: ProductionSite, unit: ProductionUnit | undefined, item: string) {
     if (!unit) return 0;
     const evidence =

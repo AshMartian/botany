@@ -13,7 +13,18 @@ JS
 [[ $# == 10 ]] || { echo 'Invalid candidate validation arguments' >&2; exit 2; }
 releaseRoot=$1 repo=$2 scratch=$3 tmp=$4 rev=$5 base=$6 branch=$7 tip=$8 mode=$9 artifact=${10}
 [[ $rev =~ ^[a-f0-9]{40}$ && $base =~ ^[a-f0-9]{40}$ ]]
-[[ -d "$scratch" && -O "$scratch" && ! -L "$scratch" && -d "$tmp" && -O "$tmp" && ! -L "$tmp" ]]
+is_posix_fs() {
+  case "$(stat -f -c %T "$1" 2>/dev/null || true)" in
+    fuse|fuseblk|ntfs|ntfs3|vfat|exfat|msdos) return 1 ;;
+    *) return 0 ;;
+  esac
+}
+is_safe_dir() {
+  local dir=$1
+  [[ -d "$dir" && ! -L "$dir" ]] || return 1
+  if is_posix_fs "$dir"; then [[ -O "$dir" ]]; else [[ -w "$dir" ]]; fi
+}
+is_safe_dir "$scratch" && is_safe_dir "$tmp"
 # No flock or main integration here: the supervising publisher already owns it.
 source "$tools/integration.sh"
 check_current() {
@@ -47,7 +58,7 @@ paths=(src public index.html package.json package-lock.json tsconfig.json)
 check_current export
 cd "$scratch"
 if [[ "$mode" == --artifact ]]; then
-  cp -a --reflink=auto "$artifact" dist-app
+  cp -r --reflink=auto "$artifact" dist-app
   label=bootstrap
 else
   label=${rev:0:12}

@@ -1,3 +1,5 @@
+import { buildTerrCTracks } from './TerrCTracks';
+import { buildTerrCHopperGate } from './TerrCHopperRig';
 import { buildSolarFlower } from './SolarModel';
 import { buildFloodlight } from './FloodlightModel';
 import { buildBackhoe, deferAuger } from './BackhoeRig';
@@ -870,11 +872,13 @@ export function createProceduralBuilding(
       buildIndustrial(root, namePrefix, preset);
       break;
     case 'excavator':
-      buildBackhoe(root, namePrefix, palette.hull, palette.darkMetal);
       {
         const crawler = new TransformNode(namePrefix + '_crawler', scene);
         crawler.parent = root;
+        buildBackhoe(crawler, namePrefix, palette.hull, palette.darkMetal);
+        buildTerrCHopperGate(crawler, namePrefix, palette.hull);
         buildIndustrial(crawler, namePrefix, preset);
+        buildTerrCTracks(crawler, namePrefix, palette.darkMetal);
         const chuck = new TransformNode(namePrefix + '_chuck', scene);
         chuck.parent = crawler;
         chuck.position.set(0, 2.48, 1.45);

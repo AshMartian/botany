@@ -184,13 +184,12 @@ it('reserves against legacy Auto, planned supply and rover commitments once acro
   expect(noGoal.unit('x').stock.iron).toBe(2);
   expect(noGoal.unit('b').stock.iron).toBe(2);
 });
-it.each(['pause', 'queue', 'full', 'offline'])(
+it.each(['pause', 'full', 'offline'])(
   'holds a %s receiver while releasing the shared trunk for another job',
   (reason) => {
     const n = network();
     n.tick();
     if (reason === 'pause') n.line('kx').paused = true;
-    if (reason === 'queue') n.unit('x').recipeId = 'craft_silicon_wafer';
     if (reason === 'full') n.unit('x').stock = { regolith: 64 };
     n.tick(42, reason === 'offline' ? 'x' : '');
     n.reload();
@@ -207,6 +206,38 @@ it.each(['pause', 'queue', 'full', 'offline'])(
     expect(n.unit('a').stock.iron).toBe(4);
   }
 );
+it('lands the one old ingredient after a recipe change and feeds the replacement without restoring the old queue', () => {
+  const n = network();
+  n.tick();
+  n.unit('x').recipeId = 'craft_silicon_wafer';
+  n.tick(80);
+  n.reload();
+  expect(n.unit('x').stock).toEqual({ iron: 1, silicon: 2 });
+  expect(n.unit('y').stock.silicon).toBe(2);
+  expect(n.unit('a').stock.iron).toBe(5);
+  expect(n.unit('b').stock.silicon).toBe(2);
+  expect(n.state.conveyorParcels).toEqual([]);
+  n.tick(40);
+  expect(n.unit('x').stock).toEqual({ iron: 1, silicon: 2 });
+  expect(n.unit('a').stock.iron).toBe(5);
+});
+it('finishes an old parcel for an active replacement goal that is still waiting to schedule its batch', () => {
+  const n = network();
+  n.tick();
+  n.unit('x').batches = 0;
+  n.unit('x').goal = {
+    recipeId: 'craft_silicon_wafer',
+    batches: 1,
+    remaining: 1,
+    routes: [{ from: 'b', to: 'x', item: 'silicon', amount: 2 }],
+  };
+  n.tick(80);
+  n.reload();
+  expect(n.unit('x').stock).toEqual({ iron: 1, silicon: 2 });
+  expect(n.unit('y').stock.silicon).toBe(2);
+  expect(n.unit('a').stock.iron).toBe(5);
+  expect(n.state.conveyorParcels).toEqual([]);
+});
 it('uses fair turns under repeated one-item supply, then honors priority, manual edge filters, Keep, pause, power and recovery', () => {
   const n = network();
   for (const id of ['x', 'y', 'z']) n.site(id).blueprintId = 'storage_depot_01';
@@ -634,10 +665,16 @@ function startRoverWithParcelInTransit(n: ReturnType<typeof network>, itemId: st
   Object.assign(n.unit('truck'), { sourceId: 'b', destinationId: 'x', itemId });
   return (seconds: number) => {
     for (let i = 0; i < seconds; i++)
-      advanceProduction(n.state, sites, () => 1, {}, {
-        engineOrigin: { x: 0, z: 0 },
-        ground: { sample: () => 0, obstacles: [] },
-      });
+      advanceProduction(
+        n.state,
+        sites,
+        () => 1,
+        {},
+        {
+          engineOrigin: { x: 0, z: 0 },
+          ground: { sample: () => 0, obstacles: [] },
+        }
+      );
   };
 }
 

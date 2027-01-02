@@ -66,6 +66,15 @@ export abstract class AutomationCapability {
   ): 'No work queued' | 'Inputs supplied' | 'Orders paused' | 'No demand for this stock' {
     return 'No demand for this stock';
   }
+  /** A changed work queue may finish a compatible, already-loaded delivery
+   * into its reserved buffer slot. This never authorizes a new pickup. */
+  acceptsCommittedInput(
+    _site: ProductionSite,
+    _unit: ProductionUnit | undefined,
+    _item: string
+  ): boolean {
+    return false;
+  }
   /** Manual lines retain explicit-cargo behavior independent of Auto demand. */
   manualAccepts(_item: string): boolean {
     return true;

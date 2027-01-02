@@ -148,7 +148,7 @@ export class TerrainBiomePlugin extends MaterialPluginBase {
         { name: 'tbSun', size: 3, type: 'vec3' },
         { name: 'tbZenith', size: 4, type: 'vec4' },
         ...tracks.map((name) => ({ name, size: 4, type: 'vec4' })),
-        { name: 'tbView', size: 3, type: 'vec3' },
+        { name: 'tbView', size: 4, type: 'vec4' },
         { name: 'tbNoiseOffset', size: 3, type: 'vec3' },
       ],
       vertex: `
@@ -157,8 +157,8 @@ export class TerrainBiomePlugin extends MaterialPluginBase {
         uniform vec3 tbNoiseOffset;
       `,
       fragment: `
-        uniform vec3 tbHorizon, tbSun, tbView;
-        uniform vec4 tbZenith;
+        uniform vec3 tbHorizon, tbSun;
+        uniform vec4 tbZenith, tbView;
         ${tracks.map((name) => 'uniform vec4 ' + name + ';').join('\n')}
         uniform float tbHeightScale;
         uniform float tbUvTileScale;
@@ -222,7 +222,10 @@ export class TerrainBiomePlugin extends MaterialPluginBase {
         zenith.b,
         _scene.metadata?.climate?.dust ?? 0
       );
-      uniformBuffer.updateFloat3('tbView', player?.x ?? 0, player?.z ?? 0, _scene.fogEnd);
+      // Keep the 80 m work area clear. The outer seam stays at the same
+      // player-relative distance on every preset, even when the drone pans.
+      const workRadius = _scene.activeCamera?.name === 'construction-view' ? 80 : 0;
+      uniformBuffer.updateFloat4('tbView', player?.x ?? 0, player?.z ?? 0, _scene.fogEnd, workRadius);
     }
     for (let i = 0; i < tracks.length; i++) {
       const bay = this.bays[i];
@@ -358,12 +361,13 @@ export class TerrainBiomePlugin extends MaterialPluginBase {
             // distances, keep Babylon's normal fog and climate response.
             float tb_distance = length(tbView.xy - vPositionW.xz);
             float tb_far = tbView.z > 500. ? 247. : 123.;
-            if (tb_distance > tb_far*.53) {
+            float tb_start = max(tbView.w, tb_far*.53);
+            if (tb_distance > tb_start) {
               vec3 sky = tbHorizon;
               vec3 direction = normalize(vPositionW.xyz-vEyePosition.xyz);
               sky = tbView.z > 250. ? marsSky(direction, tbHorizon,tbZenith.rgb,tbSun,tbZenith.a)
                 : marsLight(direction, tbHorizon,tbZenith.rgb,tbSun,tbZenith.a);
-              finalColor.rgb = mix(finalColor.rgb, sky, smoothstep(tb_far*.53,tb_far,tb_distance));
+              finalColor.rgb = mix(finalColor.rgb, sky, smoothstep(tb_start,tb_far,tb_distance));
             }
           #endif
         `,
