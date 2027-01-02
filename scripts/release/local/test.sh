@@ -7,7 +7,8 @@ trap 'rm -rf "$tmp"' EXIT
 export TMPDIR="$tmp" HOME="$tmp/home" GIT_CONFIG_NOSYSTEM=1
 unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE
 home="$HOME/.local/share/terraform-ipad"
-mkdir -p "$home" "$tmp/repo"
+export TERRAFORM_RELEASE_HOME="$home" TERRAFORM_RELEASE_SCRATCH="$home/scratch"
+mkdir -p -m 700 "$home" "$home/scratch" "$tmp/repo"
 mkdir -p "$tmp/cache/node_modules/.bin"
 for bin in vite tsc vitest; do ln -s /bin/true "$tmp/cache/node_modules/.bin/$bin"; done
 printf '%s\n' '{"scripts":{"build":"old"},"dependencies":{"a":"1"}}' > "$tmp/cache/package.json"
@@ -60,7 +61,7 @@ store="$home/releases"
 active="$store/20261201T000000Z-0123456789ab-ABC123"
 prior="$store/20261101T000000Z-bootstrap-aBc123"
 stale="$store/20261001T000000Z-bootstrap-def456"
-scratch="$TMPDIR/terraform-release.$UID.$(stat -c %i "$home")"
+scratch="$TERRAFORM_RELEASE_SCRATCH"
 mkdir -p "$active" "$prior" "$stale" "$store/manual" "$home/build.ABCDEFGH" \
   "$home/build.personal-data" "$scratch/build.87654321" "$home/deps.previous"
 ln -s "$tmp/live" "$store/20260901T000000Z-bootstrap-abc123"

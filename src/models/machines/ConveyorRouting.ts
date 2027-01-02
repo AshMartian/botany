@@ -318,10 +318,11 @@ function destinationIssue(
   if (delivery && target.explicitInput(item))
     return target.manualAllows(dest, unit, item) ? undefined : 'Check receiver';
   if (auto) {
+    if (!target.accepts(item)) return 'No compatible output';
+    if (delivery && target.acceptsCommittedInput(dest, unit, item)) return;
     const requested = delivery
       ? target.requested(dest, unit, item, atTarget)
       : conveyorDemand(state, dest, item, atTarget);
-    if (!target.accepts(item)) return 'No compatible output';
     if (!(requested >= 1))
       return !delivery && target.requested(dest, unit, item, atTarget) >= 1
         ? 'Inputs en route'

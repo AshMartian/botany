@@ -68,10 +68,19 @@ gha-creds-*.json
 /src-tauri/gen/apple/DerivedData/
 /scripts/terr-a-material/target/
 
+# Test, Playwright, benchmark, and generated wiki outputs
 /benchmark-results
 /dist-benchmark
 /.benchmark-work
 /test-results
 /playwright-report
-
+/playwright/.cache/
+/.playwright/
+/playwright-results/
+/blob-report/
 /playtest-results
+/wiki-build
+/screenshots/
+/videos/
+/qa-artifacts/
+/*.webm

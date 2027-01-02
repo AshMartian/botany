@@ -106,7 +106,8 @@ export default class Camera {
     if (!Number.isFinite(ratio) || ratio <= 0) return;
     const workshop = this.machine.workshop;
     if (workshop) workshop.zoom = Scalar.Clamp(workshop.zoom * ratio, 0.55, MAX_ZOOM);
-    else this.zoomFactor = Scalar.Clamp(this.zoomFactor * ratio, MIN_ZOOM, MAX_ZOOM);
+    else if (this.mode !== 'first-person')
+      this.zoomFactor = Scalar.Clamp(this.zoomFactor * ratio, MIN_ZOOM, MAX_ZOOM);
   }
 
   private doorway = 0;
@@ -201,7 +202,8 @@ export default class Camera {
         workshop.zoom = Scalar.Clamp(workshop.zoom + delta * ZOOM_SPEED, 0.55, MAX_ZOOM);
         return;
       }
-      // Update zoom factor with limits
+      // The eye is fixed. Keep the last shoulder zoom for the return to third person.
+      if (this.mode === 'first-person') return;
       this.zoomFactor = Scalar.Clamp(this.zoomFactor + delta * ZOOM_SPEED, MIN_ZOOM, MAX_ZOOM);
     };
 

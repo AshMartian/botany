@@ -11,6 +11,7 @@ import {
 } from '@babylonjs/core';
 import { usePlayerStore } from '@/stores/playerStore';
 import { useAppStore } from '@/stores/appStore';
+import { useMachineGlanceStore } from '@/stores/machineGlanceStore';
 import crosshair from '@/services/CrosshairService';
 import { TapNavigation } from '@/services/TapNavigation';
 import { isPlayerViewMesh } from '@/models/scene/ViewRay';
@@ -113,3 +114,55 @@ it('excludes local proxies without making other players or ordinary world geomet
   expect(isPlayerViewMesh(child, '')).toBe(false);
   expect(isPlayerViewMesh(child, undefined)).toBe(false);
 });
+
+it.each([0.26, -3.85, -7])(
+  'uses the same visible surface for reading and action reach from camera z=%s',
+  (z) => {
+    const camera = new FreeCamera('view', new Vector3(0, 1.5, z), scene);
+    const head = MeshBuilder.CreateBox('playerHead_reaching', {}, scene);
+    head.position.y = 1.5;
+    scene.activeCamera = camera;
+    const view = { babylonCamera: camera, meshHead: head, zoomFactor: 1 };
+    globalThis.camera = view as unknown as typeof globalThis.camera;
+    const tank = MeshBuilder.CreateBox('tank', { size: 2 }, scene);
+    tank.metadata = { type: 'placedBuilding', blueprintId: 'water_tank_01', buildingId: 'tank' };
+    const open = vi.fn();
+    crosshair.registerInteractionHandler({
+      canInteract: (h) => h?.pickedMesh === tank,
+      getInteractionText: () => ['Open Water Tank', 'F'],
+      onInteract: open,
+    });
+    const aim = (center: number) => {
+      tank.position.set(0, 1.5, center);
+      tank.computeWorldMatrix(true);
+      camera.setTarget(tank.position);
+      camera.getViewMatrix(true);
+      (crosshair as unknown as { performCrosshairRaycast(): void }).performCrosshairRaycast();
+    };
+    const glance = useMachineGlanceStore();
+    for (const zoom of [0.7, 1, 1.8, 2]) {
+      view.zoomFactor = zoom;
+      aim(14);
+      expect(glance.target).toBe('tank');
+      expect(glance.near).toBe(false);
+      expect(usePlayerStore().interactions).toEqual([]);
+      expect(crosshair.interact('F')).toBe(false);
+    }
+    // The boom must not shorten the 22 m inspection range or extend it.
+    aim(22.9);
+    expect(glance.target).toBe('tank');
+    aim(23.1);
+    expect(glance.target).toBe('');
+    // The surface is reachable even though the tank center lies outside 10 m.
+    aim(10.9);
+    expect(glance.near).toBe(true);
+    expect(usePlayerStore().interactions[0]?.text).toBe('Open Water Tank');
+    aim(11.1);
+    expect(glance.near).toBe(false);
+    expect(crosshair.interact('F')).toBe(false);
+    aim(10.9);
+    expect(crosshair.interact('F')).toBe(true);
+    expect(open).toHaveBeenCalledOnce();
+    expect(open.mock.calls[0][0].distance).toBeCloseTo(9.9);
+  }
+);

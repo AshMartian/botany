@@ -73,7 +73,12 @@ export class CameraDrag {
     mouse?: { start: (button: number) => void; tap: (button: number) => void },
     touchTap?: (x: number, y: number) => void,
     // The dedicated backdrop never requests lock, walks, places, or fires an action.
-    menu?: { droneOrbit(dx: number, dy: number): void; tap(event: PointerEvent): void }
+    menu?: {
+      droneOrbit(dx: number, dy: number): void;
+      dronePan?(dx: number, dy: number): void;
+      controls?: Pick<import('@/services/DroneControls').DroneControls, 'touchDown' | 'touchMove' | 'touchUp'>;
+      tap(event: PointerEvent): void;
+    }
   ) {
     const blocked = menu ? () => !!gamepadUI.editing || fieldInputBlocked() : isMovementBlocked;
     const options = { passive: false, signal: this.listeners.signal };
@@ -122,6 +127,7 @@ export class CameraDrag {
           document.getElementById('canvas')?.focus({ preventScroll: true });
         if (touch) {
           this.touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+          menu?.controls?.touchDown(e);
           if (this.touches.size === 1) begin(e);
           else {
             this.pinched = true;
@@ -149,6 +155,10 @@ export class CameraDrag {
         return this.reset();
       if (this.touches.has(e.pointerId)) {
         this.touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+        if (menu?.controls?.touchMove(e)) {
+          e.preventDefault();
+          return;
+        }
         if (this.touches.size > 1) {
           e.preventDefault();
           const distance = this.distance();
@@ -168,7 +178,8 @@ export class CameraDrag {
       this.lastX = e.clientX;
       this.lastY = e.clientY;
       if (menu && useBuildingStore().worldBuild) {
-        menu.droneOrbit(dx, dy);
+        if (menu.dronePan && (button === 2 || e.shiftKey)) menu.dronePan(dx, dy);
+        else menu.droneOrbit(dx, dy);
         return;
       }
       const workshop = useMachineStore().workshop;
@@ -182,6 +193,7 @@ export class CameraDrag {
     };
     const end = (e: PointerEvent) => {
       if (this.touches.has(e.pointerId)) {
+        menu?.controls?.touchUp(e.pointerId);
         this.touches.delete(e.pointerId);
         if (e.type !== 'pointerup') this.pinched = true;
         if (this.touches.size) {

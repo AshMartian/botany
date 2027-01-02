@@ -16,6 +16,8 @@ import {
   MINE_SECTION,
 } from '../terrain/MinePath';
 export const TERR_C_RADIUS = 64;
+export const TERR_C_UNLOAD_SECONDS = 3;
+export const TERR_C_STOW_SECONDS = 3;
 export interface TerrCLocal {
   position: WorldPoint;
   work: WorldPoint;
@@ -28,6 +30,15 @@ export interface TerrCLocal {
   roll?: number;
   cargo?: string;
   hopper?: Record<string, number>;
+  /** A powered discharge batch. Material stays aboard until atomic completion. */
+  unloading?: {
+    elapsed: number;
+    amount: number;
+    destination: 'home' | 'lift';
+    blocked?: true;
+  };
+  /** Departure waits for the attachments and discharge gate to be secured. */
+  stowRemaining?: number;
   /** Parametric mine route. Manual routes retain their original breadcrumb format. */
   route?: { position: number; work: number; unload: number };
   parkHome?: true;
@@ -50,10 +61,32 @@ export function validTerrCLocal(local: TerrCLocal) {
     (local.pitch === undefined || Number.isFinite(local.pitch)) &&
     (local.roll === undefined || Number.isFinite(local.roll)) &&
     (local.parkHome === undefined || local.parkHome === true) &&
+    (local.stowRemaining === undefined ||
+      (Number.isFinite(local.stowRemaining) &&
+        local.stowRemaining >= 0 &&
+        local.stowRemaining <= TERR_C_STOW_SECONDS)) &&
     (local.cargo === undefined || (typeof local.cargo === 'string' && local.phase === 'return')) &&
     (!local.hopper ||
       (Object.values(local.hopper).every((n) => Number.isSafeInteger(n) && n > 0) &&
         Object.values(local.hopper).reduce((a, b) => a + b, 0) <= MINE_HOPPER)) &&
+    (local.unloading === undefined ||
+      (!!local.unloading &&
+        local.phase === 'return' &&
+        Number.isFinite(local.unloading.elapsed) &&
+        local.unloading.elapsed >= 0 &&
+        local.unloading.elapsed <= TERR_C_UNLOAD_SECONDS &&
+        Number.isSafeInteger(local.unloading.amount) &&
+        local.unloading.amount > 0 &&
+        local.unloading.amount <=
+          (local.route
+            ? Object.values(local.hopper ?? {}).reduce((a, b) => a + b, 0)
+            : local.cargo
+              ? 1
+              : 0) &&
+        (local.unloading.blocked === undefined || local.unloading.blocked === true) &&
+        (local.unloading.destination === 'lift'
+          ? !!local.route && local.route.unload > 0
+          : local.unloading.destination === 'home' && !local.route?.unload))) &&
     (!local.route ||
       ([local.route.position, local.route.work, local.route.unload].every(
         (n) => Number.isFinite(n) && n >= 0 && n <= 1300
@@ -121,6 +154,14 @@ export function advanceTerrCLocal(
 ): { busy: boolean; unloaded?: string; unloadedItems?: Record<string, number> } {
   const local = unit.terrC;
   if (!local || local.phase === 'working') return { busy: false };
+  if (!Number.isFinite(power) || power <= 0) {
+    unit.status = 'Restore power to Terr-C';
+    return { busy: true };
+  }
+  if (consumeTerrCStow(local, power)) {
+    unit.status = 'Securing attachments for travel';
+    return { busy: true };
+  }
   if (local.route) return advanceMineTrip(home, state, unit, nav, live, power, homeCapacity);
   if (!nav?.mobileDrill) {
     unit.status = 'Load the local terrain to bring Terr-C home';
@@ -156,16 +197,30 @@ export function advanceTerrCLocal(
       unit.status = 'Home route blocked · clear the marked track before the load can return';
       return { busy: true };
     }
+    if (distance * ratio > 1e-8) {
+      local.yaw = Math.atan2(plane.x - p.x, plane.z - p.z);
+      local.pitch = -Math.atan2(next.y - local.position.y, distance * ratio);
+    }
     local.position = next;
     budget -= distance * ratio;
     if (ratio < 1) break;
     if (local.phase === 'return' && local.cursor === 0) {
+      if (local.cargo && alignDock(local, home.rotation)) {
+        unit.status = 'Aligning with home receiver';
+        return { busy: true };
+      }
       const stock = Object.values(unit.stock).reduce((sum, n) => sum + n, 0);
       if (local.cargo && stock >= homeCapacity) {
+        if (local.unloading) local.unloading.blocked = true;
         unit.status = 'Home storage full · unload it to receive the carried load';
         return { busy: true };
       }
+      if (!dischargeReady(local, homeCapacity - stock, 'home', power)) {
+        unit.status = 'Unloading at home';
+        return { busy: true };
+      }
       const unloaded = local.cargo;
+      delete local.unloading;
       delete local.cargo;
       if (local.parkHome) {
         delete unit.terrC;
@@ -176,6 +231,7 @@ export function advanceTerrCLocal(
         return { busy: true, unloaded };
       }
       local.phase = 'outbound';
+      local.stowRemaining = TERR_C_STOW_SECONDS;
       local.cursor = 1;
       unit.status = unloaded
         ? 'Unloaded at home · returning to work'
@@ -208,6 +264,7 @@ export function holdTerrCOutput(unit: ProductionUnit, item: string) {
   if (unit.terrC.cargo) throw Error('Unload Terr-C before collecting another load.');
   unit.terrC.cargo = item;
   unit.terrC.phase = 'return';
+  unit.terrC.stowRemaining = TERR_C_STOW_SECONDS;
   unit.terrC.cursor = unit.terrC.trail.length - 2;
   unit.status = 'Returning home with ' + item;
   return true;
@@ -215,6 +272,8 @@ export function holdTerrCOutput(unit: ProductionUnit, item: string) {
 export function returnTerrCHome(unit: ProductionUnit) {
   const local = unit.terrC;
   if (!local) return;
+  delete local.unloading;
+  local.stowRemaining = TERR_C_STOW_SECONDS;
   if (unit.mine) unit.mine.enabled = false;
   if (local.route) local.route.unload = 0;
   local.cursor =
@@ -231,9 +290,20 @@ export function returnTerrCHome(unit: ProductionUnit) {
 export function hopperSize(unit: ProductionUnit) {
   return Object.values(unit.terrC?.hopper ?? {}).reduce((a, b) => a + b, 0);
 }
+/** Consume one simulation tick securing the tool before any chassis motion. */
+export function consumeTerrCStow(local: TerrCLocal, power: number) {
+  if (local.stowRemaining === undefined) return false;
+  if (Number.isFinite(power) && power > 0) {
+    local.stowRemaining = Math.max(0, local.stowRemaining - Math.min(1, power));
+    if (!local.stowRemaining) delete local.stowRemaining;
+  }
+  return true;
+}
 export function beginMineReturn(unit: ProductionUnit) {
   const local = unit.terrC;
   if (!local?.route) return;
+  delete local.unloading;
+  local.stowRemaining = TERR_C_STOW_SECONDS;
   local.phase = 'return';
   local.route.unload = 0;
   // A commissioned landing avoids hauling all the way up the ramp.
@@ -247,6 +317,55 @@ function mineLandingDistance(unit: ProductionUnit) {
   const s = mineLanding(plan, unit.mine!.frontier);
   const depth = plan.surfaceY - minePathPoint(plan, s).y;
   return s && lift.built * MINE_SECTION >= depth + (lift.headRise ?? 0) ? s : 0;
+}
+/** The simulation controls the powered discharge, while the renderer observes it.
+ * Recheck capacity each tick; a smaller available batch restarts its stroke.
+ * Nothing leaves the hopper until the caller commits the returned batch. */
+function dischargeReady(
+  local: TerrCLocal,
+  available: number,
+  destination: 'home' | 'lift',
+  power: number
+) {
+  const aboard = local.route
+    ? Object.values(local.hopper ?? {}).reduce((a, b) => a + b, 0)
+    : local.cargo
+      ? 1
+      : 0;
+  if (!aboard) {
+    delete local.unloading;
+    return true;
+  }
+  const amount = Math.min(aboard, Math.max(0, Math.floor(available)));
+  if (!amount) {
+    if (local.unloading) local.unloading.blocked = true;
+    return false;
+  }
+  const unloading = local.unloading;
+  if (!unloading || unloading.destination !== destination || unloading.amount > amount) {
+    local.unloading = { elapsed: 0, amount, destination };
+    return false;
+  }
+  delete unloading.blocked;
+  unloading.elapsed = Math.min(TERR_C_UNLOAD_SECONDS, unloading.elapsed + Math.min(1, power));
+  return unloading.elapsed >= TERR_C_UNLOAD_SECONDS;
+}
+function alignDock(local: TerrCLocal, rotation: ProductionSite['rotation']) {
+  const q = rotation ?? { x: 0, y: 0, z: 0, w: 1 };
+  const target = new Quaternion(q.x, q.y, q.z, q.w).toEulerAngles();
+  const yaw = Math.atan2(Math.sin(target.y - local.yaw), Math.cos(target.y - local.yaw));
+  if (
+    Math.abs(yaw) < 0.01 &&
+    Math.abs(target.x - (local.pitch ?? 0)) < 0.01 &&
+    Math.abs(target.z - (local.roll ?? 0)) < 0.01
+  )
+    return false;
+  local.yaw = target.y;
+  local.pitch = target.x;
+  local.roll = target.z;
+  local.stowRemaining = TERR_C_STOW_SECONDS;
+  delete local.unloading;
+  return true;
 }
 function advanceMineTrip(
   home: ProductionSite,
@@ -308,24 +427,64 @@ function advanceMineTrip(
     return { busy: true };
   }
   const items = (local.hopper ??= {});
+  if (hopperSize(unit) && route.unload > 0) {
+    const a = nav.minePoint(plan, route.unload),
+      b = nav.minePoint(plan, route.unload + 0.2);
+    const p = nav.ground.frame?.project(a) ?? a,
+      q = nav.ground.frame?.project(b) ?? b;
+    const rotation = Quaternion.FromEulerAngles(
+      -Math.atan2(b.y - a.y, groundDistance(a, b, nav.ground)),
+      Math.atan2(q.x - p.x, q.z - p.z),
+      0
+    );
+    if (alignDock(local, rotation)) {
+      unit.status = 'Aligning with lift receiver';
+      return { busy: true };
+    }
+  } else if (hopperSize(unit) && alignDock(local, home.rotation)) {
+    unit.status = 'Aligning with home receiver';
+    return { busy: true };
+  }
   if (route.unload > 0 && unit.mine?.lift) {
     const lift = unit.mine.lift,
       size = lift.parcels.reduce((n, p) => n + p.amount, 0),
       amount = hopperSize(unit);
-    if (size + amount > 16) {
+    if (amount && size >= 16) {
+      if (local.unloading) local.unloading.blocked = true;
       unit.status = 'Lift full · clear home output';
+      return { busy: true };
+    }
+    if (!dischargeReady(local, 16 - size, 'lift', power)) {
+      unit.status = 'Unloading into lift';
       return { busy: true };
     }
     const depth = plan.surfaceY - minePathPoint(plan, route.unload).y;
     const travel = depth + (lift.headRise ?? 0) + mineFeederLength(plan, lift);
-    for (const [item, n] of Object.entries(items))
-      lift.parcels.push({ item, amount: n, remaining: travel });
-    local.hopper = {};
-    local.phase = 'outbound';
-    unit.status = 'Hopper unloaded into lift';
+    let free = local.unloading?.amount ?? 0;
+    for (const [item, n] of Object.entries(items)) {
+      const moved = Math.min(n, free);
+      if (!moved) continue;
+      lift.parcels.push({ item, amount: moved, remaining: travel });
+      items[item] -= moved;
+      free -= moved;
+      if (!items[item]) delete items[item];
+    }
+    delete local.unloading;
+    if (hopperSize(unit)) unit.status = 'Lift full · clear home output';
+    else {
+      local.phase = 'outbound';
+      local.stowRemaining = TERR_C_STOW_SECONDS;
+      unit.status = 'Hopper unloaded into lift';
+    }
     return { busy: true };
   }
   let free = Math.max(0, capacity - Object.values(unit.stock).reduce((a, b) => a + b, 0));
+  if (!dischargeReady(local, free, 'home', power)) {
+    unit.status =
+      free > 0 ? 'Unloading at home' : 'Home storage full · unload it to receive the hopper';
+    return { busy: true };
+  }
+  free = local.unloading?.amount ?? 0;
   const unloadedItems: Record<string, number> = {};
   for (const [item, n] of Object.entries(items)) {
     const amount = Math.min(n, free);
@@ -336,6 +495,7 @@ function advanceMineTrip(
       if (!items[item]) delete items[item];
     }
   }
+  delete local.unloading;
   if (hopperSize(unit)) unit.status = 'Home storage full · unload it to receive the hopper';
   else if (local.parkHome) {
     delete unit.terrC;
@@ -343,6 +503,7 @@ function advanceMineTrip(
     unit.status = 'Parked at home';
   } else {
     local.phase = 'outbound';
+    local.stowRemaining = TERR_C_STOW_SECONDS;
     unit.status = 'Hopper unloaded · returning to work';
   }
   return { busy: true, unloadedItems };

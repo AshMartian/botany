@@ -29,11 +29,25 @@ const props = withDefaults(
 const machines = useMachineStore(),
   production = useProductionStore(),
   colony = useColonyStore();
-const sky = computed(() => climateAt(
-  props.site.globalPosition ?? worldPosition(props.site, WorldManager.getSpatialOrigin())
-));
+const sky = computed(() =>
+  climateAt(props.site.globalPosition ?? worldPosition(props.site, WorldManager.getSpatialOrigin()))
+);
 const def = computed(() => definitionForSite(props.site));
-const lights = computed(() => lampKw(props.site.blueprintId) ? lightingReading(props.site.id, props.site.blueprintId) : undefined);
+const lights = computed(() =>
+  lampKw(props.site.blueprintId)
+    ? lightingReading(props.site.id, props.site.blueprintId)
+    : undefined
+);
+const powerMode = computed(() =>
+  machines.getMachinePowerMode(props.site.id, props.site.blueprintId)
+);
+const powerSource = computed(() => {
+  if (powerMode.value !== 'grid' || getMachineDemandKw(def.value) <= 0) return powerMode.value;
+  const supplied =
+    machines.powerDispatch.siteEfficiency?.get(props.site.id) ??
+    machines.powerDispatch.gridEfficiency;
+  return `Grid · ${Math.round(100 * supplied)}% supplied`;
+});
 const visibleStatus = computed(() => {
   const status = production.data.units[props.site.id]?.status;
   return status === 'Select recipe and batches' ? '' : status;
@@ -67,7 +81,7 @@ async function act(id: string) {
 <template>
   <section class="building-sdk" data-testid="building-sdk-panel">
     <template v-if="mode !== 'actions'">
-      <p v-if="mode === 'overview'">
+      <p v-if="mode === 'overview' && site.blueprintId !== FLOODLIGHT.id">
         {{
           site.blueprintId === 'water_tank_01'
             ? `Stores up to ${tankCapacity(site)} L of utility water. Upgrade for more capacity, or bottle water for crafting.`
@@ -77,10 +91,18 @@ async function act(id: string) {
       <dl aria-label="Station power">
         <div v-if="getMachineGenerationKw(def)">
           <dt>Generation</dt>
-          <dd>{{ +(machines.powerDispatch.generationKw.get(site.id) ?? 0).toFixed(2) }} / {{ getMachineGenerationKw(def) }} kW</dd>
+          <dd>
+            {{ +(machines.powerDispatch.generationKw.get(site.id) ?? 0).toFixed(2) }} /
+            {{ getMachineGenerationKw(def) }} kW
+          </dd>
         </div>
         <div v-if="site.blueprintId === 'solar_array_01'">
-          <dt>{{ solarVisualStatus(site.id) ?? solarOperation(sky, machines.isMachineEnabled(site.id)).label }}</dt>
+          <dt>
+            {{
+              solarVisualStatus(site.id) ??
+              solarOperation(sky, machines.isMachineEnabled(site.id)).label
+            }}
+          </dt>
           <dd>Dust {{ Math.round(100 * sky.dust) }}%</dd>
         </div>
         <div v-if="site.blueprintId === 'wind_turbine_01'">
@@ -89,15 +111,23 @@ async function act(id: string) {
         </div>
         <div v-if="getMachineDemandKw(def)">
           <dt>{{ lights ? 'Power supplied' : 'Demand' }}</dt>
-          <dd>{{ lights?.power ?? (machines.isMachineEnabled(site.id) ? getMachineDemandKw(def) : 0) + ' kW' }}</dd>
+          <dd>
+            {{
+              lights?.power ??
+              (machines.isMachineEnabled(site.id) ? getMachineDemandKw(def) : 0) + ' kW'
+            }}
+          </dd>
         </div>
         <div v-if="lights">
           <dt>{{ site.blueprintId === FLOODLIGHT.id ? 'Beam' : 'Canopy' }}</dt>
           <dd>{{ lights.label }}</dd>
         </div>
         <div v-if="getMachineInternalPowerKw(def)">
-          <dt>Internal supply</dt>
-          <dd>{{ getMachineInternalPowerKw(def) }} kW</dd>
+          <dt>Auxiliary capacity</dt>
+          <dd>
+            {{ getMachineInternalPowerKw(def) }} kW ·
+            {{ powerMode === 'auxiliary' ? 'Active' : 'Inactive · ' + powerMode }}
+          </dd>
         </div>
         <div v-if="mode !== 'power' && site.blueprintId !== FLOODLIGHT.id">
           <dt>Power source</dt>
@@ -105,7 +135,7 @@ async function act(id: string) {
             {{
               ['water_tank_01', 'pipe_joint_01'].includes(site.blueprintId)
                 ? 'Passive · no power required'
-                : machines.getMachinePowerMode(site.id, site.blueprintId)
+                : powerSource
             }}
           </dd>
         </div>

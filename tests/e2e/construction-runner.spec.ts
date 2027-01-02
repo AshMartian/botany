@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { chooseStructure, fundDesign, surfaceClick, surfaceMove } from './helpers/construction';
+import { chooseStructure, fundDesign, startOnLevelPlot, surfaceMove } from './helpers/construction';
 
 for (const touch of [false, true])
   test.describe(touch ? 'compact touch' : 'desktop', () => {
@@ -8,16 +8,24 @@ for (const touch of [false, true])
       hasTouch: touch,
       isMobile: touch,
     });
-    test('Terr-A runs with a manual pan, clears the ghost and stops on exit', async ({
+    test('Panning leaves Terr-A still, Approach walks to reach and footprint clearance stays automatic', async ({
       page,
     }, info) => {
       const errors: string[] = [];
       page.on('pageerror', (error) => errors.push(error.message));
+      await startOnLevelPlot(page);
       await page.goto('/?quality=low');
       await page.locator('.play .button').first().click();
       await page.waitForFunction(() => (window as any).__GAME_DEBUG__?.getState().isPlayerSpawned);
       await expect(page.locator('#loading_overlay')).toBeHidden();
       await fundDesign(page, 'replicator_01');
+      // Include reserve fill because Approach stops at a different plot.
+      await page.evaluate(async () => {
+        const stores = (document.querySelector('#app') as any).__vue_app__.config.globalProperties
+          .$pinia._s;
+        const inv = stores.get('inventory');
+        await inv.addItem(inv.currentPlayerId, inv.createItemFromId('regolith', 3));
+      });
       const sample = () =>
         page.evaluate(async () => {
           const pp = '/src/stores/playerStore.ts',
@@ -63,17 +71,47 @@ for (const touch of [false, true])
         await surfaceMove(page, 530, 345, { steps: 5 });
         await page.mouse.up({ button: 'right' });
       }
-      await expect.poll(async () => (await sample()).speed).toBe('Run');
-      await page.screenshot({ path: info.outputPath('run.png') });
-      await expect.poll(travel).toBeGreaterThan(3);
-      await expect.poll(async () => (await sample()).running).toBe(false);
-      await ui.getByRole('button', { name: 'Center on player' }).click();
+      expect((await sample()).running).toBe(false);
+      expect(await travel()).toBeLessThan(0.05);
+      const hit = touch ? 'tap' : 'click';
+      const center = ui.getByRole('button', { name: 'Center on player' });
+      await center[hit]();
+      await ui.getByRole('button', { name: 'Pan', exact: true })[hit]();
       await chooseStructure(page, 'replicator_01');
-      await expect(ui).toHaveAttribute('data-camera', 'drone');
-      if (touch) {
-        const width = parseFloat((await ui.getAttribute('data-ground-width')) ?? '');
-        await page.touchscreen.tap(width / 2, 300);
-      } else await surfaceClick(page, 640, 387);
+      const aim = async (offset: number) => {
+        const { x, z } = await sample();
+        const point = await page.evaluate(
+          ({ x, z }) => {
+            const scene = (window as any).scene,
+              camera = scene.activeCamera;
+            const v = camera.position.constructor;
+            const ground = (window as any).terrainManager.sampleHeightAtEngine(x, z);
+            const p = v.Project(
+              new v(x, ground.y, z),
+              scene.getTransformMatrix().constructor.Identity(),
+              scene.getTransformMatrix(),
+              camera.viewport.toGlobal(innerWidth, innerHeight)
+            );
+            if (!document.elementFromPoint(p.x, p.y)?.closest('[data-testid="world-ground"]'))
+              throw Error('Projected plot is obscured');
+            return { x: p.x, y: p.y };
+          },
+          { x: x + offset, z }
+        );
+        if (touch) await page.touchscreen.tap(point.x, point.y);
+        else await page.mouse.click(point.x, point.y);
+      };
+      for (let i = 0; i < 4; i++) await ui.getByRole('button', { name: 'Zoom out' })[hit]();
+      await aim(-21);
+      const approach = ui.getByRole('button', { name: 'Approach', exact: true });
+      await expect(approach).toBeEnabled();
+      expect(await travel()).toBeLessThan(0.05);
+      await approach[hit]();
+      await expect.poll(travel).toBeGreaterThan(3);
+      await expect(approach).toBeHidden();
+      await expect.poll(async () => (await sample()).running).toBe(false);
+      await center[hit]();
+      await aim(0);
       await expect(ui).toContainText('Moving clear');
       await page.screenshot({ path: info.outputPath('clearing.png') });
       const build = page.getByTestId('world-place');
@@ -87,7 +125,7 @@ for (const touch of [false, true])
         await ui.getByRole('button', { name: 'Done', exact: true }).tap();
       } else {
         await page.keyboard.down('KeyW');
-        await expect.poll(async () => (await sample()).running).toBe(true);
+        expect((await sample()).running).toBe(false);
         await page.keyboard.up('KeyW');
         await page.keyboard.press('Escape');
       }

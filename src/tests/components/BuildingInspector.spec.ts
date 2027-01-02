@@ -11,6 +11,7 @@ import { useBuildingInspectorStore } from '@/stores/buildingInspectorStore';
 import { useProductionStore } from '@/stores/productionStore';
 import { useBuildingStore } from '@/stores/buildingStore';
 import { useMachineStore } from '@/stores/machineStore';
+import { useColonyStore } from '@/stores/colonyStore';
 import { requestMachineSection, machineSectionTarget } from '@/views/gui/hubNavigation';
 const site = {
   id: 'inspector-b',
@@ -170,7 +171,6 @@ it('keeps one icon-only configure action beside Close on every tab without size 
   expect(configure).toHaveBeenCalledOnce();
   expect(ui.getByRole('tab', { name: 'Inventory' })).toHaveAttribute('aria-selected', 'true');
 });
-
 
 it('opens a replacement quarry from both the on-foot host and the shared 3D inspector', async () => {
   const original = { ...site, id: 'quarry-old', blueprintId: 'excavator_01' };
@@ -363,16 +363,24 @@ it('sets local shifts in Manage and keeps a separate master switch', async () =>
   save.mockRestore();
 });
 
-it('presets a night shift for floodlights and saves each head edit independently', async () => {
+it('aims floodlights in Operate and keeps shared nighttime schedules in Manage', async () => {
   const buildings = useBuildingStore();
   const post = { ...site, id: 'pole', blueprintId: 'floodlight_01' };
   buildings.placedBuildings = [post];
   const shift = vi.spyOn(buildings, 'configureActiveHours').mockResolvedValue(true);
   const apply = vi.spyOn(buildings, 'configureFloodlight').mockResolvedValue(true);
   const view = render(BuildingInspector, { props: { site: post } });
+  const settings = view.getByRole('group', { name: 'Floodlight settings' });
+  expect(settings).toBeVisible();
+  expect(view.queryByText('Auto dims in daylight.')).toBeNull();
+  expect(view.getByText('Dusk to dawn and in heavy dust')).toBeVisible();
+  expect(view.queryByRole('switch', { name: 'Schedule active hours' })).toBeNull();
   await fireEvent.click(view.getByRole('tab', { name: 'Manage' }));
+  expect(settings).not.toBeVisible();
+  expect(view.queryByRole('group', { name: 'Floodlight settings' })).toBeNull();
   await fireEvent.click(view.getByRole('switch', { name: 'Schedule active hours' }));
   expect(shift).toHaveBeenCalledWith('pole', { startHour: 18, endHour: 6 });
+  await fireEvent.click(view.getByRole('tab', { name: 'Operate' }));
   await fireEvent.click(view.getByRole('button', { name: 'Ice blue' }));
   expect(apply).toHaveBeenCalledWith('pole', expect.objectContaining({ color: '#65d6ff' }));
   const slider = view.getByRole('slider', { name: 'Brightness' });
@@ -428,3 +436,21 @@ it('shows delivery state instead of asking for another food belt', async () => {
   await nextTick();
   expect(view.getByText('Waiting for food')).toBeVisible();
 });
+
+it.each(['replicator_01', 'refinery_01'])(
+  'keeps one shared recovery action for an embedded paused %s queue',
+  async (blueprintId) => {
+    const target = { ...site, blueprintId };
+    useBuildingStore().placedBuildings = [target];
+    useColonyStore().data.disabled[target.id] = true;
+    useBuildingInspectorStore().chooseOperation(target.id, 'queue');
+    const power = vi.spyOn(useMachineStore(), 'toggleMachineEnabled').mockResolvedValue(true);
+    const view = render(BuildingInspector, { props: { site: target } });
+    expect(view.queryByRole('button', { name: 'Power on' })).toBeNull();
+    const recovery = view.getAllByRole('button', { name: 'Resume building' });
+    expect(recovery).toHaveLength(1);
+    expect(recovery[0]).not.toBeDisabled();
+    await fireEvent.click(recovery[0]);
+    expect(power).toHaveBeenCalledExactlyOnceWith(target.id);
+  }
+);

@@ -29,6 +29,7 @@ import {
   PickingInfo,
   Observer,
   Nullable,
+  Vector3,
   type AbstractMesh,
   type Camera,
 } from '@babylonjs/core';
@@ -118,11 +119,6 @@ function provide(prompts: Prompts, handler: InteractionHandler, hit: PickingInfo
   });
 }
 
-// Extended PickingInfo to include our normalized distance
-interface ExtendedPickingInfo extends PickingInfo {
-  distance: number;
-}
-
 /**
  * CrosshairService - Handles player crosshair raycast and interactions
  */
@@ -149,8 +145,7 @@ class CrosshairService {
     },
   };
   private scene: Scene | null = null;
-  private baseMaxDistance = 5; // Base interaction distance when camera is at default zoom
-  private maxDistance = this.baseMaxDistance;
+  private maxDistance = 10; // The default reach in metres, independent of camera mode.
   private interactionHandlers: InteractionHandler[] = [];
   private heldActions = new Map<string, HeldAction>();
   private coolingAction?: { action: Prompts[number]; target: unknown; tool?: string };
@@ -254,19 +249,19 @@ class CrosshairService {
       return;
     }
 
-    // Get zoom factor from our camera instance
-    const zoomFactor = globalThis.camera.zoomFactor * 2 || 1.0;
-
-    // Adjust max distance based on zoom level
-    this.maxDistance = this.baseMaxDistance * zoomFactor;
-
     const inventory = useInventoryStore();
     const tool = inventory.loadout?.hand?.id;
-    // The boom plus a downward ray can exceed ordinary interaction reach.
+    // Terrain tools retain their extra aiming allowance and stricter physical contact checks.
     const range =
       tool === 'shovel' || tool === 'pickaxe' ? this.maxDistance + 2.5 : this.maxDistance;
-    // A longer sight line shares the same occlusion test. Tool and action ranges stay unchanged.
-    const ray = centerViewRay(camera, Math.max(range, inspectionReach(tool)));
+    // Pick along the actual sightline, including the shoulder boom. Only after
+    // resolving occlusion do we measure reach from the player's collision body.
+    const sight = Math.max(range, inspectionReach(tool));
+    const ray = centerViewRay(camera, sight);
+    const head = globalThis.camera.meshHead?.position ?? ray.origin;
+    ray.length += Vector3.Distance(head, ray.origin);
+    const fromPlayer = (pick: PickingInfo) =>
+      pick.pickedPoint ? Vector3.Distance(head, pick.pickedPoint) : pick.distance;
     const arm = new PickingInfo();
     const targetPredicate = (mesh: AbstractMesh) => {
       if (mesh.metadata?.personalStarship) {
@@ -329,44 +324,43 @@ class CrosshairService {
       );
 
     // Never replace a nearer surface or an in-range interaction.
-    if (arm.hit && (!hit?.hit || (hit.distance > range && hit.distance > arm.distance))) hit = arm;
+    if (arm.hit && (!hit?.hit || (hit.distance > arm.distance && fromPlayer(hit) > range)))
+      hit = arm;
     hit = interiorTarget(
       hit,
       (continuation) => pickWorldRay(this.scene!, continuation, targetPredicate),
       glance.near ? glance.target : undefined,
       ray
     );
+    if (inspectedFlag && inspectedFlag !== hit) inspectedFlag.distance = fromPlayer(inspectedFlag);
+    if (hit?.hit) {
+      hit.distance = fromPlayer(hit);
+      if (hit.distance > sight) hit = null;
+    }
     showResourceInspection(inspectedFlag ?? hit, tool === 'scanner');
     const meta = hit?.hit && hit.pickedMesh?.metadata;
     const link = hit?.hit ? connectionTarget(hit) : undefined;
     const focus = hit?.pickedPoint ?? undefined;
     // A distant readout must not relabel or remap the scanner's primary action.
-    const remoteSurvey =
-      hit && hit.distance > this.maxDistance && this.surveyHandler.canInteract(null);
+    const near = !!hit?.hit && hit.distance <= this.maxDistance;
+    const remoteSurvey = hit?.hit && !near && this.surveyHandler.canInteract(null);
     if (remoteSurvey) glance.aim();
     else if (meta?.personalStarship && hit)
-      glance.aimWorldTarget(pioneerTargetGlance(), hit.distance <= this.maxDistance, focus);
+      glance.aimWorldTarget(pioneerTargetGlance(), near, focus);
     else if (link && hit)
-      glance.aim(link.id, hit.distance <= this.maxDistance, true, false, link.run, focus);
+      glance.aim(link.id, near, true, false, link.run, focus);
     else if (meta?.spanTarget) glance.aim(meta.spanTarget, false, true, true, undefined, focus);
     else if (meta?.station && hit)
-      glance.aim(
-        meta.station.buildingId,
-        hit.distance <= this.maxDistance,
-        true,
-        false,
-        undefined,
-        focus
-      );
+      glance.aim(meta.station.buildingId, near, true, false, undefined, focus);
     else if (meta?.type === 'placedBuilding' && hit)
-      glance.aim(meta.buildingId, hit.distance <= this.maxDistance, false, false, undefined, focus);
+      glance.aim(meta.buildingId, near, false, false, undefined, focus);
     else if (glance.target) glance.aim();
 
     // --- Evaluate Other Handlers (when placement is not active and we have a valid hit) ---
     if (
       hit &&
       hit.hit &&
-      (hit.distance <= this.maxDistance ||
+      (near ||
         ((tool === 'shovel' || tool === 'pickaxe') &&
           hit.pickedMesh?.metadata?.isTerrainChunk &&
           hit.distance <= range) ||
@@ -375,25 +369,14 @@ class CrosshairService {
           !hit.pickedMesh?.metadata?.isLoose &&
           hit.distance <= range))
     ) {
-      // Calculate normalized distance relative to base distance
-      const normalizedDistance = hit.distance / zoomFactor;
-
-      // Create a normalized hit result that extends PickingInfo
-      const normalizedHit: ExtendedPickingInfo = {
-        ...hit,
-        distance: normalizedDistance,
-        getNormal: hit.getNormal.bind(hit),
-        getTextureCoordinates: hit.getTextureCoordinates.bind(hit),
-      };
-
-      this.currentHit = normalizedHit; // Store the valid hit
+      this.currentHit = hit;
 
       // Check all *other* handlers and collect valid interactions
       for (const handler of this.interactionHandlers) {
         // Skip the placement handler as it was handled above
         if (handler instanceof BuildingPlacementInteractionHandler) continue;
 
-        if (handler.canInteract(normalizedHit)) provide(prompts, handler, normalizedHit);
+        if (handler.canInteract(hit)) provide(prompts, handler, hit);
       }
       // Primary action remains first even if the secondary provider has higher pick priority.
       if (prompts.length > 1) {
@@ -686,11 +669,11 @@ class CrosshairService {
   }
 
   /**
-   * Set the base maximum interaction distance (will be scaled by camera zoom)
+   * Set the maximum interaction distance from the player to the targeted surface.
    * @param distance Base maximum distance in world units
    */
   public setMaxDistance(distance: number): void {
-    this.baseMaxDistance = distance;
+    this.maxDistance = distance;
   }
 
   /**

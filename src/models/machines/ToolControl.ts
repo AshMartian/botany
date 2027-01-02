@@ -14,6 +14,8 @@ export interface ToolResult {
   pending?: boolean;
   status: string;
   credited?: boolean;
+  /** Positive terrain removal, exposed only after the operator transaction commits. */
+  receipt?: { id: string; volume: number };
 }
 export interface ToolSession {
   id: string;

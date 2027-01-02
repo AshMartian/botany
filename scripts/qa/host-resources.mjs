@@ -313,6 +313,35 @@ async function recover(file) {
   }
 }
 
+function diskScratchBase() {
+  for (const candidate of [
+    process.env.TERRAFORM_RELEASE_SCRATCH,
+    process.env.TERRAFORM_RELEASE_HOME && join(process.env.TERRAFORM_RELEASE_HOME, 'scratch'),
+    '/mnt/sammy/Terraform-Together/scratch',
+    '/mnt/TeeBee/agent-sandboxes/terraform-tmp',
+  ]) {
+    if (!candidate) continue;
+    try {
+      mkdirSync(candidate, { recursive: true });
+      return candidate;
+    } catch {
+      /* Try next disk-backed scratch root. */
+    }
+  }
+  return null;
+}
+
+function isRamBackedTemp(dir) {
+  if (!dir) return true;
+  return (
+    dir === '/tmp' ||
+    dir.startsWith('/tmp/') ||
+    dir === '/dev/shm' ||
+    dir.startsWith('/dev/shm/') ||
+    dir.startsWith('/run/user/')
+  );
+}
+
 async function managed(dir, ticket, command, timeout, sample) {
   const file = join(dir, 'owner.json');
   ticket.moved = [];
@@ -324,6 +353,31 @@ async function managed(dir, ticket, command, timeout, sample) {
   let blocked = false;
   let interrupted;
   let ticks = 0;
+  let jobTmp = null;
+  const childEnv = { ...process.env, TERRAFORM_QA_LEASE: ticket.id, GOMAXPROCS: '2' };
+  if (ashbox && isRamBackedTemp(process.env.TMPDIR)) {
+    const scratchBase = diskScratchBase();
+    if (scratchBase) {
+      jobTmp = join(scratchBase, `qa-${ticket.id}`);
+      mkdirSync(jobTmp, { recursive: true });
+      childEnv.TMPDIR = jobTmp;
+      childEnv.TMP = jobTmp;
+      childEnv.TEMP = jobTmp;
+      childEnv.NODE_COMPILE_CACHE = join(jobTmp, 'node-compile-cache');
+      if (!childEnv.npm_config_cache || childEnv.npm_config_cache.startsWith('/home/')) {
+        const npmCache = join(
+          process.env.TERRAFORM_RELEASE_HOME || '/mnt/sammy/Terraform-Together',
+          'npm-cache'
+        );
+        try {
+          mkdirSync(npmCache, { recursive: true });
+          childEnv.npm_config_cache = npmCache;
+        } catch {
+          /* Keep existing npm cache if disk target is unavailable. */
+        }
+      }
+    }
+  }
   const interrupt = (sig) => {
     if (!interrupted) interrupted = sig;
   };
@@ -351,7 +405,7 @@ async function managed(dir, ticket, command, timeout, sample) {
         ...command,
       ],
       {
-        env: { ...process.env, TERRAFORM_QA_LEASE: ticket.id, GOMAXPROCS: '2' },
+        env: childEnv,
         check(child) {
           let reason;
           try {
@@ -379,6 +433,7 @@ async function managed(dir, ticket, command, timeout, sample) {
     stopScope(ticket.id);
     await stopMoved(ticket);
     rmSync(file, { force: true });
+    if (jobTmp) rmSync(jobTmp, { recursive: true, force: true });
   }
 }
 

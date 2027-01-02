@@ -4,6 +4,7 @@ import { FARM } from '@/models/machines/Irrigation';
 import { COMPOSTER } from '@/models/biology/Biosphere';
 import { recipeInputs } from '@/models/machines/Production';
 import { CraftingRegistry } from '@/models/building/CraftingRecipe';
+import FloodlightControls from './FloodlightControls.vue';
 import StorageTargets from './StorageTargets.vue';
 import ProcessorOrders from './ProcessorOrders.vue';
 import WorldBuildIcon from './WorldBuildIcon.vue';
@@ -44,7 +45,11 @@ const p = useProductionStore(),
   inspector = useBuildingInspectorStore();
 const state = computed(() => inspector.session(props.site.id));
 // Crop panels show their own costs and outputs. Recovery and power details live in Manage.
-const cropPanel = computed(() => [FARM, COMPOSTER, 'freezer_01','grocery_01','restaurant_01','digester_01'].includes(props.site.blueprintId));
+const cropPanel = computed(() =>
+  [FARM, COMPOSTER, 'freezer_01', 'grocery_01', 'restaurant_01', 'digester_01'].includes(
+    props.site.blueprintId
+  )
+);
 const caps = computed(() => inspectorCapabilities(props.site));
 // Initial charging priority is stable throughout a visit; background ticks do not reorder controls.
 const serviceFirst = ref(
@@ -115,10 +120,14 @@ const queue = computed(() =>
         <WorldBuildIcon name="build" /> Draft 1 × {{ suggestion.name }}
       </button>
       <ResidentRoster
-        v-if="['habitat_dome_01', 'residential_tower_01'].includes(site.blueprintId) && c.data.residents.some(r => r.home === site.id)"
+        v-if="
+          ['habitat_dome_01', 'residential_tower_01'].includes(site.blueprintId) &&
+          c.data.residents.some((r) => r.home === site.id)
+        "
         :home="site.id"
         :powered="m.isCrewPowered"
       />
+      <FloodlightControls v-if="site.blueprintId === FLOODLIGHT.id" :site="site" />
       <GridBattery
         v-if="site.blueprintId === GRID_BATTERY.host || site.blueprintId === POWERPACK.host"
         :key="site.id"
@@ -141,17 +150,24 @@ const queue = computed(() =>
         :site="site"
         :initial-bay="initialBay"
         embedded
-        :hide-recovery="cropPanel || site.blueprintId === FLOODLIGHT.id || site.blueprintId === METHANE_GENERATOR.host"
+        :hide-recovery="
+          cropPanel ||
+          site.blueprintId === FLOODLIGHT.id ||
+          site.blueprintId === METHANE_GENERATOR.host
+        "
         @connect="(...args) => $emit('connect', ...args)"
         @rooms="$emit('rooms')"
         @haul="$emit('haul')"
         @fit="$emit('fit')"
         @deployed="$emit('deployed')"
         @console="$emit('console', $event)"
-      /><BuildingProductionStatus v-if="caps.excavator" :site="site" /><ExcavatorWorkPanel v-if="caps.excavator" :site-id="site.id" /><TradePanel
-        v-if="caps.trade"
+      /><BuildingProductionStatus v-if="caps.excavator" :site="site" /><ExcavatorWorkPanel
+        v-if="caps.excavator"
         :site-id="site.id"
-      /><ServicePanel v-if="caps.hauler && !serviceFirst" :site-id="site.id" /><BuildingSdkPanel
+      /><TradePanel v-if="caps.trade" :site-id="site.id" /><ServicePanel
+        v-if="caps.hauler && !serviceFirst"
+        :site-id="site.id"
+      /><BuildingSdkPanel
         v-if="site.blueprintId !== POWERPACK.host && site.blueprintId !== METHANE_GENERATOR.host"
         :site="site"
         :mode="cropPanel ? 'actions' : 'overview'"
@@ -163,6 +179,7 @@ const queue = computed(() =>
       :active="state.tab === 'operate' && state.operation === 'craft' && !state.collapsed"
       :site="site"
     /><ReplicatorQueue
+      embedded
       v-if="caps.replicator || site.blueprintId === 'refinery_01'"
       :refinery="site.blueprintId === 'refinery_01'"
       v-show="state.operation === 'queue'"
