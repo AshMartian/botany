@@ -88,7 +88,7 @@ const digest = (file: string) => createHash('sha256').update(readFileSync(file))
 
 test('fixture UI social and private authorized goals persist without starting a model', async ({ browser, baseURL }, info) => {
   test.setTimeout(480_000);
-  const sourceFiles = ['package-lock.json', 'scripts/local-agent/social-ui.mjs', 'scripts/local-agent/observation-ui.mjs', 'scripts/local-agent/goal-session.mjs', 'scripts/local-agent/goal-control.mjs', 'scripts/local-agent/campaign.mjs', 'tests/e2e/local-agent-social.spec.ts', 'playwright.local-agent-social.config.ts'];
+  const sourceFiles = ['package-lock.json', 'scripts/local-agent/social-ui.mjs', 'scripts/local-agent/observation-ui.mjs', 'scripts/local-agent/goal-session.mjs', 'scripts/local-agent/goal-control.mjs', 'scripts/local-agent/campaign.mjs', 'tests/e2e/local-agent-social.spec.ts', 'config/playwright/suites/local-agent-social.config.ts'];
   const provenance = {
     revision: execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim(),
     dirty: !!execFileSync('git', ['status', '--porcelain'], { encoding: 'utf8' }).trim(),
