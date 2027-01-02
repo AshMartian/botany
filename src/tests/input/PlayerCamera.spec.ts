@@ -43,6 +43,7 @@ afterEach(() => {
 });
 function frame() {
   scene.onBeforeRenderObservable.notifyObservers(scene);
+  scene.onBeforeCameraRenderObservable.notifyObservers(camera.babylonCamera);
 }
 it('keeps shoulder zoom intact through first-person wheel, pinch and middle-click input', () => {
   camera.cleanup();
@@ -73,7 +74,7 @@ it('keeps shoulder zoom intact through first-person wheel, pinch and middle-clic
   tapGameplayMouse(1);
   expect(camera.zoomFactor).toBe(1);
 });
-it('mounts the eye on the collision body and never inherits pitch translation', () => {
+it('uses the collision eye only as a missing-rig loading fallback', () => {
   usePlayerCameraStore().mode = 'first-person';
   frame();
   const origin = camera.babylonCamera.position.clone();

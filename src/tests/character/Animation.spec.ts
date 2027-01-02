@@ -4,7 +4,12 @@ import { createPinia, setActivePinia } from 'pinia';
 import { MeshBuilder, Color3, LoadAssetContainerAsync, NullEngine, Scene } from '@babylonjs/core';
 import '@babylonjs/loaders/glTF';
 import { usePlayerStore } from '@/stores/playerStore';
-import Animation from '@/models/common/character/Animation';
+import Animation, { animationSnapshot } from '@/models/common/character/Animation';
+import {
+  animationCameraDirector,
+  animationCameraSnapshot,
+} from '@/models/playerSelf/AnimationCamera';
+import { Vector3 } from '@babylonjs/core';
 
 test('Terr-A keeps a continuous walk and normalized weights through interrupted transitions', async () => {
   setActivePinia(createPinia());
@@ -91,9 +96,18 @@ test('Terr-A keeps a continuous walk and normalized weights through interrupted 
     advance(22);
     expect(controller.rollPhase).toBeGreaterThan(0.35);
     expect(store.selfPlayer?.move.rollSpeed).toBeGreaterThan(3);
+    expect(animationSnapshot(scene, id)?.clip).toBe('JumpFinish');
+    expect(animationCameraSnapshot(scene, id).pending).toBe(1);
+    animationCameraDirector(scene, id).resolve({
+      anchor: new Vector3(0, 1, 0),
+      eye: new Vector3(0, 1.6, 0.26),
+      yaw: 0,
+    });
+    expect(animationCameraSnapshot(scene, id).owner).toBe('landing-roll');
     advance(45);
     expect(controller.rollPhase).toBe(0);
     expect(store.selfPlayer?.move.rollSpeed).toBe(0);
+    expect(animationCameraSnapshot(scene, id).pending).toBe(0);
     expect(active().map((g) => g.name)).toEqual(['Idle_gait']);
     const wall = MeshBuilder.CreateBox('rock', { size: 1 }, scene);
     wall.position.z = 1.4;

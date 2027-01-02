@@ -10,15 +10,27 @@ import JumpMiddle from './animation_groups/JumpMiddle';
 import JumpFinish from './animation_groups/JumpFinish';
 import { usePlayerStore, Player } from '@/stores/playerStore';
 import { useSettingsStore } from '@/stores/settingsStore';
+import { usePlayerCameraStore } from '@/stores/playerCameraStore';
+import {
+  animationCameraDirector,
+  landingRollCamera,
+  type AnimationCameraLease,
+} from '@/models/playerSelf/AnimationCamera';
 
 // An ordinary 5.3 m jump lands near 11.3 m/s. Reserve the shoulder
 // roll for true drops, with enough descent to exclude steps or spawn.
 const rollThreshold = 13.5;
-const rollDuration = 820;
+export const landingRollDurationMs = 820;
 
 // Approximate planted foot speeds in metres/second. All three source clips
 // pass through the left leg's forward swing at the start of their cycles.
 const gaitSpeed: Record<string, number> = { Walk: 1.25, Run: 2.75, Sprint: 4 };
+const actors = new WeakMap<Scene, Map<string, Animation>>();
+
+/** Observation only: current animation policy for capture and agent audits. */
+export function animationSnapshot(scene: Scene, playerId: string) {
+  return actors.get(scene)?.get(playerId)?.snapshot();
+}
 
 export default class Animation {
   private readonly scene = globalThis.scene;
@@ -36,8 +48,9 @@ export default class Animation {
   private recoveryRate = 1;
   private tookOff = false;
   private descentMs = 0;
+  private cameraLease?: AnimationCameraLease;
   get rollPhase() {
-    return this.rollMs / rollDuration;
+    return this.rollMs / landingRollDurationMs;
   }
   get falling() {
     return this.airborneMs < 75 ? 0 : Math.min(1, this.descentMs / 360);
@@ -47,6 +60,12 @@ export default class Animation {
     const player = usePlayerStore().getPlayer(playerId);
     if (!player) throw Error('Player not found in store');
     this.player = player;
+    let players = actors.get(this.scene);
+    if (!players) {
+      players = new Map();
+      actors.set(this.scene, players);
+    }
+    players.set(playerId, this);
     this.groups = [
       new Idle(playerId),
       new Walk(playerId),
@@ -90,7 +109,8 @@ export default class Animation {
       } else {
         dt *= this.recoveryRate;
         this.landingMs = Math.max(0, this.landingMs - dt);
-        if (this.rollMs) this.rollMs = this.rollMs + dt >= rollDuration ? 0 : this.rollMs + dt;
+        if (this.rollMs)
+          this.rollMs = this.rollMs + dt >= landingRollDurationMs ? 0 : this.rollMs + dt;
       }
       this.groundedOnce = true;
       this.tookOff = false;
@@ -139,6 +159,24 @@ export default class Animation {
   private update() {
     const dt = Scalar.Clamp(this.scene.getEngine().getDeltaTime(), 0, 65);
     const next = this.select(dt);
+    if (this.player.id === usePlayerStore().selfPlayerId && this.rollMs && next.animation) {
+      if (!this.cameraLease) {
+        // Exit around the shoulder instead of blending through the helmet.
+        // Keep that path for the whole lease, even if the player changes view.
+        const firstPerson = usePlayerCameraStore().mode === 'first-person';
+        this.cameraLease = animationCameraDirector(this.scene, this.player.id).play({
+          owner: 'landing-roll',
+          priority: 50,
+          maxDurationMs: 2000,
+          blendInMs: 0,
+          blendOutMs: 160,
+          sample: (context) => landingRollCamera(context, this.rollPhase, firstPerson),
+        });
+      }
+    } else if (this.cameraLease) {
+      this.cameraLease.release();
+      this.cameraLease = undefined;
+    }
     const clip = next.animation;
     if (!clip) return;
     const previous = this.current;
@@ -183,8 +221,21 @@ export default class Animation {
   }
 
   dispose() {
+    this.cameraLease?.release();
+    this.cameraLease = undefined;
+    const players = actors.get(this.scene);
+    if (players?.get(this.player.id) === this) players.delete(this.player.id);
     this.player.move.rollSpeed = 0;
     this.scene.onBeforeAnimationsObservable.remove(this.observer);
     for (const group of this.groups) group.animation?.stop();
+  }
+
+  snapshot() {
+    return {
+      clip: this.current.name,
+      rollPhase: this.rollPhase,
+      falling: this.falling,
+      landingMs: this.landingMs,
+    };
   }
 }

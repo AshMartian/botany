@@ -18,6 +18,14 @@ import {
 } from './ActionMotion';
 import { pickWorldRay } from '@/models/terrain/TerrainRayPicker';
 import { Ray } from '@babylonjs/core';
+import {
+  animationCameraDirector,
+  type AnimationCameraLease,
+} from '@/models/playerSelf/AnimationCamera';
+import { handWorkCamera } from '@/models/playerSelf/WorkCamera';
+import { usePlayerCameraStore } from '@/stores/playerCameraStore';
+import { usePlayerStore } from '@/stores/playerStore';
+import { getActivePinia } from 'pinia';
 
 type Action = ActionMotion;
 type Stroke = {
@@ -31,6 +39,7 @@ type Stroke = {
   impact?: number;
   recoveryOrigin?: Vector3;
   appliedSample?: ReturnType<typeof sampleActionMotion>;
+  camera?: AnimationCameraLease;
   appliedContact?: {
     baseRoot: number[];
     shoulder: number[];
@@ -167,6 +176,7 @@ export function strike(hit: PickingInfo, action: Action): Promise<boolean> {
   return new Promise((resolve) => {
     const timer = setTimeout(() => {
       if (rig.stroke === stroke) rig.stroke = undefined;
+      stroke.camera?.release();
       resolve(false);
     }, 1500);
     const stroke: Stroke = {
@@ -179,10 +189,40 @@ export function strike(hit: PickingInfo, action: Action): Promise<boolean> {
       terrainOrigin: WorldManager.getTerrainOrigin(),
       resolve(ok) {
         clearTimeout(timer);
+        if (!ok) stroke.camera?.release();
         resolve(ok);
       },
     };
     rig.stroke = stroke;
+    const playerId = rig.root.name.startsWith('characterRoot_')
+      ? rig.root.name.slice('characterRoot_'.length)
+      : undefined;
+    const pinia = getActivePinia();
+    if (
+      isCollectionMotion(action) &&
+      playerId &&
+      pinia &&
+      usePlayerStore(pinia).selfPlayerId === playerId &&
+      usePlayerCameraStore(pinia).mode === 'first-person'
+    ) {
+      const anchor = contactAnchor(mesh.getScene(), rig.root);
+      const close = Math.hypot(hit.pickedPoint!.x - anchor.x, hit.pickedPoint!.z - anchor.z) < 0.5;
+      stroke.camera = animationCameraDirector(mesh.getScene(), playerId).play({
+        owner: 'hand-work',
+        priority: 20,
+        blocksActions: false,
+        maxDurationMs: 1800,
+        blendInMs: 0,
+        blendOutMs: 100,
+        sample: (context) =>
+          handWorkCamera(
+            context,
+            WorldManager.toEngine(stroke.target),
+            stroke.appliedSample?.work ?? 0,
+            close
+          ),
+      });
+    }
   });
 }
 
