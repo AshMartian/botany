@@ -36,7 +36,7 @@ export function backhoeMotion(
     return {
       contact: blend(last?.end ?? BACKHOE_HOPPER, lifted, p / 0.18),
       curl: 1,
-      load: last ? 1 : 0,
+      load: last ? Math.min(1, p / 0.08) : 0,
       stage: 'lift',
       unload: 0,
     };
@@ -78,14 +78,42 @@ export function backhoeMotion(
 
 /** A short ballistic shower from the moving lip to the inside of the hopper.
  * Age is normalized flight time; horizontal discharge velocity aims at the bin. */
-export function backhoeGrain(lip: VolumePoint, age: number, seed: number): VolumePoint {
+export function backhoeGrain(
+  lip: VolumePoint,
+  age: number,
+  seed: number,
+  gravity: VolumePoint = { x: 0, y: -3.71, z: 0 }
+): VolumePoint {
   const t = Math.max(0, Math.min(1, age));
-  const floor = 1.1,
-    gravity = 3.71;
-  const seconds = t * Math.sqrt((2 * Math.max(0, lip.y - floor)) / gravity);
+  const target = {
+    x: BACKHOE_HOPPER.x + Math.sin(seed * 2.4) * 0.19,
+    y: 1.1,
+    z: BACKHOE_HOPPER.z + Math.cos(seed * 1.7) * 0.14,
+  };
+  const g = Math.max(0.001, Math.hypot(gravity.x, gravity.y, gravity.z));
+  const drop =
+    -(
+      (lip.x - target.x) * gravity.x +
+      (lip.y - target.y) * gravity.y +
+      (lip.z - target.z) * gravity.z
+    ) / g;
+  const flightSquared = (2 * Math.max(0, drop)) / g;
+  const bend = 0.5 * flightSquared * (t * t - t);
   return {
-    x: lip.x + (BACKHOE_HOPPER.x - lip.x + Math.sin(seed * 2.4) * 0.19) * t,
-    y: Math.max(floor, lip.y - (gravity * seconds * seconds) / 2),
-    z: lip.z + (BACKHOE_HOPPER.z - lip.z + Math.cos(seed * 1.7) * 0.14) * t,
+    x: lip.x + (target.x - lip.x) * t + gravity.x * bend,
+    y: lip.y + (target.y - lip.y) * t + gravity.y * bend,
+    z: lip.z + (target.z - lip.z) * t + gravity.z * bend,
+  };
+}
+
+/** Bounded Mars-gravity clods from accepted work; no resource authority. */
+export function backhoeDebris(cut: ScoopContact, age: number, seed: number): VolumePoint {
+  const t = Math.max(0, Math.min(1, age)) * 0.65;
+  const u = (Math.sin(seed * 7.1) + 1) / 2;
+  const radius = 0.05 + (seed % 5) * 0.035;
+  return {
+    x: cut.end.x + (cut.start.x - cut.end.x) * u + Math.sin(seed * 2.4) * radius * (1 + t),
+    y: cut.end.y + 0.035 + Math.max(0, (0.35 + u * 0.6) * t - (3.71 * t * t) / 2),
+    z: cut.end.z + (cut.start.z - cut.end.z) * u + Math.cos(seed * 1.7) * radius * (1 + t),
   };
 }

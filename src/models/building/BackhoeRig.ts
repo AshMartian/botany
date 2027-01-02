@@ -114,6 +114,7 @@ export function poseBackhoe(rig: BackhoeRig, target: Vector3, curl: number, worl
 }
 
 const cuttingProfiles = new WeakMap<BackhoeRig, number[]>();
+const supportScratch = new WeakMap<BackhoeRig, Float64Array>();
 /** Place the lowest steel edge at the cut floor, rather than burying the wrist.
  * Only the rigid bucket profile is sampled; decorative soil never changes IK. */
 export function poseBackhoeContact(rig: BackhoeRig, contact: Vector3, curl: number) {
@@ -125,37 +126,56 @@ export function poseBackhoeContact(rig: BackhoeRig, contact: Vector3, curl: numb
     const seen = new Set<string>();
     profile = [];
     for (let i = 0; i < positions.length; i += 3) {
-      const y = positions[i + 1],
+      const x = positions[i],
+        y = positions[i + 1],
         z = positions[i + 2],
-        key = `${y}:${z}`;
+        key = `${x}:${y}:${z}`;
       if (!seen.has(key)) {
-        profile.push(y, z);
+        profile.push(x, y, z);
         seen.add(key);
       }
     }
     cuttingProfiles.set(rig, profile);
   }
-  const pitch = 0.3 - Math.max(0, Math.min(1, curl)) * 1.15;
+  const yaw = Math.atan2(contact.x - rig.root.position.x, contact.z - rig.root.position.z);
+  const parent = rig.root.parent as TransformNode;
+  const up = Vector3.TransformNormal(
+    Vector3.Up(),
+    parent.computeWorldMatrix(true).clone().invert()
+  ).normalize();
+  const forward = new Vector3(Math.sin(yaw), 0, Math.cos(yaw));
+  const along = Vector3.Dot(up, forward);
+  // Keep the intended curl relative to gravity even when tracks sit on a ramp.
+  const pitch = -0.3 + Math.max(0, Math.min(1, curl)) * 1.15 + Math.atan2(along, up.y);
   const sin = Math.sin(pitch),
-    cos = Math.cos(pitch);
-  let minY = Infinity;
-  for (let i = 0; i < profile.length; i += 2)
-    minY = Math.min(minY, profile[i] * cos - profile[i + 1] * sin);
-  // The exact minimum height stays on the cut floor. Blend the horizontal
-  // support between nearby edges so switching lowest vertices cannot snap IK.
-  let edgeZ = 0,
+    cos = Math.cos(pitch),
+    sy = Math.sin(yaw),
+    cy = Math.cos(yaw);
+  let samples = supportScratch.get(rig);
+  if (!samples || samples.length !== (profile.length / 3) * 2)
+    supportScratch.set(rig, (samples = new Float64Array((profile.length / 3) * 2)));
+  let minimum = Infinity;
+  for (let i = 0; i < profile.length; i += 3) {
+    const x = profile[i],
+      y = profile[i + 1] * cos - profile[i + 2] * sin,
+      z = profile[i + 1] * sin + profile[i + 2] * cos;
+    const dot = (x * cy + z * sy) * up.x + y * up.y + (-x * sy + z * cy) * up.z;
+    minimum = Math.min(minimum, dot);
+    samples[(i / 3) * 2] = dot;
+    samples[(i / 3) * 2 + 1] = z;
+  }
+  let edge = 0,
     weight = 0;
-  for (let i = 0; i < profile.length; i += 2) {
-    const y = profile[i] * cos - profile[i + 1] * sin;
-    const w = Math.exp(-(y - minY) / 0.12);
-    edgeZ += w * (profile[i] * sin + profile[i + 1] * cos);
+  for (let i = 0; i < samples.length; i += 2) {
+    const w = Math.exp(-(samples[i] - minimum) / 0.12);
+    edge += samples[i + 1] * w;
     weight += w;
   }
-  edgeZ /= weight;
-  const yaw = Math.atan2(contact.x - rig.root.position.x, contact.z - rig.root.position.z);
+  edge /= weight;
+  const vertical = (minimum - edge * along) / Math.max(0.1, up.y);
   poseBackhoe(
     rig,
-    contact.subtract(new Vector3(Math.sin(yaw) * edgeZ, minY, Math.cos(yaw) * edgeZ)),
+    contact.subtract(forward.scale(edge).add(new Vector3(0, vertical, 0))),
     curl,
     pitch
   );
@@ -172,7 +192,8 @@ export function buildBackhoe(
   const scene = root.getScene(),
     turntable = new TransformNode(name + '_backhoe', scene);
   turntable.parent = root;
-  turntable.position.set(-0.45, 1.2, -0.15);
+  // Outboard bearing seat clears the fixed front mast and head during folding.
+  turntable.position.set(-0.65, 1.2, -0.15);
   turntable.metadata = { machineMechanism: 'excavation-backhoe' };
   const boom = new TransformNode(name + '_boom', scene);
   boom.parent = turntable;
@@ -228,7 +249,7 @@ export function buildBackhoe(
     MeshBuilder.CreateRibbon(
       name + '_bucket_shell',
       {
-        pathArray: [-0.65, 0.65].map((x) => profile.map(([y, z]) => new Vector3(x, y, z))),
+        pathArray: [-0.65, 0.65].map((x) => profile.map(([y, z]) => new Vector3(x, y, -z))),
         sideOrientation: Mesh.DOUBLESIDE,
       },
       scene
@@ -247,7 +268,7 @@ export function buildBackhoe(
       bucket,
       steel
     );
-    cheek.position.set(side * 0.65, -0.25, 0.15);
+    cheek.position.set(side * 0.65, -0.25, -0.15);
   }
   for (let tooth = 0; tooth < 6; tooth++) {
     const mesh = attach(
@@ -259,8 +280,8 @@ export function buildBackhoe(
       bucket,
       steel
     );
-    mesh.position.set(-0.53 + tooth * 0.212, -0.77, 0.69);
-    mesh.rotation.x = -0.18;
+    mesh.position.set(-0.53 + tooth * 0.212, -0.77, -0.69);
+    mesh.rotation.x = 0.18;
   }
   // Merge only parts that move rigidly together. Hydraulics retain two dynamic
   // thin-instance batches, rather than eight individual piston draw calls.

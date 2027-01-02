@@ -7,6 +7,7 @@ import { blockedFlowHint, lineHeading, stationName } from '@/models/machines/Con
 import { distance, linePath, type SiteLine } from '@/models/building/SitePlan';
 import { useMachineGlanceStore } from '@/stores/machineGlanceStore';
 import { type Reading } from '@/models/machines/AutomationFlow';
+import { automationCapability } from '@/models/machines/MachineAutomation';
 import type { Point2 } from '@/models/machines/Spatial';
 import type { ProductionSite } from '@/models/machines/Production';
 import { useProductionStore } from '@/stores/productionStore';
@@ -80,6 +81,7 @@ const entries = computed(() => {
   if (!props.sites.length || !production.ready) return result;
   const info = glance.network;
   for (const site of props.sites) {
+    if (automationCapability(site.blueprintId).conveyorTransit) continue;
     const signal = info.machines.get(site.id);
     if (signal) result.push({ id: site.id, title: name(site), signal, site, point: site.position });
   }

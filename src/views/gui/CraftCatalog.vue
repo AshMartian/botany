@@ -23,6 +23,7 @@ const props = withDefaults(
     batches?: number;
     search?: string;
     owner?: string;
+    stationId?: string;
     enabled?: boolean;
   }>(),
   { owner: 'hub', enabled: true }
@@ -38,7 +39,7 @@ const buildings = useBuildingStore(),
 // Crafting always includes eligible nearby storage, including older pack-only sessions.
 watchEffect(
   () => {
-    if (props.enabled && !materials.useStorage) materials.useStorage = true;
+    if (props.enabled && !props.stationId && !materials.useStorage) materials.useStorage = true;
   },
   { flush: 'sync' }
 );
@@ -71,7 +72,8 @@ const revealedKit = ref(''),
   budgetOnly = ref(false),
   category = ref('all');
 const saving = ref(''),
-  message = ref('');
+  message = ref(''),
+  feedbackHost = ref<HTMLElement>();
 const recipes = computed(() =>
   orderRecipes(
     buildings.availableRecipes.filter(
@@ -79,7 +81,10 @@ const recipes = computed(() =>
     )
   )
 );
-const check = useCraftOffers(() => count.value);
+const check = useCraftOffers(
+  () => count.value,
+  () => props.stationId
+);
 const caption = (r: ICraftingRecipe) =>
   r.name.replace(/^(?:Craft|Assemble|Build|Make|Create)\s+/i, '');
 const categories = computed(() => [
@@ -125,6 +130,7 @@ const {
 const info = computed(() => recipes.value.find((r) => r.id === infoId.value));
 function choose(r: ICraftingRecipe, event: Event) {
   if (ingredientPending.value || saving.value) return;
+  message.value = '';
   selection.value = r.id;
   inspect(r.id, event, true);
 }
@@ -149,7 +155,9 @@ async function craft(r: ICraftingRecipe) {
   message.value = '';
   selection.value = id;
   try {
-    const result = await buildings.craftRecipe(id, amount);
+    const result = await (props.stationId
+      ? buildings.craftRecipe(id, amount, undefined, props.stationId)
+      : buildings.craftRecipe(id, amount));
     if (owner === props.owner) message.value = result.message;
   } catch (error) {
     if (owner === props.owner)
@@ -162,7 +170,13 @@ async function craft(r: ICraftingRecipe) {
   }
 }
 watch([() => props.enabled, ingredientPending, saving], () => {
-  if (!props.enabled && !ingredientPending.value && !saving.value) closeInfo();
+  if (!props.enabled && !ingredientPending.value && !saving.value) {
+    message.value = '';
+    closeInfo();
+  }
+});
+watch([() => props.owner, () => props.stationId, selection, ingredient], () => {
+  if (!saving.value) message.value = '';
 });
 async function reveal(id: string) {
   query.value = '';
@@ -283,15 +297,28 @@ defineExpose({ reveal, blocked });
           @click="craft(r)"
         >
           <WorldBuildIcon name="build" /><span>{{
-            saving === r.id ? 'Saving…' : count > 1 && check(r).ok ? 'Craft ×' + check(r).amount : 'Craft'
+            saving === r.id
+              ? 'Saving…'
+              : count > 1 && check(r).ok
+                ? 'Craft ×' + check(r).amount
+                : 'Craft'
           }}</span>
         </BuildAction>
       </CatalogTile></CatalogGrid
     >
     <p v-if="!visible.length">No recipes match. Clear search or filters to see more.</p>
-    <p v-if="message || saving" role="status" aria-live="polite" data-testid="craft-feedback-toast">
-      {{ saving ? 'Saving craft…' : message }}
-    </p>
+    <Teleport :to="feedbackHost || 'body'" :disabled="!feedbackHost"
+      ><p
+        v-if="message || saving"
+        class="craft-feedback"
+        :class="{ 'in-details': !!feedbackHost }"
+        role="status"
+        aria-live="polite"
+        data-testid="craft-feedback-toast"
+      >
+        {{ saving ? 'Saving craft…' : message }}
+      </p></Teleport
+    >
     <CatalogPopover
       :open="infoOpen"
       :suspended="!enabled"
@@ -306,14 +333,14 @@ defineExpose({ reveal, blocked });
       @enter="enter"
       @leave="leave"
       ><ResourceRecipeGuide
+        :station-id="stationId"
         v-if="ingredient"
         :item="ingredient.item"
         :amount="ingredient.amount"
         :return-label="info?.name ?? 'Recipe'"
         :enabled="enabled"
         @back="returnToItem"
-        @pending="ingredientPending = $event"
-      />
+        @pending="ingredientPending = $event" />
       <template v-else-if="info"
         ><p>{{ info.description }}</p>
         <div class="ingredients">
@@ -326,7 +353,7 @@ defineExpose({ reveal, blocked });
               showIngredient(
                 ingredientId(String(name)),
                 String(name),
-                Math.max(1, q * count - materials.count(String(name)))
+                Math.max(1, q * count - materials.count(String(name), stationId))
               )
             "
           >
@@ -334,18 +361,27 @@ defineExpose({ reveal, blocked });
               ><ResourceItemIcon :item="ingredientId(String(name))" decorative />{{ name }}</span
             >
             <span
-              >{{ q }} / batch · {{ materials.count(String(name)) }} available ·
-              <template v-if="check(info).ok && check(info).amount < count">{{ q * check(info).amount }} now · {{ q * count }} requested</template>
+              >{{ q }} / batch · {{ materials.count(String(name), stationId) }} available<template
+                v-if="materials.reservedCraft(String(name), stationId) > 0"
+              >
+                · {{ materials.reservedCraft(String(name), stationId) }} in use</template
+              >
+              ·
+              <template v-if="check(info).ok && check(info).amount < count"
+                >{{ q * check(info).amount }} now · {{ q * count }} requested</template
+              >
               <template v-else>{{ q * count }} total</template></span
             >
           </button>
         </div>
         <p v-if="check(info).ok && count > 1">{{ check(info).title }}</p>
-        <p v-else>Output: {{ info.outputQuantity * count }} to pack ({{ info.outputQuantity }} / batch)</p>
+        <p v-else>
+          Output: {{ info.outputQuantity * count }} to pack ({{ info.outputQuantity }} / batch)
+        </p>
         <p v-if="!check(info).ok" role="note">{{ check(info).reason }}</p>
         <p v-if="!enabled">Crafting is unavailable in this context.</p></template
-      ></CatalogPopover
-    >
+      ><template #footer><div v-if="!ingredient" ref="feedbackHost" /></template
+    ></CatalogPopover>
   </section>
 </template>
 <style scoped>
@@ -372,6 +408,21 @@ defineExpose({ reveal, blocked });
   min-width: 0;
   font: 13px/1.4 system-ui;
   color: #dfedf5;
+}
+.craft-feedback {
+  position: sticky;
+  bottom: 0;
+  z-index: 2;
+  margin: 0;
+  padding: 8px;
+  border: 1px solid #35596b;
+  border-radius: 6px;
+  background: #102835;
+}
+.craft-feedback.in-details {
+  position: static;
+  border-width: 1px 0 0;
+  border-radius: 0;
 }
 .search-row {
   display: flex;
