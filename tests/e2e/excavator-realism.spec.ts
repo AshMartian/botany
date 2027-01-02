@@ -23,11 +23,41 @@ test('backhoe executes separate shallow powered strokes, pauses and restores its
   if (info.project.use.hasTouch) await play.tap();
   else await play.click();
   await ready(page);
-  const id = await page.evaluate(() => {
-    const debug = (window as any).__GAME_DEBUG__;
-    debug.placeBuildingNearPlayer('wind_turbine_01', -12, -5);
-    debug.placeBuildingNearPlayer('wind_turbine_01', 12, -5);
-    return debug.placeBuildingNearPlayer('excavator_01', 0, 4) as string;
+  const id = await page.evaluate(async () => {
+    const debug = (window as any).__GAME_DEBUG__,
+      stores = (document.querySelector('#app') as any).__vue_app__.config.globalProperties.$pinia
+        ._s;
+    const manager = window.terrainManager!,
+      address = manager.debugStatus().playerChunk;
+    const native = manager.loadedChunks.get(manager.getChunkKey(address.x, address.y))!.getMesh()!;
+    const origin = {
+      x: address.x * 128 - native.position.x,
+      z: address.y * 128 - native.position.z,
+    };
+    const anchor = (id: string) => {
+      const site = stores.get('building').placedBuildings.find((s: any) => s.id === id);
+      site.anchorVersion = 2;
+      site.globalPosition = {
+        x: site.position.x + origin.x,
+        y: site.position.y,
+        z: site.position.z + origin.z,
+      };
+    };
+    // Anchor and persist the unpowered rig BEFORE adding power. Changing its
+    // coordinates after a first scoop would invalidate its own work-order stamp.
+    const id = debug.placeBuildingNearPlayer('excavator_01', 0, 4) as string;
+    anchor(id);
+    await debug.savePreparedBuildings([id]);
+    const unit = stores.get('production').data.units[id];
+    if (unit?.excavationScoop || unit?.progress > 0)
+      throw Error('Prepared rig worked before power setup');
+    const turbines = [
+      debug.placeBuildingNearPlayer('wind_turbine_01', -12, -5),
+      debug.placeBuildingNearPlayer('wind_turbine_01', 12, -5),
+    ];
+    turbines.forEach(anchor);
+    await debug.savePreparedBuildings(turbines);
+    return id;
   });
   await page.waitForFunction(
     (id) => !!window.scene.getTransformNodeByName(`placed_${id}_backhoe`),
@@ -66,16 +96,7 @@ test('backhoe executes separate shallow powered strokes, pauses and restores its
       a = m.debugStatus().playerChunk,
       native = m.loadedChunks.get(m.getChunkKey(a.x, a.y))!.getMesh()!,
       origin = { x: a.x * 128 - native.position.x, z: a.y * 128 - native.position.z };
-    for (const site of sites) {
-      site.anchorVersion = 2;
-      site.globalPosition = {
-        x: site.position.x + origin.x,
-        y: site.position.y,
-        z: site.position.z + origin.z,
-      };
-    }
-    // Persist the explicitly seeded engineering structures, without paying/claiming a build.
-    await (window as any).__GAME_DEBUG__.savePreparedBuildings(sites.map((s: any) => s.id));
+    // The review camera changes only the view; anchored rig/order state stays intact.
     const site = sites.find((s: any) => s.id === id),
       scene = window.scene,
       V = scene.activeCamera!.position.constructor as any;

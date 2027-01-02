@@ -1,3 +1,4 @@
+import { ExcavationRefused } from '@/models/terrain/ExcavationErrors';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { reactive } from 'vue';
 import {
@@ -69,6 +70,21 @@ describe('worker-owned terrain preparation', () => {
     expect(worker.posts).toHaveLength(2);
     worker.reply(1);
     expect(jobs.read(input, true).manualRemainder).toBe(0);
+    jobs.dispose();
+  });
+  it('serializes a consumed prepared history once and evicts that exact canonical key', () => {
+    const worker = new FakeWorker(),
+      jobs = new ExcavationJobs(() => worker),
+      snapshot = job();
+    const encode = vi.fn(() => snapshot),
+      input = Object.assign({ ...snapshot }, { toJSON: encode });
+    expect(() => jobs.read(input)).toThrow(ExcavationPending);
+    worker.reply();
+    encode.mockClear();
+    expect(jobs.read(input, true)).toEqual(newExcavation());
+    expect(encode).toHaveBeenCalledTimes(1);
+    expect(() => jobs.read(input)).toThrow(ExcavationPending);
+    expect(worker.posts).toHaveLength(2);
     jobs.dispose();
   });
   it.each(['error', 'timeout', 'messageerror'] as const)(
@@ -145,5 +161,63 @@ it('snapshots typed grids once per view and never publishes a late result for a 
   worker.reply(1, { parts: { current: true } });
   expect(poll('after').parts).toEqual({ current: true });
   expect(snapshot).toHaveBeenCalledTimes(2);
+  jobs.dispose();
+});
+
+it('retains a deterministic worker refusal until its geometry input changes', () => {
+  vi.useFakeTimers();
+  const worker = new FakeWorker(),
+    jobs = new ExcavationJobs(() => worker),
+    input = job();
+  expect(() => jobs.read(input)).toThrow(ExcavationPending);
+  worker.onmessage?.({
+    data: { id: worker.posts[0].id, error: 'Backfill unavailable here', refused: true },
+  } as MessageEvent);
+  for (let i = 0; i < 3; i++) {
+    vi.advanceTimersByTime(6000);
+    expect(() => jobs.read(input)).toThrow(ExcavationRefused);
+  }
+  expect(worker.posts).toHaveLength(1);
+  const changed = job();
+  changed.state.removedVolume = 1;
+  expect(() => jobs.read(changed)).toThrow(ExcavationPending);
+  expect(worker.posts).toHaveLength(2);
+  jobs.dispose();
+});
+
+it('retires a trapped WASM worker without retrying the failed input or accepting queued terrain', async () => {
+  vi.useFakeTimers();
+  const workers: FakeWorker[] = [];
+  const jobs = new ExcavationJobs(() => {
+    const w = new FakeWorker();
+    workers.push(w);
+    return w;
+  });
+  const input = job('trap'),
+    queued = job('queued');
+  const first = jobs.prepare(input),
+    second = jobs.prepare(queued);
+  const refusedFirst = expect(first).rejects.toThrow(ExcavationRefused);
+  const refusedSecond = expect(second).rejects.toThrow('Terrain worker restarted');
+  workers[0].onmessage?.({
+    data: { id: workers[0].posts[0].id, error: 'memory access out of bounds', fatal: true },
+  } as MessageEvent);
+  await refusedFirst;
+  await refusedSecond;
+  expect(workers[0].terminate).toHaveBeenCalledTimes(1);
+  expect(jobs.diagnostics.pendingJobs).toBe(0);
+  expect(() => jobs.read(input)).toThrow(ExcavationRefused);
+  expect(workers).toHaveLength(1);
+  vi.advanceTimersByTime(5001);
+  const next = jobs.prepare(queued);
+  expect(workers).toHaveLength(2);
+  workers[0].reply(0); // Late callbacks from retired work cannot affect the new owner.
+  workers[0].onerror?.({} as ErrorEvent);
+  workers[0].onmessageerror?.({} as MessageEvent);
+  expect(workers[1].terminate).not.toHaveBeenCalled();
+  expect(jobs.diagnostics.pendingJobs).toBe(1);
+  workers[1].reply(0);
+  expect(await next).toEqual(newExcavation());
+  expect(jobs.latest?.fatal).not.toBe(true);
   jobs.dispose();
 });

@@ -2,7 +2,7 @@
   <aside
     v-if="id && panel"
     class="tool-overlay no_focus_game"
-    :class="{ scanner: id === 'scanner' }"
+    :class="{ scanner: id === 'scanner', shovel: id === 'shovel' }"
     aria-label="Tool settings"
     @pointerdown.stop
     @mousedown.stop
@@ -121,7 +121,9 @@
       <small v-if="!glance.card">{{ panel.hint }}</small>
       <div v-if="id !== 'scanner' && panel.status" role="status">{{ panel.status }}</div>
     </div>
-    <small v-if="locked" class="unlock">{{ machineKeyInUse('Q') ? 'Esc' : 'Q' }} · Show cursor</small>
+    <small v-if="locked" class="unlock"
+      >{{ machineKeyInUse('Q') ? 'Esc' : 'Q' }} · Show cursor</small
+    >
   </aside>
 </template>
 <script setup lang="ts">
@@ -144,9 +146,7 @@ const inventory = useInventoryStore();
 const buildings = useBuildingStore();
 const id = computed(() => gearId(inventory.loadout.hand?.id));
 const panel = computed(() =>
-  id.value && !isWorldUIBlocked() && !buildings.isPlacing
-    ? toolSettings[id.value]?.()
-    : undefined
+  id.value && !isWorldUIBlocked() && !buildings.isPlacing ? toolSettings[id.value]?.() : undefined
 );
 // Keep the finding visible when a long completion message adds guidance.
 // The full message remains available in More.
@@ -400,7 +400,8 @@ small {
   .choices {
     grid-template-columns: 1fr;
   }
-  .scanner .choices {
+  .scanner .choices,
+  .shovel .choices {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
   .scanner .choices button {

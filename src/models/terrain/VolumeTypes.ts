@@ -45,6 +45,32 @@ export interface VolumeSettlement {
   drop: number;
 }
 
+/** Paid regolith is placed after the cuts/falls present at that moment. Later
+ * cuts can remove it again; it never recreates already removed mineral. */
+export interface VolumeFill {
+  id: string;
+  afterCut: number;
+  afterFall: number;
+  brush: VolumeBrush;
+  verticalScale: number;
+  ceilingY?: number;
+  /** Inverse native-height warp for a canonical copy edited from another chart. */
+  heightOffsets?: number[];
+  /** Rotation of the finite brush tessellation in a canonical chart copy. */
+  yaw?: number;
+  /** Accepted positive soil only. Persist once so support is not recomputed
+   * against a later/foreign edit during cold replay or chart projection. */
+  material?: {
+    origin: VolumePoint;
+    positions: number[];
+    indices: number[];
+    /** Preserve the kernel's Float32 reconstruction contract, not just its triangles. */
+    tolerance?: number;
+    mergeFromVert?: number[];
+    mergeToVert?: number[];
+  };
+}
+
 /** A terrain grid sector. Heights are global Y; origin.y is the solid floor. */
 export interface VolumePatch {
   key: string;
@@ -56,6 +82,7 @@ export interface VolumePatch {
   heights: number[];
   cuts: VolumeBrush[];
   settlements?: VolumeSettlement[];
+  fills?: VolumeFill[];
 }
 
 /** Positions are relative to patch.origin; indices use Babylon's winding. */

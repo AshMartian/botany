@@ -16,10 +16,10 @@ import { showBrush, kickSoil } from './ToolPreview';
 import { useExcavationToolStore } from '@/stores/excavationToolStore';
 import { planResourceConsumption, hasRequiredResources } from '@/models/inventory/ResourceCost';
 // src/services/RegolithCollector.ts
-import { PickingInfo, Scene } from '@babylonjs/core';
+import { PickingInfo, Scene, type Observer, type Node } from '@babylonjs/core';
 import { InteractionHandler } from '@/services/CrosshairService';
 import { useInventoryStore, planInventoryAddition } from '@/stores/inventoryStore';
-import { usePlayerStore } from '@/stores/playerStore';
+import { usePlayerStore, type WorldAction } from '@/stores/playerStore';
 import { Regolith, Soil } from '@/models/inventory/items';
 import TerrainModificationManager from '@/models/terrain/TerrainModificationManager';
 
@@ -33,21 +33,63 @@ class RegolithCollector implements InteractionHandler {
   }
   private lastCollectionTime = 0;
   private grade?: number;
+  private preview?: {
+    mesh: PickingInfo['pickedMesh'];
+    x: number;
+    y: number;
+    z: number;
+    mode: string;
+    revision: number;
+    state: unknown;
+    at: number;
+    plan: ReturnType<TerrainModificationManager['quoteShovel']>;
+  };
+  private previewObserver?: Observer<Node>;
   public endStroke() {
     this.grade = undefined;
   }
-  private plan(hit: PickingInfo) {
+  public get strokeGrade() {
+    return this.grade;
+  }
+  public holdGrade(height: number) {
+    this.grade ??= height;
+  }
+  private plan(hit: PickingInfo, preview = false) {
     const mode = this.mode ?? 'Dig',
       mesh = hit.pickedMesh,
       point = hit.pickedPoint;
     if (!mesh || !point) return;
+    const y = mode === 'Flatten' ? (this.grade ?? point.y) : point.y;
+    const revision = mesh.metadata?.terrainNormalRevision ?? 0,
+      state = useProductionStore().data.excavation;
+    const previous = this.preview,
+      at = performance.now();
+    if (
+      preview &&
+      previous?.mesh === mesh &&
+      previous.mode === mode &&
+      previous.revision === revision &&
+      previous.state === state &&
+      at - previous.at < 100 &&
+      Math.hypot(point.x - previous.x, y - previous.y, point.z - previous.z) <= 0.08
+    )
+      return previous.plan;
     const id = mesh.name.split('_').slice(-2).join('_');
     this.modificationManager.setScene(mesh.getScene());
-    return this.modificationManager.quoteShovel(
-      id,
-      { x: point.x, y: mode === 'Flatten' ? (this.grade ?? point.y) : point.y, z: point.z },
-      mode
-    );
+    const plan = this.modificationManager.quoteShovel(id, { x: point.x, y, z: point.z }, mode);
+    if (preview) {
+      if (this.preview?.mesh !== mesh) {
+        if (this.preview?.mesh && this.previewObserver)
+          this.preview.mesh.onDisposeObservable.remove(this.previewObserver);
+        this.previewObserver =
+          mesh.onDisposeObservable.addOnce(() => {
+            this.preview = undefined;
+            this.previewObserver = undefined;
+          }) ?? undefined;
+      }
+      this.preview = { mesh, x: point.x, y, z: point.z, mode, revision, state, at, plan };
+    }
+    return plan;
   }
   private scoop(hit?: PickingInfo | null): {
     item: Regolith | Soil;
@@ -156,19 +198,28 @@ class RegolithCollector implements InteractionHandler {
     resourceDelta?: number;
     detail?: string;
     disabled?: boolean;
+    cooldown?: WorldAction['cooldown'];
   } {
     const mode = this.mode;
     const inv = useInventoryStore();
-    const plan = hit && this.plan(hit);
-    const blocked = (text: string, detail?: string) => {
+    const plan = hit && this.plan(hit, true);
+    const blocked = (text: string, detail?: string, waiting = false) => {
       if (mode && hit && inv.loadout.hand?.id === 'shovel') showBrush(hit, mode, true);
-      return { text, detail, disabled: true };
+      return {
+        text,
+        detail,
+        disabled: true,
+        ...(waiting ? { cooldown: { readyAt: 0, durationMs: 0, pending: true } } : {}),
+      };
     };
     if (!plan || plan === 'loading')
-      return blocked('Ground loading', 'Wait for the terrain to load.');
-    if (plan === 'busy') return blocked('Ground changing', 'Try again in a moment.');
+      return blocked('Ground loading', 'Wait for the terrain to load.', true);
+    if (plan === 'busy') return blocked('Ground changing', 'Try again in a moment.', true);
     if (plan === 'foundation') return blocked('Foundation nearby', 'Aim away from the structure.');
-    if (plan === 'excavation') return blocked('Excavation nearby', 'Aim beyond the dig site.');
+    // The higher-priority solid provider owns the cave-edge envelope. A lower
+    // native refusal must not overwrite that preview while offers are merged.
+    if (plan === 'excavation')
+      return { text: 'Excavation nearby', detail: 'Aim beyond the dig site.', disabled: true };
     if (!plan.changed) return blocked(mode === 'Flatten' ? 'Already level' : 'Try another spot');
     if (!mode && !inv.hasSpaceForItem(this.scoop(hit).item))
       return blocked('Inventory full', 'Store resources to collect more.');

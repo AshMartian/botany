@@ -5,6 +5,8 @@ export default defineConfig({
   testMatch: [
     'regolith-collection.spec.ts',
     'auger-worker.spec.ts',
+    'volume-shovel.spec.ts',
+    'hybrid-held-shovel.spec.ts',
     'terrain-notification-layout.spec.ts',
     'excavator-realism.spec.ts',
     'excavator-seams.spec.ts',

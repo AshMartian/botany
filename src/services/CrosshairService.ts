@@ -349,7 +349,7 @@ class CrosshairService {
       hit.hit &&
       (near ||
         ((tool === 'shovel' || tool === 'pickaxe') &&
-          hit.pickedMesh?.metadata?.isTerrainChunk &&
+          (hit.pickedMesh?.metadata?.isTerrainChunk || hit.pickedMesh?.metadata?.volumetricTerrain) &&
           hit.distance <= range) ||
         (tool === 'pickaxe' &&
           ['iron', 'aluminium'].includes(hit.pickedMesh?.metadata?.resourceType) &&
@@ -449,6 +449,8 @@ class CrosshairService {
       tool: inventory.loadout.hand?.stackId,
       mode: inventory.shovelMode,
       toolAction:
+        (!inventory.loadout.hand && action.icon === 'collect' &&
+          !!(this.currentHit?.pickedMesh?.metadata?.isTerrainChunk || this.currentHit?.pickedMesh?.metadata?.volumetricTerrain)) ||
         (['shovel', 'pickaxe'].includes(inventory.loadout.hand?.id ?? '') &&
           ['terrain', 'collect'].includes(action.icon ?? '')) ||
         (inventory.loadout.hand?.id === 'auger' && action.icon === 'auger'),
@@ -578,6 +580,7 @@ class CrosshairService {
       const handCollection =
         !inv.loadout.hand &&
         (this.currentHit?.pickedMesh?.metadata?.isTerrainChunk ||
+          this.currentHit?.pickedMesh?.metadata?.volumetricTerrain ||
           isTapPickup(this.currentHit?.pickedMesh) ||
           ['iron', 'aluminium'].includes(this.currentHit?.pickedMesh?.metadata?.resourceType));
       // A late rendered recovery must not consume another full input cooldown.

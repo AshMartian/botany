@@ -156,6 +156,65 @@ describe('ExcavationService real NullEngine integration', () => {
     clearVolumeKernelCache();
   });
 
+  it('backfills and re-digs a four-sector cavity with exact soil accounting and immutable native support', async () => {
+    const state=newProduction();
+    useProductionStore().data=state;
+    const native=chunks.get('0:0')!.getMutablePositions().slice();
+    const center={x:8,y:-1,z:8};
+    const excavated=service.cut(state,center,2,true,'initial-cave');
+    state.excavation={...excavated.state,manualRemainder:0};
+    state.ore=excavated.ore;
+    const cutIDs=Object.values(state.excavation.patches).flatMap(p => p.cuts.map(c => c.id));
+    const reserves=JSON.stringify(state.ore);
+    const request={id:'paid-fill',center:{x:8,y:-2.8,z:8},radius:1.65,verticalScale:0.35/1.65};
+    const quote=await service.prepareBackfill(state,request);
+    const filled=service.backfill(state,request);
+    expect(filled.addedVolume).toBeGreaterThan(0.01);
+    expect(filled.addedVolume).toBeCloseTo(quote.addedVolume,6);
+    expect(filled.regolith).toBe(quote.regolith);
+    expect(filled.regolith*4-filled.addedVolume).toBeCloseTo(filled.state.manualRemainder,6);
+    expect(Object.values(filled.state.patches).flatMap(p => p.cuts.map(c => c.id))).toEqual(cutIDs);
+    expect(JSON.stringify(state.ore)).toBe(reserves);
+    state.excavation=filled.state;
+    expect(service.backfill(state,request).addedVolume).toBe(0);
+    const restored=restoreProduction(JSON.parse(JSON.stringify(state)));
+    expect(restored.excavation).toEqual(state.excavation);
+    clearVolumeKernelCache();
+    const removed=service.cut(restored,center,2,true,'redig-fill');
+    expect(removed.removedVolume).toBeCloseTo(filled.addedVolume,5);
+    expect(removed.regolith*4+removed.state.manualRemainder).toBeCloseTo(filled.regolith*4,5);
+    expect(removed.ore).toEqual(state.ore);
+    expect(Array.from(chunks.get('0:0')!.getMutablePositions())).toEqual(Array.from(native));
+    expect(Object.keys(filled.state.patches)).toHaveLength(4);
+  });
+
+  it('shovels a loaded saved cave below24m across a sector seam without widening the auger limit',()=>{
+    const state=newProduction(),center={x:8,y:-30,z:8};
+    const patches=service.sectors({id:'layout',center:{x:8,y:-1,z:8},radius:2},newExcavation())
+      .map(p=>({...p,origin:{...p.origin,y:-70},cuts:[{id:'saved-deep-cave',center,radius:2}]}));
+    state.excavation={...newExcavation(),patches:Object.fromEntries(patches.map(p=>[p.key,p]))};
+    useProductionStore().data=state;sync();
+    const face=scene.metadata.excavationSurfaces[0] as Mesh;
+    expect(face?.metadata?.patchKey).toBeTruthy();
+    const floor={x:8,y:-31.65,z:8};
+    expect(()=>service.cut(state,floor,0.65,true,'ordinary-deep')).toThrow(/24 m/);
+    expect(()=>service.cut(state,floor,2,true,'oversize',undefined,undefined,false,undefined,face.metadata.patchKey)).toThrow(/loaded cavity/);
+    expect(()=>service.cut(state,floor,0.65,true,'stale',undefined,undefined,false,undefined,'missing')).toThrow(/loaded cavity/);
+    const removed=service.cut(state,floor,0.65,true,'contact-shovel',undefined,undefined,false,undefined,face.metadata.patchKey);
+    expect(removed.removedVolume).toBeGreaterThan(0.01);
+    expect(Object.values(removed.state.patches).filter(p=>p.cuts.some(c=>c.id==='contact-shovel')).length).toBeGreaterThan(1);
+    state.excavation=removed.state;state.ore=removed.ore;sync();
+    const wallPoint={x:9.7,y:-30,z:8},wall=(scene.metadata.excavationSurfaces as Mesh[]).find(m=>{
+      m.computeWorldMatrix();const b=m.getBoundingInfo().boundingBox;
+      return b.minimumWorld.x<=wallPoint.x && b.maximumWorld.x>=wallPoint.x;
+    })!;
+    const deepWall=service.cut(state,wallPoint,0.65,true,'contact-wall',undefined,undefined,false,undefined,wall.metadata.patchKey);
+    expect(deepWall.removedVolume).toBeGreaterThan(0.01);
+    const restored=restoreProduction(JSON.parse(JSON.stringify({...state,excavation:deepWall.state,ore:deepWall.ore})));
+    expect(restored.excavation).toEqual(deepWall.state);
+    expect(restored.ore).toEqual(deepWall.ore);
+  });
+
   it('breaches the surface and joins paid lift sections without a terrain cap or duplicate spoil', () => {
     const state = newProduction(),
       unit = unitFor(state, 'shaft');

@@ -1,3 +1,4 @@
+import { volumeGridHeight } from './VolumeGrid';
 import { validGeologyRegistration, type GeologyRegistration } from './GeologyRegistration';
 import type { VolumeBrush, VolumePatch } from './VolumeTypes';
 
@@ -21,6 +22,8 @@ export interface ExcavationState {
   autoRemainder?: Record<string, number>;
   /** Durable scoop cooldown in milliseconds; absent in older saves. */
   manualReadyAt?: number;
+  /** Cumulative uniquely paid/backfilled cubic metres; does not rewind extraction. */
+  filledVolume?: number;
 }
 
 export const MAX_EXCAVATION_PATCHES = 4096;
@@ -34,6 +37,12 @@ export function withinExcavationCutBudget(cuts: readonly VolumeBrush[]) {
 }
 const MAX_COORDINATE = 1e9;
 export const MAX_EXCAVATION_VOLUME = 1e12;
+export const MAX_EXCAVATION_FILLS = 128;
+// Count serialized sector/chart copies, not just unique edit IDs. Bound this
+// before walking every number so an oversized save cannot monopolize hydration.
+export const MAX_FILL_VERTICES = 65536;
+export const MAX_FILL_TRIANGLES = 131072;
+export const MAX_SAVED_FILLS = 4096;
 const SECTOR_CELLS = 8;
 export const REGOLITH_VOLUME = 4;
 
@@ -157,6 +166,104 @@ export function isSavedVolumePatch(value: unknown): value is SavedVolumePatch {
     )
   )
     return false;
+  if (value.fills !== undefined) {
+    if (!Array.isArray(value.fills) || value.fills.length > MAX_EXCAVATION_FILLS) return false;
+    const ids = new Set<string>();
+    let lastCut = -1,
+      lastFall = -1;
+    const fallCuts: number[] = [];
+    for (const fall of Array.isArray(value.settlements) ? value.settlements : []) {
+      if (
+        !record(fall) ||
+        !integer(fall.afterCut, 0, Array.isArray(value.cuts) ? value.cuts.length : 0)
+      )
+        return false;
+      fallCuts.push(fall.afterCut);
+    }
+    for (const fill of value.fills) {
+      if (
+        !record(fill) ||
+        !key(fill.id) ||
+        ids.has(fill.id) ||
+        !integer(fill.afterCut, 0, Array.isArray(value.cuts) ? value.cuts.length : 0) ||
+        !integer(
+          fill.afterFall,
+          0,
+          Array.isArray(value.settlements) ? value.settlements.length : 0
+        ) ||
+        !isVolumeBrush(fill.brush) ||
+        fill.brush.axis !== undefined ||
+        fill.brush.protectedColumns !== undefined ||
+        fill.brush.quarryColumn !== undefined ||
+        fill.brush.floorSlope !== undefined ||
+        !finite(fill.verticalScale, 0.001, 1) ||
+        (fill.ceilingY !== undefined && !finite(fill.ceilingY))
+      )
+        return false;
+      if (fill.yaw !== undefined && !finite(fill.yaw, -2 * Math.PI, 2 * Math.PI)) return false;
+      if (fill.material === undefined) return false;
+      if (fill.material !== undefined) {
+        const m = fill.material;
+        if (
+          !record(m) ||
+          !record(m.origin) ||
+          ![m.origin.x, m.origin.y, m.origin.z].every((v) => finite(v)) ||
+          !Array.isArray(m.positions) ||
+          !Array.isArray(m.indices) ||
+          m.positions.length > 12288 ||
+          m.indices.length > 24576 ||
+          (m.tolerance !== undefined && !finite(m.tolerance, 0, 0.001)) ||
+          ((m.mergeFromVert !== undefined || m.mergeToVert !== undefined) &&
+            (!Array.isArray(m.mergeFromVert) ||
+              !Array.isArray(m.mergeToVert) ||
+              m.mergeFromVert.length !== m.mergeToVert.length ||
+              m.mergeFromVert.length > m.positions.length / 3 ||
+              ![...m.mergeFromVert, ...m.mergeToVert].every((i) =>
+                integer(i, 0, (m.positions as unknown[]).length / 3 - 1)
+              ))) ||
+          m.positions.length % 3 ||
+          m.indices.length % 3 ||
+          !m.positions.every((v) => finite(v, -4096, 4096)) ||
+          !m.indices.every((i) => integer(i, 0, (m.positions as unknown[]).length / 3 - 1)) ||
+          (m.positions.length === 0
+            ? m.indices.length !== 0
+            : m.positions.length < 12 || m.indices.length < 12)
+        )
+          return false;
+        const patch = value as unknown as VolumePatch;
+        for (let i = 0; i < m.positions.length; i += 3) {
+          const x = (m.positions[i] as number) + Number(m.origin.x) - patch.origin.x;
+          const y = (m.positions[i + 1] as number) + Number(m.origin.y);
+          const z = (m.positions[i + 2] as number) + Number(m.origin.z) - patch.origin.z;
+          if (
+            x < -0.003 ||
+            x > patch.width + 0.003 ||
+            z < -0.003 ||
+            z > patch.depth + 0.003 ||
+            y < patch.origin.y - 0.003 ||
+            y > volumeGridHeight(patch, patch.heights, x, z) + 0.003
+          )
+            return false;
+        }
+      }
+      if (
+        fill.heightOffsets !== undefined &&
+        (!Array.isArray(fill.heightOffsets) ||
+          fill.heightOffsets.length !== value.heights.length ||
+          !fill.heightOffsets.every((h: unknown) => finite(h, -4096, 4096)))
+      )
+        return false;
+      if (fill.afterCut < lastCut || fill.afterFall < lastFall) return false;
+      if (
+        fill.afterFall < fallCuts.filter((c) => c < Number(fill.afterCut)).length ||
+        (Number(fill.afterFall) > 0 && fallCuts[Number(fill.afterFall) - 1] > Number(fill.afterCut))
+      )
+        return false;
+      ids.add(fill.id);
+      lastCut = fill.afterCut as number;
+      lastFall = fill.afterFall as number;
+    }
+  }
   if (value.settlements !== undefined) {
     if (!Array.isArray(value.settlements) || value.settlements.length > 128) return false;
     const ids = new Set<string>();
@@ -209,6 +316,8 @@ export function isExcavation(value: unknown): value is ExcavationState {
     return false;
   if (value.manualReadyAt !== undefined && !finite(value.manualReadyAt, 0, Number.MAX_SAFE_INTEGER))
     return false;
+  if (value.filledVolume !== undefined && !finite(value.filledVolume, 0, MAX_EXCAVATION_VOLUME))
+    return false;
   if (
     value.autoRemainder !== undefined &&
     (!record(value.autoRemainder) ||
@@ -225,7 +334,28 @@ export function isExcavation(value: unknown): value is ExcavationState {
   const seen = new Set<string>();
   const falls = new Map<string, string>();
   let fallVertices = 0;
+  let fillVertices = 0,
+    fillTriangles = 0,
+    savedFills = 0;
   for (const [id, patch] of patches) {
+    if (!record(patch)) return false;
+    if (patch.fills !== undefined) {
+      if (!Array.isArray(patch.fills) || patch.fills.length > MAX_EXCAVATION_FILLS) return false;
+      savedFills += patch.fills.length;
+      if (savedFills > MAX_SAVED_FILLS) return false;
+      for (const fill of patch.fills) {
+        if (
+          !record(fill) ||
+          !record(fill.material) ||
+          !Array.isArray(fill.material.positions) ||
+          !Array.isArray(fill.material.indices)
+        )
+          return false;
+        fillVertices += fill.material.positions.length / 3;
+        fillTriangles += fill.material.indices.length / 3;
+        if (fillVertices > MAX_FILL_VERTICES || fillTriangles > MAX_FILL_TRIANGLES) return false;
+      }
+    }
     if (!key(id) || !isSavedVolumePatch(patch) || patch.key !== id || seen.has(sectorId(patch)))
       return false;
     seen.add(sectorId(patch));

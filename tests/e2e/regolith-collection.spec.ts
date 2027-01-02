@@ -2,7 +2,7 @@ import { countUiClicks } from './helpers/uiAudit';
 import { collectionMotion } from '../../src/models/common/character/ActionMotion';
 import { test, expect, type Page } from '@playwright/test';
 import fs from 'node:fs';
-import { ready, failureState } from './helpers/excavatorReview';
+import { ready, failureState, seedLegacyTerrainLocation } from './helpers/excavatorReview';
 
 test.afterEach(async ({ page }, info) => failureState(page, info));
 
@@ -15,10 +15,11 @@ async function aimPhysicalSurface(page: Page, tool: string) {
   // Native cap slopes are real terrain, not the flat RAW fixture. Look around
   // for supported ground instead of requiring a downhill target to be reachable.
   for (const yawOffset of [0, Math.PI / 2, -Math.PI / 2, Math.PI]) {
-    await page.evaluate(
-      (yaw) => ((window as any).camera.meshHead.rotation.y = yaw),
-      initialYaw + yawOffset
-    );
+    await page.evaluate((yaw) => {
+      const head = (window as any).camera.meshHead;
+      head.rotation.y = yaw;
+      window.scene.getMeshByName(head.name.replace('playerHead_', 'playerFoot_'))!.rotation.y = yaw;
+    }, initialYaw + yawOffset);
     for (let i = 0; startPitch + i * 0.025 <= 1.501; i++) {
       await page.evaluate(
         (pitch) => ((window as any).camera.meshHead.rotation.x = pitch),
@@ -80,6 +81,7 @@ for (const scenario of [
     await page.route('https://ashmartian.com/mars/patch_*.raw', (r) =>
       r.fulfill({ body: raw, contentType: 'application/octet-stream' })
     );
+    if (!boundary && !pole) await seedLegacyTerrainLocation(page);
     if (boundary || pole)
       await page.addInitScript((pole) => {
         if (!localStorage.getItem('playerGlobalPosition'))

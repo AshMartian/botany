@@ -78,3 +78,20 @@ export function isExcavatedSector(
   }
   return false;
 }
+
+/** A native brush asks about several seam copies and vertices. Project each
+ * saved chart once per quote, then retain only bounds near that brush. */
+export function excavatedSectorGuard(
+  state: ExcavationState | undefined,
+  frame: 'raster' | 'north' | 'south',
+  near?: {x: number; z: number; radius: number}
+) {
+  const bounds = Object.values(state?.patches ?? {}).filter(
+    p => (p.frame ?? 'raster') === frame || p.registration
+  ).map(p => geologyBounds(p, frame)).filter(b => !near ||
+    Math.max(b.minX-near.x, near.x-b.maxX, 0) ** 2 +
+    Math.max(b.minZ-near.z, near.z-b.maxZ, 0) ** 2 <= near.radius ** 2 + 1e-10);
+  return (x: number, z: number, margin = 0) => bounds.some(b =>
+    Math.max(b.minX-x, x-b.maxX, 0) ** 2 + Math.max(b.minZ-z, z-b.maxZ, 0) ** 2 <=
+    Math.max(0, margin) ** 2 + 1e-10);
+}

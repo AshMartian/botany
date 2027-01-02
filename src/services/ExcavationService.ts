@@ -1,3 +1,4 @@
+import { savedVolumeSurface } from '@/models/terrain/VolumeGrid';
 import { terrCWorkSite } from '@/models/machines/TerrCLocal';
 import { quarryAtWorkface } from './QuarryView';
 import { mineLiftPoint, mineFeederLength } from '@/models/terrain/MinePath';
@@ -7,6 +8,12 @@ import { oreGeographicPoint } from '@/models/terrain/OreCoordinates';
 import { excavationNeighborhood, neighborhoodState } from '@/models/terrain/ExcavationNeighborhood';
 import { computeExcavation } from '@/models/terrain/ExcavationCompute';
 import { ExcavationJobs, ExcavationPending } from './ExcavationJobs';
+import {
+  backfillPayment,
+  type BackfillRequest,
+  type FillTarget,
+} from '@/models/terrain/ExcavationFill';
+import { brushHitsColumn } from '@/models/terrain/ExcavationSupport';
 import { performanceService } from './PerformanceService';
 import type { ExcavationJob } from '@/models/terrain/ExcavationJob';
 import { updateExcavationDetails } from './ExcavationDetailService';
@@ -203,7 +210,8 @@ export class ExcavationService {
     brush: VolumeBrush,
     state: ExcavationState,
     oreOrRemote?: OreDeposit | boolean,
-    remote = false
+    remote = false,
+    contactWork = false
   ): SavedVolumePatch[] {
     const ore = typeof oreOrRemote === 'object' ? oreOrRemote : undefined;
     remote ||= oreOrRemote === true;
@@ -308,7 +316,8 @@ export class ExcavationService {
         }
       }
     }
-    for (const patch of patches) {
+    for (let index = 0; index < patches.length; index++) {
+      const patch = patches[index];
       if (!patch.registration) {
         const foreign = geologyVoids(state, patch, activeOreFrame(), this.surface)[0]?.patch as
           | SavedVolumePatch
@@ -325,7 +334,11 @@ export class ExcavationService {
         }
       }
       // A graded transit bore checks depth and cover cell by cell.
-      if (!brush.axis && p.y - r < Math.max(...patch.heights) - MAX_DEPTH)
+      if (contactWork) {
+        const floor = Math.min(patch.origin.y, p.y - r - Math.abs(brush.axis?.y ?? 0) - 2);
+        if (floor < patch.origin.y)
+          patches[index] = { ...patch, origin: { ...patch.origin, y: floor } };
+      } else if (!brush.axis && p.y - r < Math.max(...patch.heights) - MAX_DEPTH)
         throw new Error('24 m excavation depth reached. Open another workface.');
     }
     return patches;
@@ -465,7 +478,8 @@ export class ExcavationService {
     axis?: VolumeBrush['axis'],
     preferredOreOrRemote?: string | boolean,
     remote = false,
-    column?: Pick<VolumeBrush, 'quarryColumn' | 'floorSlope'>
+    column?: Pick<VolumeBrush, 'quarryColumn' | 'floorSlope'>,
+    contact?: string
   ) {
     const state = production.excavation ?? newExcavation();
     const reach = radius + (axis ? Math.hypot(axis.x, axis.y, axis.z) : 0);
@@ -507,6 +521,37 @@ export class ExcavationService {
       brush.protectedColumns!.push({ x: p.x, z: p.z, top: p.y + 3, bottom: p.y - 0.6, radius: 2 });
     }
     if (!isVolumeBrush(brush)) throw new Error('Invalid excavation brush.');
+    let contactWork = false;
+    if (contact !== undefined) {
+      const mesh = this.meshes.get(contact)?.mesh;
+      if (
+        !manual ||
+        remote ||
+        preferredOreOrRemote === true ||
+        radius > 1.65 + 1e-8 ||
+        reach > 1.85 ||
+        !mesh ||
+        mesh.isDisposed() ||
+        !mesh.isVisible ||
+        !mesh.isEnabled()
+      )
+        throw new Error('Aim at a loaded cavity surface.');
+      mesh.computeWorldMatrix();
+      const box = mesh.getBoundingInfo().boundingBox,
+        p = orePointToEngine(center),
+        a = box.minimumWorld,
+        b = box.maximumWorld;
+      if (
+        Math.hypot(
+          Math.max(a.x - p.x, p.x - b.x, 0),
+          Math.max(a.y - p.y, p.y - b.y, 0),
+          Math.max(a.z - p.z, p.z - b.z, 0)
+        ) >
+        radius + 0.4
+      )
+        throw new Error('Move closer to the cavity surface.');
+      contactWork = true;
+    }
     const { bodies, regions, beforeOre } = this.oreRegions(
       production,
       center,
@@ -517,7 +562,8 @@ export class ExcavationService {
       brush,
       state,
       typeof preferredOreOrRemote === 'string' ? bodies.get(preferredOreOrRemote) : regions[0],
-      remote || preferredOreOrRemote === true
+      remote || preferredOreOrRemote === true,
+      contactWork
     );
     const group = excavationNeighborhood(state, patches);
     const localState = neighborhoodState(state, patches);
@@ -537,6 +583,135 @@ export class ExcavationService {
     return { job, bodies, beforeOre, sourceState: state };
   }
 
+  private fillInput(production: ProductionState, request: BackfillRequest) {
+    if (!this.ready) throw new Error('Ground is preparing · wait for terrain.');
+    const state = production.excavation ?? newExcavation();
+    const brush: VolumeBrush = { id: request.id, center: request.center, radius: request.radius };
+    if (!isVolumeBrush(brush)) throw new Error('Invalid backfill target.');
+    if (this.supports(undefined, request.center).some((c) => brushHitsColumn(brush, c)))
+      throw new Error('Foundation nearby · aim away from the structure.');
+    // Fill may restore a deep saved floor; this is not a new deep drill.
+    const active = this.sectors({ ...brush, axis: { x: 0, y: 0.001, z: 0 } }, state);
+    const views = new Map(
+      active.map((p) => [p.key, geologyVoids(state, p, activeOreFrame(), this.surface)])
+    );
+    const sources = new Map(active.map((p) => [p.key, p]));
+    for (const list of views.values())
+      for (const view of list) {
+        const p = view.patch as SavedVolumePatch;
+        const dx = request.center.x - view.origin.x,
+          dz = request.center.z - view.origin.z;
+        const x = p.origin.x + Math.cos(view.angle) * dx - Math.sin(view.angle) * dz;
+        const z = p.origin.z + Math.sin(view.angle) * dx + Math.cos(view.angle) * dz;
+        if (
+          Math.hypot(
+            Math.max(p.origin.x - x, x - p.origin.x - p.width, 0),
+            Math.max(p.origin.z - z, z - p.origin.z - p.depth, 0)
+          ) <= request.radius
+        )
+          sources.set(p.key, p);
+      }
+    // Addition cannot detach a remote mine. Only touched solids and registered
+    // copies participate; do not traverse/rebuild its entire connected component.
+    const local: ExcavationState = {
+      ...newExcavation(),
+      patches: Object.fromEntries([...sources.values()].map((p) => [p.key, { ...p }])),
+    };
+    registerSavedGeology({ excavation: local });
+    const targets = new Map<string, FillTarget>();
+    for (const p of active) {
+      const patch = local.patches[p.key];
+      targets.set(p.key, {
+        patch,
+        billable: true,
+        voids: views.get(p.key)!,
+        fill: {
+          id: request.id,
+          afterCut: patch.cuts.length,
+          afterFall: patch.settlements?.length ?? 0,
+          brush,
+          verticalScale: request.verticalScale,
+          ceilingY: request.ceilingY,
+        },
+      });
+    }
+    // Old registered air exists only once physically. Mirror the positive edit
+    // into its canonical chart while charging the disjoint active sectors once.
+    for (const list of views.values())
+      for (const view of list) {
+        const p = local.patches[view.patch.key];
+        if (!p || !sources.has(p.key) || targets.has(p.key)) continue;
+        const dx = request.center.x - view.origin.x,
+          dz = request.center.z - view.origin.z;
+        const center = {
+          x: p.origin.x + Math.cos(view.angle) * dx - Math.sin(view.angle) * dz,
+          y: p.origin.y + request.center.y - view.origin.y,
+          z: p.origin.z + Math.sin(view.angle) * dx + Math.cos(view.angle) * dz,
+        };
+        targets.set(p.key, {
+          patch: p,
+          billable: false,
+          voids: geologyVoids(
+            state,
+            p,
+            p.frame ?? 'raster',
+            savedVolumeSurface(
+              Object.values(state.patches).filter(
+                (q) => (q.frame ?? 'raster') === (p.frame ?? 'raster')
+              ),
+              p
+            )
+          ),
+          fill: {
+            id: request.id,
+            afterCut: p.cuts.length,
+            afterFall: p.settlements?.length ?? 0,
+            brush: { ...brush, center },
+            verticalScale: request.verticalScale,
+            ceilingY:
+              request.ceilingY === undefined
+                ? undefined
+                : p.origin.y + request.ceilingY - view.origin.y,
+            heightOffsets: view.targetHeights?.map((h, i) => h - p.heights[i]),
+            yaw: -view.angle,
+          },
+        });
+      }
+    const job: Extract<ExcavationJob, { kind: 'fill' }> = {
+      kind: 'fill',
+      state: local,
+      targets: [...targets.values()],
+    };
+    return { job, state };
+  }
+
+  async prepareBackfill(production: ProductionState, request: BackfillRequest) {
+    const { job, state } = this.fillInput(production, request);
+    const result = this.workerEnabled ? await this.jobs.prepare(job) : computeExcavation(job);
+    return {
+      addedVolume: result.addedVolume,
+      ...backfillPayment(state.manualRemainder, result.addedVolume),
+    };
+  }
+
+  backfill(production: ProductionState, request: BackfillRequest) {
+    const { job, state } = this.fillInput(production, request);
+    const result = this.workerEnabled ? this.jobs.read(job, true) : computeExcavation(job);
+    if (result.addedVolume <= 1e-6) return { state, addedVolume: 0, regolith: 0 };
+    const payment = backfillPayment(state.manualRemainder, result.addedVolume);
+    const next: ExcavationState = {
+      ...state,
+      patches: { ...state.patches, ...result.state.patches },
+      manualRemainder: payment.remainder,
+      filledVolume: (state.filledVolume ?? 0) + result.addedVolume,
+    };
+    if (!isExcavation(next)) throw new Error('Backfill save capacity reached.');
+    registerSavedGeology({ excavation: next });
+    for (const p of Object.values(result.state.patches))
+      if (p !== state.patches[p.key]) this.supportChecked.set(p.key, JSON.stringify(p));
+    return { state: next, addedVolume: result.addedVolume, regolith: payment.regolith };
+  }
+
   async prepareCut(
     production: ProductionState,
     center: VolumeBrush['center'],
@@ -547,6 +722,7 @@ export class ExcavationService {
       axis?: VolumeBrush['axis'];
       remote?: boolean;
       column?: Pick<VolumeBrush, 'quarryColumn' | 'floorSlope'>;
+      contact?: string;
     }
   ) {
     if (!this.workerEnabled) return;
@@ -559,7 +735,8 @@ export class ExcavationService {
       options?.axis,
       undefined,
       options?.remote ?? false,
-      options?.column
+      options?.column,
+      options?.contact
     );
     await this.jobs.prepare(job);
   }
@@ -573,7 +750,8 @@ export class ExcavationService {
     axis?: VolumeBrush['axis'],
     preferredOreOrRemote?: string | boolean,
     remote = false,
-    column?: Pick<VolumeBrush, 'quarryColumn' | 'floorSlope'>
+    column?: Pick<VolumeBrush, 'quarryColumn' | 'floorSlope'>,
+    contact?: string
   ) {
     const { job, bodies, beforeOre, sourceState } = performanceService.measure(
       'excavation.request',
@@ -587,7 +765,8 @@ export class ExcavationService {
           axis,
           preferredOreOrRemote,
           remote,
-          column
+          column,
+          contact
         )
     );
     const { regions } = job;

@@ -1,8 +1,9 @@
-import {useSurveyToolStore} from '@/stores/surveyToolStore';
+import { useSurveyToolStore } from '@/stores/surveyToolStore';
 import type { EquipmentId } from '@/models/inventory/Equipment';
 import { shovelModes } from '@/models/terrain/ShovelBrush';
 import { useInventoryStore } from '@/stores/inventoryStore';
 import { useExcavationToolStore } from '@/stores/excavationToolStore';
+import { useAppStore } from '@/stores/appStore';
 
 type Setting =
   | {
@@ -24,8 +25,8 @@ type Setting =
     };
 export interface ToolPanel {
   controls: Setting[];
-  actions?: {label:string;run:()=>unknown;disabled?:boolean}[];
-  progress?:number;
+  actions?: { label: string; run: () => unknown; disabled?: boolean }[];
+  progress?: number;
   hint: string;
   status?: string;
 }
@@ -33,20 +34,71 @@ export interface ToolPanel {
 // Each provider reads live tool state. Gameplay and keyboard shortcuts use the same stores.
 export const toolSettings: Partial<Record<EquipmentId, () => ToolPanel>> = {
   scanner() {
-    const survey=useSurveyToolStore();
-    return { controls:[{kind:'choice',label:'Scanner mode',value:survey.mode,options:['Nearby','Directional'],select(value){if(!survey.busy)survey.mode=value as 'Nearby'|'Directional'}}],
-      hint:survey.mode==='Nearby'?'F · 24 m ore sweep · water '+survey.waterRadius+' m':'F · 48 m / 30° cone · R changes mode',
-      status:survey.charge.toFixed(1)+' / 8 charges · '+survey.status,
-      progress:survey.busy?survey.progress:undefined,
-      actions:[{label:survey.busy?'Scanning…':'Scan',run:()=>survey.scan(),disabled:survey.busy||survey.charge<1},{label:'Recharge at station',run:()=>survey.recharge(),disabled:survey.busy||survey.charge>=8}],
+    const survey = useSurveyToolStore();
+    return {
+      controls: [
+        {
+          kind: 'choice',
+          label: 'Scanner mode',
+          value: survey.mode,
+          options: ['Nearby', 'Directional'],
+          select(value) {
+            if (!survey.busy) survey.mode = value as 'Nearby' | 'Directional';
+          },
+        },
+      ],
+      hint:
+        survey.mode === 'Nearby'
+          ? 'F · 24 m ore sweep · water ' + survey.waterRadius + ' m'
+          : 'F · 48 m / 30° cone · R changes mode',
+      status: survey.charge.toFixed(1) + ' / 8 charges · ' + survey.status,
+      progress: survey.busy ? survey.progress : undefined,
+      actions: [
+        {
+          label: survey.busy ? 'Scanning…' : 'Scan',
+          run: () => survey.scan(),
+          disabled: survey.busy || survey.charge < 1,
+        },
+        {
+          label: 'Recharge at station',
+          run: () => survey.recharge(),
+          disabled: survey.busy || survey.charge >= 8,
+        },
+      ],
     } as ToolPanel;
   },
   survey_controller() {
-    const survey=useSurveyToolStore();
-    return {controls:[],hint:'Aim at terrain · F launches a scout',
-      status:survey.scouts.filter(s=>s.status==='Ready').length+' ready · '+survey.scouts.filter(s=>s.mission).length+' away / '+survey.slots+' missions · '+survey.status,
-      actions:[{label:'Launch scout',run:()=>survey.launch(),disabled:survey.busy||!survey.target},
-        ...survey.scouts.flatMap((s,index)=>s.mission?[{label:'Recall scout '+(index+1),run:()=>survey.recall(s.stackId)}]:s.charge<100?[{label:'Charge scout '+(index+1)+' · '+s.charge.toFixed(0)+'%',run:()=>survey.recharge(s.stackId)}]:[])],
+    const survey = useSurveyToolStore();
+    return {
+      controls: [],
+      hint: 'Aim at terrain · F launches a scout',
+      status:
+        survey.scouts.filter((s) => s.status === 'Ready').length +
+        ' ready · ' +
+        survey.scouts.filter((s) => s.mission).length +
+        ' away / ' +
+        survey.slots +
+        ' missions · ' +
+        survey.status,
+      actions: [
+        {
+          label: 'Launch scout',
+          run: () => survey.launch(),
+          disabled: survey.busy || !survey.target,
+        },
+        ...survey.scouts.flatMap((s, index) =>
+          s.mission
+            ? [{ label: 'Recall scout ' + (index + 1), run: () => survey.recall(s.stackId) }]
+            : s.charge < 100
+              ? [
+                  {
+                    label: 'Charge scout ' + (index + 1) + ' · ' + s.charge.toFixed(0) + '%',
+                    run: () => survey.recharge(s.stackId),
+                  },
+                ]
+              : []
+        ),
+      ],
     } as ToolPanel;
   },
   auger() {
@@ -64,7 +116,7 @@ export const toolSettings: Partial<Record<EquipmentId, () => ToolPanel>> = {
           set: tool.setRadius,
         },
       ],
-      hint: 'F · Bore into ground or walls',
+      hint: useAppStore().isMobile ? 'Aim at ground or walls' : 'F · Bore into ground or walls',
       status: tool.status || (!tool.ready ? 'Preparing terrain…' : ''),
     };
   },
@@ -84,12 +136,12 @@ export const toolSettings: Partial<Record<EquipmentId, () => ToolPanel>> = {
           },
         },
       ],
-      hint: 'Hold F · R to cycle',
+      hint: useAppStore().isMobile ? 'Hold action to work' : 'Hold F · R to cycle',
       status:
         stock +
         ' regolith' +
         (inv.shovelMode === 'Raise'
-          ? ' · −1 per stroke'
+          ? ' · Fill cost shown at aim'
           : inv.shovelMode === 'Flatten'
             ? ' · Hold to keep grade'
             : ''),

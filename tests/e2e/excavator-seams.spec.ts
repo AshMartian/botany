@@ -141,6 +141,14 @@ for (const boundary of ['sector', 'chunk'] as const)
         patches: Object.keys(patches),
       };
     }, boundary);
+    // State commit precedes worker preparation and shader-ready publication.
+    // Wait for the actual surfaces rather than treating an idle pre-sync frame
+    // as a completed geometry update.
+    await expect
+      .poll(() =>
+        page.evaluate(() => window.scene.meshes.filter((m) => m.metadata?.volumetricTerrain).length)
+      )
+      .toBeGreaterThanOrEqual(4);
     await ready(page);
     expect(
       await page.evaluate(
@@ -208,6 +216,13 @@ for (const boundary of ['sector', 'chunk'] as const)
     if (boundary === 'chunk' && !info.project.use.hasTouch) {
       await page.reload();
       await page.getByRole('button', { name: /^play/i }).first().click();
+      await expect
+        .poll(() =>
+          page.evaluate(
+            () => window.scene?.meshes.filter((m) => m.metadata?.volumetricTerrain).length ?? 0
+          )
+        )
+        .toBeGreaterThanOrEqual(4);
       await ready(page);
       const restored = await snapshot(page);
       expect(restored.excavation).toEqual(before.excavation);

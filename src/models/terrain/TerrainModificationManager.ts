@@ -7,7 +7,7 @@ import { DOME } from '@/models/biology/Biosphere';
 import { domeProfile } from '@/models/biology/DomeProfile';
 import { minDomeSpacing, maxDomeSpacing } from '@/models/biology/DomeSpacing';
 import { activeOreFrame, engineToOre } from './OreCoordinates';
-import { isExcavatedSector } from './ExcavationSupport';
+import { isExcavatedSector, excavatedSectorGuard } from './ExcavationSupport';
 import { useProductionStore } from '@/stores/productionStore';
 import { brushRadius, shovelPlan, type EarthSample, type ShovelMode } from './ShovelBrush';
 import {
@@ -80,12 +80,16 @@ export default class TerrainModificationManager {
    */
   private protectedSurface(
     ignoreCenter?: { x: number; z: number; relocating?: string; joinedDomeHeight?: number },
-    dig = false
+    dig = false,
+    brush?: {x: number; z: number; radius: number}
   ): (x: number, z: number) => false | 'excavation' | 'foundation' {
     const margin = this.chunkSize / (this.resolution - 1);
     const state = useProductionStore().data;
     const excavation = state.excavation;
     const origin = engineToOre({ x: 0, y: 0, z: 0 });
+    const excavated = excavatedSectorGuard(excavation, activeOreFrame(), brush && {
+      x: brush.x + origin.x, z: brush.z + origin.z, radius: brush.radius + margin,
+    });
     const footprints = useBuildingStore()
       .placedBuildings.filter(
         (site) =>
@@ -113,7 +117,7 @@ export default class TerrainModificationManager {
                 (structureUpgrade(site)?.width ?? 1)) + margin,
       }));
     return (x, z) => {
-      if (isExcavatedSector(excavation, x + origin.x, z + origin.z, margin, activeOreFrame()))
+      if (excavated(x + origin.x, z + origin.z, margin))
         return 'excavation';
       const supported = footprints.some((site) =>
         site.footprint
@@ -175,7 +179,9 @@ export default class TerrainModificationManager {
       radiusInVertices: radius / spacing,
       resolution: this.resolution,
     });
-    const protectedAt = this.protectedSurface(undefined, mode === 'Dig');
+    const protectedAt = this.protectedSurface(undefined, mode === 'Dig', {
+      x: point.x, z: point.z, radius,
+    });
     const obstruction = protectedAt(point.x, point.z);
     // Impacts can overlap protected structures. Keep their vertices intact
     // but still shape any unprotected part of the impact site.
