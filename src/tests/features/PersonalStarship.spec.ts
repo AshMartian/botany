@@ -677,17 +677,24 @@ it('clears the destroyed ship’s hard-contact display only after the replacemen
 
 it('restores loading controls after a rejected first landing so another site can be selected', async () => {
   const r = await runtimeShip();
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
   try {
-    window.terrainManager!.prepareFlightRegion = vi
-      .fn()
-      .mockRejectedValue(Error('native terrain unavailable'));
+    let renderingPausedDuringPrep: boolean | undefined;
+    window.terrainManager!.prepareFlightRegion = vi.fn(async () => {
+      renderingPausedDuringPrep = r.scene.metadata?.arrivalCinematic;
+      throw Error('native terrain unavailable');
+    });
     expect(await r.handle.arriveAt({ x: 4000, z: 4000 })).toBe(false);
+    expect(renderingPausedDuringPrep).toBe(true);
+    expect(r.scene.metadata?.arrivalCinematic).toBeUndefined();
+    expect(warn).toHaveBeenCalled();
     expect(useAppStore().isWorldLoading).toBe(false);
     expect(r.state.error).toContain('Choose another site');
     expect(window.game!.teleportToVirtualPosition).not.toHaveBeenCalled();
     expect(r.state.fuel).toBe(0.3);
     expect(r.state.arrivalSeen).toBe(false);
   } finally {
+    warn.mockRestore();
     r.dispose();
   }
 });
@@ -705,11 +712,13 @@ it.each(['before preparation', 'during preparation'])('keeps terrain preparation
     });
     if (when === 'before preparation') skip.abort();
     const arriving = r.handle.arriveAt({ x: 4000, z: 4000 }, lifecycle.signal, skip.signal);
+    expect(r.scene.metadata?.arrivalCinematic).toBe(true);
     if (when === 'during preparation') skip.abort();
     expect(preparation).toHaveBeenCalledOnce();
     expect(terrainSignal?.aborted).toBe(false);
     complete(region);
     expect(await arriving).toBe(true);
+    expect(r.scene.metadata?.arrivalCinematic).toBeUndefined();
     expect(region.commit).toHaveBeenCalledOnce();
     expect(r.state.anchor?.x).toBeCloseTo(4000, 1);
     expect(r.state.busy).toBe(false);

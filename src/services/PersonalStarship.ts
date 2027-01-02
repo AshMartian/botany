@@ -2615,9 +2615,16 @@ export function startPersonalStarship(scene: Scene): PersonalStarship {
         return false;
       }
       const wasLoading = app.isWorldLoading;
+      const wasCinematicScene = scene.metadata?.arrivalCinematic;
+      const restoreSceneRender = () => {
+        if (scene.metadata) scene.metadata.arrivalCinematic = wasCinematicScene;
+      };
       state.error = '';
       phase('Preparing descent', 'Surveying the landing footprint');
       app.setWorldLoading(true, 'Preparing descent');
+      // Preparing descent is an opaque overlay; pause background scene rendering
+      // so WebGL/GPU work does not starve chunk preparation or shader compilation.
+      scene.metadata = { ...scene.metadata, arrivalCinematic: true };
       avatar()?.setEnabled(false);
       try {
         const manager = window.terrainManager;
@@ -2666,7 +2673,8 @@ export function startPersonalStarship(scene: Scene): PersonalStarship {
           } finally {
             region.dispose();
           }
-        } catch {
+        } catch (error) {
+          console.warn('Arrival terrain preparation failed:', error);
           if (current()) state.error = 'Landing terrain unavailable. Choose another site.';
           return false;
         }
@@ -2676,6 +2684,7 @@ export function startPersonalStarship(scene: Scene): PersonalStarship {
           state.contactSpeed = null;
           state.landingOutcome = null;
         }
+        restoreSceneRender();
         app.setWorldLoading(wasLoading);
         // Skipping the movie must not cancel the required native terrain load.
         // Only the presentation phase consumes the separate skip signal.
@@ -2692,7 +2701,10 @@ export function startPersonalStarship(scene: Scene): PersonalStarship {
         }
         return current() && !signal?.aborted && !state.error;
       } finally {
-        if (current()) app.setWorldLoading(wasLoading);
+        if (current()) {
+          restoreSceneRender();
+          app.setWorldLoading(wasLoading);
+        }
         if (current() && (state.error || signal?.aborted)) avatar()?.setEnabled(true);
       }
     },
