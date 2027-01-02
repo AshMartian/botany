@@ -40,7 +40,7 @@ export function showAuger(
   shape?: { center: Vector3; verticalScale: number }
 ) {
   const center = shape?.center ?? hit.pickedPoint,
-    scene = hit.pickedMesh?.getScene();
+    scene = hit.pickedMesh?.getScene?.();
   if (ring) ring.isVisible = false;
   if (
     !scene ||
@@ -87,7 +87,7 @@ export function showAuger(
 export function showBrush(hit: PickingInfo, mode: ShovelMode, blocked: boolean) {
   if (auger) auger.isVisible = false;
   const center = hit.pickedPoint;
-  const scene = hit.pickedMesh?.getScene();
+  const scene = hit.pickedMesh?.getScene?.();
   const terrain = window.terrainManager;
   if (!scene || !center || !terrain) return;
   if (ring?.isDisposed() || ring?.getScene() !== scene) {
@@ -136,7 +136,7 @@ export function showBrush(hit: PickingInfo, mode: ShovelMode, blocked: boolean) 
 
 // Reuse the player's boot dust texture, without disposing the shared asset.
 export function kickSoil(hit: PickingInfo) {
-  const scene = hit.pickedMesh?.getScene();
+  const scene = hit.pickedMesh?.getScene?.();
   const texture = scene?.textures.find((t) => t.name.endsWith('smoke.png'));
   if (!scene || !texture || !hit.pickedPoint) return;
   const dust = new ParticleSystem('Shovel dust', 16, scene);

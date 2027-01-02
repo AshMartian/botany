@@ -60,10 +60,12 @@ function measurePanels() {
     }
 }
 onMounted(() => {
-  observer = new ResizeObserver(measurePanels);
-  layoutObserver = new MutationObserver(measurePanels);
-  if (props.overlay)
-    layoutObserver.observe(document.body, { attributes: true, attributeFilter: ['style'] });
+  if (typeof ResizeObserver !== 'undefined') observer = new ResizeObserver(measurePanels);
+  if (typeof MutationObserver !== 'undefined') {
+    layoutObserver = new MutationObserver(measurePanels);
+    if (props.overlay)
+      layoutObserver.observe(document.body, { attributes: true, attributeFilter: ['style'] });
+  }
   measurePanels();
   window.addEventListener('resize', measurePanels);
 });

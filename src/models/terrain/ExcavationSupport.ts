@@ -148,6 +148,36 @@ export function isExcavatedSector(
   return false;
 }
 
+/** Check whether grading earthworks around (globalX, globalY, globalZ) conflicts
+ * with an open shallow cut, unsettled body, or cross-frame survey. */
+export function isExcavatedEarthworks(
+  state: ExcavationState | undefined,
+  globalX: number,
+  globalY: number,
+  globalZ: number,
+  margin = 0,
+  frame: 'raster' | 'north' | 'south' = 'raster'
+): boolean {
+  if (!state) return false;
+  const radius = Math.max(0, margin);
+  for (const patch of Object.values(state.patches)) {
+    if ((patch.frame ?? 'raster') !== frame && !patch.registration) continue;
+    if (patch.cuts?.length && patch.cuts.every((c) => c.backfilled)) continue;
+    const b = geologyBounds(patch, frame);
+    const x =
+      frame === 'raster'
+        ? globalX - Math.round((globalX - (b.minX + b.maxX) / 2) / PLANET_WIDTH) * PLANET_WIDTH
+        : globalX;
+    const dx = Math.max(b.minX - x, x - b.maxX, 0);
+    const dz = Math.max(b.minZ - globalZ, globalZ - b.maxZ, 0);
+    if (dx ** 2 + dz ** 2 > radius ** 2 + 1e-10) continue;
+    if (patch.settlements?.length || (patch.frame ?? 'raster') !== frame) return true;
+    const column = { x, z: globalZ, radius, top: globalY, bottom: globalY - 40 };
+    if (patch.cuts.some((c) => !c.backfilled && brushHitsColumn(c, column))) return true;
+  }
+  return false;
+}
+
 /** A native brush asks about several seam copies and vertices. Project each
  * saved chart once per quote, then retain only bounds near that brush. */
 export function excavatedSectorGuard(

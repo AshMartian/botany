@@ -1,5 +1,5 @@
 import { writeFileSync } from 'node:fs';
-import { NullEngine, Scene, Vector3, VertexBuffer } from '@babylonjs/core';
+import { Mesh, NullEngine, Scene, Vector3, VertexBuffer } from '@babylonjs/core';
 import { expect, it, vi } from 'vitest';
 import { BuildRegistry } from '@/models/building/BuildRegistry';
 import { createBuildingModel } from '@/models/building/BuildingModel';
@@ -24,18 +24,25 @@ it('audits registered preview and installed support geometry independently of th
           contact = 0;
         for (const mesh of root
           .getChildMeshes()
-          .filter((m) => !m.name.endsWith('_pool') && !m.name.endsWith('_aim'))) {
+          .filter(
+            (m) => m.isEnabled() && !m.name.endsWith('_pool') && !m.name.endsWith('_aim')
+          )) {
           mesh.computeWorldMatrix(true);
           const positions = mesh.getVerticesData(VertexBuffer.PositionKind) ?? [];
-          for (let i = 0; i < positions.length; i += 3) {
-            const p = Vector3.TransformCoordinates(
-              Vector3.FromArray(positions, i),
-              mesh.getWorldMatrix()
-            );
-            low = Math.min(low, p.y);
-            high = Math.max(high, p.y);
-            radius = Math.max(radius, Math.hypot(p.x, p.z));
-            if (p.y < 0.1) contact = Math.max(contact, Math.hypot(p.x, p.z));
+          const matrices =
+            mesh instanceof Mesh && mesh.thinInstanceCount > 0
+              ? mesh
+                  .thinInstanceGetWorldMatrices()
+                  .map((instance) => instance.multiply(mesh.getWorldMatrix()))
+              : [mesh.getWorldMatrix()];
+          for (const matrix of matrices) {
+            for (let i = 0; i < positions.length; i += 3) {
+              const p = Vector3.TransformCoordinates(Vector3.FromArray(positions, i), matrix);
+              low = Math.min(low, p.y);
+              high = Math.max(high, p.y);
+              radius = Math.max(radius, Math.hypot(p.x, p.z));
+              if (p.y < 0.1) contact = Math.max(contact, Math.hypot(p.x, p.z));
+            }
           }
         }
         rows.push({

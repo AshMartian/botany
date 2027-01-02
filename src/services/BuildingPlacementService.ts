@@ -38,7 +38,7 @@ import {
 import { freightConflict } from './RoadWorks';
 import { DOME } from '@/models/biology/Biosphere';
 import { shallowPitGrade } from '@/models/terrain/TerrainEarthworks';
-import { isExcavatedSector } from '@/models/terrain/ExcavationSupport';
+import { isExcavatedEarthworks, isExcavatedSector } from '@/models/terrain/ExcavationSupport';
 import { excavationZones } from '@/models/building/ExcavationFootprint';
 import { planBackfill, quoteBackfill } from '@/models/terrain/ExcavationFill';
 import { debitConstructionMaterials } from '@/models/machines/MaterialAccess';
@@ -1223,6 +1223,24 @@ export default class BuildingPlacementService {
       if (probeExclusion === undefined)
         this.buildingStore.placementError = EXCAVATION_SUPPORT_MESSAGE;
       return this.blocked('Excavation · fill shallow ground or move clear');
+    }
+    if (!foundationId && structureSupport(bp).mode === 'grade') {
+      const global = engineToOre(target);
+      const earthworksRadius = (bp.footprintRadius ?? structureSupport(bp).radius) + 2.5;
+      if (
+        isExcavatedEarthworks(
+          useProductionStore().data.excavation,
+          global.x,
+          global.y,
+          global.z,
+          earthworksRadius,
+          activeOreFrame()
+        )
+      ) {
+        if (probeExclusion === undefined)
+          this.buildingStore.placementError = EXCAVATION_EARTHWORKS_MESSAGE;
+        return this.blocked(EXCAVATION_EARTHWORKS_MESSAGE);
+      }
     }
     if (moving) {
       const source = this.buildingStore.moveSource();

@@ -74,9 +74,15 @@ export function clearElevationPoint(
 
 /** One screen-sized, depth-independent pair for structures and utility bends. */
 export function createElevationGizmo(
-  scene: Scene,
+  scene: Scene | undefined,
   project?: (points: Array<{ direction: ElevationDirection; x: number; y: number }>) => void
 ) {
+  if (!scene?.getEngine?.()) {
+    return {
+      update: () => [] as Array<{ direction: ElevationDirection; x: number; y: number }>,
+      dispose: () => {},
+    };
+  }
   const tint = new Color3(0.4, 0.91, 1);
   const controls = ([-1, 1] as const).map((direction) => {
     const face = new StandardMaterial('elevation-arrow-' + direction, scene);

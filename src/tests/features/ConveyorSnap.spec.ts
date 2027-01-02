@@ -89,10 +89,10 @@ it('height changes are separate from Ground and explicit removal', async () => {
   const ui = render(ConveyorHeight, {
     props: { index: 1, height: 1, ground: false, disabled: false },
   });
-  await fireEvent.click(ui.getByRole('button', { name: /Raise/ }));
-  await fireEvent.click(ui.getByRole('button', { name: /Lower/ }));
+  await fireEvent.click(ui.getByRole('button', { name: /Increase .* by 0\.1/ }));
+  await fireEvent.click(ui.getByRole('button', { name: /Decrease .* by 0\.1/ }));
   await fireEvent.click(ui.getByText('Ground'));
-  expect(ui.emitted().height).toEqual([[1.5], [0.5], []]);
+  expect(ui.emitted().height).toEqual([[1.1], [0.9], []]);
   expect(ui.emitted().remove).toBeUndefined();
   await fireEvent.click(ui.getByText('Remove'));
   expect(ui.emitted().remove).toHaveLength(1);
