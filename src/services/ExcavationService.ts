@@ -951,7 +951,7 @@ export class ExcavationService {
       return { status: 'Check the active work order' };
     const origin = excavationSitePoint(site);
     const target = toolTarget(origin, production, site.id, shot);
-    if (!target || !('strokeId' in target))
+    if (!target || !('strokeId' in target) || !target.strokeId)
       return { status: 'End of feed · choose another heading' };
     try {
       const result = this.cut(production, target.center, target.radius, false, target.strokeId);
@@ -959,6 +959,7 @@ export class ExcavationService {
       const credited = this.bankCut(production, this.workfaceKey(origin), result);
       return {
         credited,
+        receipt: { id: target.strokeId, volume: result.removedVolume },
         status:
           result.removedVolume.toFixed(1) +
           ' m³ removed · ' +

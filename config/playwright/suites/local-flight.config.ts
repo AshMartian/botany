@@ -1,0 +1,17 @@
+import { defineConfig } from '@playwright/test';
+import shared from '../shared-colony.config';
+
+export default defineConfig({
+  ...shared,
+  timeout: 540_000,
+  use: { ...shared.use, navigationTimeout: 300_000, trace: 'on', video: 'on' },
+  testMatch: 'local-flight.spec.mjs',
+  projects: [
+    { name: 'desktop', metadata: { uiAudit: true, localFlight: true } },
+    {
+      name: 'touch',
+      metadata: { uiAudit: true, localFlight: true },
+      use: { hasTouch: true, viewport: { width: 390, height: 844 } },
+    },
+  ],
+});

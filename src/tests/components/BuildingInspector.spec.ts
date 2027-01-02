@@ -11,6 +11,7 @@ import { useBuildingInspectorStore } from '@/stores/buildingInspectorStore';
 import { useProductionStore } from '@/stores/productionStore';
 import { useBuildingStore } from '@/stores/buildingStore';
 import { useMachineStore } from '@/stores/machineStore';
+import { useColonyStore } from '@/stores/colonyStore';
 import { requestMachineSection, machineSectionTarget } from '@/views/gui/hubNavigation';
 const site = {
   id: 'inspector-b',
@@ -170,7 +171,6 @@ it('keeps one icon-only configure action beside Close on every tab without size 
   expect(configure).toHaveBeenCalledOnce();
   expect(ui.getByRole('tab', { name: 'Inventory' })).toHaveAttribute('aria-selected', 'true');
 });
-
 
 it('opens a replacement quarry from both the on-foot host and the shared 3D inspector', async () => {
   const original = { ...site, id: 'quarry-old', blueprintId: 'excavator_01' };
@@ -436,3 +436,21 @@ it('shows delivery state instead of asking for another food belt', async () => {
   await nextTick();
   expect(view.getByText('Waiting for food')).toBeVisible();
 });
+
+it.each(['replicator_01', 'refinery_01'])(
+  'keeps one shared recovery action for an embedded paused %s queue',
+  async (blueprintId) => {
+    const target = { ...site, blueprintId };
+    useBuildingStore().placedBuildings = [target];
+    useColonyStore().data.disabled[target.id] = true;
+    useBuildingInspectorStore().chooseOperation(target.id, 'queue');
+    const power = vi.spyOn(useMachineStore(), 'toggleMachineEnabled').mockResolvedValue(true);
+    const view = render(BuildingInspector, { props: { site: target } });
+    expect(view.queryByRole('button', { name: 'Power on' })).toBeNull();
+    const recovery = view.getAllByRole('button', { name: 'Resume building' });
+    expect(recovery).toHaveLength(1);
+    expect(recovery[0]).not.toBeDisabled();
+    await fireEvent.click(recovery[0]);
+    expect(power).toHaveBeenCalledExactlyOnceWith(target.id);
+  }
+);

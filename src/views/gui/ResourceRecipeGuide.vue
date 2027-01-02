@@ -16,7 +16,13 @@ import BuildAction from './BuildAction.vue';
 
 /** amount is additional output to make, not a target balance; callers pass their missing quantity. */
 const props = withDefaults(
-  defineProps<{ item: string; amount: number; returnLabel: string; enabled?: boolean }>(),
+  defineProps<{
+    item: string;
+    amount: number;
+    returnLabel: string;
+    enabled?: boolean;
+    stationId?: string;
+  }>(),
   { enabled: true }
 );
 const emit = defineEmits<{ back: []; pending: [value: boolean] }>();
@@ -63,7 +69,11 @@ function step(item: string, amount: number): Step {
         !r.poweredOnly &&
         !r.requiresFactory &&
         !r.automationOnly &&
-        buildings.canCraftRecipe(r.id, Math.min(100, Math.ceil(need / recipeOutputs(r)[id]))).ok
+        buildings.canCraftRecipe(
+          r.id,
+          Math.min(100, Math.ceil(need / recipeOutputs(r)[id])),
+          props.stationId
+        ).ok
     ) ??
     choices.find((r) => !r.poweredOnly && !r.requiresFactory && !r.automationOnly) ??
     choices[0];
@@ -107,25 +117,33 @@ const machineOrder = computed(() => {
 });
 const permission = computed(() =>
   recipe.value && valid.value
-    ? manualCraft(recipe.value, current.value.batches)
+    ? manualCraft(recipe.value, current.value.batches, props.stationId)
     : { ok: false, amount: 0, title: undefined, reason: 'Choose 1–100 whole batches.' }
 );
 const output = computed(() =>
   recipe.value && current.value && valid.value
-    ? recipeOutputs(recipe.value)[current.value.item] * (permission.value.amount || current.value.batches)
+    ? recipeOutputs(recipe.value)[current.value.item] *
+      (permission.value.amount || current.value.batches)
     : 0
 );
 const inputs = computed(() =>
   recipe.value && current.value && valid.value
     ? Object.entries(recipe.value.inputs).map(([name, quantity]) => {
         const need = quantity * current.value.batches,
-          have = materials.count(name);
-        return { name, id: ingredientId(name), need, have, missing: Math.max(0, need - have) };
+          have = materials.count(name, props.stationId);
+        return {
+          name,
+          id: ingredientId(name),
+          need,
+          have,
+          reserved: materials.reservedCraft(name, props.stationId),
+          missing: Math.max(0, need - have),
+        };
       })
     : []
 );
 function choose(id: string) {
-  if (!current.value || saving.value) return;
+  if (!current.value || saving.value || current.value.recipe === id) return;
   current.value.recipe = id;
   const r = routes.value.find((r) => r.id === id);
   if (r)
@@ -191,7 +209,9 @@ async function craft() {
   saving.value = true;
   message.value = '';
   try {
-    const result = await buildings.craftRecipe(id, batches);
+    const result = await (props.stationId
+      ? buildings.craftRecipe(id, batches, undefined, props.stationId)
+      : buildings.craftRecipe(id, batches));
     if (current.value === context) message.value = result.message;
   } catch (error) {
     if (current.value === context)
@@ -224,11 +244,11 @@ async function craft() {
     </header>
     <p>
       Make {{ current?.amount }} {{ title
-      }}<span v-if="current"> · {{ materials.count(current.item) }} available</span>
+      }}<span v-if="current"> · {{ materials.count(current.item, stationId) }} available</span>
     </p>
     <p v-if="notice" role="status">{{ notice }}</p>
     <template v-if="recipe && current">
-      <div class="routes" aria-label="Ingredient recipe choices">
+      <div v-if="routes.length > 1" class="routes" aria-label="Ingredient recipe choices">
         <button
           v-for="r in routes"
           :key="r.id"
@@ -293,16 +313,22 @@ async function craft() {
                 </button>
               </th>
               <td>{{ i.need }}</td>
-              <td>{{ i.have }}</td>
+              <td>
+                {{ i.have }}<span v-if="i.reserved > 0"> · {{ i.reserved }} in use</span>
+              </td>
               <td :class="{ short: i.missing }">{{ i.missing || 'Ready' }}</td>
             </tr>
           </tbody>
         </table>
       </div>
       <small>{{
-        materials.useStorage
-          ? 'Available includes pack and nearby storage.'
-          : 'Using your pack only.'
+        stationId
+          ? materials.useStorage
+            ? 'Available includes free buffer, pack and nearby storage.'
+            : 'Available includes free buffer and pack.'
+          : materials.useStorage
+            ? 'Available includes pack and nearby storage.'
+            : 'Using your pack only.'
       }}</small>
       <p v-if="message || saving || (!machineOnly && !permission?.ok)" role="status">
         {{ saving ? 'Saving craft…' : message || permission?.reason }}

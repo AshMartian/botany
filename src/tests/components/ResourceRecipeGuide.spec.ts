@@ -10,6 +10,7 @@ import { useMaterialStore } from '@/stores/materialStore';
 import { usePlayerStore } from '@/stores/playerStore';
 import { useProductionStore } from '@/stores/productionStore';
 import { createCraftedItem } from '@/models/building/CraftingRecipe';
+import { unitFor } from '@/models/machines/Production';
 import ResourceRecipeGuide from '@/views/gui/ResourceRecipeGuide.vue';
 import WorksiteRecipe from '@/views/gui/WorksiteRecipe.vue';
 let serial = 0;
@@ -197,4 +198,49 @@ it('inherits a disabled crafting context while leaving prerequisite information 
   await fireEvent.click(view.getByRole('button', { name: 'How to make Iron' }));
   expect(view.getByRole('heading', { name: 'Iron' })).toBeVisible();
   expect(craft).not.toHaveBeenCalled();
+});
+
+it('omits a redundant single recipe choice while retaining ingredient details and batch control', async () => {
+  const view = open('wire', 3);
+  expect(view.getByRole('heading', { name: 'Wire' })).toBeVisible();
+  expect(view.queryByLabelText('Ingredient recipe choices')).toBeNull();
+  expect(view.queryByRole('button', { name: 'Craft Wire' })).toBeNull();
+  expect(view.getByRole('button', { name: 'How to make Iron' })).toBeVisible();
+  expect(view.getByRole('spinbutton', { name: 'Ingredient batches' })).toHaveValue(1);
+});
+
+it('preserves edited batches when the selected recipe route is clicked again', async () => {
+  const craft = vi.spyOn(useBuildingStore(), 'craftRecipe');
+  const view = open('silicon', 2);
+  const route = view.getByRole('button', { name: 'Refine Silica Ore' });
+  await fireEvent.click(route);
+  await fireEvent.update(view.getByRole('spinbutton', { name: 'Ingredient batches' }), '7');
+  await fireEvent.click(route);
+  expect(route).toHaveAttribute('aria-pressed', 'true');
+  expect(view.getByRole('spinbutton', { name: 'Ingredient batches' })).toHaveValue(7);
+  expect(craft).not.toHaveBeenCalled();
+});
+
+it('shows active-batch reservations in the ingredient Have cell without counting them as available', async () => {
+  const station = {
+    id: 'guide-buffer',
+    blueprintId: 'replicator_01',
+    position: { x: 0, y: 0, z: 0 },
+    rotation: { x: 0, y: 0, z: 0, w: 1 },
+    placedByPlayerId: 'test',
+  };
+  useBuildingStore().placedBuildings = [station];
+  const unit = unitFor(useProductionStore().data, station.id);
+  Object.assign(unit, { stock: { iron: 2 }, recipeId: 'craft_wire', batches: 1, progress: 5 });
+  const view = render(ResourceRecipeGuide, {
+    props: { item: 'wire', amount: 3, returnLabel: 'Wire', stationId: station.id },
+  });
+  const row = view.getByRole('row', { name: /Iron/ });
+  expect(within(row).getAllByRole('cell')[1]).toHaveTextContent('0 · 2 in use');
+  expect(view.getByTestId('ingredient-craft-craft_wire')).toBeDisabled();
+  unitFor(useProductionStore().data, station.id).progress = 0;
+  await waitFor(() => {
+    expect(within(row).getAllByRole('cell')[1]).toHaveTextContent(/^2$/);
+    expect(row.textContent).not.toContain('in use');
+  });
 });

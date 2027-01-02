@@ -1,6 +1,10 @@
 import { factoryFootprint } from '@/models/building/FactoryLayout';
 import { activeHours, supportsActiveHours, type ActiveHours } from '@/models/machines/ActiveHours';
-import { FLOODLIGHT, floodlightSettings, type FloodlightSettings } from '@/models/building/FloodlightSpec';
+import {
+  FLOODLIGHT,
+  floodlightSettings,
+  type FloodlightSettings,
+} from '@/models/building/FloodlightSpec';
 import { afterCommit, withSharedMutation, type RoomOwner } from '@/services/shared/SharedActions';
 import { rememberConstruction, replayConstruction } from './constructionHistoryActions';
 import {
@@ -23,6 +27,7 @@ import {
 } from '@/models/machines/Worksite';
 import {
   debitConstructionMaterials,
+  payManualMaterials,
   normalizedMaterialCost,
 } from '@/models/machines/MaterialAccess';
 import { obstacles } from '@/services/DistrictObstacles';
@@ -37,6 +42,8 @@ import {
 import { foundationContains } from '@/models/building/FoundationFootprint';
 import { domeIssue, domeItems } from '@/models/building/DomeFurniture';
 import type { Item as DomeItem } from '@/models/building/InteriorLayout';
+import { recipeSlots } from '@/models/machines/RecipeOrders';
+import { releaseCoolant } from '@/models/scene/Climate';
 import { FabricationCatalog } from '@/models/building/FabricationCatalog';
 import {
   type FloorPlan,
@@ -267,9 +274,9 @@ async function saveSiteControls(
   const prior = buildings.sitesById.get(id);
   if (!prior) return false;
   const baseline = (site: PlacedBuildingData) =>
-    JSON.stringify('floodlight' in patch
-      ? floodlightSettings(site.floodlight)
-      : activeHours(site.activeHours));
+    JSON.stringify(
+      'floodlight' in patch ? floodlightSettings(site.floodlight) : activeHours(site.activeHours)
+    );
   const original = baseline(prior);
   return holdPlacement(
     buildings,
@@ -288,7 +295,8 @@ async function saveSiteControls(
         buildings.placementError = null;
         return true;
       } catch (error) {
-        buildings.placementError = error instanceof Error ? error.message : 'Could not save settings.';
+        buildings.placementError =
+          error instanceof Error ? error.message : 'Could not save settings.';
         return false;
       }
     },
@@ -740,8 +748,12 @@ export const useBuildingStore = defineStore('building', {
       if (source?.factoryLayout === 1 && blueprint.id === source.blueprintId) {
         const expanded = useProductionStore().data.units[source.id]?.expanded ?? false;
         const shape = factoryFootprint(expanded);
-        return { ...blueprint, previewFactoryExpansion: expanded, foundationFootprint: shape,
-          footprintRadius: Math.hypot(shape.width, shape.depth) / 2 };
+        return {
+          ...blueprint,
+          previewFactoryExpansion: expanded,
+          foundationFootprint: shape,
+          footprintRadius: Math.hypot(shape.width, shape.depth) / 2,
+        };
       }
       if (source && blueprint.id === source.blueprintId)
         return {
@@ -1012,7 +1024,11 @@ export const useBuildingStore = defineStore('building', {
         }
       }, parent);
     },
-    async configureActiveHours(id: string, value?: ActiveHours, parent?: RoomOwner): Promise<boolean> {
+    async configureActiveHours(
+      id: string,
+      value?: ActiveHours,
+      parent?: RoomOwner
+    ): Promise<boolean> {
       const site = this.sitesById.get(id);
       const next = activeHours(value);
       if (!site || !supportsActiveHours(site) || (value && !next)) return false;
@@ -1335,7 +1351,11 @@ export const useBuildingStore = defineStore('building', {
       return hasRequiredResources(inventoryStore.items, cost);
     },
 
-    canCraftRecipe(recipeId: string, batches = 1): { ok: boolean; reason?: string } {
+    canCraftRecipe(
+      recipeId: string,
+      batches = 1,
+      stationId?: string
+    ): { ok: boolean; reason?: string } {
       const selected = CraftingRegistry.getById(recipeId);
       if (selected?.poweredOnly || selected?.requiresFactory)
         return { ok: false, reason: 'Requires a powered industrial factory bay.' };
@@ -1355,8 +1375,17 @@ export const useBuildingStore = defineStore('building', {
         (id) => this.availableBlueprints.find((bp) => bp.id === id)?.name ?? id
       );
       if (requirement) return { ok: false, reason: requirement };
+      const materials = useMaterialStore();
+      if (stationId) {
+        const station = materials.craftStation(stationId);
+        if (
+          !station ||
+          !recipeSlots(recipe, station, useProductionStore().data.units[stationId]).length
+        )
+          return { ok: false, reason: 'Recipe requires different machinery.' };
+      }
       const cost = FabricationCatalog.bill(recipe, batches);
-      if (!useMaterialStore().canFund(cost)) {
+      if (!materials.canFund(cost, stationId)) {
         return {
           ok: false,
           reason: 'Insufficient resources.',
@@ -1365,8 +1394,7 @@ export const useBuildingStore = defineStore('building', {
 
       const inventoryStore = useInventoryStore();
       const outputItem = createCraftedItem(recipe.outputItemId, recipe.outputQuantity * batches);
-      const staged = useMaterialStore().preview(cost);
-      const paid = staged ? planResourceConsumption(staged, cost) : null;
+      const paid = materials.craftPayment(cost, stationId);
       if (
         !paid ||
         planInventoryAddition(paid, outputItem, inventoryStore.maxInventorySize).added !==
@@ -1384,16 +1412,71 @@ export const useBuildingStore = defineStore('building', {
     async craftRecipe(
       recipeId: string,
       batches = 1,
-      parent?: RoomOwner
+      parent?: RoomOwner,
+      stationId?: string
     ): Promise<{ success: boolean; message: string }> {
       return withSharedMutation(async (room) => {
         const inventory = useInventoryStore();
         const playerId = resolvePlayerId();
-        const preliminary = this.canCraftRecipe(recipeId, batches);
+        const preliminary = this.canCraftRecipe(recipeId, batches, stationId);
         if (!preliminary.ok)
           return { success: false, message: preliminary.reason ?? 'Cannot craft this order.' };
         const selected = this.availableRecipes.find((r) => r.id === recipeId);
         if (!selected) return { success: false, message: 'Recipe unavailable.' };
+        if (stationId) {
+          const production = useProductionStore(),
+            materials = useMaterialStore();
+          let message = '';
+          const success = await production.transact(
+            (draft) => {
+              const station = this.placedBuildings.find((site) => site.id === stationId);
+              if (
+                !station ||
+                draft.production.recovery?.['building:' + stationId]?.phase === 'reserved' ||
+                !recipeSlots(selected, station, draft.production.units[stationId]).length
+              )
+                throw Error('Recipe requires different machinery.');
+              const requirement = FabricationCatalog.handRequirement(
+                selected,
+                draft.colony.level,
+                (id) => this.hasPlacedBuilding(id),
+                (id) => this.availableBlueprints.find((bp) => bp.id === id)?.name ?? id
+              );
+              if (requirement) throw Error(requirement);
+              const cost = FabricationCatalog.bill(selected, batches);
+              payManualMaterials(
+                draft,
+                cost,
+                materials.sources(undefined, draft.colony.data.disabled),
+                station
+              );
+              const output = createCraftedItem(
+                selected.outputItemId,
+                selected.outputQuantity * batches
+              );
+              const prepared = planInventoryAddition(
+                draft.items,
+                output,
+                inventory.maxInventorySize
+              );
+              if (prepared.added !== output.quantity) throw Error('Inventory is full.');
+              draft.items = prepared.items;
+              if (cost['Frozen CO2'])
+                draft.colony.stage({
+                  atmosphere: releaseCoolant(
+                    draft.colony.data.atmosphere,
+                    cost['Frozen CO2'],
+                    materials.center()
+                  ),
+                });
+              message = `Crafted ${output.quantity}x ${output.name}.`;
+              return message;
+            },
+            false,
+            room
+          );
+          return { success, message: success ? message : production.message };
+        }
         const totalCost = FabricationCatalog.bill(selected, batches);
         if (
           !hasRequiredResources(inventory.items, totalCost) &&
