@@ -77,6 +77,7 @@ async function place() {
   const naturalHeight =
     (panel.value.querySelector('header')?.getBoundingClientRect().height ?? 0) +
     (panel.value.querySelector('.catalog-popover-body')?.scrollHeight ?? 0) +
+    (panel.value.querySelector('.catalog-popover-footer')?.getBoundingClientRect().height ?? 0) +
     2;
   let maxHeight = Math.max(0, bottom - top),
     height = Math.min(naturalHeight, maxHeight);
@@ -264,7 +265,10 @@ onBeforeUnmount(stop);
           <WorldBuildIcon name="cancel" />
         </button>
       </header>
-      <div class="catalog-popover-body"><slot /></div></section
+      <div class="catalog-popover-body"><slot /></div>
+      <footer v-if="$slots.footer" class="catalog-popover-footer">
+        <slot name="footer" />
+      </footer></section
   ></Teleport>
 </template>
 <style scoped>
@@ -336,6 +340,10 @@ button:focus-visible {
   min-height: 0;
   min-width: 0;
   scroll-padding-block: 8px;
+}
+.catalog-popover-footer {
+  flex: none;
+  min-width: 0;
 }
 .catalog-popover-body :deep(button),
 .catalog-popover-body :deep(summary) {

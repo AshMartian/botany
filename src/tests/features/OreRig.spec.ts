@@ -3,7 +3,7 @@ import { oreInActiveChart, orePointToEngine } from '@/models/terrain/OreCoordina
 import { oreWorkPlan } from '@/models/terrain/OreWorkPlan';
 import { NullEngine, Quaternion, Scene, Vector3 } from '@babylonjs/core';
 import { expect, it } from 'vitest';
-import { updateOreRig } from '@/models/building/OreRig';
+import { retractOreRig, updateOreRig } from '@/models/building/OreRig';
 import { ensureAuger } from '@/models/building/BackhoeRig';
 import { createProceduralBuilding } from '@/models/building/ProceduralBuildingBuilder';
 import { drillPose } from '@/models/machines/OreDrill';
@@ -11,6 +11,100 @@ import { newProduction, type ProductionSite } from '@/models/machines/Production
 import { candidatesNear, discoverOre, newOreState } from '@/models/terrain/UndergroundOre';
 import { excavatorWorkEligible } from '@/services/MachineActivity';
 import WorldManager from '@/models/terrain/WorldManager';
+
+it('withdraws the real cutter before folding and redeploys continuously from the compact endpoint', () => {
+  const engine = new NullEngine(),
+    scene = new Scene(engine);
+  try {
+    const seam = candidatesNear({ x: 600, y: 0, z: 4608 }, 48, () => 0)[0];
+    const origin = { x: seam.center.x - 8, y: 0, z: seam.center.z - 6 };
+    const site: ProductionSite = {
+      id: 'retract',
+      blueprintId: 'excavator_01',
+      position: { x: 0, y: 0, z: 0 },
+      globalPosition: origin,
+    };
+    const state = newProduction();
+    state.ore = discoverOre(newOreState(), [seam]);
+    const deposit = state.ore.deposits[seam.id];
+    const unit = {
+      progress: 4,
+      batches: 0,
+      stock: {},
+      oreDepositId: seam.id,
+      oreCursor: 2,
+      drill: { phase: 'boring' as const, travel: 1, stroke: 2 },
+    };
+    const root = createProceduralBuilding('excavator', 'placed_retract', scene);
+    root.position.copyFrom(WorldManager.toEngine(new Vector3(origin.x, origin.y, origin.z)));
+    root.rotationQuaternion = Quaternion.RotationYawPitchRoll(-0.7, 0, 0);
+    const drive = scene.getTransformNodeByName('placed_retract_auger_drive')!;
+    const crawler = scene.getTransformNodeByName('placed_retract_crawler')!;
+    ensureAuger(drive);
+    // Finish the current visual feed interval before recording the fully
+    // extended reference; redeployment also consumes simulation time.
+    updateOreRig(drive, site, unit, deposit, 1);
+    const cap = scene.getMeshByName('placed_retract_ore_head')!;
+    const tip = () =>
+      Vector3.TransformCoordinates(new Vector3(0, -0.65, 0), drive.computeWorldMatrix(true));
+    // World-space matrices use Float32 at kilometre coordinates; allow 2 mm.
+    const before = JSON.stringify({ unit, deposit }),
+      extended = tip(),
+      body = crawler.position.clone();
+    const boreAxis = Vector3.TransformNormal(
+      Vector3.Up(),
+      drive.computeWorldMatrix(true)
+    ).normalize();
+    expect(Vector3.Distance(extended, drillPose(site, deposit, unit)!.tip)).toBeLessThan(0.002);
+    expect(retractOreRig(drive, 0)).toBe(true);
+    expect(Vector3.Distance(tip(), extended)).toBeLessThan(0.002);
+    retractOreRig(drive, 0.25);
+    expect(Vector3.Distance(tip(), extended)).toBeGreaterThan(0.1);
+    expect(Vector3.Cross(tip().subtract(extended), boreAxis).length()).toBeLessThan(0.002);
+    expect(crawler.position.equalsWithEpsilon(body)).toBe(true);
+    const held = tip();
+    for (let i = 0; i < 10; i++) retractOreRig(drive, 0.25);
+    expect(Vector3.Distance(tip(), held)).toBeLessThan(0.002);
+    const originalHead = cap.position.clone();
+    retractOreRig(drive, 0.65);
+    expect(Vector3.Distance(cap.position, originalHead)).toBeGreaterThan(0.1);
+    expect(crawler.position.equalsWithEpsilon(body)).toBe(true);
+    retractOreRig(drive, 0.99999);
+    const almost = tip(),
+      almostHead = cap.getAbsolutePosition().clone();
+    retractOreRig(drive, 1);
+    expect(Vector3.Distance(tip(), almost)).toBeLessThan(0.002);
+    expect(Vector3.Distance(cap.getAbsolutePosition(), almostHead)).toBeLessThan(0.002);
+    expect(drive.parent).toBe(root);
+    expect(drive.position.asArray()).toEqual([0, 1.6, 1.45]);
+    const compact = tip();
+    retractOreRig(drive, 1);
+    expect(Vector3.Distance(tip(), compact)).toBeLessThan(0.002);
+    drive.metadata = { ...drive.metadata, oreRedeploy: true };
+    updateOreRig(drive, site, unit, deposit, 0);
+    expect(Vector3.Distance(tip(), compact)).toBeLessThan(0.002);
+    expect(drive.metadata.oreRedeploy).toBeUndefined();
+    for (let i = 0; i < 31; i++) updateOreRig(drive, site, unit, deposit, 0.1);
+    expect(Vector3.Distance(tip(), extended)).toBeLessThan(0.002);
+    const second = tip();
+    retractOreRig(drive, 0);
+    expect(Vector3.Distance(tip(), second)).toBeLessThan(0.002);
+    expect(JSON.stringify({ unit, deposit })).toBe(before);
+    const freshRoot = createProceduralBuilding('excavator', 'placed_fresh', scene);
+    freshRoot.position.copyFrom(root.position);
+    const fresh = scene.getTransformNodeByName('placed_fresh_auger_drive')!;
+    ensureAuger(fresh);
+    fresh.metadata = { ...fresh.metadata, oreRedeploy: true };
+    const docked = fresh.computeWorldMatrix(true).getTranslation().clone();
+    updateOreRig(fresh, site, unit, deposit, 0);
+    expect(Vector3.Distance(fresh.computeWorldMatrix(true).getTranslation(), docked)).toBeLessThan(
+      0.002
+    );
+  } finally {
+    scene.dispose();
+    engine.dispose();
+  }
+});
 
 it('keeps the Terr-C dock fixed and drives the rotating cutter through the assigned stroke', () => {
   const engine = new NullEngine(),
@@ -88,6 +182,7 @@ it('keeps the Terr-C dock fixed and drives the rotating cutter through the assig
     expect(payload.isEnabled()).toBe(false);
     delete unit.drill;
     render(0);
+    expect(retractOreRig(drive, 0.5)).toBe(false); // The idle front auger uses the simple lift.
     expect(payload.isEnabled()).toBe(false);
     expect(root.position.equals(start)).toBe(true);
     expect(body.position.x).toBe(0);

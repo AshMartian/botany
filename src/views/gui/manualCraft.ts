@@ -1,18 +1,18 @@
 import { computed, type ComputedRef } from 'vue';
 import { FabricationCatalog } from '@/models/building/FabricationCatalog';
-import { planResourceConsumption } from '@/models/inventory/ResourceCost';
 import { planInventoryAddition, useInventoryStore } from '@/stores/inventoryStore';
 import { createCraftedItem, type ICraftingRecipe } from '@/models/building/CraftingRecipe';
 import { getItemDisplayName } from '@/models/inventory/ItemIconRegistry';
 import { useBuildingStore } from '@/stores/buildingStore';
 import { useMaterialStore } from '@/stores/materialStore';
 
-// Staging grows monotonically with batch size. Output space does not. A
+// Input funding grows monotonically with batch size. Output space does not. A
 // larger craft may free an entire input slot that a smaller one keeps.
-function packLimit(recipe: ICraftingRecipe, limit: number) {
+function packLimit(recipe: ICraftingRecipe, limit: number, stationId?: string) {
   const materials = useMaterialStore();
   const inventory = useInventoryStore();
-  const stage = (n: number) => materials.preview(FabricationCatalog.bill(recipe, n));
+  const stage = (n: number) =>
+    materials.craftPayment(FabricationCatalog.bill(recipe, n), stationId);
   let staged = stage(limit);
   if (!staged) {
     let low = 0,
@@ -28,8 +28,7 @@ function packLimit(recipe: ICraftingRecipe, limit: number) {
     limit = low;
   }
   while (limit && staged) {
-    const paid = planResourceConsumption(staged, FabricationCatalog.bill(recipe, limit));
-    if (!paid) return 0;
+    const paid = staged;
     const output = createCraftedItem(recipe.outputItemId, recipe.outputQuantity * limit);
     const { added } = planInventoryAddition(paid, output, inventory.maxInventorySize);
     if (added === output.quantity) return limit;
@@ -42,21 +41,23 @@ function packLimit(recipe: ICraftingRecipe, limit: number) {
 }
 
 // Quote only immediate player crafts. A timed order must retain every requested batch.
-export function manualCraft(recipe: ICraftingRecipe, requested: number) {
+export function manualCraft(recipe: ICraftingRecipe, requested: number, stationId?: string) {
   const buildings = useBuildingStore();
-  let check = buildings.canCraftRecipe(recipe.id, requested);
+  let check = buildings.canCraftRecipe(recipe.id, requested, stationId);
   let amount = requested;
   if (requested > 1 && check.reason === 'Insufficient resources.') {
     const materials = useMaterialStore();
     for (const [name, perBatch] of Object.entries(recipe.inputs)) {
-      if (perBatch > 0) amount = Math.min(amount, Math.floor(materials.count(name) / perBatch));
+      if (perBatch > 0)
+        amount = Math.min(amount, Math.floor(materials.count(name, stationId) / perBatch));
       if (!amount) break;
     }
-    if (amount && amount < requested) check = buildings.canCraftRecipe(recipe.id, amount);
+    if (amount && amount < requested)
+      check = buildings.canCraftRecipe(recipe.id, amount, stationId);
   }
   if (amount > 1 && check.reason === 'Inventory is full.') {
-    amount = packLimit(recipe, amount - 1);
-    if (amount) check = buildings.canCraftRecipe(recipe.id, amount);
+    amount = packLimit(recipe, amount - 1, stationId);
+    if (amount) check = buildings.canCraftRecipe(recipe.id, amount, stationId);
   }
   if (!check.ok) return { ...check, amount: 0, title: check.reason };
   const output = amount * recipe.outputQuantity;
@@ -72,12 +73,15 @@ export function manualCraft(recipe: ICraftingRecipe, requested: number) {
 }
 
 // A card uses the same reactive quote for its button, hover details and click.
-export function useCraftOffers(request: () => number) {
+export function useCraftOffers(
+  request: () => number,
+  station: () => string | undefined = () => undefined
+) {
   const quotes = new WeakMap<ICraftingRecipe, ComputedRef<ReturnType<typeof manualCraft>>>();
   return (recipe: ICraftingRecipe) => {
     let offer = quotes.get(recipe);
     if (!offer) {
-      offer = computed(() => manualCraft(recipe, request()));
+      offer = computed(() => manualCraft(recipe, request(), station()));
       quotes.set(recipe, offer);
     }
     return offer.value;

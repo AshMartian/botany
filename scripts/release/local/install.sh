@@ -11,9 +11,9 @@ for hook in "$(git rev-parse --git-path hooks/post-commit)" "$(git rev-parse --g
     exit 1
   fi
 done
-home="$HOME/.local/share/terraform-ipad"
+home="${TERRAFORM_RELEASE_HOME:-/mnt/sammy/Terraform-Together}"
 units="$HOME/.config/systemd/user"
-mkdir -p "$home/pending" "$home/tools" "$home/pwa" "$units" "$(dirname "$hook")"
+mkdir -p "$home/pending" "$home/tools" "$home/pwa" "$home/scratch" "$home/npm-cache" "$units" "$(dirname "$hook")"
 printf '%s\n' "$repo" >"$home/repo"
 exec 9>"$home/lock"
 flock 9
@@ -25,20 +25,21 @@ if ! cmp -s "$home/tools/host.next" "$home/tools/host.cjs"; then
 else
   rm "$home/tools/host.next"
 fi
-install -m755 scripts/release/local/publish.sh "$home/tools/"
-install -m644 scripts/qa/host-resources.mjs "$home/tools/"
+cp scripts/release/local/publish.sh "$home/tools/publish.sh"
+chmod 755 "$home/tools/publish.sh" 2>/dev/null || true
+cp scripts/qa/host-resources.mjs "$home/tools/host-resources.mjs"
 cp scripts/release/local/{check.mjs,dependency-cache.cjs,integration.sh} "$home/tools/"
 ln -sfnT ../deps/node_modules "$home/tools/node_modules"
 # The deployment shell is also available to main commits predating PWA packaging.
 cp -r vite.app.config.ts index.html public/{app-icon.svg,manifest.webmanifest,icons,game-sw.js} "$home/pwa/"
 sed -n '/^\/\/ Keep registration relative/,$p' src/main.ts | sed 's/import.meta.env.PROD/true/' > "$home/pwa/game-install.js"
 grep -q 'serviceWorker.register' "$home/pwa/game-install.js"
-cat >"$units/terraform-ipad.service" <<'UNIT'
+cat >"$units/terraform-ipad.service" <<UNIT
 [Unit]
 Description=Terraform Together iPad host on loopback
 
 [Service]
-ExecStart=/usr/bin/node %h/.local/share/terraform-ipad/tools/host.cjs %h/.local/share/terraform-ipad/current 14175
+ExecStart=/usr/bin/node $home/tools/host.cjs $home/current 14175
 Restart=on-failure
 RestartSec=3
 NoNewPrivileges=true
@@ -47,13 +48,13 @@ PrivateTmp=true
 [Install]
 WantedBy=default.target
 UNIT
-cat >"$units/terraform-publish.service" <<'UNIT'
+cat >"$units/terraform-publish.service" <<UNIT
 [Unit]
 Description=Validate and publish the latest local Terraform Together main
 
 [Service]
 Type=oneshot
-ExecStart=%h/.local/share/terraform-ipad/tools/publish.sh --queued
+ExecStart=$home/tools/publish.sh --queued
 # Outer supervisor budget for the full guarded validation under host load.
 # Individual checks and their deadlines remain in publish.sh and the test runner.
 TimeoutStartSec=60min
@@ -61,15 +62,26 @@ Nice=10
 IOSchedulingClass=idle
 PrivateTmp=true
 NoNewPrivileges=true
+Environment=TERRAFORM_RELEASE_HOME=$home
+Environment=TERRAFORM_RELEASE_SCRATCH=$home/scratch
+Environment=TMPDIR=$home/scratch
+Environment=TMP=$home/scratch
+Environment=TEMP=$home/scratch
+Environment=npm_config_cache=$home/npm-cache
 Environment=TERRAFORM_PLAY_URL=https://ashbox.tailb01c12.ts.net:4175
 UNIT
-cat >"$units/terraform-publish.path" <<'UNIT'
+# Remove stale drop-in that pinned TMPDIR back onto /home/.local/share/terraform-ipad.
+if [[ -f "$units/terraform-publish.service.d/40-build-space.conf" ]] &&
+   grep -q 'terraform-ipad/scratch' "$units/terraform-publish.service.d/40-build-space.conf"; then
+  rm -f "$units/terraform-publish.service.d/40-build-space.conf"
+fi
+cat >"$units/terraform-publish.path" <<UNIT
 [Unit]
 Description=Queue a local Terraform Together release after a main commit
 
 [Path]
-PathExists=%h/.local/share/terraform-ipad/request
-DirectoryNotEmpty=%h/.local/share/terraform-ipad/pending
+PathExists=$home/request
+DirectoryNotEmpty=$home/pending
 
 [Install]
 WantedBy=default.target
@@ -78,7 +90,8 @@ systemctl --user daemon-reload
 systemctl --user enable --now terraform-publish.path terraform-ipad.service
 if (( restart )); then systemctl --user restart terraform-ipad.service; fi
 for hook in "$(git rev-parse --git-path hooks/post-commit)" "$(git rev-parse --git-path hooks/post-merge)"; do
-  install -m755 scripts/release/local/post-commit "$hook"
+  cp scripts/release/local/post-commit "$hook"
+  chmod 755 "$hook" 2>/dev/null || true
 done
 systemctl --user restart terraform-publish.path
 if [[ ! -e "$home/current/index.html" ]]; then touch "$home/request"; fi

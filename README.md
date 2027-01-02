@@ -1,206 +1,117 @@
-### 🚀 Mars Terraforming Sim V2 - Project Overview 🌌
+# Terraform Together
+
+A Mars exploration, terraforming, base-building, and co-op colony simulation built with **Babylon.js**, **Vue 3**, **TypeScript**, and **Tauri**, with an integrated **Node.js + SQLite shared-colony server** inside this repository.
+
+[Wiki & Tutorials](https://github.com/AshMartian/Terraform-Together/wiki) · [Media Gallery](https://github.com/AshMartian/Terraform-Together/wiki/Media-Gallery) · [Shared Colonies Server](docs/SHARED_COLONIES.md) · [Playwright Testing Strategy](config/playwright/README.md)
+
+![Terraform Together colony overview](docs/biology/colony.jpg)
 
 ---
 
-## 🌠 Project Vision
+## In-Game Footage
 
-We're building an immersive Mars exploration and terraforming simulation that blends RPG, survival, and sandbox elements to offer a comprehensive, interactive experience. Inspired by acclaimed games like **Surviving Mars**, **Subnautica**, and **No Man's Sky**, our vision is to place players into a dynamic, believable near-future scenario centered around realistic and detailed terraforming and colonization of Mars. Players will be challenged to transform an inhospitable Martian surface into a thriving, self-sustaining ecosystem, making strategic decisions to balance survival, exploration, and environmental transformation.
+Click any clip below to watch raw in-game footage captured from live builds:
 
----
-
-## 🎯 High-Level Goals
-
-- **Mars Exploration:** Navigate an expansive, detailed Martian landscape dynamically generated and rendered using Babylon.js, offering diverse geographical features and interactive terrain.
-- **Realistic Terraforming:** Implement scientifically-informed soil treatment mechanics, requiring careful management of nitrates, nutrients, fungi cultivation, and plant growth progression.
-- **Resource Collection & Management:** Harvest and utilize essential raw materials including Metal, Silicon, Carbon, Oxygen, H2O, and Hydrogen, to craft tools, equipment, structures, and vehicles essential for survival and colonization.
-- **Comprehensive Base-Building:** Construct and manage essential structures like greenhouses, domes, habitats, and infrastructure with an emphasis on modularity, customization, and expansion, centered around the Starship as a versatile home-base.
-- **Detailed Player Progression:** Develop a robust RPG system featuring inventory management, customizable gear, and progression mechanics designed to encourage exploration, resourcefulness, and strategic gameplay.
+| Showcase | Preview / Video |
+| --- | --- |
+| **Colony Growth & Habitat Shift** | [Watch `habitat-shift.mp4`](docs/habitat-shift.mp4) |
+| **Structure Marketplace & Drone Construction** | [Watch `marketplace.mp4`](docs/construction/marketplace.mp4) |
+| **Living Biome Dome** | [Watch `living-dome.mp4`](docs/biology/living-dome.mp4) |
+| **Regional Forest Progression** | [Watch `regional-forest.mp4`](docs/biology/regional-forest.mp4) |
+| **Freight & Road Logistics** | [Watch `freight.mp4`](docs/roads/freight.mp4) |
 
 ---
 
-## 🌱 Gameplay Mechanics & Features
+## High-Level Features
 
-[Browse the structure marketplace and build from the drone](docs/construction/README.md) · [Watch the in-game demo](docs/construction/marketplace.mp4)
+### Terraforming & Living Ecosystems
+Transform barren Martian regolith into self-sustaining habitats with progressive soil treatment, fungal fertilization, hybrid plant genetics, and evolving ecosystems—from moss and spores to full groves and domes.
 
-### Exploration & Travel
+![Botanical atlas and flora progression](docs/biology/botanical-atlas.jpg)
 
-- Dynamic terrain interaction using vertex-based terraforming mechanics, where each player's action directly alters the Martian landscape.
-- Accessible player-controlled teleportation through an intuitive Mars globe UI, allowing exploration of diverse regions.
-- Utilize a fully functional Starship as an initial home-base, inventory management hub, and primary means of long-distance travel across Mars, which requires strategic fuel management and resource collection.
+### Base-Building, Automation & Logistics
+Design and expand modular colonies from the **Starship** home base with construction drones, structure marketplace blueprints, automated excavation, conveyor/road freight logistics, and resource processing.
 
-### Terraforming & Agriculture
+![Structure marketplace and drone construction](docs/construction/marketplace.jpg)
 
-- Progressive, realistic soil enhancement mechanics:
-  - **Regolith Treatment:** Carefully apply nitrates and nutrients while managing phosphorous removal to prepare the soil.
-  - **Fungal Fertilization:** Introduce beneficial fungi to enrich and stabilize the soil ecosystem.
-  - **Dynamic Plant Progression:** Cultivate an evolving range of vegetation types, progressing through stages—moss, grass, flowers, bushes, and finally, sustainable tree growth.
+### Exploration & Persistent Mars Terrain
+Explore a continuous, vertex-editable Martian landscape rendered with Babylon.js, featuring orbital atlas teleportation, landmarks, terrain carving, underground ore deposits, and persistent IndexedDB saves.
 
-### RPG Elements
+![Exploring a living Martian forest](docs/biology/forest-walk.jpg)
 
-- **Advanced Inventory System:** Manage detailed inventories of raw materials, crafted items, harvested plants, and personal gear.
-- **Interactive Hotbar & Specialized Tools:** Quick-access system designed for efficient handling of essential terraforming, resource gathering, and survival tools.
-- **Equipment Customization:** Equip and upgrade specialized gear to enhance player capabilities, ensuring survival and success in harsh Martian conditions.
+### Multiplayer & In-Repo Shared Colony Server
+Play co-op in persistent shared colonies using an eight-character join code. The server lives directly inside this repository (`src/server/colonies.mjs` and `src/server/colony-social.mjs`)—no separate backend repo required.
 
-### Base Management
+- **Node 22.13+ built-in SQLite** stores room state, structures, terrain edits, production buffers, and player packs atomically.
+- **Same-origin API**: `npm run dev` serves both the game and `/api/colonies`; production hosts mount it on the same origin.
+- **Fenced transactions & presence**: single simulation owner handoff on disconnect, spatially filtered presence, and solo saves kept strictly separate.
+- Read the full architecture and operations guide in [docs/SHARED_COLONIES.md](docs/SHARED_COLONIES.md).
 
-- Comprehensive Starship functionality including extensive inventory storage, autonomous fuel generation using Moxie units and solar arrays, and comfortable living quarters.
-- Build and maintain controlled agricultural environments through greenhouses and protective domes, optimizing food production and sustainability.
-- Modular construction system allowing players to expand and upgrade habitats, research facilities, and resource processing centers.
-
----
-
-## 🛠️ Technical Structure & Organization
-
-### Core Modules
-
-- **Player Mechanics:** Comprehensive player controls, intuitive movement systems, robust inventory management, and interactive terrain manipulation.
-- **Terrain Management:** Dynamic, realistic terrain generation combined with detailed vertex-based state tracking to reflect player-driven terraforming.
-- **Persistent Game State:** Efficient save/load system leveraging IndexedDB to reliably track and persist player progress, environmental changes, and terraforming milestones.
-- **Detailed Inventory & Crafting System:** Flexible crafting mechanics allowing creative resource combination, tool-making, and item customization.
-- **Innovative Building System:** Modular structure deployment with intuitive in-game physics interactions, supporting complex base-building and environmental manipulation.
-
-### Project Structure Highlights
-
-- Utilization of Babylon.js for high-quality 3D rendering, interactive gameplay, and dynamic visual effects.
-- Integration of Vue.js for creating responsive, intuitive graphical interfaces including inventory systems, menus, and interactive UI elements.
-- IndexedDB as a robust, browser-based storage solution ensuring persistent tracking of detailed terraforming data and player progression.
+### Cross-Platform Client
+- Web application (desktop & mobile touch controls via Nipple.js)
+- Native desktop & mobile packaging via **Tauri** (`src-tauri/`)
 
 ---
 
-## 🗒️ Plan of Action
+## Walkthroughs, Tutorials & Wiki
 
-### 🚧 Phase 1: Core Gameplay Loop
+Detailed feature walkthroughs, biology guides, construction references, engineering audits, and the full screenshot/GIF/video gallery live in the auto-generated **GitHub Wiki**:
 
-- Design and implement essential player inventory systems, hotbar functionalities, and initial interaction tools.
-- Develop basic terraforming interactions with immediate environmental feedback.
-- Implement foundational terrain state-saving and loading systems using IndexedDB.
+- **[Wiki Home](https://github.com/AshMartian/Terraform-Together/wiki)** — categorized index of all `docs/` pages
+- **[Media Gallery](https://github.com/AshMartian/Terraform-Together/wiki/Media-Gallery)** — every screenshot, GIF, and MP4/WebM clip organized by feature
+- **[Biology & Flora](docs/biology/)** · **[Construction](docs/construction/README.md)** · **[Roads & Logistics](docs/roads/)** · **[Gameplay Docs](docs/gameplay-v1/)**
 
-### 🧬 Phase 2: Advanced Terraforming Mechanics
+The wiki is automatically built from `docs/` via `scripts/wiki/generate-wiki.mjs` and published on pushes to `main` by `.github/workflows/wiki.yml`. You can build or validate it locally:
 
-- Expand detailed nutrient management mechanics, enhancing soil health realism.
-- Incrementally introduce plant life with realistic growth dynamics from fungi through full tree ecosystems.
-- Enhance visualization and feedback on terraforming progress through dynamic shader-based terrain textures and environmental effects.
-
-### 🏗️ Phase 3: Base-Building & Resource Management
-
-- Establish comprehensive resource gathering mechanics with advanced crafting capabilities.
-- Integrate Starship home-base functionality, emphasizing fuel production and inventory logistics.
-- Construct detailed, modular habitats including advanced greenhouses and protective domes.
-
-### 🚀 Phase 4: Extended Gameplay & Polish
-
-- Refine and expand RPG progression systems, equipment customization options, and enhance gameplay depth.
-- Optimize game performance, improve visual fidelity, and polish user experience across interfaces.
-- Engage with player communities to gather valuable feedback, iteratively refining gameplay mechanics, balance, and overall player satisfaction.
+```sh
+npm run wiki:check      # Validate markdown pages, media, and relative links
+npm run wiki:generate   # Build wiki-build/ locally (gitignored)
+```
 
 ---
 
-Together, we’re crafting a thrilling, engaging Martian adventure—meticulously transforming barren Martian landscapes into thriving, sustainable ecosystems, step by careful step. 🌿✨🌌
+## Quick Start
+
+**Requirements:** Node.js `>= 22.13` (see `.nvmrc`), npm `>= 9.5`.
+
+```sh
+npm ci
+npm run dev
+```
+
+`npm run dev` launches the Vite dev server and the local `/api/colonies` shared-colony SQLite backend (default DB: `node_modules/.terraform-colonies/dev.sqlite`, override with `TERRAFORM_COLONY_DB=/path/to/save.sqlite`).
+
+### Common Commands
+
+```sh
+npm run build            # Production web build
+npm run build:app        # Compiled app shell build (dist-app)
+npm run check:types      # TypeScript check
+npm run lint:check       # ESLint check
+npm run test:ci          # Unit & component tests (Vitest)
+npm run test:shared      # In-repo shared-colony server tests
+npm run test:smoke       # Compiled app smoke suite (Playwright, Chromium)
+npm run test:e2e -- tests/e2e/NAME.spec.ts  # Dev gameplay E2E (Playwright)
+npm run wiki:generate    # Build GitHub Wiki from docs/
+```
 
 ---
 
-## **Key Features**
+## Repository Layout
 
-### **Collisions**
-
-- Player collision system. Any level of complexity for collisions can be implemented.
-- Camera collision system with collision objects.
-
-### **Interactive Elements**
-
-- A door that opens when the player approaches.
-- A jump pad that propels the character.
-
----
-
-### **Character Movement**
-
-- Features implemented:
-
-  - Jumping.
-  - Speed boosts (upon collecting power-ups).
-  - Running.
-  - Walking.
-  - Idle state animations.
-
-- **Camera**: smooth zooming in and out when the player accelerates.
-
----
-
-### **Dynamic Lighting**
-
-- Overcomes limitations on the number of light sources with dynamic position changes:
-  - Lights activate when the player approaches.
-  - Lights deactivate when the player moves away.
-
----
-
-### **Particle Effects**
-
-- Particles appear:
-  - When collecting power-ups.
-  - Upon character landing.
-
----
-
-### **Sound Design**
-
-- **Action Sounds**:
-  - Character footsteps.
-  - Door opening and closing.
-- **Background Audio**:
-  - Atmospheric music.
-  - Environmental sound effects.
-
----
-
-### **Blender Integration**
-
-- Uses the official plugin for exporting scenes from Blender to Babylon.js.
-- Blender scene source files are included in the project.
-
----
-
-### **Additional Technical Features**
-
-- **LOD (Levels of Detail)**: model optimization based on player distance.
-- **Prefabs**: convenient creation and management of repeating scene elements.
-
-### **Custom Container Manager**
-
-- Ensures that called containers (GLTF) load only once, with subsequent requests creating instances from the original.
-
----
-
-### **Multiplayer**
-
-- Basic multiplayer implemented with the **ColiseusJS** library:
-  - Key press data transmission and player position synchronization.
-  - Ability to create rooms with passwords for private sessions.
-- Suitable as a foundation for developing more complex server systems.
-- Currently operates without validation and fully trusts clients. Use with caution!
-
-[Server Repository](https://github.com/wdda/lola-server)
-
----
-
-### **Interface**
-
-- **Vue.js** is used for creating in-game and menu interfaces.
-- Support for mobile device controls via a virtual joystick (**Nipple.js**).
-
----
-
-### **Additional Features**
-
-- Easy level addition with a configuration file for levels and their names.
-- Environment settings configurable via a file.
-
----
-
-## **In-Game Store**
-
-- **Game state management** is implemented using an in-game store.
-- **Event subscription**:
-  - Ability to subscribe to in-game events (e.g., level completion, power-up collection).
-  - Designed for flexible game process management.
+```text
+├── src/                    # Game client, Babylon.js scenes, Vue 3 UI, stores
+│   └── server/             # Integrated shared-colony server (Node + SQLite)
+├── src-tauri/              # Native desktop/mobile shell (Tauri)
+├── config/playwright/      # Consolidated Playwright lane & feature configs
+│   └── suites/             # Specialized domain/UX configs
+├── playwright.config.ts    # Default dev gameplay Playwright config
+├── tests/                  # Unit, smoke, native, and E2E specs
+├── scripts/
+│   ├── qa/                 # Host resource admission, playtest & footage tools
+│   ├── release/            # Local/native release automation
+│   ├── shared/             # Server tests & QA companion
+│   └── wiki/               # Auto-generated GitHub Wiki builder
+├── docs/                   # Source markdown, screenshots, GIFs, and MP4 videos
+└── .github/workflows/      # CI & automatic wiki publishing
+```

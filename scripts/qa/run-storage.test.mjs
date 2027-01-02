@@ -14,7 +14,7 @@ import {
   symlinkSync,
   writeFileSync,
 } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { hostname, tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import {
@@ -40,6 +40,23 @@ function fixture(t) {
 function make(root, label = 'trial') {
   return createQaRun({ task: 'storage-test', label, root });
 }
+
+test('Ashbox default uses a short per-user SSD root', () => {
+  if (process.platform !== 'linux' || hostname().split('.')[0].toLowerCase() !== 'ashbox')
+    return;
+
+  const previous = process.env.TERRAFORM_QA_ROOT;
+  delete process.env.TERRAFORM_QA_ROOT;
+  try {
+    const root = qaStorageRoot();
+    assert.equal(root, path.join('/mnt/TeeBee/agent-sandboxes', `tqa-${process.getuid()}`));
+    assert.ok(Buffer.byteLength(path.join(root, 's', '0'.repeat(12))) <= 60);
+  } finally {
+    if (previous == null) delete process.env.TERRAFORM_QA_ROOT;
+    else process.env.TERRAFORM_QA_ROOT = previous;
+  }
+});
+
 function update(run, mutate) {
   const m = JSON.parse(readFileSync(run.manifestPath, 'utf8'));
   mutate(m);
@@ -177,7 +194,10 @@ test('traversal, long roots, nonprivate directories and symlink roots fail close
     assert.throws(() => createQaRun({ task: 'okay', label: value, root }), /slug/);
   }
   assert.throws(() => qaStorageRoot('relative'), /absolute/);
-  assert.throws(() => qaStorageRoot(root + '/too-long-'.repeat(10)), /too long/);
+  assert.throws(
+    () => qaStorageRoot(root + '/too-long-'.repeat(10)),
+    /too long for Chromium IPC scratch.*short private disk-backed directory/
+  );
   chmodSync(target, 0o777);
   assert.throws(() => make(target), /Unsafe private/);
   assert.equal(existsSync(path.join(root, 'escape')), false);

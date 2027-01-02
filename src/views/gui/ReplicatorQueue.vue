@@ -9,7 +9,12 @@ import ResourceItemIcon from './ResourceItemIcon.vue';
 import WorldBuildIcon from './WorldBuildIcon.vue';
 import InfoTooltip from './InfoTooltip.vue';
 
-const props = defineProps<{ siteId: string; queue: QueueView; refinery?: boolean }>();
+const props = defineProps<{
+  siteId: string;
+  queue: QueueView;
+  refinery?: boolean;
+  embedded?: boolean;
+}>();
 defineEmits<{ switch: [mode: 'automation' | 'craft'] }>();
 const production = useProductionStore();
 const machines = useMachineStore();
@@ -159,13 +164,13 @@ function drop(event: PointerEvent) {
       />
       <button
         class="action"
-        v-if="machines.manuallyDisabled[siteId]"
+        v-if="!embedded && machines.manuallyDisabled[siteId]"
         @click="machines.toggleMachineEnabled(siteId)"
       >
         <WorldBuildIcon name="power" /> Power on
       </button>
       <button
-        v-else-if="!refinery && queue.rows.length"
+        v-else-if="!machines.manuallyDisabled[siteId] && !refinery && queue.rows.length"
         class="action"
         @click="$emit('switch', 'automation')"
       >

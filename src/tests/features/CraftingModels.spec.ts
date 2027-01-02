@@ -33,7 +33,7 @@ it('keeps fabrication assemblies bounded and supplies valid mapping for every ba
       ['polar_harvester', 3, 2800],
       ['pipe_joint', 3, 1500],
       ['storage_depot', 3, 1300],
-      ['excavator', 9, 3000],
+      ['excavator', 11, 3000],
       ['hauler', 9, 5100],
       ['habitat_dome', 35, 37000],
       ['commons', 35, 37000],

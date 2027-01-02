@@ -203,7 +203,11 @@ export function enterExcavator(
     const oldHeading = motion.heading;
     const previousPosition = motion.position;
     floorReference = motion.position.y;
-    driveTracks(motion, input, seconds, ground, power);
+    const attachment = scene.getTransformNodeByName('placed_' + id + '_backhoe');
+    const stowing = attachment?.metadata?.toolStage !== 'travel';
+    if (stowing) motion.speed = 0;
+    driveTracks(motion, input, seconds, ground, stowing ? 0 : power);
+    if (stowing && !issue) motion.blocked = 'Stowing attachment before travel';
     if (Math.hypot(motion.position.x - home.x, motion.position.z - home.z) > TERR_C_RADIUS) {
       motion.position = previousPosition;
       motion.speed = 0;

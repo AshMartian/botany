@@ -68,7 +68,7 @@ advance_checkout() (
     for path in "${files[@]}"; do
       [[ -f "$path" && ! -L "$path" ]] || return 1
       mkdir -p "$save"/{original,next,expected}/"$(dirname -- "$path")" || return 1
-      cp -p -- "$path" "$save/original/$path" || return 1
+      cp -p -- "$path" "$save/original/$path" 2>/dev/null || cp -- "$path" "$save/original/$path" || return 1
       git show "$base:$path" > "$save/base" || return 1
       git show "$rev:$path" > "$save/next/$path" || return 1
       git merge-file -p "$save/original/$path" "$save/base" "$save/next/$path" > "$save/expected/$path" || return 1

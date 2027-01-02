@@ -25,7 +25,7 @@
   </div>
 </template>
 <script setup lang="ts">
-import { computed, ref, shallowRef, toRaw, watch } from 'vue';
+import { computed, onBeforeUnmount, ref, shallowRef, toRaw, watch } from 'vue';
 import { Color3, Matrix, MeshBuilder, Vector3, type LinesMesh, type Scene } from '@babylonjs/core';
 import {
   activeOreFrame,
@@ -63,7 +63,7 @@ const waterBuilding = (id: string | null | undefined) =>
 const placingExtractor = computed(
   () => buildings.isPlacing && buildings.selectedBlueprintId === 'water_extractor_01'
 );
-const { scanner, building, deposits } = useSurveyVisibility();
+const { scanner, building, waterEnabled, deposits } = useSurveyVisibility();
 const inspectingWater = computed(
   () =>
     (machines.isOpen && waterBuilding(machines.activeBlueprintId)) ||
@@ -71,9 +71,10 @@ const inspectingWater = computed(
 );
 const legend = computed(
   () =>
-    placingExtractor.value ||
-    (inspectingWater.value && !buildings.isPlacing) ||
-    (scanner.value && !building.value)
+    waterEnabled.value &&
+    (placingExtractor.value ||
+      (inspectingWater.value && !buildings.isPlacing) ||
+      (scanner.value && !building.value))
 );
 const readings = shallowRef<SurveyReading[]>([]);
 const iron = computed(() => readings.value.some((r) => r.item === 'iron_ore'));
@@ -109,7 +110,7 @@ function update() {
   const surface = surveySurfaceKey();
   const aim = colony.aim ?? buildings.worldAim;
   const center =
-    placingExtractor.value && aim && !colony.data.waterFrameBroken
+    waterEnabled.value && placingExtractor.value && aim && !colony.data.waterFrameBroken
       ? colony.surveyWater(aim)
       : undefined;
   const context = center && colony.waterContext();
@@ -157,11 +158,16 @@ function update() {
     veins: SurveyReading[] = [];
   // This is a polling pass. Avoid materializing Vue proxies for the entire save
   // and calculate the chart origin only once for all nearby water cells.
-  const spending = toRaw(colony.data.spent);
-  const signals = toRaw(production.data.surveyEquipment?.waterSignals);
-  const chart = activeOreFrame();
-  const origin = engineToOre({ x: 0, y: 0, z: 0 });
-  if (!colony.data.waterFrameBroken)
+  // Extractor placement in the drone uses its own reach-limited ice map.
+  if (
+    waterEnabled.value &&
+    !(building.value && placingExtractor.value) &&
+    !colony.data.waterFrameBroken
+  ) {
+    const spending = toRaw(colony.data.spent);
+    const signals = toRaw(production.data.surveyEquipment?.waterSignals);
+    const chart = activeOreFrame();
+    const origin = engineToOre({ x: 0, y: 0, z: 0 });
     for (const signal of Object.values(signals ?? {})) {
       if (signal.frame !== chart) continue;
       const center = orePointToEngine(
@@ -171,6 +177,7 @@ function update() {
       const cell = waterReading(signal, center, spending);
       if (cell) cells.push(cell);
     }
+  }
   const state = toRaw(production.data.ore);
   if (state && deposits.value)
     for (const deposit of Object.values(state.deposits)) {
@@ -180,8 +187,6 @@ function update() {
       if (vein) veins.push(vein);
     }
   best.value = cells.length ? Math.max(...cells.map((c) => c.left)) : null;
-  // ConstructionIce already owns the extractor's toggleable map in 3D.
-  if (building.value && placingExtractor.value) cells.length = 0;
   readings.value = [...veins, ...cells];
   if (cells.length) {
     water ??= surveyLayer(live, true);
@@ -283,10 +288,15 @@ function observe(event: PointerEvent) {
   pointer = event;
   if (!frame) frame = requestAnimationFrame(locate);
 }
+onBeforeUnmount(clear);
 watch(
-  [building, scanner, inspectingWater, placingExtractor],
+  [building, scanner, inspectingWater, placingExtractor, waterEnabled, deposits],
   (_, __, cleanup) => {
-    if (!building.value && !legend.value) return;
+    touch = undefined;
+    const active = building.value ? waterEnabled.value || deposits.value : legend.value;
+    if (!active) return clear();
+    // Discard the previous hover, but reuse unchanged contour buffers.
+    dismiss();
     update();
     const timer = window.setInterval(update, 1000);
     const events = new AbortController();
@@ -310,7 +320,6 @@ watch(
     cleanup(() => {
       window.clearInterval(timer);
       events.abort();
-      clear();
     });
   },
   { immediate: true }

@@ -726,7 +726,8 @@ export function advanceProduction(
       continue;
     }
     if (site.blueprintId === 'storage_depot_01') {
-      unit.status = 'Storage ready';
+      unit.status =
+        usedCapacity(unit) >= bufferCapacity(site.blueprintId) ? 'Storage full' : 'Storage ready';
       continue;
     }
     if (site.blueprintId === 'industrial_factory_01' && site.factoryLayout === 1) {
