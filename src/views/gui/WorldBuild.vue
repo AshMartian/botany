@@ -3,6 +3,12 @@ import { Vector3 } from '@babylonjs/core/Maths/math.vector';
 import { captureControlPointer } from '@/services/ControlPointer';
 import { solarOperation } from '@/models/machines/SolarArray';
 import { floorExtension } from '@/models/building/FactoryLayout';
+import { useBuildHeightStore } from '@/stores/buildHeightStore';
+import { structureSupport } from '@/models/building/StructureSupport';
+import { useBuildHeightReferences } from './useBuildHeightReferences';
+import { raisedPipe, pipeCurve } from '@/models/building/PipeHeight';
+import BuildHeightControl from './BuildHeightControl.vue';
+import ElevationHandle from './ElevationHandle.vue';
 import FloodlightAim from './FloodlightAim.vue';
 import { useFloodlightStore } from '@/stores/floodlightStore';
 import { beamEndpoints, gripPosition } from '@/services/FloodlightGizmo';
@@ -464,7 +470,7 @@ const ghostEnds = computed(
 );
 const quote = computed(() => {
   const q = conveyor.quote.value;
-  if (!q) return quoteLine(draft.value, routeSites.value, layoutLines.value, editId.value);
+  if (!q) return quoteLine(draft.value, routeSites.value, layoutLines.value, editId.value, conveyor.context.value);
   // A plan uses the very same surveyed geometry. Only commissioning waits for both sites.
   const issue = ghostEnds.value && canPlanLine.value && q.waitingForPorts
     ? '' : q.issue;
@@ -693,10 +699,13 @@ async function stakeSite() {
     staking = false;
   }
 }
+const buildHeight = useBuildHeightStore();
+useBuildHeightReferences();
 const readyToBuild = computed(
   () =>
     buildings.canPlace &&
     buildings.canPlan &&
+    !buildHeight.quoting &&
     !sizing.value &&
     materials.canFund(cost.value) &&
     (!fitting.value?.previous || (!!fittingBranchQuote.value && !fittingBranchQuote.value.issue && materials.canFund(fittingTotal.value))) &&
@@ -811,12 +820,12 @@ const preview = computed(() => {
     if (previous && target) {
       const start = previous.from ? find(previous.from)?.position : target;
       const end = previous.to ? find(previous.to)?.position : target;
-      if (start && end) return linePath(previous, start, end);
+      if (start && end) return linePath(previous, start, end, conveyor.context.value.ground);
     }
     const l = fitting.value.line,
       start = find(l.from),
       end = find(l.to);
-    if (start && end) return linePath(l, start.position, end.position);
+    if (start && end) return linePath(l, start.position, end.position, conveyor.context.value.ground);
   }
   if (!routing.value) return [];
   if (mode.value === 'belt') {
@@ -828,7 +837,7 @@ const preview = computed(() => {
   const start = a.value?.position,
     end = b.value?.position;
   if (!start) return hover.value && end ? [hover.value, end] : [];
-  const points = linePath(draft.value, start, end ?? hover.value ?? undefined);
+  const points = mode.value === 'pipe' && raisedPipe(draft.value) ? pipeCurve(conveyor.anchors.value) : linePath(draft.value, start, end ?? hover.value ?? undefined);
   return points;
 });
 let view: ConstructionView | undefined;
@@ -864,7 +873,7 @@ function draw() {
       : sizing.value || drawing.value
         ? '#68eeff'
         : tool.value.color,
-    mode.value === 'belt'
+    mode.value === 'belt' || (mode.value === 'pipe' && raisedPipe(draft.value))
   );
 }
 watch([preview, invalid, tool], draw);
@@ -1173,7 +1182,7 @@ const beltMarkers = computed(() => {
   return markers;
 });
 const handles = computed(() => {
-  if (mode.value === 'belt') return conveyor.anchors.value.slice(1, 1 + draft.value.bends.length)
+  if (mode.value === 'belt' || mode.value === 'pipe') return conveyor.anchors.value.slice(1, 1 + draft.value.bends.length)
     .map((p) => project(p, 0, p.y));
   const start = a.value?.position;
   if (!start) return [];
@@ -1228,7 +1237,7 @@ function flowAngle(start: Point2, end: Point2) {
 const routeArrow = computed(() => {
   revision.value;
   if (!routing.value || !endsChosen.value || !view) return;
-  const deck = conveyor.quote.value?.path;
+  const deck = conveyor.quote.value?.path ?? (mode.value === 'pipe' && raisedPipe(draft.value) ? preview.value as import('@/models/machines/Spatial').WorldPoint[] : undefined);
   const path = preview.value;
   if (deck?.length) {
     const i = Math.floor(deck.length / 2), start = deck[i-1], end = deck[i];
@@ -1262,8 +1271,13 @@ const routeArrow = computed(() => {
 function lineAnchor(line: SiteLine) {
   const first = find(line.from), last = find(line.to);
   if (!first || !last) return;
-  const deck = line.kind === 'belt' ? conveyorPath(line, first, last, conveyor.context.value) : undefined;
-  const path = deck ?? linePath(line, first.position, last.position);
+  const deck =
+    line.kind === 'belt'
+      ? conveyorPath(line, first, last, conveyor.context.value)
+      : raisedPipe(line)
+        ? (linePath(line, first.position, last.position, conveyor.context.value.ground) as WorldPoint[])
+        : undefined;
+  const path = deck ?? linePath(line, first.position, last.position, conveyor.context.value.ground);
   if (path.length < 2) return;
   const i = Math.floor(path.length / 2);
   const p = path[i - 1], q = path[i];
@@ -1720,10 +1734,22 @@ function relocate(id: string) {
   change('structure');
   buildings.worldBuild.moving = { id, planned: !!production.data.worksites?.[id] };
   blueprint.value = site.blueprintId;
-  // Keep the current camera and let the first deliberate point start the move.
+  // Begin at this object's current pose, so the height grip can make a truly
+  // vertical correction. The unchanged-pose guard keeps Build unavailable.
+  const source = BuildRegistry.getById(site.blueprintId)!;
+  buildHeight.$patch({
+    mode: 'level',
+    level: site.position.y + structureSupport({ ...source, floorPlan: site.floorPlan }).floor,
+    reference: '',
+    quoting: true,
+  });
   message.value = '';
   surfaceElement.value?.focus({ preventScroll: true });
-  void nextTick(() => commandPanel.value?.scrollTo(0, 0));
+  void nextTick(() => {
+    if (moving.value?.id !== id) return;
+    void position({ x: site.position.x, z: site.position.z });
+    commandPanel.value?.scrollTo(0, 0);
+  });
 }
 // Return to the very same site only once both the database and the scene are ready.
 let movingId = '';
@@ -1906,9 +1932,10 @@ const draftHistory = usePlacementHistory(
   () => {
     const aim = buildings.worldAim;
     if (!aim || !buildings.isPlacing || isPad.value || fitting.value) return;
-    return { aim: { ...aim }, yaw: activePlacement()?.placementYaw ?? 0 };
+    return { aim: { ...aim }, yaw: activePlacement()?.placementYaw ?? 0, height: { mode: buildHeight.mode, level: buildHeight.level, reference: buildHeight.reference } };
   },
-  ({ aim, yaw }) => {
+  ({ aim, yaw, height }) => {
+    if (height) { buildHeight.$patch(height); buildHeight.quoting = true; }
     const service = activePlacement();
     void position(aim);
     if (service && service.placementYaw !== yaw) service.rotateGhost(yaw - service.placementYaw);
@@ -2017,8 +2044,11 @@ const renewable = computed(() => {
     : solarOperation(sample).label + ' · ' + Math.round(100 * sample.dust) + '% dust';
   return condition + ' · ' + kw.toFixed(1) + ' kW';
 });
+const elevationPoints = ref<Array<{ direction: -1 | 1; x: number; y: number }>>([]);
+const heightExclusions = computed(() => elevationPoints.value.map(p => ({left:p.x-24,right:p.x+24,top:p.y-24,bottom:p.y+24})));
 const footprint = computed(() => {
   revision.value;
+  activePlacement()?.heightControl();
   const p = colony.aim;
   if (
     !p ||
@@ -2085,7 +2115,13 @@ const footprint = computed(() => {
     : (commandPanel.value?.getBoundingClientRect().top ?? innerHeight) - 20;
   if (pilot && Math.abs(pilot.x - x) < half + 12 && Math.abs(pilot.y - yLabel) < 32)
     yLabel = pilot.y + 32;
-  if (yLabel > limit) yLabel = top - 20;
+  for (const point of elevationPoints.value)
+    if (Math.abs(point.x-x) < half+24 && Math.abs(point.y-yLabel) < 38) yLabel = point.y+40;
+  if (yLabel > limit) {
+    yLabel = top - 20;
+    for (const point of elevationPoints.value)
+      if (Math.abs(point.x-x) < half+24 && Math.abs(point.y-yLabel) < 38) yLabel = point.y-40;
+  }
   const old = moving.value && find(moving.value.id)?.position;
   const start = old && view.screenPoint(old, 0.2, old.y);
   return {
@@ -2099,6 +2135,46 @@ const footprint = computed(() => {
     x,
     yLabel,
   };
+});
+const elevationAnchor = computed(() => {
+  revision.value;
+  if (!view || flying.value || marketOpen.value || locked.value) return;
+  if (mode.value === 'structure' && buildHeight.enabled && !buildHeight.fixed && !drawing.value && !sizing.value)
+    return activePlacement()?.heightControl();
+  if ((mode.value === 'belt' || mode.value === 'pipe') && shapeEditable.value && selectedBend.value !== undefined) {
+    const point = conveyor.anchors.value[selectedBend.value + 1];
+    return point && { position: point, height: 0 };
+  }
+});
+const elevationValue = computed(() => mode.value === 'structure' ? buildHeight.target : bendHeight.value ?? 0);
+let elevationBefore: { mode: 'ground' | 'level'; level: number; reference: string } | undefined;
+let bendBefore: number | undefined;
+function elevationEditing(active: boolean) {
+  editingAngle = active;
+  if (active) {
+    elevationBefore = { mode: buildHeight.mode, level: buildHeight.level, reference: buildHeight.reference };
+    bendBefore = selectedBend.value === undefined ? undefined : draft.value.bends[selectedBend.value]?.y;
+    draftHistory.begin();
+  } else draftHistory.finish();
+}
+function changeElevation(value: number, snap: boolean) {
+  if (mode.value === 'structure') buildHeight.setBase(value, snap);
+  else conveyor.height(value);
+}
+function cancelElevation() {
+  if (!buildings.isPlacing && mode.value === 'structure') return;
+  if (mode.value === 'structure' && elevationBefore) { buildHeight.$patch(elevationBefore); buildHeight.quoting = true; }
+  else conveyor.height(bendBefore);
+}
+const levelGuide = computed(() => {
+  revision.value;
+  if (mode.value !== 'structure' || !buildHeight.reference || !view || !elevationAnchor.value) return;
+  const reference = buildHeight.references.find((r) => r.id === buildHeight.reference);
+  if (!reference) return;
+  const a = view.screenPoint(reference.point, reference.floor, reference.point.y);
+  const p = elevationAnchor.value.position;
+  const b = view.screenPoint(p, buildHeight.floor, p.y);
+  return a && b ? 'M' + a.x + ',' + a.y + ' L' + b.x + ',' + b.y : undefined;
 });
 function iceLabel(point: Point2) {
   revision.value;
@@ -2286,6 +2362,12 @@ function beltAction(token: string, run: () => void) {
     click: (e: MouseEvent) => beltTap.click(e, run),
   };
 }
+function guardElevationClick(event: MouseEvent) {
+  if (document.querySelector('[data-elevating]') && !(event.target instanceof Element && event.target.closest('.height-hit'))) {
+    event.preventDefault();
+    event.stopPropagation();
+  }
+}
 function clearSecondTouch(event: PointerEvent) {
   if (event.pointerType === 'touch' && !event.isPrimary) beltTap.clear();
 }
@@ -2313,7 +2395,7 @@ async function queueRun() {
   else message.value = production.message;
 }
 async function save() {
-  if (gesture || !canRouteNow.value || ghostEnds.value || !funded.value) return;
+  if (document.querySelector('[data-elevating]') || gesture || !canRouteNow.value || ghostEnds.value || !funded.value) return;
   if (mode.value === 'belt') {
     if (!await plan.commitConveyor(conveyor.input.value)) message.value = plan.message;
     else if (editId.value) {
@@ -2341,7 +2423,7 @@ async function updateLine(remove = false) {
   message.value = plan.message;
 }
 function finish() {
-  if (locked.value) return;
+  if (locked.value || document.querySelector('[data-elevating]')) return;
   buildings.exitWorldBuild();
   document.getElementById('canvas')?.focus();
 }
@@ -2900,7 +2982,7 @@ function nearbyRoute(x: number, y: number, kinds: readonly LineKind[]) {
     if (!a || !b) continue;
     const points = line.kind === 'belt'
       ? conveyorPath(line, a, b, conveyor.context.value).map((p) => view?.screenPoint(p, 0, p.y))
-      : linePath(line, a.position, b.position).map((p) => view?.screenPoint(p, 0.55));
+      : linePath(line, a.position, b.position, conveyor.context.value.ground).map((p) => view?.screenPoint(p, raisedPipe(line) ? 0 : 0.55, raisedPipe(line) ? (p as {y:number}).y : undefined));
     let best = Infinity;
     for (let i = 1; i < points.length; i++) {
       const start = points[i - 1],
@@ -3032,6 +3114,7 @@ function down(e: PointerEvent) {
     }, 380);
   }
   if (camera !== 'pick' || !routing.value) return;
+  if (mode.value === 'pipe' && gesture.bend !== undefined) { selectedBend.value = gesture.bend; gesture.height = bendHeight.value; gesture.vertical = e.altKey; return; }
   if (mode.value === 'belt') {
     conveyor.snap.value = undefined;
     if (gesture.bend !== undefined) {
@@ -3089,10 +3172,17 @@ function move(e: PointerEvent) {
     refresh();
     return;
   }
+  if (mode.value === 'pipe' && g.bend !== undefined && a.value) {
+    if (g.vertical && g.height !== undefined) { conveyor.height(g.height - Math.round(dy / 12) * 0.1); return; }
+    const from = conveyor.anchors.value[0]; const bend = draft.value.bends[g.bend];
+    const p = bend.y === undefined ? ground(e) : view.plane(e.clientX, e.clientY, from.y + bend.y);
+    if (p) Object.assign(bend, relative(p, a.value.position));
+    return;
+  }
   if (mode.value === 'belt') {
     if (shapeLocked.value || (branch.value?.merge && a.value && !routeEditing.value)) return;
     if (g.bend !== undefined && g.vertical && g.height !== undefined) {
-      conveyor.height(g.height - Math.round(dy / 16) * 0.5);
+      conveyor.height(g.height - Math.round(dy / 12) * 0.1);
       return;
     }
     const from = conveyor.anchors.value[0];
@@ -3295,8 +3385,8 @@ function up(e: PointerEvent, cancel = false) {
     return;
   }
   if (g.bend !== undefined) {
-    if (mode.value === 'belt') {
-      conveyor.snap.value = undefined;
+    if (mode.value === 'belt' || mode.value === 'pipe') {
+      conveyor.snap.value = undefined; selectedBend.value = g.bend;
       return;
     }
     if (shapeEditable.value && !g.moved) draft.value.bends.splice(g.bend, 1);
@@ -3518,6 +3608,7 @@ const layers = useDroneLayersStore();
 const layersMenu = ref<InstanceType<typeof DroneLayers>>();
 function key(e: KeyboardEvent) {
   if (layersMenu.value?.open) return;
+  if (document.querySelector('[data-elevating]')) return;
   if (e.key === 'Escape' && document.querySelector('[data-aiming]')) return;
   if (document.querySelector('[data-testid="excavator-cab"]')) return;
   if (e.defaultPrevented) return;
@@ -3566,7 +3657,7 @@ function key(e: KeyboardEvent) {
   }
   if (target?.closest?.('.catalog-popover')) return;
   if (target?.closest?.('input,select,textarea,[contenteditable]')) {
-    if (e.key !== 'Escape' || target.closest('.turn-dial,[data-edit-building-name]')) return;
+    if (e.key !== 'Escape' || target.closest('.turn-dial,.build-height,.bend-height,[data-edit-building-name]')) return;
   }
   if (target?.closest?.('.market,.craft-catalog') && e.key !== 'Escape') return;
   const picker = target?.closest?.('.icon-select');
@@ -3626,11 +3717,14 @@ function key(e: KeyboardEvent) {
     else backFromConnection();
     return;
   }
+  if (!input && mode.value === 'structure' && buildHeight.enabled && !buildHeight.fixed && ['PageUp','PageDown'].includes(e.key)) {
+    e.preventDefault(); buildHeight.setBase(buildHeight.target + (e.key === 'PageUp' ? 0.1 : -0.1), false); return;
+  }
   if (selectedBend.value !== undefined && bendHeight.value !== undefined &&
       ['PageUp','PageDown','Delete','Backspace'].includes(e.key)) {
     e.preventDefault();
     if (e.key === 'PageUp' || e.key === 'PageDown')
-      conveyor.height(bendHeight.value + (e.key === 'PageUp' ? 0.5 : -0.5));
+      conveyor.height(bendHeight.value + (e.key === 'PageUp' ? 0.1 : -0.1));
     else if (!e.repeat) conveyor.remove();
     return;
   }
@@ -3751,6 +3845,7 @@ onMounted(() => {
   window.addEventListener('keydown', key, true);
 });
 onBeforeUnmount(() => {
+  if (!buildings.isPlacing) buildHeight.reset();
   beltTap.dispose();
   stopHover();
   illuminate();
@@ -3787,6 +3882,7 @@ onBeforeUnmount(() => {
     }"
     data-testid="world-build-view"
     @pointerdown.capture="clearSecondTouch"
+    @click.capture="guardElevationClick"
     :data-ground-width="trailWidth"
     :data-camera="flying ? 'launching' : 'drone'"
     :style="{ '--accent': routing ? tool.color : '#79e4fb' }"
@@ -3896,6 +3992,7 @@ onBeforeUnmount(() => {
         <PlacementHeading
           v-if="view && !stackTarget"
           :heading="footprint.heading"
+          :exclusions="heightExclusions"
           :view="view"
           :disabled="busy || marketOpen || planning || cameraMode !== 'pick'"
           @turning="handleTurn"
@@ -4131,15 +4228,20 @@ onBeforeUnmount(() => {
           class="pin handle"
           :style="style"
           :data-bend="i"
-          :aria-label="(mode === 'belt' ? 'Select bend ' : 'Remove bend ') + (i + 1)"
+          :aria-label="(mode === 'belt' || mode === 'pipe' ? 'Select bend ' : 'Remove bend ') + (i + 1)"
           :class="{ chosen: selectedBend === i }"
           :title="mode === 'belt' ? 'Alt-drag vertically or use Page Up / Page Down' : undefined"
-          @click="!$event.detail && (mode === 'belt' ? selectedBend = i : draft.bends.splice(i, 1))"
+          @click="!$event.detail && (mode === 'belt' || mode === 'pipe' ? selectedBend = i : draft.bends.splice(i, 1))"
         >
           {{ i + 1 }}
         </button>
       </template>
     </div>
+    <svg v-if="levelGuide" class="level-guide" aria-hidden="true"><path :d="levelGuide" /></svg>
+    <ElevationHandle v-if="view" :anchor="elevationAnchor" :value="elevationValue"
+      :disabled="locked || buildHeight.fixed && mode === 'structure'" :step="0.1"
+      :label="mode === 'structure' ? 'building' : mode === 'pipe' ? 'pipe bend' : 'conveyor bend'"
+      @change="changeElevation" @editing="elevationEditing" @cancel="cancelElevation" @project="elevationPoints = $event" />
     <FloodlightAim
       v-if="aimingLamp && view && station"
       :key="station.id"
@@ -4907,7 +5009,7 @@ onBeforeUnmount(() => {
             :height="bendHeight"
             :ground="draft.bends[selectedBend]?.y === undefined"
             :disabled="locked"
-            @height="conveyor.height" @remove="conveyor.remove"
+            :kind="mode === 'pipe' ? 'pipe' : 'belt'" @height="conveyor.height" @remove="conveyor.remove"
           />
           <div v-else-if="mode === 'belt' && !blockedAutoBelt" class="belt-tools">
             <IconSelect
@@ -5190,6 +5292,10 @@ onBeforeUnmount(() => {
         @survey="consoleFor('')"
       />
       <div v-if="mode === 'structure' && !drawing" class="construction-actions">
+        <div v-if="!stackTarget" class="build-price" data-testid="build-regolith-price" aria-live="polite">
+          <span>{{ cost.Regolith ?? 0 }} Regolith required</span>
+          <span v-if="buildings.earthworksPreview.regolithYield">+{{ buildings.earthworksPreview.regolithYield }} returned</span>
+        </div>
         <div
           v-if="placementHint"
           id="placement-reason"
@@ -5199,8 +5305,9 @@ onBeforeUnmount(() => {
           <WorldBuildIcon name="warning" />{{ placementHint.reason }}
         </div>
         <strong v-if="stackTarget">{{ stackCount }} installed · {{ stackCount * POWERPACK.capacityKwh }} kWh</strong>
+        <BuildHeightControl v-if="!stackTarget" :disabled="locked || marketOpen" @editing="elevationEditing" />
         <PlacementTurn
-          v-else
+          v-if="!stackTarget"
           :disabled="!buildings.isPlacing || locked || marketOpen"
           @turn="rotatePreview"
           @editing="angleEdit"
@@ -7078,4 +7185,26 @@ footer :deep(.row + .row),
 
 <style scoped>
 .world-toolbar .primary-toolbar .factory-layout-action { min-width: 44px; width: 44px; padding-inline: 10px; }
+</style>
+
+<style scoped>
+.level-guide { position:absolute; inset:0; width:100%; height:100%; pointer-events:none; z-index:1; }
+.level-guide path { fill:none; stroke:#b8f6ff; stroke-width:1.5; stroke-dasharray:5 5; }
+</style>
+
+<style scoped>
+.build-price { display:flex; flex:1 0 100%; gap:8px; flex-wrap:wrap; color:#e2f6ff; font:600 13px/1.3 system-ui; }
+.build-price span + span { color:#8af0d1; }
+@media (max-width:580px) {
+  #level .world .primary-toolbar.with-history { display:grid; grid-template-columns:auto auto 1fr auto; width:calc(100vw - 12px); box-sizing:border-box; }
+  #level .world .primary-toolbar.with-history > button:not(.history-step),
+  #level .world .primary-toolbar.with-history .world-tools > button { width:auto; min-width:44px; font-size:13px; padding-inline:6px; }
+  #level .world .primary-toolbar.with-history > .history-step { grid-row:2; grid-column:1; }
+  #level .world .primary-toolbar.with-history > .history-step + .history-step { grid-column:2; }
+}
+@media (orientation:landscape) and (max-height:450px) {
+  .world.constructing .command-panel > .prompt { display:none; }
+  .world.constructing .command-panel > .supply-actions { display:none; }
+  .world.constructing .command-panel > .construction-actions { padding:5px 8px; gap:4px; }
+}
 </style>

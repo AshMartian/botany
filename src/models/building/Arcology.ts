@@ -712,7 +712,8 @@ export function buildArcology(
   prefix: string,
   type: Type,
   kit?: Kit,
-  blank = prefix.startsWith('ghost_')
+  blank = prefix.startsWith('ghost_'),
+  expanded: FactoryExpansion = false
 ) {
   const tower = type === 'residential_tower';
   const m = kit?.palette ?? finishes(root, prefix);
@@ -743,7 +744,7 @@ export function buildArcology(
     mesh.metadata = { controlConsole: true, interactionZone: 'automation', isInteractable: true };
   }
   assemble(root, blank ? 'empty_factory' : 'factory', tower ? undefined : kit, (node) =>
-    shell(node, prefix, type, m, blank)
+    shell(node, prefix, type, m, blank, tower ? 0 : floorExtension(expanded))
   );
 }
 

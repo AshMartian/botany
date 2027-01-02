@@ -11,6 +11,9 @@ export class PointerLook {
   private listeners = new AbortController();
   private denied = false;
   private generation = 0;
+  private locked = false;
+  private releasingForControls = false;
+  private nativeRelease = -Infinity;
 
   constructor(
     private canvas: HTMLElement,
@@ -30,7 +33,14 @@ export class PointerLook {
   }
   private change = () => {
     this.clear();
-    if (document.pointerLockElement === this.canvas) {
+    const locked = document.pointerLockElement === this.canvas;
+    if (this.locked && !locked) {
+      this.nativeRelease = this.releasingForControls ? -Infinity : performance.now();
+      this.releasingForControls = false;
+    }
+    this.locked = locked;
+    if (locked) {
+      this.nativeRelease = -Infinity;
       this.denied = false;
       this.canvas.dataset.lookMode = 'locked';
       this.acquired();
@@ -42,6 +52,19 @@ export class PointerLook {
     this.denied = true;
     this.canvas.dataset.lookMode = 'drag';
   };
+  /** First Escape releases mouse-look for HUD editing; the next cancels construction. */
+  releaseForControls() {
+    if (document.pointerLockElement === this.canvas) {
+      this.releasingForControls = true;
+      this.nativeRelease = -Infinity;
+      document.exitPointerLock?.();
+      return true;
+    }
+    // Browsers can release the native lock before delivering the Escape key.
+    const released = performance.now() - this.nativeRelease < 500;
+    this.nativeRelease = -Infinity;
+    return released;
+  }
   request() {
     this.canvas.focus({ preventScroll: true });
     if (this.denied || document.pointerLockElement || this.timeout !== undefined) return;

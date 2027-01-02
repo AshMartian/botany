@@ -83,6 +83,18 @@ describe('TerrainPersistence', () => {
     expect(loaded?.vertexData).toHaveLength(2);
   });
 
+  it('persists a graded level in the same edit and retains it through later terrain writes', async () => {
+    const store = useTerrainStore();
+    const grade = {id:'pad',point:{x:9201,y:29.125,z:3200},radius:4};
+    await store.updateVerticesBatch('grade-chunk', [{x:1,y:1,properties:{height:29.125}}], undefined, undefined, grade);
+    await store.updateVerticesBatch('grade-chunk', [{x:2,y:1,properties:{height:29.125}}]);
+    await store.updateSplatBatch('grade-chunk', [{idx:3,r:20,g:4}]);
+    setActivePinia(createPinia());
+    const loaded = await useTerrainStore().loadPersistedChunk('grade-chunk');
+    expect(loaded?.gradingLevels).toEqual([grade]);
+    expect(loaded?.vertexData).toHaveLength(2);
+  });
+
   it('persists moss (r) and dug (g) splat overrides and restores them on a fresh store instance', async () => {
     const firstSessionStore = useTerrainStore();
 

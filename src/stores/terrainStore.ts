@@ -1,3 +1,4 @@
+import type { GradeLevel } from '@/models/building/BuildHeight';
 import { afterCommit, withSharedMutation, type RoomOwner } from '@/services/shared/SharedActions';
 import WorldManager from '@/models/terrain/WorldManager';
 // src/stores/terrainStore.ts
@@ -61,6 +62,7 @@ export interface TerrainChunkData {
   /** Appended surface aluminium without regenerating older resources or earthworks. */
   aluminiumVersion?: 1;
   splatOverrides?: SplatOverride[];
+  gradingLevels?: GradeLevel[];
   updatedAt: string;
 }
 
@@ -76,6 +78,7 @@ function getTerrainDB(room?: RoomOwner) {
 
 export interface TerrainEdits {
   chunkId: string;
+  grade?: GradeLevel;
   updates: Array<{
     x: number;
     y: number;
@@ -92,6 +95,7 @@ function snapshot(chunkData: TerrainChunkData) {
     defaultVertexData: { ...chunk.defaultVertexData },
     resourceNodes: toRaw(chunk.resourceNodes).map((node) => ({ ...toRaw(node) })),
     ...(chunk.baseGrid && { baseGrid: chunk.baseGrid.slice() }),
+    ...(chunk.gradingLevels && { gradingLevels: toRaw(chunk.gradingLevels).map((g) => ({ ...toRaw(g), point: { ...toRaw(g.point) } })) }),
   };
   delete result.heightRevision;
   return result;
@@ -144,7 +148,10 @@ async function patchChunk(
   return result;
 }
 
-function applyVertices(chunk: TerrainChunkData, { updates, baseGrid }: TerrainEdits) {
+function applyVertices(chunk: TerrainChunkData, { updates, baseGrid, grade }: TerrainEdits) {
+  if (grade) {
+    chunk.gradingLevels = [...(chunk.gradingLevels ?? []).filter((g) => g.id !== grade.id), structuredClone(grade)].slice(-128);
+  }
   if (baseGrid) chunk.baseGrid = baseGrid;
   const indexByCoord = new Map<string, number>();
   chunk.vertexData.forEach((v, index) => indexByCoord.set(v.x + '_' + v.y, index));
@@ -549,10 +556,11 @@ export const useTerrainStore = defineStore('terrain', {
       chunkId: string,
       updates: TerrainEdits['updates'],
       baseGrid?: Float32Array,
-      room?: RoomOwner
+      room?: RoomOwner,
+      grade?: GradeLevel
     ) {
       if (!updates.length) return;
-      await this.saveTerrainEdits([{ chunkId, updates, baseGrid }], undefined, room);
+      await this.saveTerrainEdits([{ chunkId, updates, baseGrid, grade }], undefined, room);
     },
 
     // A shovel stroke can cross up to four chunks. Its receipt must exist
@@ -564,8 +572,9 @@ export const useTerrainStore = defineStore('terrain', {
     ) {
       if (!edits.length || edits.some(({ updates }) => !updates.length))
         throw Error('Empty terrain edit.');
-      const owned = edits.map(({ chunkId, updates, baseGrid }) => ({
+      const owned = edits.map(({ chunkId, updates, baseGrid, grade }) => ({
         chunkId,
+        ...(grade && { grade: structuredClone(grade) }),
         updates: updates.map((update) => ({ ...update, properties: { ...update.properties } })),
         baseGrid: baseGrid?.slice(),
       }));
@@ -585,6 +594,7 @@ export const useTerrainStore = defineStore('terrain', {
         afterCommit(owner, () => {
           for (const row of saved) {
             const current = this.chunks[row.chunkId] ?? row;
+            current.gradingLevels = row.gradingLevels;
             current.vertexData = row.vertexData;
             current.baseGrid = row.baseGrid;
             current.heightRevision = (current.heightRevision ?? 0) + 1;

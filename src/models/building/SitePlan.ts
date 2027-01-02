@@ -1,3 +1,4 @@
+import { pipeAnchors, pipeCurve, raisedPipe, spatialDistance } from './PipeHeight';
 import { METHANE_GENERATOR, generatorFuel } from '@/models/machines/MethaneGenerator';
 import { POWERPACK } from '../machines/Powerpack';
 import { AutomationRegistry } from '@/models/machines/AutomationSDK';
@@ -158,7 +159,7 @@ export function validLine(l: SiteLine, items: string[]) {
         p &&
         Number.isFinite(p.x) &&
         Number.isFinite(p.z) &&
-        (p.y === undefined || (l.kind === 'belt' && Number.isFinite(p.y))) &&
+        (p.y === undefined || (l.kind !== 'wire' && Number.isFinite(p.y))) &&
         Math.hypot(p.x, p.z, p.y ?? 0) <= lineTools[l.kind].range + 1e-6
     ) &&
     Number.isInteger(l.sections) &&
@@ -195,15 +196,16 @@ export function validLine(l: SiteLine, items: string[]) {
     (l.status === undefined || typeof l.status === 'string')
   );
 }
-export function linePoints(line: LineDraft, start: Point2, end: Point2) {
+export function linePoints(line: LineDraft, start: Point2 & { y?: number }, end: Point2 & { y?: number }, ground?: (x: number,z: number) => number | undefined) {
+  if (raisedPipe(line)) return pipeAnchors(line, { ...start, y: start.y ?? 0 }, { ...end, y: end.y ?? start.y ?? 0 }, ground);
   return [start, ...line.bends.map((p) => ({ x: start.x + p.x, z: start.z + p.z })), end];
 }
 // Survey anchors remain editable and billable. Rendering, picking, clearance
 // and navigation follow the actual run between those anchors.
-export function linePath(line: LineDraft, start: Point2, end?: Point2) {
-  const points = linePoints(line, start, end ?? start);
+export function linePath(line: LineDraft, start: Point2 & { y?: number }, end?: Point2 & { y?: number }, ground?: (x:number,z:number)=>number|undefined) {
+  const points = linePoints(line, start, end ?? start, ground);
   if (!end) points.pop();
-  return runPath(line.kind, points);
+  return raisedPipe(line) ? pipeCurve(points as import('../machines/Spatial').WorldPoint[]) : runPath(line.kind, points);
 }
 export const distance = (a: Point2, b: Point2) => Math.hypot(a.x - b.x, a.z - b.z);
 export function projectLeg(a: Point2, b: Point2, p: Point2) {
@@ -211,7 +213,8 @@ export function projectLeg(a: Point2, b: Point2, p: Point2) {
     z = b.z - a.z;
   if (!x && !z) return a;
   const t = Math.max(0, Math.min(1, ((p.x - a.x) * x + (p.z - a.z) * z) / (x * x + z * z)));
-  return { x: a.x + x * t, z: a.z + z * t };
+  const ay = (a as { y?: number }).y, by = (b as { y?: number }).y;
+  return { x: a.x + x * t, z: a.z + z * t, ...(ay !== undefined && by !== undefined ? { y: ay + (by - ay) * t } : {}) };
 }
 export function clearance(a: Point2, b: Point2, p: Point2) {
   return distance(p, projectLeg(a, b, p));
@@ -256,13 +259,15 @@ export function quoteLine(
   const tool = lineTools[line.kind],
     previous = existing.find((l) => l.id === editId);
   const explicit = explicitConveyor(line);
+  const pipe = raisedPipe(line);
   const anchors = explicit && a && b ? conveyorAnchors(line, a, b, context) : [];
-  const points = explicit ? anchors : a && b ? linePoints(line, a.position, b.position) : [];
+  const points = explicit ? anchors : a && b ? pipe ? pipeAnchors(line, a.position, b.position, context.ground) : linePoints(line, a.position, b.position) : [];
   const legs = explicit
     ? anchors.slice(1).map((p, i) => conveyorDistance(p, anchors[i]))
-    : points.slice(1).map((p, i) => distance(p, points[i]));
+    : pipe ? (points as import('../machines/Spatial').WorldPoint[]).slice(1).map((p, i) => spatialDistance(p, (points as import('../machines/Spatial').WorldPoint[])[i]))
+      : points.slice(1).map((p, i) => distance(p, points[i]));
   const deck = explicit && a && b ? conveyorPath(line, a, b, context) : [];
-  const path = explicit ? deck : runPath(line.kind, points);
+  const path = explicit ? deck : pipe ? pipeCurve(points as import('../machines/Spatial').WorldPoint[]) : runPath(line.kind, points);
   const length = legs.reduce((n, d) => n + d, 0);
   // World/engine round trips introduce sub-micrometre noise at exact section boundaries.
   const sections = Math.ceil((length - (explicit ? 1e-6 : 0)) / tool.step);
@@ -287,9 +292,23 @@ export function quoteLine(
       line.kind !== 'belt' &&
       (line.fromPort !== undefined ||
         line.toPort !== undefined ||
-        line.bends.some((p) => p.y !== undefined))
+        (line.kind === 'wire' && line.bends.some((p) => p.y !== undefined)))
     )
-      return 'Choose a conveyor for deck ports and raised bends.';
+      return 'Choose a conveyor for deck ports, or a pipe for raised bends.';
+    if (pipe) {
+      if (line.bends.some((p) => p.y !== undefined && (!Number.isFinite(p.y) || Math.abs(p.y) > 8)))
+        return 'Keep pipe bends within 8 m of A.';
+      for (let i=1; i<path.length; i++) {
+        const a = path[i-1] as import('../machines/Spatial').WorldPoint, b = path[i] as import('../machines/Spatial').WorldPoint;
+        const count = Math.max(1,Math.ceil(distance(a,b)/0.5));
+        for (let j=0; j<=count; j++) {
+          const t=j/count, x=a.x+(b.x-a.x)*t, z=a.z+(b.z-a.z)*t;
+          const ground = context.ground?.(x,z);
+          if (context.ground && ground === undefined) return 'Ground loading · wait for the pipe route.';
+          if (ground !== undefined && a.y+(b.y-a.y)*t < ground + 0.17) return 'Raise the pipe above the ground.';
+        }
+      }
+    }
     if (line.kind === 'belt' && !line.auto && servesMeals(a.blueprintId) && line.item !== 'spoiled_food')
       return 'Only spoiled food leaves a meal counter.';
     if (line.kind === 'belt' && !line.auto && !beltAccepts(b.blueprintId, line.item))

@@ -1856,6 +1856,7 @@ export const useBuildingStore = defineStore('building', {
             );
           if (
             Math.hypot(here.x - global.x, here.z - global.z) < 0.01 &&
+            Math.abs(here.y - global.y) < 0.001 &&
             Math.abs(
               source.rotation.x * rotation.x +
                 source.rotation.y * rotation.y +
@@ -1863,7 +1864,7 @@ export const useBuildingStore = defineStore('building', {
                 source.rotation.w * rotation.w
             ) > 0.9999999
           ) {
-            this.placementError = 'Choose a different position or angle.';
+            this.placementError = 'Choose a different position, height or angle.';
             return false;
           }
           let debits: Debits = { personal: [], storage: [] };
@@ -1885,7 +1886,7 @@ export const useBuildingStore = defineStore('building', {
               ? await import('@/services/BuildingPlacementService')
               : null;
             const validateDestination = () => {
-              const block = placement?.historyPlacementIssue({ ...source, ...pose });
+              const block = placement?.historyPlacementIssue({ ...source, ...pose }, true);
               if (block) throw Error(block);
             };
             if (move.planned) {

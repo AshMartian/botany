@@ -97,6 +97,7 @@ export default class Controller {
   }
 
   private keyDown = (event: KeyboardEvent) => {
+    if (document.querySelector('[data-elevating]')) return;
     const code = gameplayCode(event);
     const machine = useMachineStore();
     const walking = /^(Key[WASDC]|ShiftLeft|ShiftRight)$/.test(code);
@@ -126,6 +127,7 @@ export default class Controller {
       else if (inventory.isOpen) inventory.toggleInventory();
       else if (buildings.isPlacing && !buildings.isPlacementPending) {
         event.preventDefault();
+        if (event.repeat || this.look?.releaseForControls()) return;
         buildings.cancelPlacement();
       }
       return;

@@ -560,3 +560,37 @@ it('allows saved funded incompatible plans to commission, and permits configurab
   expect(newAutoBeltIssue({ ...legacy, from: replicator.id }, sites)).toBeUndefined();
   expect(newAutoBeltIssue({ ...legacy, to: replicator.id }, sites)).toBeUndefined();
 });
+
+it('pays for the visible raised pipe survey and preserves bend height through edits and reload', async () => {
+  setActivePinia(createPinia());
+  usePlayerStore().setPlayerId('raised-pipe-plan');
+  const inventory=useInventoryStore();
+  await inventory.initializeInventory('raised-pipe-plan');
+  inventory.maxInventorySize=0;
+  const db=await openDB('game-inventory');
+  await db.delete('player-inventories','terraform-production-v1');
+  db.close();
+  const production=useProductionStore(), plan=useSitePlanStore();
+  const sites=[site('depot','storage_depot_01',0,12),site('pump','water_extractor_01',0),site('tank','water_tank_01',10)];
+  useBuildingStore().placedBuildings=sites;
+  const terrain=window.terrainManager;
+  window.terrainManager={sampleHeightAtEngine:()=>({y:0,chunkId:''})} as unknown as typeof terrain;
+  try {
+    await production.load();
+    await production.transact(({production:state})=>{unitFor(state,'depot').stock={iron:10,wire:10};return '';});
+    const draft={...line('pipe','pump','tank'),item:'water',bends:[{x:5,z:0,y:8}]};
+    const quote=quoteLine(draft,sites,[],'',{ground:()=>0});
+    expect(quote.issue).toBe('');
+    expect(quote.sections).toBeGreaterThan(quoteLine({...draft,bends:[{x:5,z:0}]},sites,[]).sections);
+    expect(await plan.commitLine(draft),plan.message).toBe(true);
+    const id=plan.lines[0].id, iron=10-quote.cost.Iron;
+    expect(plan.lines[0]).toMatchObject({sections:quote.sections,bends:[{x:5,z:0,y:8}]});
+    expect(production.data.units.depot.stock.iron).toBe(iron);
+    await production.load();
+    expect(plan.lines[0].bends).toEqual([{x:5,z:0,y:8}]);
+    expect(await plan.commitLine({...draft,bends:[{x:5,z:0,y:3.1}]},id),plan.message).toBe(true);
+    await production.load();
+    expect(plan.lines[0].bends).toEqual([{x:5,z:0,y:3.1}]);
+    expect(production.data.units.depot.stock.iron).toBe(iron);
+  } finally {window.terrainManager=terrain;}
+});

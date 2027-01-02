@@ -1,3 +1,4 @@
+import { pipeCurve } from '@/models/building/PipeHeight';
 import { floorExtension } from '@/models/building/FactoryLayout';
 import { Ray, Vector3, type Scene, type TransformNode } from '@babylonjs/core';
 import { BuildRegistry } from '@/models/building/BuildRegistry';
@@ -133,7 +134,7 @@ function dock(
 export function utilityPath(
   scene: Scene,
   kind: UtilityKind,
-  anchors: Point2[],
+  anchors: (Point2 & { y?: number })[],
   a: ProductionSite,
   b: ProductionSite,
   expanded: (id: string) => boolean | number = () => false,
@@ -154,6 +155,7 @@ export function utilityPath(
     a = { ...a, position: shift(a.position) };
     b = { ...b, position: shift(b.position) };
   }
+  const raised = kind === 'pipe' && anchors.slice(1, -1).some((p) => p.y !== undefined);
   const wire = kind === 'wire',
     hose = kind === 'hose',
     points = anchors.slice();
@@ -161,7 +163,9 @@ export function utilityPath(
   points.reverse();
   const end = dock(points, b, scene, wire, expanded(b.id));
   if (start === undefined || end === undefined || points.length < 2) return;
-  const path = runPath(wire ? 'wire' : 'pipe', points.reverse());
+  points.reverse();
+  const shaped = points.map((p, i) => ({ ...p, y: i === 0 ? start : i === points.length - 1 ? end : p.y ?? (window.terrainManager?.sampleHeightAtEngine(p.x, p.z)?.y ?? a.position.y) + runs.pipe.rise }));
+  const path = raised ? pipeCurve(shaped) : runPath(wire ? 'wire' : 'pipe', points);
   const samples: Vector3[] = [],
     at: number[] = [];
   let length = 0;
@@ -184,10 +188,12 @@ export function utilityPath(
       if (!ground) return;
       if (samples.length) length += distance(samples[samples.length - 1], { x, z });
       at.push(length);
-      samples.push(new Vector3(x, ground.y + (hose ? 0.092 : runs[kind].rise), z));
+      const elevation = raised ? (from as Point2 & { y: number }).y + ((to as Point2 & { y: number }).y - (from as Point2 & { y: number }).y) * steps[j] : ground.y + (hose ? 0.092 : runs[kind].rise);
+      samples.push(new Vector3(x, elevation, z));
     }
   }
   if (length < 0.05) return;
+  if (raised) return samples;
   // Level coupling faces and smooth risers at both ends.
   const span = Math.min(length / 2, 1.42);
   const ramp = (d: number) => {

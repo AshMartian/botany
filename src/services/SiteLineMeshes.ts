@@ -125,7 +125,7 @@ export function siteLineMeshes(scene: Scene) {
           ? utilityPath(
               scene,
               line.kind,
-              linePoints(line, a.position, b.position),
+              linePoints(line, a.position, b.position, (x,z) => window.terrainManager?.sampleHeightAtEngine(x,z)?.y),
               a,
               b,
               expanded,

@@ -18,7 +18,8 @@ export const floorBounds = { minX: 2.65, maxX: 4.35, minZ: -3.45, maxZ: 3.85 };
 export const factoryFootprint = (expanded: FactoryExpansion = false) => ({
   shape: 'rectangle' as const,
   width: 13.6 + 2 * floorExtension(expanded),
-  depth: 14.6,
+  // Airlock floor ends at 7.38m; its low jamb trim reaches 7.578m.
+  depth: 15.2,
 });
 
 export interface MachinePose {

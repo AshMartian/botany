@@ -131,7 +131,7 @@ export const useSitePlanStore = defineStore('sitePlan', {
         kind: input.kind,
         from: input.from,
         to: input.to,
-        bends: input.bends.map(({ x, z }) => ({ x, z })),
+        bends: input.bends.map(({ x, z, y }) => ({ x, z, ...(y !== undefined ? { y } : {}) })),
         item: input.item,
         auto: input.auto,
         reserve: input.reserve,
@@ -148,7 +148,8 @@ export const useSitePlanStore = defineStore('sitePlan', {
             draft,
             planningSites(state.production, sites, WorldManager.getSpatialOrigin()),
             allLines(state.production),
-            editId
+            editId,
+            liveConveyorContext(state.production, WorldManager.getSpatialOrigin())
           );
           if (!sites.some((b) => b.id === draft.from) || !sites.some((b) => b.id === draft.to))
             throw Error('Plan the run until both ports are built.');

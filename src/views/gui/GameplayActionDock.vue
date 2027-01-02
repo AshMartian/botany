@@ -22,6 +22,7 @@
     </div>
     <ToolSettingsOverlay v-show="!ship.watching && !ship.boarding && !ship.disembarking" />
     <ResourceInspection v-show="!ship.watching && !ship.boarding && !ship.disembarking" />
+    <OnFootElevation v-if="buildings.isPlacing && !buildings.worldBuild && !ship.watching && !ship.boarding && !ship.disembarking" />
     <CrosshairTooltip
       v-if="!ship.watching && !ship.boarding && !ship.disembarking"
       docked
@@ -39,6 +40,7 @@ import { useStarshipStore } from '@/stores/starshipStore';
 import ToolSettingsOverlay from './ToolSettingsOverlay.vue';
 import ResourceInspection from './ResourceInspection.vue';
 import CrosshairTooltip from './CrosshairTooltip.vue';
+import OnFootElevation from './OnFootElevation.vue';
 import ShipPanel from './ShipPanel.vue';
 const buildings = useBuildingStore();
 const app = useAppStore();
@@ -276,6 +278,15 @@ const actionError = computed(() => {
 @media (orientation: landscape) and (max-height: 540px) {
   :global(body:has(.touch-navigation) :is(.guidance-hud.guidance-hud, .field .readout.readout)) {
     max-width: calc(100vw - min(420px, 48vw) - 44px);
+  }
+}
+</style>
+
+<style>
+/* Precision expands only while its disclosure is open; the walking HUD stays compact. */
+@media (orientation: portrait) {
+  #level .gameplay-action-dock:has(> .on-foot-height[open]) {
+    width: min(240px, calc(100vw - 20px));
   }
 }
 </style>

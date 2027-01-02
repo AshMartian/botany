@@ -185,6 +185,13 @@ it('revalidates the exact saved location, including plans and support, in the cu
   expect(historyPlacementIssue(site('suit', 0, 1))).toMatch(/Step clear/);
   vi.stubGlobal('terrainManager', { sampleHeightAtEngine: () => ({ y: 3, chunkId: '' }) });
   expect(historyPlacementIssue(saved)).toMatch(/height changed/);
+  expect(historyPlacementIssue(saved,true)).toBe('');
+  expect(historyPlacementIssue({...saved,foundationId:'lost'},true)).toMatch(/support/);
+  buildings.placedBuildings.push(site('neighbor',2));
+  expect(historyPlacementIssue(saved,true)).toMatch(/Too close/);
+  buildings.placedBuildings.pop();
+  vi.stubGlobal('terrainManager',{sampleHeightAtEngine:()=>({y:5,chunkId:''})});
+  expect(historyPlacementIssue(saved,true)).toMatch(/within 4 m/);
   expect(buildings.placementError).toBe('Keep this message');
   expect(placement.routeConflict).toBe('Keep this hint');
 });

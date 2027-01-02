@@ -1,3 +1,5 @@
+import { raisedPipe } from './PipeHeight';
+import { runs } from './RunPath';
 import { distance, linePoints, projectLeg, quoteLine, type SiteLine } from './SitePlan';
 import type { ProductionSite } from '../machines/Production';
 import type { Point2 } from '../machines/Spatial';
@@ -24,10 +26,10 @@ export function tapPoint(line: SiteLine, sites: readonly ProductionSite[], aim?:
       end = points[i + 1];
     if (!aim) {
       if (remaining <= length && length > 0) {
-        point = {
+        point = projectLeg(start, end, {
           x: start.x + ((end.x - start.x) * remaining) / length,
           z: start.z + ((end.z - start.z) * remaining) / length,
-        };
+        });
         index = i;
         break;
       }
@@ -44,7 +46,7 @@ export function tapPoint(line: SiteLine, sites: readonly ProductionSite[], aim?:
   }
   for (const j of [index, index + 1])
     if (j > 0 && j < points.length - 1 && distance(point, points[j]) < 0.55) point = points[j];
-  return { point: { x: point.x, z: point.z }, index, points };
+  return { point: raisedPipe(line) ? { ...point } : { x:point.x, z:point.z }, index, points };
 }
 
 // Two real spans, sharing only the fitting. Credit every previously paid
@@ -61,24 +63,25 @@ export function junctionQuote(
     !cut ||
     hub.blueprintId !== junctionBlueprint(line.kind) ||
     distance(cut.point, hub.position) > tolerance ||
+    (raisedPipe(line) && Math.abs(((cut.point as { y?: number }).y ?? hub.position.y) - hub.position.y - runs.pipe.rise) > tolerance) ||
     [line.from, line.to].includes(hub.id)
   )
     return;
   const { points, index } = cut;
-  const bends = (part: Point2[], origin: Point2) =>
+  const bends = (part: (Point2 & { y?: number })[], origin: Point2, base: number) =>
     part
       .filter((p) => distance(p, hub.position) > 0.05)
-      .map((p) => ({ x: p.x - origin.x, z: p.z - origin.z }));
+      .map((p) => ({ x: p.x - origin.x, z: p.z - origin.z, ...(raisedPipe(line) && p.y !== undefined ? { y: p.y - base } : {}) }));
   const offset = distance(cut.point, hub.position) >= 0.5;
   const first = {
     ...line,
     to: hub.id,
-    bends: bends([...points.slice(1, index + 1), ...(offset ? [cut.point] : [])], points[0]),
+    bends: bends([...points.slice(1, index + 1), ...(offset ? [cut.point] : [])], points[0], sites.find((s) => s.id === line.from)!.position.y + runs.pipe.rise),
   };
   const second = {
     ...line,
     from: hub.id,
-    bends: bends([...(offset ? [cut.point] : []), ...points.slice(index + 1, -1)], hub.position),
+    bends: bends([...(offset ? [cut.point] : []), ...points.slice(index + 1, -1)], hub.position, hub.position.y + runs.pipe.rise),
   };
   delete second.split;
   const rest = lines.filter((l) => l.id !== line.id);
@@ -103,6 +106,8 @@ export function overlappingPipes(
   return lines.filter((line) => {
     if (line.kind !== 'pipe') return false;
     const tap = tapPoint(line, sites, point);
+    const y = (point as { y?: number }).y, hitY = (tap?.point as { y?: number } | undefined)?.y;
+    if (raisedPipe(line) && y !== undefined && hitY !== undefined && Math.abs(hitY - y - runs.pipe.rise) > radius) return false;
     return !!tap && distance(tap.point, point) <= radius;
   });
 }

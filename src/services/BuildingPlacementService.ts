@@ -1,3 +1,6 @@
+import { structureSupport, type SupportBlueprint } from '@/models/building/StructureSupport';
+import { MAX_GRADE_OFFSET } from '@/models/building/BuildHeight';
+import { useBuildHeightStore } from '@/stores/buildHeightStore';
 import { flatteningBlockMessage } from '@/models/terrain/TerrainEarthworks';
 import { factoryFootprint } from '@/models/building/FactoryLayout';
 import { type RoomOwner } from '@/services/shared/SharedActions';
@@ -68,7 +71,7 @@ import {
   Material,
 } from '@babylonjs/core';
 import { storeToRefs } from 'pinia';
-import { ref, watch, type WatchStopHandle } from 'vue';
+import { ref, shallowRef, watch, type WatchStopHandle } from 'vue';
 import { EXCAVATION_EARTHWORKS_MESSAGE, EXCAVATION_SUPPORT_MESSAGE } from './PlacementMessages';
 import { useBuildingStore, type PlacedBuildingData } from '@/stores/buildingStore';
 import { useInventoryStore } from '@/stores/inventoryStore';
@@ -89,9 +92,9 @@ export function activePlacement() {
   return currentPlacementServiceInstance;
 }
 
-/** History restores exact poses. Never snap or silently choose a substitute site. */
-export function historyPlacementIssue(site: PlacedBuildingData): string {
-  return activePlacement()?.historyPlacementIssue(site) ?? 'Return to the construction site';
+/** History needs existing support; a funded Move applies its quoted grading after validation. */
+export function historyPlacementIssue(site: PlacedBuildingData, paidGrading = false): string {
+  return activePlacement()?.historyPlacementIssue(site, paidGrading) ?? 'Return to the construction site';
 }
 
 const MAX_CAMERA_RAY_DISTANCE = 35;
@@ -102,11 +105,9 @@ export const placementReach = (b: IBuildObject) => b.floorPlan ? 18
     ? Math.max(MAX_PLAYER_PLACEMENT_DIST, (b.footprintRadius ?? 6.3) + 8)
     : MAX_PLAYER_PLACEMENT_DIST;
 export function placementGroundFootprint(
-  blueprint: Pick<IBuildObject, 'id' | 'foundationFootprint' | 'previewFactoryExpansion'>
+  blueprint: SupportBlueprint
 ) {
-  return blueprint.id === 'industrial_factory_01'
-    ? factoryFootprint(blueprint.previewFactoryExpansion)
-    : blueprint.foundationFootprint;
+  return structureSupport(blueprint).footprint;
 }
 const RAYCAST_THROTTLE_MS = 50; // Fallback throttle when TerrainManager is unavailable
 const CAMERA_POS_EPSILON_SQ = 1e-5;
@@ -177,6 +178,7 @@ export default class BuildingPlacementService {
   private earthworksDebounceTimer: number | null = null;
   private isEarthworksSettled = false;
   private earthworksBlock = '';
+  private heightStamp = '';
   private lastScheduledEarthworksPoint: Vector3 = new Vector3(Infinity, Infinity, Infinity);
   private lastScheduledEarthworksChunkId: string | null = null;
   private cachedCanAffordEarthworks = true;
@@ -348,7 +350,11 @@ export default class BuildingPlacementService {
     return null;
   }
 
-  public historyPlacementIssue(site: PlacedBuildingData) {
+  private readonly heightPose = shallowRef<{ position: { x: number; y: number; z: number }; height: number }>();
+
+  public heightControl() { return this.heightPose.value; }
+
+  public historyPlacementIssue(site: PlacedBuildingData, paidGrading = false) {
     const player = this.playerPosition();
     const source = BuildRegistry.getById(site.blueprintId);
     const position = site.globalPosition
@@ -380,7 +386,7 @@ export default class BuildingPlacementService {
       const snap = snapFoundation(this.buildingStore.placedBuildings, bp, target);
       if (snap?.id !== site.foundationId || Vector3.Distance(snap.point, target) > 0.01)
         return 'Original support changed. Choose Move.';
-    } else if (Math.abs(ground.y - y) > 0.05) {
+    } else if (paidGrading !== true && Math.abs(ground.y - y) > 0.05) {
       return 'Ground height changed. Choose Move.';
     }
     return this.probe(bp, target, yaw, site.foundationId, site.id);
@@ -438,6 +444,8 @@ export default class BuildingPlacementService {
   }
 
   private async startPlacement(blueprint: IBuildObject): Promise<void> {
+    useBuildHeightStore().enabled = false;
+    this.heightPose.value = undefined;
     console.log(`[Placement Start] Starting placement for: ${blueprint.name}`);
     const generation = ++this.placementGeneration;
     this.currentBlueprint = blueprint;
@@ -490,6 +498,8 @@ export default class BuildingPlacementService {
         rootNode.dispose(false, false);
         return;
       }
+      const bounds = rootNode.getHierarchyBoundingVectors(true, (mesh) => mesh.isEnabled() && mesh.isVisible);
+      rootNode.metadata = { ...rootNode.metadata, supportAudit: { height: Math.max(0, bounds.max.y), width: bounds.max.x - bounds.min.x, depth: bounds.max.z - bounds.min.z } };
       this.ghostMeshRoot = rootNode;
       this.setGhostVisibility(false);
       this.ghostMeshRoot.metadata = { ...rootNode.metadata, isInteractable: false };
@@ -593,11 +603,14 @@ export default class BuildingPlacementService {
       this.hasValidRayHit = false;
       this.lastWorldAim = null;
     }
-    const shouldRaycast = world
+    const heightDraft = useBuildHeightStore();
+    const heightStamp = [heightDraft.mode, heightDraft.level, heightDraft.reference].join(':');
+    const heightChanged = heightStamp !== this.heightStamp;
+    const shouldRaycast = heightChanged || (world
       ? aim !== this.lastWorldAim ||
         (!!aim && !this.hasValidRayHit && now - this.lastRaycastTime >= EARTHWORKS_DEBOUNCE_MS)
       : cameraChanged &&
-        (terrainManager ? true : now - this.lastRaycastTime >= RAYCAST_THROTTLE_MS);
+        (terrainManager ? true : now - this.lastRaycastTime >= RAYCAST_THROTTLE_MS));
 
     if (shouldRaycast) {
       this.lastRaycastTime = now;
@@ -697,6 +710,8 @@ export default class BuildingPlacementService {
           }
         }
 
+        this.heightStamp = heightStamp;
+        const support = structureSupport(this.currentBlueprint);
         const snap = snapFoundation(
           this.buildingStore.placedBuildings,
           this.currentBlueprint,
@@ -719,6 +734,9 @@ export default class BuildingPlacementService {
                 ) && d <= reach;
           }
         }
+        heightDraft.enabled = support.mode === 'grade';
+        const level = heightDraft.resolve(targetGroundPoint.y, support.floor, !!snap || support.mode !== 'grade');
+        if (!snap && support.mode === 'grade') targetGroundPoint.y = level;
         this.targetGhostPosition.copyFrom(targetGroundPoint);
         this.lastPlacementPosition.copyFrom(this.targetGhostPosition);
         this.lastHitGroundPoint.copyFrom(targetGroundPoint);
@@ -750,6 +768,10 @@ export default class BuildingPlacementService {
     }
 
     if (this.hasValidRayHit) {
+      const p = this.targetGhostPosition, height = this.ghostMeshRoot.metadata?.supportAudit?.height ?? 2;
+      const old = this.heightPose.value;
+      if (!old || old.position.x !== p.x || old.position.y !== p.y || old.position.z !== p.z || old.height !== height)
+        this.heightPose.value = { position: { x: p.x, y: p.y, z: p.z }, height };
       // Smoothly interpolate ghost position at render rate
       const dt = Math.min(this.scene.getEngine().getDeltaTime() / 1000, 0.1);
       const lerpAlpha = 1 - Math.exp(-GHOST_LERP_SPEED * dt);
@@ -781,7 +803,7 @@ export default class BuildingPlacementService {
       if (
         (world ? movedSq > 0 : movedSq >= EARTHWORKS_MOVE_THRESHOLD_SQ) ||
         chunkChanged ||
-        (!this.isEarthworksSettled && this.earthworksDebounceTimer === null)
+        ((!this.isEarthworksSettled || heightDraft.quoting) && this.earthworksDebounceTimer === null)
       ) {
         this.scheduleEarthworksEvaluation();
       }
@@ -802,6 +824,9 @@ export default class BuildingPlacementService {
         : this.canAffordCurrentPlacement(0);
       this.syncPlacementFeedback(clear && funded);
     } else {
+      this.heightPose.value = undefined;
+      heightDraft.enabled = false;
+      heightDraft.quoting = false;
       this.routeConflict = '';
       this.buildingStore.placementBlock = world && aim ? 'Ground loading · try another spot' : '';
       this.clearEarthworksDebounce();
@@ -840,6 +865,7 @@ export default class BuildingPlacementService {
   }
 
   private scheduleEarthworksEvaluation(): void {
+    useBuildHeightStore().quoting = true;
     this.clearEarthworksDebounce();
     this.lastScheduledEarthworksPoint.copyFrom(this.lastHitGroundPoint);
     this.lastScheduledEarthworksChunkId = this.lastHitChunkId;
@@ -905,6 +931,7 @@ export default class BuildingPlacementService {
     this.lastScheduledEarthworksPoint.copyFrom(this.lastHitGroundPoint);
     this.lastScheduledEarthworksChunkId = this.lastHitChunkId;
     this.isEarthworksSettled = true;
+    useBuildHeightStore().quoting = loadingBorder;
 
     if (this.buildingStore.worldBuild) this.refreshDroneRange();
     this.buildingStore.canPlan = this.lastWithinPlayerRange && this.validatePosition();
@@ -1047,6 +1074,11 @@ export default class BuildingPlacementService {
     if (!completing && probeExclusion === undefined && target === this.targetGhostPosition && this.earthworksBlock)
       return this.blocked(this.earthworksBlock);
 
+    if (!foundationId && structureSupport(bp).mode === 'grade') {
+      const ground = window.terrainManager?.sampleHeightAtEngine(target.x, target.z);
+      if (ground && Math.abs(target.y - ground.y) > MAX_GRADE_OFFSET + 0.001)
+        return this.blocked('Keep build height within ' + MAX_GRADE_OFFSET + ' m of the ground.');
+    }
     const candidateX = target.x;
     const candidateZ = target.z;
     if (!Number.isFinite(candidateX) || !Number.isFinite(candidateZ)) {
@@ -1109,9 +1141,10 @@ export default class BuildingPlacementService {
           : source.position;
         if (
           Math.hypot(old.x - candidateX, old.z - candidateZ) < 0.01 &&
+          Math.abs(old.y - target.y) < 0.001 &&
           Math.cos(rotationYaw(source.rotation) - yaw) > 1 - 1e-8
         )
-          return this.blocked('Choose a different position or angle');
+          return this.blocked('Choose a different position, height or angle');
       }
       this.routeConflict = moveIssue(
         useProductionStore().data,
@@ -1238,6 +1271,8 @@ export default class BuildingPlacementService {
   };
 
   private stopPlacement(): void {
+    this.heightPose.value = undefined;
+    if (!this.buildingStore.worldBuild) useBuildHeightStore().reset();
     this.scene.getEngine().getRenderingCanvas()?.removeEventListener('click', this.placeByClick);
     this.placementGeneration++;
     useColonyStore().aim = null;
@@ -1278,7 +1313,14 @@ export default class BuildingPlacementService {
     crosshairService.unregisterInteractionHandler(this.interactionHandler);
   }
 
+  private heightQuotePending() {
+    const height = useBuildHeightStore();
+    return [height.mode, height.level, height.reference].join(':') !== this.heightStamp ||
+      (height.mode === 'level' && height.quoting);
+  }
+
   public async planSite() {
+    if (this.heightQuotePending()) return;
     if (this.stackPreview || this.buildingStore.powerpackTarget) return;
     if (
       !this.currentBlueprint ||
@@ -1406,7 +1448,10 @@ export default class BuildingPlacementService {
   }
 
   public confirmPlacementAttempt(): void {
-    if (this.buildingStore.isPlacementPending) return;
+    if (this.buildingStore.isPlacementPending || document.querySelector('[data-elevating]')) return;
+    // A height input precedes the next render/raycast. Never confirm the old
+    // pose or its price while that new draft is still being quoted.
+    if (this.heightQuotePending()) return;
     if (this.buildingStore.worldBuild && this.lastWorldAim !== this.buildingStore.worldAim) return;
     if (this.buildingStore.worldBuild && this.hasValidRayHit) {
       this.refreshDroneRange();
@@ -1444,6 +1489,7 @@ export default class BuildingPlacementService {
       if (!this.buildingStore.canPlace) return;
     }
 
+    const shownEarthworks = this.lastEarthworks;
     const movedSq = Vector3.DistanceSquared(
       this.lastHitGroundPoint,
       this.lastScheduledEarthworksPoint
@@ -1456,6 +1502,10 @@ export default class BuildingPlacementService {
     ) {
       this.clearEarthworksDebounce();
       this.evaluateEarthworksNow();
+    }
+    if (shownEarthworks !== this.lastEarthworks) {
+      this.buildingStore.placementError = 'Earthworks changed · review the new price';
+      return;
     }
 
     // A neighbouring dome can die or sprout another branch between a
