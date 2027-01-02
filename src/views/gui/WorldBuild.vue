@@ -89,7 +89,7 @@ import { useInventoryStore } from '@/stores/inventoryStore';
 import { useMaterialStore } from '@/stores/materialStore';
 import ResidentPlan from './ResidentPlan.vue';
 import ConstructionQueue from './ConstructionQueue.vue';
-import { moveCost, MOVE_FEE } from '@/models/machines/Relocation';
+import { moveCost, MOVE_FEE, movesExcavatorHome } from '@/models/machines/Relocation';
 import {
   progressOf,
   queueOf,
@@ -2028,7 +2028,7 @@ const highlightedBoundary = computed(() => {
   const site = focusId.value && find(focusId.value);
   if (!site) return;
   const ring = projectBoundary(siteBoundary(site, production.data, origin), boundaryPoint);
-  return ring && { id: site.id, path: ring.path };
+  return ring && { id: site.id, path: ring.path, d: ring.d };
 });
 // Use the snapped ground position and yaw from the placement service, even on a raised pad.
 const renewable = computed(() => {
@@ -2062,7 +2062,13 @@ const footprint = computed(() => {
     return;
   const placement = activePlacement()?.placementBoundaries();
   if (!placement) return;
-  const { candidate, blockers } = placement;
+  const { candidate, blockers, zones } = placement;
+  const digs = zones.flatMap(zone => {
+    const rim = projectBoundary({...candidate, contours:[zone.points]}, point => view?.screenPoint(point, 0.22));
+    return rim ? [{id:zone.id, kind:zone.kind,d:rim.d}] : [];
+  });
+  const fillKey = zones.length && zones.every(zone => zone.kind === 'cut') && !blockers.length
+    ? JSON.stringify(zones.map(zone => zone.id)) : '';
   const {
     radius: r,
     yaw,
@@ -2070,10 +2076,10 @@ const footprint = computed(() => {
   } = candidate;
   const ring = projectBoundary(candidate, boundaryPoint);
   if (!ring) return;
-  const { path, top, bottom } = ring;
+  const { path, d, top, bottom } = ring;
   const conflicts = blockers.flatMap((boundary) => {
     const rim = projectBoundary(boundary, boundaryPoint);
-    return rim ? [{ id: boundary.id, path: rim.path }] : [];
+    return rim ? [{ id: boundary.id, path: rim.path, d: rim.d }] : [];
   });
   const center = view.screenPoint(p, 0.15, y);
   const direction = view.screenPoint(
@@ -2126,7 +2132,10 @@ const footprint = computed(() => {
   const start = old && view.screenPoint(old, 0.2, old.y);
   return {
     path,
+    d,
     conflicts,
+    digs,
+    fillKey,
     relocation: start && { start, center },
     heading: { center, direction, pivot: p, height: y, yaw, radius: r },
     label: 'translate(' + x + ',' + yLabel + ')',
@@ -2709,11 +2718,42 @@ function approach() {
   const site = activePlacement()?.droneSite();
   if (site?.outside) runner?.pan({ x: site.x, z: site.z });
 }
+const fillPrice = ref(0);
+const filling = ref(false);
+const fillError = ref('');
+watch(() => footprint.value?.fillKey, () => {
+  fillPrice.value = 0;
+  fillError.value = '';
+});
+async function prepareGround() {
+  const placement = activePlacement();
+  if (!placement || locked.value || filling.value) return;
+  filling.value = true;
+  fillError.value = '';
+  try {
+    if (fillPrice.value) {
+      await placement.fillGround();
+      fillPrice.value = 0;
+    } else fillPrice.value = placement.fillQuote();
+  } catch (e) {
+    fillPrice.value = 0;
+    fillError.value = e instanceof Error ? e.message : 'Check the ground again';
+  } finally {
+    filling.value = false;
+  }
+}
+const endsQuarry = computed(() => {
+  const move = moving.value;
+  return !!(move && !move.planned && colony.aim && production.data.units[move.id]?.quarryPlan &&
+    movesExcavatorHome(buildings.moveSource(), { position: { ...colony.aim, y: 0 } }));
+});
 const placementHint = computed(() => {
   if (mode.value !== 'structure' || drawing.value) return;
   if (busy.value || historyPending.value) return { label: 'Working…', reason: 'Saving changes…' };
   if (sizing.value) return { label: 'Sizing', reason: 'Release to check the fill cost.' };
   if (buildings.placementBlock) {
+    if (runner?.status.value === 'blocked' && /reach|suit/.test(buildings.placementBlock))
+      return { label: 'Path blocked', reason: 'Path blocked · middle-click a clear spot or move the preview.' };
     if (runner?.clearing.value)
       return { label: 'Moving clear', reason: 'Terr-A is moving clear of the site.' };
     const reason = buildings.placementBlock;
@@ -3301,6 +3341,13 @@ function up(e: PointerEvent, cancel = false) {
   if (!g || g.pointer !== e.pointerId) return;
   if (cancel || (mode.value === 'belt' && !surfaceElement.value?.contains(document.elementFromPoint(e.clientX, e.clientY))))
     return cancelGesture();
+  if (e.button === 1 && !g.moved && !floorOpen.value && !locked.value) {
+    const point = ground(e);
+    cancelGesture();
+    if (point) runner?.redirect(point);
+    else message.value = 'Pick loaded ground for Terr-A.';
+    return;
+  }
   if (g.doubleLine && !g.moved) {
     const line = plan.lines.find((run) => run.id === g.doubleLine);
     lastRunTap = undefined;
@@ -3896,6 +3943,7 @@ onBeforeUnmount(() => {
       tabindex="-1"
       aria-label="Construction terrain"
       data-testid="world-ground"
+      :data-walk="runner?.status.value"
       @contextmenu.prevent
       @auxclick.prevent
       @wheel.prevent="!turning && controls?.wheel($event)"
@@ -3921,9 +3969,9 @@ onBeforeUnmount(() => {
         aria-hidden="true"
         :style="{ width: trailWidth }"
       >
-        <polygon
+        <path
           :data-site-boundary="highlightedBoundary.id"
-          :points="highlightedBoundary.path"
+          :d="highlightedBoundary.d"
           fill="none"
           stroke="#89f7ff"
           stroke-opacity="0.68"
@@ -3958,6 +4006,18 @@ onBeforeUnmount(() => {
             fill="#102431"
           />
         </g>
+        <path
+          v-for="dig in footprint.digs"
+          :key="dig.kind + dig.id"
+          :data-excavation="dig.kind"
+          :d="dig.d"
+          fill="#ffad39"
+          fill-opacity=".19"
+          stroke="#ffcc73"
+          stroke-width="2.5"
+          stroke-linejoin="round"
+          :stroke-dasharray="dig.kind === 'opening' ? '9 4' : undefined"
+        />
         <defs v-if="footprint.conflicts.length">
           <pattern id="occupied-ground" width="12" height="12" patternUnits="userSpaceOnUse">
             <path
@@ -3969,19 +4029,19 @@ onBeforeUnmount(() => {
           </pattern>
         </defs>
         <g v-if="footprint.conflicts.length">
-          <polygon
+          <path
             v-for="conflict in footprint.conflicts"
             :key="conflict.id"
             :data-blocking-site="conflict.id"
-            :points="conflict.path"
+            :d="conflict.d"
             fill="url(#occupied-ground)"
             stroke="#ff7863"
             stroke-width="3"
             stroke-linejoin="round"
           />
         </g>
-        <polygon
-          :points="footprint.path"
+        <path
+          :d="footprint.d"
           fill="currentColor"
           fill-opacity="0.08"
           stroke="currentColor"
@@ -4386,7 +4446,7 @@ onBeforeUnmount(() => {
       <InfoTooltip
         class="camera-help"
         label="Camera controls"
-        text="Pan with WASD, arrows, right drag or two fingers. Middle drag or twist to orbit. Scroll or pinch to zoom. Tap an active tool again to exit."
+        text="Middle-click ground to direct Terr-A. Pan with WASD, arrows, right drag or two fingers. Middle drag or twist to orbit. Scroll or pinch to zoom. Tap an active tool again to exit."
       />
       <BuildViewControls :altitude="altitude" />
     </aside>
@@ -4842,10 +4902,10 @@ onBeforeUnmount(() => {
             <WorldBuildIcon name="back" />Cancel move
           </button>
           <strong>{{ design.name }}</strong>
-          <span>{{ MOVE_FEE }} Regolith</span>
-          <span v-if="cost.Regolith > MOVE_FEE"
-            >Fill · {{ cost.Regolith - MOVE_FEE }} Regolith</span
-          >
+          <span data-testid="move-cost">{{ cost.Regolith }} Regolith</span>
+          <span v-if="cost.Regolith > MOVE_FEE">
+            {{ MOVE_FEE }} move + {{ cost.Regolith - MOVE_FEE }} fill
+          </span>
         </div>
         <div class="row" v-else-if="fitting">
           <span
@@ -5297,12 +5357,27 @@ onBeforeUnmount(() => {
           <span v-if="buildings.earthworksPreview.regolithYield">+{{ buildings.earthworksPreview.regolithYield }} returned</span>
         </div>
         <div
-          v-if="placementHint"
+          v-if="placementHint || endsQuarry"
           id="placement-reason"
           data-testid="placement-reason"
           role="status"
         >
-          <WorldBuildIcon name="warning" />{{ placementHint.reason }}
+          <WorldBuildIcon name="warning" />
+          <span v-if="!placementHint">Moving ends this quarry order and resets digging progress.</span>
+          <template v-else-if="footprint?.fillKey && buildings.placementBlock.startsWith('Excavation')">
+            <span>{{ fillError || (fillPrice ? 'Fill stays if you cancel.' : 'Excavation') }}</span>
+            <button
+              data-testid="fill-ground"
+              :disabled="locked || filling || materials.count('Regolith') < fillPrice"
+              @click="prepareGround"
+            >
+              <WorldBuildIcon name="terrain" />
+              {{ filling ? 'Checking…' : !fillPrice ? 'Check fill' :
+                materials.count('Regolith') < fillPrice ? 'Need ' + (fillPrice - materials.count('Regolith')) + ' Regolith' :
+                'Fill · ' + fillPrice + ' Regolith' }}
+            </button>
+          </template>
+          <template v-else>{{ placementHint.reason }}</template>
         </div>
         <strong v-if="stackTarget">{{ stackCount }} installed · {{ stackCount * POWERPACK.capacityKwh }} kWh</strong>
         <BuildHeightControl v-if="!stackTarget" :disabled="locked || marketOpen" @editing="elevationEditing" />
@@ -5353,7 +5428,7 @@ onBeforeUnmount(() => {
           data-testid="world-place"
           binding="place"
           :class="{ stacking: stackTarget }"
-          :aria-describedby="placementHint ? 'placement-reason' : undefined"
+          :aria-describedby="placementHint || endsQuarry ? 'placement-reason' : undefined"
           :disabled="locked || !readyToBuild"
           @click="activePlacement()?.confirmPlacementAttempt()"
         >
@@ -5884,6 +5959,11 @@ footer :deep(.row + .row),
 }
 .command-panel > :deep(.station) {
   margin-top: 0;
+}
+#placement-reason button {
+  margin-left: auto;
+  flex-shrink: 0;
+  min-height: 44px;
 }
 #placement-reason {
   display: flex;

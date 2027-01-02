@@ -1,4 +1,6 @@
 import { pipeAnchors, pipeCurve, raisedPipe, spatialDistance } from './PipeHeight';
+import { rotationYaw } from './FoundationFootprint';
+import { previewBoundary, boundaryTouchesRun } from './StructureBoundaries';
 import { METHANE_GENERATOR, generatorFuel } from '@/models/machines/MethaneGenerator';
 import { POWERPACK } from '../machines/Powerpack';
 import { AutomationRegistry } from '@/models/machines/AutomationSDK';
@@ -7,7 +9,6 @@ import { gasPipe, isGas, gasPorts } from '../machines/PipeMedia';
 import { percentages, sameFork, validSplit, type Split } from '../machines/BranchFlow';
 import { runPath, runClearance } from './RunPath';
 import { requiredBufferItem, bufferMismatch, servesMeals } from '../machines/PlanetIndustry';
-import { planRadius } from '@/models/building/FloorPlan';
 import {
   allowsConveyorPort,
   conveyorAnchors,
@@ -396,14 +397,23 @@ export function quoteLine(
           return 'Raise the belt or bend around ' + (bp?.name ?? 'the structure') + '.';
         continue;
       }
+      const upgrade = structureUpgrade(s);
       if (
-        intersectsRun(
+        bp &&
+        boundaryTouchesRun(
+          previewBoundary(
+            {
+              ...bp,
+              placementFactoryLayout: s.factoryLayout ?? 0,
+              previewFactoryExpansion: context.expanded?.(s.id),
+              floorPlan: s.floorPlan,
+              previewScale: upgrade ? { width: upgrade.width, height: 1 } : undefined,
+            },
+            s.position,
+            rotationYaw(s.rotation)
+          ),
           path,
-          line.kind,
-          s.position,
-          s.floorPlan
-            ? planRadius(s.floorPlan)
-            : (bp?.footprintRadius ?? 2) * (structureUpgrade(s)?.width ?? 1)
+          runClearance[line.kind]
         )
       )
         return 'Add a bend around ' + (bp?.name ?? 'the structure') + '.';

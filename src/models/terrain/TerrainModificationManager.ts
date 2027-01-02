@@ -119,7 +119,18 @@ export default class TerrainModificationManager {
                 (structureUpgrade(site)?.width ?? 1)) + margin,
       }));
     return (x, z) => {
-      if (excavated(x + origin.x, z + origin.z, margin))
+      if (
+        ignoreCenter
+          ? isExcavatedSector(
+              excavation,
+              x + origin.x,
+              z + origin.z,
+              margin,
+              activeOreFrame(),
+              true
+            )
+          : excavated(x + origin.x, z + origin.z, margin)
+      )
         return 'excavation';
       const supported = footprints.some((site) =>
         site.footprint
@@ -498,7 +509,7 @@ export default class TerrainModificationManager {
     for (const { chunkId: targetChunkId, mesh: targetMesh, plan } of chunkPlans) {
       // Flush unrelated brush work independently. Only the new pad deltas
       // belong to this placement's room command.
-      if (room && this.pendingUpdates.get(targetChunkId)?.size)
+      if (this.pendingUpdates.get(targetChunkId)?.size)
         this.processBatchUpdate(targetChunkId);
       if (plan.vertexDeltas.length > 0 && !this.modificationLocks.get(targetChunkId)) {
         let chunkUpdates = this.pendingUpdates.get(targetChunkId);
@@ -517,7 +528,7 @@ export default class TerrainModificationManager {
           id: point.x.toFixed(8) + ':' + point.z.toFixed(8), point,
           radius: footprint ? foundationRadius(footprint.footprint) : innerRadius,
         } : undefined;
-        this.processBatchUpdate(targetChunkId, 1e-6, room, grade);
+        this.processBatchUpdate(targetChunkId, 1e-6, room, grade, true);
       }
 
       if (innerRadius > 0 && targetMesh.metadata?.terrainChunk?.paintSplatAtLocal) {
@@ -803,7 +814,13 @@ export default class TerrainModificationManager {
   /**
    * Process all pending updates for a chunk in a single batch
    */
-  private processBatchUpdate(chunkId: string, threshold = 0.05, room?: RoomOwner, grade?: GradeLevel): void {
+  private processBatchUpdate(
+    chunkId: string,
+    threshold = 0.05,
+    room?: RoomOwner,
+    grade?: GradeLevel,
+    grading = false
+  ): void {
     // --- ADDED Store Access Here ---
     const terrainStore = useTerrainStore();
     // --- END ADD ---
@@ -853,7 +870,7 @@ export default class TerrainModificationManager {
             positions[vertexIndex * 3] + mesh.position.x + origin.x,
             positions[vertexIndex * 3 + 2] + mesh.position.z + origin.z,
             guard,
-            activeOreFrame()
+            activeOreFrame(), grading
           )
       );
 

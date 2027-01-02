@@ -1,7 +1,10 @@
 import { afterCommit, withSharedMutation, type RoomOwner } from '@/services/shared/SharedActions';
 import { checkCredit, repay, type Debits, copy } from '@/models/machines/ConstructionHistory';
 import { settleSurveys } from '@/models/machines/Relocation';
-import type { ConstructionPaymentReceipt } from '@/models/machines/ConstructionPayment';
+import {
+  movedBuildingId,
+  type ConstructionPaymentReceipt,
+} from '@/models/machines/ConstructionPayment';
 import { defineStore } from 'pinia';
 import { withConstructionMutex } from '@/models/machines/ConstructionMutex';
 import { Vector3 } from '@babylonjs/core';
@@ -270,6 +273,7 @@ export const useMaterialStore = defineStore('materials', {
         replay?: { undo: boolean; debits: Debits; validate: (draft: ProductionDraft) => void };
         capture?: (receipt: Debits) => void;
         surveys?: ConstructionPaymentReceipt['surveys'];
+        movesExcavatorHome?: boolean;
       },
       persist: (state: ProductionDraft['production']) => Promise<void>,
       exists: (id: string, room?: RoomOwner) => Promise<boolean>,
@@ -334,10 +338,14 @@ export const useMaterialStore = defineStore('materials', {
                       );
                       payment.capture?.({ personal: receipt.personal, storage: receipt.storage });
                     }
-                    if (payment.surveys && Object.keys(payment.surveys).length) {
+                    if (payment.surveys || payment.movesExcavatorHome) {
                       const receipt = draft.constructionPayments?.[payment.id];
                       if (!receipt) throw Error('Missing movement receipt.');
-                      receipt.surveys = copy(payment.surveys);
+                      if (payment.surveys && Object.keys(payment.surveys).length)
+                        receipt.surveys = copy(payment.surveys);
+                      const id = payment.movesExcavatorHome && movedBuildingId(payment.id);
+                      const plan = id && draft.production.units[id]?.quarryPlan;
+                      if (plan) receipt.quarryPlanId = plan.id;
                     }
                     return (
                       'Construction paid directly from inventory and enabled Storage Zones within ' +

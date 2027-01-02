@@ -1,3 +1,4 @@
+import {siteBoundary,structureConflicts} from '@/models/building/StructureBoundaries';
 import { factoryFootprint } from '@/models/building/FactoryLayout';
 import { activeHours, supportsActiveHours, type ActiveHours } from '@/models/machines/ActiveHours';
 import {
@@ -16,7 +17,14 @@ import {
   type ConstructionResult,
 } from '@/models/machines/ConstructionHistory';
 import { fabQuote, type FabCounts, type FabPricing } from '@/models/building/ResidentFabs';
-import { moveBlueprint, moveCost, moveIssue, type MoveTarget } from '@/models/machines/Relocation';
+import { movedBuildingId } from '@/models/machines/ConstructionPayment';
+import {
+  moveBlueprint,
+  moveCost,
+  moveIssue,
+  movesExcavatorHome,
+  type MoveTarget,
+} from '@/models/machines/Relocation';
 import {
   type Worksite,
   dockInUse,
@@ -33,7 +41,6 @@ import {
 import { obstacles } from '@/services/DistrictObstacles';
 import { overlaps, volume } from '@/services/DistrictRoutes';
 import { localPosition } from '@/models/machines/Spatial';
-import { ROVER_DRIVE } from '@/models/machines/GroundNavigation';
 import {
   nextStructureUpgrade,
   structureUpgradeLevel,
@@ -361,8 +368,8 @@ export async function hasSavedConstruction(key: string, room?: RoomOwner) {
   const db = getBuildingDb(room);
   const removal = /^undo-build:[^:]+:(.+)$/.exec(key);
   if (removal) return !(await db.get(STORE_NAME, removal[1]));
-  const move = /^(?:undo-)?move:[^:]+:(.+)$/.exec(key);
-  if (move) return (await db.get(STORE_NAME, move[1]))?.moveReceipt === key;
+  const move = movedBuildingId(key);
+  if (move) return (await db.get(STORE_NAME, move))?.moveReceipt === key;
   const upgrade = /^upgrade:[^:]+:(.+)$/.exec(key);
   if (upgrade) return (await db.get(STORE_NAME, upgrade[1]))?.upgradeReceipt === key;
   const edit = /^(fab|remodel):[^:]+:(.+)$/.exec(key);
@@ -765,6 +772,7 @@ export const useBuildingStore = defineStore('building', {
                 ),
               }
             : {}),
+          placementFactoryLayout: source.factoryLayout ?? 0,
           floorPlan: source.floorPlan,
           foundationFootprint: source.foundationFootprint,
           footprintRadius: workRadius(source),
@@ -928,23 +936,12 @@ export const useBuildingStore = defineStore('building', {
           const worksites = Object.values(production.worksites ?? {}).map((w) =>
             localBuilding(w, origin)
           );
-          for (const other of [...this.placedBuildings, ...worksites]) {
-            if (other.id === id || other.id === site.foundationId) continue;
-            const motion =
-              other.blueprintId === 'hauler_01' ? production.units[other.id]?.motion : undefined;
-            const position = motion ? localPosition(motion.position, origin) : other.position;
-            const otherRadius = motion
-              ? ROVER_DRIVE.radius
-              : other.foundationFootprint
-                ? foundationRadius(other.foundationFootprint)
-                : (BuildRegistry.getById(other.blueprintId)?.footprintRadius ?? 2.2) *
-                  (structureUpgrade(other)?.width ?? 1);
-            if (
-              Math.hypot(site.position.x - position.x, site.position.z - position.z) <
-              radius + otherRadius + 0.3
-            )
-              return 'Clear nearby structures before expanding this building.';
-          }
+          const expandedBoundary = siteBoundary(
+            {...site,upgradeLevel: structureUpgradeLevel(site)+1},production,origin);
+          if (Array.from(structureConflicts(expandedBoundary,
+            [...this.placedBuildings,...worksites].filter(other=>other.id!==id),
+            production,origin,0.3)).length)
+            return 'Clear nearby structures before expanding this building.';
           const nodes = new Map(this.placedBuildings.map((s) => [s.id, s.position]));
           for (const line of allLines(production)) {
             if (line.from === id || line.to === id) continue;
@@ -1952,6 +1949,7 @@ export const useBuildingStore = defineStore('building', {
                   playerId: resolvePlayerId(),
                   cost: moveCost(fill),
                   surveys,
+                  movesExcavatorHome: movesExcavatorHome(source, pose),
                   validate: (state) =>
                     moveIssue(
                       state,

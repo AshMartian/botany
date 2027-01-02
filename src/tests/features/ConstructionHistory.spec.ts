@@ -18,6 +18,9 @@ import { startColonyExperience } from '@/services/ColonyExperience';
 import { useColonyStore } from '@/stores/colonyStore';
 import { useProductionStore } from '@/stores/productionStore';
 import { newProduction, productionItem, unitFor } from '@/models/machines/Production';
+import { newExcavation } from '@/models/terrain/ExcavationState';
+import { registerPoint } from '@/models/terrain/GeologyRegistration';
+import { moveIssue, movesExcavatorHome, settleSurveys } from '@/models/machines/Relocation';
 import { CONSTRUCTION_PAYMENTS_KEY } from '@/models/machines/ConstructionPayment';
 
 freshStorage();
@@ -424,6 +427,137 @@ test('stale build history cannot refund a structure after its upgrade or furnish
   expect(b.placementError).toMatch(/changed/i);
 });
 
+const rig = {
+  id: 'rig:1',
+  blueprintId: 'excavator_01',
+  placedByPlayerId: player,
+  position: { x: 0, y: 0, z: 5 },
+  globalPosition: { x: 0, y: 0, z: 5 },
+  rotation: { x: 0, y: 0, z: 0, w: 1 },
+};
+
+function quarry(id: string, base = rig.globalPosition) {
+  return {
+    id,
+    version: 1 as const,
+    frame: 'raster' as const,
+    base,
+    surfaceY: 0,
+    registration: registerPoint(id, base, 'raster', 0),
+    yaw: 0,
+    stageDepth: 6,
+    opening: [
+      { x: -7, z: 3 },
+      { x: 7, z: 3 },
+      { x: 7, z: 36 },
+      { x: -7, z: 36 },
+    ].map(({ x, z }) => ({ x: x + base.x, z: z + base.z })),
+    mine: { version: 1 as const, pattern: 'spiral' as const, depth: 60 },
+  };
+}
+
+test('moving Terr-C releases only the old work order through undo, redo and reload', async () => {
+  const { id } = rig;
+  const b = useBuildingStore(),
+    p = useProductionStore();
+  await add(3);
+  await seedSites([rig]);
+  b.placedBuildings.push(structuredClone(rig));
+  const cuts = newExcavation();
+  cuts.autoOrdinal.old = 2;
+  cuts.removedVolume = 4;
+  cuts.patches.pit = {
+    key: 'pit',
+    registration: registerPoint('pit', { x: 0, y: 0, z: 12 }, 'raster', 0),
+    chunkX: 0,
+    chunkZ: 0,
+    gridX: 0,
+    gridZ: 0,
+    resolution: 2,
+    origin: { x: -4, y: -10, z: 8 },
+    width: 8,
+    depth: 8,
+    nx: 2,
+    nz: 2,
+    heights: [0, 0, 0, 0],
+    cuts: [{ id: 'scoop', center: { x: 0, y: -1, z: 12 }, radius: 1 }],
+  };
+  expect(await p.configureQuarry(id, quarry('first')), p.message).toBe(true);
+  expect(
+    await p.transact(({ production }) => {
+      production.excavation = structuredClone(cuts);
+      production.groundSpent.old = 1;
+      Object.assign(unitFor(production, id), {
+        stock: { regolith: 1 },
+        progress: 3,
+        excavationResourceKey: 'old',
+        excavationWorkKey: 'old',
+      });
+      return '';
+    }),
+    p.message
+  ).toBe(true);
+  b.worldBuild = { focusId: '', moving: { id, planned: false } };
+  b.selectBlueprintToBuild(rig.blueprintId);
+  b.setPlacementStatus(true);
+  expect(await b.confirmPlacement(new Vector3(7, 0, 5), turn, flat), b.placementError ?? '').toBe(
+    true
+  );
+  function checkReleased() {
+    const state = useProductionStore().data;
+    const unit = state.units[id];
+    expect(unit.quarryPlan).toBeUndefined();
+    expect(unit.mine).toBeUndefined();
+    expect(unit.excavationPlan).toBeUndefined();
+    expect(unit.excavationResourceKey).toBeUndefined();
+    expect(unit.excavationWorkKey).toBeUndefined();
+    expect(unit.progress).toBe(0);
+    expect(unit.stock.regolith).toBe(1);
+    expect(state.excavation).toEqual(cuts);
+    expect(state.groundSpent.old).toBe(1);
+  }
+  checkReleased();
+  expect(await b.undoConstruction()).toMatchObject({ id });
+  checkReleased();
+  expect(await b.redoConstruction()).toMatchObject({ id });
+  checkReleased();
+  await init();
+  checkReleased();
+});
+
+test('turning, interrupted receipt recovery and deployed equipment protect current mine plans', () => {
+  const state = newProduction(),
+    unit = unitFor(state, rig.id);
+  unit.quarryPlan = quarry('new');
+  expect(movesExcavatorHome(rig, { ...rig, position: { x: 1, y: 0, z: 5 } })).toBe(false);
+  const id = 'move:paid:' + rig.id;
+  const receipt = { id, buildingId: id, playerId: player, personal: [], storage: [] };
+  settleSurveys(state, { ...receipt, quarryPlanId: 'old' });
+  expect(unit.quarryPlan?.id).toBe('new');
+  const issue = () => moveIssue(state, [rig], { id: rig.id, planned: false }, { x: 0, z: 0 });
+  unit.mine = {
+    enabled: false,
+    frontier: 0,
+    lift: { built: 0, sections: 15, assembly: 0, parcels: [] },
+  };
+  expect(issue()).toMatch(/lift/i);
+  delete unit.mine.lift;
+  const work = { x: 0, y: 0, z: 8 };
+  unit.terrC = {
+    position: work,
+    work,
+    trail: [rig.position, work],
+    cursor: 1,
+    phase: 'working',
+    yaw: 0,
+  };
+  expect(issue()).toMatch(/home/i);
+  delete unit.terrC;
+  expect(issue()).toBe('');
+  settleSurveys(state, { ...receipt, quarryPlanId: 'new' });
+  expect(unit.quarryPlan).toBeUndefined();
+});
+
 test('undoing an excavator move cannot orphan a successor paid by another session', async () => {
   await add(3);
   const b = useBuildingStore();
@@ -485,7 +619,6 @@ test('undo preflight reads only the affected stock and leaves the live draft unt
 });
 
 test('verified conveyor move, undo and redo keep the same load, edit credit and receipt across a crash', async () => {
-  const { moveIssue, settleSurveys } = await import('@/models/machines/Relocation');
   const { worldPosition } = await import('@/models/machines/Spatial');
   vi.stubGlobal('terrainManager', { sampleHeightAtEngine: () => ({ y: 0 }) });
   try {
@@ -624,3 +757,26 @@ test('durably raises a structure in place, charges its displayed earthworks once
   expect(await b.confirmPlacement(target,turn,flat)).toBe(false);
   expect(total()).toBe(funds-3);
 });
+
+for (const action of ['undo', 'redo'] as const)
+  test(action + ' cannot silently cancel a newer Terr-C order', async () => {
+    const { id } = rig;
+    const b = useBuildingStore(),
+      p = useProductionStore();
+    await add(3);
+    await seedSites([rig]);
+    b.placedBuildings.push(structuredClone(rig));
+    b.worldBuild = { focusId: '', moving: { id, planned: false } };
+    b.selectBlueprintToBuild(rig.blueprintId);
+    b.setPlacementStatus(true);
+    expect(await b.confirmPlacement(new Vector3(7, 0, 5), turn, flat)).toBe(true);
+    if (action === 'redo') expect(await b.undoConstruction()).toMatchObject({ id });
+    const base = { x: action === 'redo' ? 0 : 7, y: 0, z: 5 };
+    expect(await p.configureQuarry(id, quarry('new', base))).toBe(true);
+    const balance = total();
+    expect(await (action === 'redo' ? b.redoConstruction() : b.undoConstruction())).toBeNull();
+    expect(b.placementError).toMatch(/Quarry assigned.*Move/);
+    expect(p.data.units[id].quarryPlan?.id).toBe('new');
+    expect(total()).toBe(balance);
+    expect(b.placedBuildings[0].position.x).toBe(base.x);
+  });

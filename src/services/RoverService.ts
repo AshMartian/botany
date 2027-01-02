@@ -94,6 +94,11 @@ export function sceneGroundNavigation(
       }
     }
   }
+  // A path can sample the same sector thousands of times. Index the immutable
+  // ledger once per snapshot, including during the render worker handoff.
+  let cachedLedger: typeof production.data.excavation;
+  let coverage: ReturnType<typeof geologyBounds>[] = [];
+  let fallbackSurfaces: Mesh[] | undefined;
   let landings: NonNullable<ReturnType<typeof boreLanding>>[] | undefined;
   return {
     engineOrigin: origin,
@@ -122,7 +127,9 @@ export function sceneGroundNavigation(
         if (top === undefined) return null;
         const frame = activeOreFrame();
         const patches = (scene.metadata?.excavationSurfaces ??
-          scene.meshes.filter((m) => m.metadata?.volumetricTerrain)) as Mesh[];
+          (fallbackSurfaces ??= scene.meshes.filter(
+            (m) => m.metadata?.volumetricTerrain
+          ) as Mesh[])) as Mesh[];
         const nearby = patches.filter((m) => {
           if (m.isDisposed() || !m.isEnabled() || !m.isVisible) return false;
           const b = m.getBoundingInfo().boundingBox;
@@ -133,20 +140,29 @@ export function sceneGroundNavigation(
             z <= b.maximumWorld.z
           );
         });
-        const covered = Object.values(toRaw(production.data).excavation?.patches ?? {}).some(
-          (p) => {
-            if ((p.frame ?? 'raster') !== frame && !p.registration) return false;
-            const b = geologyBounds(p, frame);
+        const ledger = toRaw(production.data).excavation;
+        if (cachedLedger !== ledger) {
+          cachedLedger = ledger;
+          coverage = Object.values(ledger?.patches ?? {})
+            .filter(
+              (p) =>
+                ((p.frame ?? 'raster') === frame || p.registration) &&
+                (!p.cuts?.length || p.cuts.some((c) => !c.backfilled) || p.settlements?.length)
+            )
+            .map((p) => geologyBounds(p, frame));
+        }
+        const covered =
+          !nearby.length &&
+          coverage.some((b) => {
             const px =
               frame === 'raster'
                 ? terrainPoint.x -
-                  Math.round((terrainPoint.x - (b.minX + b.maxX) / 2) / 18432) * 18432
+                  Math.round((terrainPoint.x - (b.minX + b.maxX) / 2) / PLANET_WIDTH) * PLANET_WIDTH
                 : terrainPoint.x;
             return (
               px >= b.minX && px <= b.maxX && terrainPoint.z >= b.minZ && terrainPoint.z <= b.maxZ
             );
-          }
-        );
+          });
         if (!nearby.length && !covered) return top;
         if (frame === 'raster') {
           landings ??= Object.values(toRaw(production.data).units).flatMap((u) => {

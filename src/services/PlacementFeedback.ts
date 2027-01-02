@@ -1,8 +1,8 @@
 import { computed, watch } from 'vue';
 import { useProductionStore } from '@/stores/productionStore';
 import { activeOreFrame, engineToOre } from '@/models/terrain/OreCoordinates';
-import { isExcavatedSector } from '@/models/terrain/ExcavationSupport';
-import WorldManager from '@/models/terrain/WorldManager';
+import { excavationZones } from '@/models/building/ExcavationFootprint';
+import { previewBoundary } from '@/models/building/StructureBoundaries';
 import { useBuildingStore } from '@/stores/buildingStore';
 import { useColonyStore } from '@/stores/colonyStore';
 import { useMaterialStore } from '@/stores/materialStore';
@@ -39,20 +39,26 @@ function levelingHint() {
   if (!aim || !foot || !bp || !excavation || b.worldBuild) return leveling;
   const dx = aim.x - foot.x,
     dz = aim.z - foot.z;
-  // The leveling skirt and shared vertex guard used by validatePosition.
-  const margin = (bp.footprintRadius ?? 2.2) + 2.5 + WorldManager.chunkSize / 127;
+  const design = b.configuredBlueprint(bp);
   const frame = activeOreFrame();
   for (let degrees = 30; degrees <= 180; degrees += 30) {
     const angle = (degrees * Math.PI) / 180;
     for (const side of [-1, 1]) {
       const c = Math.cos(angle),
         s = Math.sin(angle) * side;
-      const point = engineToOre({
+      const aimPoint = {
         x: foot.x + dx * c + dz * s,
         z: foot.z + dz * c - dx * s,
         y: foot.y,
-      });
-      if (!isExcavatedSector(excavation, point.x, point.z, margin, frame)) {
+      };
+      if (
+        !excavationZones(
+          previewBoundary(design, aimPoint, 0),
+          useProductionStore().data,
+          engineToOre(aimPoint),
+          frame
+        ).length
+      ) {
         return {
           text: leveling.text,
           detail:

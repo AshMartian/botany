@@ -7,7 +7,7 @@ import { useColonyStore } from './colonyStore';
 import { useMaterialStore } from './materialStore';
 import { useInventoryStore } from './inventoryStore';
 import type { ProductionState } from '@/models/machines/Production';
-import { moveIssue } from '@/models/machines/Relocation';
+import { moveIssue, movesExcavatorHome } from '@/models/machines/Relocation';
 import { dependsOn, moveOrder } from '@/models/machines/Worksite';
 import { localPosition } from '@/models/machines/Spatial';
 import WorldManager from '@/models/terrain/WorldManager';
@@ -89,6 +89,9 @@ function verifyStructure(
   )
     throw Error(unavailable);
   if (!current) return;
+  // History cannot implicitly cancel a new work order assigned after the edit.
+  if (state.units[id]?.quarryPlan && (!target || movesExcavatorHome(current, target)))
+    throw Error('Quarry assigned. Use Move to end the order and relocate Terr-C.');
   if (
     linkedQuarry(store.placedBuildings, id) ||
     state.quarryFreight?.some(
@@ -282,6 +285,7 @@ export async function replayConstruction(
         id: key,
         playerId,
         surveys,
+        movesExcavatorHome: movesExcavatorHome(source, target),
         cost: {},
         replay: {
           undo: !redo,

@@ -756,7 +756,14 @@ function replayPatch(solid: Manifold, patch: ReplayPatch): Manifold {
       const end = Math.min(index + 16, nextEvent);
       const cutters: Manifold[] = [];
       try {
-        for (let i = index; i < end; i++) cutters.push(cutterFor(patch, patch.cuts[i]));
+        // Backfill replaces void space with inert soil. Keep all cuts in materialFor
+        // so subsequent mining cannot recover previously extracted ore.
+        for (let i = index; i < end; i++)
+          if (!patch.cuts[i].backfilled) cutters.push(cutterFor(patch, patch.cuts[i]));
+        if (!cutters.length) {
+          index = end;
+          continue;
+        }
         const raw = runtime().Manifold.difference([solid, ...cutters]);
         const next = patch.fills?.length ? soilOriginal(raw) : raw;
         next.volume();

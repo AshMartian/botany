@@ -1,7 +1,12 @@
 import { registerPoint, geologyPoint } from '@/models/terrain/GeologyRegistration';
 import { expect, it } from 'vitest';
 import { newExcavation } from '@/models/terrain/ExcavationState';
-import { isExcavatedSector, intersectsExcavationSupport, excavatedSectorGuard } from '@/models/terrain/ExcavationSupport';
+import {
+  gradedSector,
+  isExcavatedSector,
+  intersectsExcavationSupport,
+  excavatedSectorGuard,
+} from '@/models/terrain/ExcavationSupport';
 import type { SavedVolumePatch } from '@/models/terrain/ExcavationState';
 const column = { x: 100, z: 200, radius: 2, top: 10, bottom: -30 };
 function savedCut(x: number, y: number, z: number, radius = 1) {
@@ -85,4 +90,27 @@ it('transports the full axis of a registered raster tunnel when checking cap sup
       'north'
     )
   ).toBe(false);
+});
+
+it('lets construction grade the uncut portion of one grid and keeps the opening and seam fixed', () => {
+  const state = savedCut(106, 0, 204);
+  const patch = state.patches.sector;
+  Object.assign(patch, {
+    origin: { x: 100, y: -32, z: 200 },
+    width: 8,
+    depth: 8,
+    resolution: 128,
+    nx: 9,
+    nz: 9,
+    heights: Array(81).fill(0),
+  });
+  expect(isExcavatedSector(state, 101, 204, 1, 'raster', true)).toBe(false);
+  expect(isExcavatedSector(state, 106, 204, 1, 'raster', true)).toBe(true);
+  expect(isExcavatedSector(state, 101, 204, 1)).toBe(true);
+  const live = gradedSector(patch, Array(81).fill(1));
+  expect(live.heights[9 * 4 + 1]).toBe(1);
+  expect(live.heights[9 * 4 + 6]).toBe(0);
+  expect(live.heights[9 * 4 + 8]).toBe(0);
+  expect(patch.heights[9 * 4 + 1]).toBe(0);
+  expect(live.cuts).toEqual(patch.cuts);
 });

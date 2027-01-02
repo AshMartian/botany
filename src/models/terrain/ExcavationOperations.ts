@@ -1,3 +1,4 @@
+import { gradedSector } from './ExcavationSupport';
 import { compactQuarryColumns } from './QuarryColumns';
 import {
   measureVolumeCutRegions,
@@ -58,6 +59,7 @@ export function applyExcavation(
     patches.length > MAX_EXCAVATION_PATCHES ||
     !patches.every(isSavedVolumePatch) ||
     !isVolumeBrush(brush) ||
+    brush.backfilled ||
     typeof manual !== 'boolean'
   )
     throw new Error('Invalid excavation operation.');
@@ -85,7 +87,12 @@ export function applyExcavation(
       (sectors.has(sectorId(candidate)) && sectors.get(sectorId(candidate)) !== candidate.key)
     )
       throw new Error('Conflicting excavation sector.');
-    const originalSource = existing ?? candidate;
+    // A live grid may have been graded since the last cut. Keep all
+    // mineral history and the original vertices touching existing cavities.
+    const originalSource =
+      existing && existing !== candidate && candidate.cuts.length
+        ? gradedSector(existing, candidate.heights)
+        : (existing ?? candidate);
     const source =
       candidate.origin.y < originalSource.origin.y
         ? { ...originalSource, origin: { ...originalSource.origin, y: candidate.origin.y } }

@@ -15,6 +15,7 @@ export function geologyScatterOpenings(target: SavedVolumePatch, voids: readonly
       c = Math.cos(view.angle),
       s = Math.sin(view.angle);
     for (const cut of view.patch.cuts) {
+      if (cut.backfilled) continue;
       const axis = cut.axis;
       const top = axis
         ? Math.abs(axis.y) +

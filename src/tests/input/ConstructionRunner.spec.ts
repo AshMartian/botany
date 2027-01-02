@@ -11,7 +11,7 @@ import Move from '@/models/common/Move';
 import { useAppStore } from '@/stores/appStore';
 
 vi.mock('@/services/RoverService', () => ({
-  sceneGroundNavigation: () => ({ ground: { sample: () => 0, obstacles: [] } }),
+  sceneGroundNavigation: vi.fn(() => ({ ground: { sample: () => 0, obstacles: [] } })),
 }));
 
 const start = { x: 0, y: 0, z: 0 };
@@ -42,7 +42,7 @@ it('stops at missing terrain and does not cross a steep trench', () => {
 });
 
 let scene: Scene, view: ConstructionView, runner: ConstructionRunner;
-let site: { x: number; z: number; radius: number; overlap: boolean } | undefined;
+let site: { x: number; z: number; radius: number; overlap: boolean; outside?: boolean } | undefined;
 let movement: Move | undefined;
 const tick = () => scene.onBeforeAnimationsObservable.notifyObservers(scene);
 const moving = () => usePlayerStore().selfPlayer?.move.forward.isMoving;
@@ -206,4 +206,84 @@ it('lets a pilot pan freely and interrupts an explicit approach on a new pan', (
   view.pan(-140, 0);
   tick();
   expect(moving()).toBe(false);
+});
+
+it('lets a click replace an inspection route and reach a precise nearby point', () => {
+  const mode = contextualRunner();
+  mode.value = 'inspect';
+  const foot = scene.getMeshByName('playerFoot_pilot')!;
+  runner.redirect({ x: 7, z: 0 });
+  tick();
+  expect(moving()).toBe(true);
+  expect(foot.rotation.y).toBeCloseTo(Math.PI / 2);
+  runner.redirect({ x: 0, z: -1 });
+  tick();
+  expect(runner.status.value).toBe('walking');
+  expect(Math.abs(foot.rotation.y)).toBeCloseTo(Math.PI);
+  foot.position.z = -1;
+  tick();
+  expect(runner.status.value).toBe('arrived');
+  expect(moving()).toBe(false);
+  expect(scene.getMeshByName('construction-trail')?.isPickable).toBe(false);
+});
+
+it('approaches an out-of-range preview, stops at reach and releases the ghost on cancel', () => {
+  site = { ...focus, radius: 2, overlap: false, outside: true };
+  tick();
+  expect(moving()).toBe(true);
+  site.outside = false;
+  tick();
+  expect(moving()).toBe(false);
+});
+
+it('can replace a blocked search mid-frame without leaking movement or continuing stale work', async () => {
+  const { sceneGroundNavigation } = await import('@/services/RoverService');
+  const sample = vi.fn((p: { x: number }) => (p.x > 3 && p.x < 5 ? null : 0));
+  const world = (await import('@/models/terrain/WorldManager')).default;
+  const origin = world.getTerrainOrigin();
+  vi.mocked(sceneGroundNavigation).mockReturnValueOnce({
+    engineOrigin: { x: 0, z: 0 },
+    ground: { obstacles: [], sample: (p) => sample({ x: p.x - origin.x }) },
+  });
+  runner.redirect({ x: 10, z: 0 });
+  tick();
+  expect(runner.status.value).toBe('planning');
+  expect(moving()).toBe(false);
+  const before = sample.mock.calls.length;
+  runner.redirect({ x: -1, z: 0 });
+  tick();
+  expect(sample.mock.calls).toHaveLength(before);
+  expect(moving()).toBe(true);
+  runner.dispose();
+  expect(scene.getMeshByName('construction-trail')).toBeNull();
+});
+
+it('walks beside long, rotated buildings without crossing their walls', () => {
+  const ground = {
+    ...flat,
+    obstacles: [
+      { id: 'hall', x: 0, z: 0, radius: 7, box: { halfX: 6, halfZ: 1, yaw: Math.PI / 2 } },
+    ],
+  };
+  expect(segmentClear({ x: 2, z: -8 }, { x: 2, z: 8 }, ground)).toBe(true);
+  expect(segmentClear({ x: -3, z: 4 }, { x: 3, z: 4 }, ground)).toBe(false);
+  expect(segmentClear({ x: 1.4, z: 3 }, { x: 3, z: 3 }, ground)).toBe(true);
+  expect(segmentClear({ x: 1.4, z: 3 }, { x: -3, z: 3 }, ground)).toBe(false);
+});
+
+it('keeps sort bounds for the transparent trail as the remaining path shrinks', () => {
+  vi.stubGlobal('terrainManager', { sampleHeightAtEngine: () => ({ y: 0 }) });
+  try {
+    runner.redirect({ x: 8, z: 0 });
+    tick();
+    const trail = scene.getMeshByName('construction-trail')!;
+    const full = trail.subMeshes[0].indexCount;
+    scene.getMeshByName('playerFoot_pilot')!.position.x = 3;
+    tick();
+    expect(trail.subMeshes[0].indexCount).toBeLessThan(full);
+    expect(trail.subMeshes[0].getBoundingInfo().boundingSphere.radius).toBeGreaterThan(0);
+    expect(trail.isEnabled()).toBe(true);
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });

@@ -1,4 +1,4 @@
-import type { ConstructionPaymentReceipt } from './ConstructionPayment';
+import { movedBuildingId, type ConstructionPaymentReceipt } from './ConstructionPayment';
 import type { SiteLine } from '../building/SitePlan';
 import { liveConveyorContext } from './ConveyorNetwork';
 import { explicitConveyor } from '../building/ConveyorGeometry';
@@ -23,7 +23,42 @@ function surveyKey(line: SiteLine) {
     line.surveyLength,
   ]);
 }
+export function movesExcavatorHome(
+  before?: PlacedBuildingData,
+  after?: Pick<PlacedBuildingData, 'position' | 'globalPosition'>
+) {
+  if (before?.blueprintId !== 'excavator_01' || !after) return false;
+  const a = before.globalPosition && after.globalPosition ? before.globalPosition : before.position;
+  const b = before.globalPosition && after.globalPosition ? after.globalPosition : after.position;
+  return Math.hypot(a.x - b.x, a.z - b.z) >= 0.01;
+}
+
 export function settleSurveys(state: ProductionState, receipt: ConstructionPaymentReceipt) {
+  // Only settle the old order after a durable pose write. A later plan may
+  // already have replaced it during recovery. Cuts and deposits belong to the land.
+  const site = receipt.quarryPlanId && movedBuildingId(receipt.id);
+  const rig = site ? state.units[site] : undefined;
+  if (
+    rig?.quarryPlan &&
+    rig.quarryPlan.id === receipt.quarryPlanId &&
+    !rig.terrC &&
+    !rig.mine?.lift &&
+    !rig.oreDepositId &&
+    !rig.borer
+  ) {
+    delete rig.mine;
+    delete rig.quarryPlan;
+    if (rig.excavationPlan?.mode === 'quarry') delete rig.excavationPlan;
+    delete rig.excavationResourceKey;
+    delete rig.excavationWorkState;
+    delete rig.excavationWorkKey;
+    delete rig.excavationOrderStamp;
+    delete rig.excavationScoop;
+    delete rig.excavationCursor;
+    rig.progress = 0;
+    rig.status = 'Terr-C moved · previous dig boundary released';
+  }
+
   if (!receipt.surveys) return;
   for (const line of allLines(state)) {
     const entry = receipt.surveys[line.id];
@@ -83,9 +118,14 @@ export function moveIssue(
       Object.values(state.worksites ?? {}).some((w) => w.building.foundationId === id)
     )
       return 'Move the supported buildings first.';
+    const unit = state.units[id];
+    if (source.blueprintId === 'excavator_01') {
+      if (unit?.terrC) return 'Return Terr-C home before moving its dock.';
+      if (unit?.mine?.lift) return 'Empty and remove the mine lift before moving Terr-C.';
+    }
     if (
-      state.units[id]?.oreDepositId ||
-      state.units[id]?.borer ||
+      unit?.oreDepositId ||
+      unit?.borer ||
       Object.entries(state.trades ?? {}).some(
         ([pad, order]) =>
           order.escrow &&

@@ -11,6 +11,7 @@ export function compactQuarryColumns(cuts: readonly VolumeBrush[], barrier = 0):
   for (let i = result.length - 1; i >= barrier; i--) {
     const old = result[i];
     if (
+      old.backfilled ||
       !old.quarryColumn ||
       !old.axis ||
       Math.abs(old.center.x - merged.center.x) > epsilon ||

@@ -5,6 +5,8 @@ import { roadObstacles, roadSurface, roadTrip, type DrivePoint } from './RoadDri
 /** An engine-independent terrain/clearance contract, usable by other ground vehicles. */
 export interface GroundObstacle extends Point2 {
   id: string;
+  /** Projected building faces, in the same local plane as the walk. */
+  box?: { halfX: number; halfZ: number; yaw: number };
   mobile?: boolean;
   onLane?: boolean;
   y?: number;
@@ -97,6 +99,35 @@ function circleDistance(a: Point2, b: Point2, obstacle: GroundObstacle) {
   );
   return Math.hypot(a.x + dx * t - obstacle.x, a.z + dz * t - obstacle.z);
 }
+/** Separating axes of a swept segment and a padded building rectangle.
+ * A suit already touching the envelope can step out along its nearest face. */
+function hitsBuilding(a: Point2, b: Point2, obstacle: GroundObstacle, margin: number) {
+  const { halfX, halfZ, yaw } = obstacle.box!;
+  const cos = Math.cos(yaw),
+    sin = Math.sin(yaw);
+  const x = (a.x - obstacle.x) * cos - (a.z - obstacle.z) * sin;
+  const z = (a.x - obstacle.x) * sin + (a.z - obstacle.z) * cos;
+  const dx = (b.x - a.x) * cos - (b.z - a.z) * sin;
+  const dz = (b.x - a.x) * sin + (b.z - a.z) * cos;
+  const w = halfX + margin,
+    h = halfZ + margin;
+  if (
+    Math.abs(2 * x + dx) >= 2 * w + Math.abs(dx) ||
+    Math.abs(2 * z + dz) >= 2 * h + Math.abs(dz) ||
+    Math.abs(x * dz - z * dx) > w * Math.abs(dz) + h * Math.abs(dx)
+  )
+    return false;
+  const insetX = w - Math.abs(x),
+    insetZ = h - Math.abs(z);
+  if (
+    insetX > 0 &&
+    insetZ > 0 &&
+    ((insetX <= insetZ && x * dx > 0) || (insetZ <= insetX && z * dz > 0))
+  )
+    return false;
+  return true;
+}
+
 // Native float terrain around the colony has ~15–30µm height quantization. Keep
 // that numerical floor while scaling the old 5mm tolerance with sample distance.
 const heightTolerance = (length: number) =>
@@ -131,17 +162,38 @@ function terrainIntervalClear(
       terrainIntervalClear(midpoint, b, my, by, half, environment, depth - 1))
   );
 }
-/** Sweep the vehicle hull, not just the next node, and inspect terrain between nodes. */
+function finish<T>(steps: Generator<void, T>): T {
+  let step = steps.next();
+  while (!step.done) step = steps.next();
+  return step.value;
+}
+
+/** Sweep the vehicle hull and inspect terrain between nodes. */
 export function segmentClear(a: Point2, b: Point2, environment: GroundEnvironment): boolean {
+  return finish(groundSegmentSteps(a, b, environment, false));
+}
+
+/** Interactive searches can pause between short runs of terrain samples.
+ * Synchronous callers use exactly the same sweep and slope tests. */
+export function* groundSegmentSteps(
+  a: Point2,
+  b: Point2,
+  environment: GroundEnvironment,
+  cooperative = true
+): Generator<void, boolean> {
   if (environment.frame)
-    return segmentClear(
+    return yield* groundSegmentSteps(
       environment.frame.project(a),
       environment.frame.project(b),
-      localGround(environment)
+      localGround(environment),
+      cooperative
     );
   const profile = environment.profile ?? ROVER_DRIVE;
+  const margin = profile.radius + profile.clearance;
   const blocked = (obstacle: GroundObstacle) =>
-    circleDistance(a, b, obstacle) < obstacle.radius + profile.radius + profile.clearance;
+    obstacle.box
+      ? hitsBuilding(a, b, obstacle, margin)
+      : circleDistance(a, b, obstacle) < obstacle.radius + margin;
   if (
     environment.obstacles.some(blocked) ||
     (environment.roads && roadObstacles(environment.roads).some(blocked))
@@ -154,6 +206,7 @@ export function segmentClear(a: Point2, b: Point2, environment: GroundEnvironmen
   if (length === 0) return true;
   let previousPoint = a;
   for (let i = 1; i <= steps; i++) {
+    if (cooperative && i > 1 && i % 4 === 1) yield;
     const point = { x: a.x + ((b.x - a.x) * i) / steps, z: a.z + ((b.z - a.z) * i) / steps };
     const y = height(point, environment);
     if (
@@ -222,13 +275,25 @@ export function planGroundRoute(
   environment: GroundEnvironment,
   budget = { remaining: ROVER_DRIVE.maxNodes as number }
 ): GroundRoute {
+  return finish(groundRouteSteps(from, to, environment, budget, false));
+}
+
+/** Resume the same frontier on a later frame instead of restarting A*. */
+export function* groundRouteSteps(
+  from: WorldPoint,
+  to: WorldPoint,
+  environment: GroundEnvironment,
+  budget = { remaining: ROVER_DRIVE.maxNodes as number },
+  cooperative = true
+): Generator<void, GroundRoute> {
   if (environment.frame) {
     const frame = environment.frame;
-    const route = planGroundRoute(
+    const route = yield* groundRouteSteps(
       { ...frame.project(from), y: from.y },
       { ...frame.project(to), y: to.y },
       localGround(environment),
-      budget
+      budget,
+      cooperative
     );
     return {
       ...route,
@@ -246,7 +311,7 @@ export function planGroundRoute(
     };
   const start = { ...from, y: startY },
     end = { ...to, y: endY };
-  if (segmentClear(start, end, environment)) return ready([start, end]);
+  if (yield* groundSegmentSteps(start, end, environment, cooperative)) return ready([start, end]);
   const frontier = new Frontier(),
     visited = new Map<string, SearchNode>(),
     closed = new Set<string>();
@@ -285,7 +350,7 @@ export function planGroundRoute(
         let next = index + 1;
         while (
           next + 1 < points.length &&
-          segmentClear(points[index], points[next + 1], environment)
+          (yield* groundSegmentSteps(points[index], points[next + 1], environment, cooperative))
         )
           next++;
         simplified.push(points[next]);
@@ -303,10 +368,11 @@ export function planGroundRoute(
         const candidate = { x: start.x + x * ROVER_DRIVE.grid, z: start.z + z * ROVER_DRIVE.grid };
         if (candidate.x < minX || candidate.x > maxX || candidate.z < minZ || candidate.z > maxZ)
           continue;
-        const y = height(candidate, environment);
-        if (y === null || !segmentClear(p, candidate, environment)) continue;
         const cost = current.cost + Math.hypot(dx, dz) * ROVER_DRIVE.grid;
         if ((visited.get(id)?.cost ?? Infinity) <= cost) continue;
+        if (cooperative) yield;
+        const y = height(candidate, environment);
+        if (y === null || !segmentClear(p, candidate, environment)) continue;
         const node = { x, z, y, cost, score: cost + distance(candidate, end), parent: currentKey };
         visited.set(id, node);
         frontier.push(node);
